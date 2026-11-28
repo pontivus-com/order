@@ -726,6 +726,56 @@ const captureRenderedAcceptance = async (
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
+  if (entry.surface === "SURF-STEP-ACCEPTANCE-001") {
+    // Capture the live declared state at every viewport/theme, not merely the
+    // state that was asserted before the preceding reference page or resize.
+    // The real current-proof query may be refreshing at either boundary.
+    const acceptanceVerdicts: Readonly<Record<string, string>> = {
+      "awaiting-review": "Verified candidate", "report-form": "Verified candidate",
+      "report-unclassified-form": "Verified candidate", "test-copy-form": "Verified candidate",
+      "test-copy-result": "Verified candidate", "round-detail": "Historical review",
+      "accept-form": "Verified candidate", "findings-open": "Findings open",
+      "finding-detail": "Findings open", "withdraw-form": "Findings open",
+      "submit-form": "Findings open", "historical-accepted": "Accepted candidate",
+      "correction-queued": "Correction queued", "historical-correction": "Correction in progress",
+      "retest-required": "Ready for retest", "retest-historical-assessment-form": "Ready for retest",
+      "retest-no-assessment-form": "Ready for retest", "retest-form": "Ready for retest",
+      "retest-confirmed-form": "Ready for retest", "retest-failed": "Findings open",
+      "mixed-candidate": "Verified candidate", "no-op-challenge": "No-change task challenged",
+      "reanalysis-form": "No-change task challenged", "historical-return": "Historical review",
+      "loading": "Loading current review", "source-stale-authority": "Authority changed",
+      "source-reconcile-confirmation": "Authority changed", "stale-authority": "Authority changed",
+      "reconcile-confirmation": "Authority changed", "proof-unavailable": "Candidate proof unavailable",
+      "proof-reanalysis-form": "Candidate proof unavailable",
+    };
+    const workspace = page.getByTestId("workflow-step-workspace");
+    const expectedVerdict = acceptanceVerdicts[entry.state];
+    if (expectedVerdict !== undefined) {
+      await expect(workspace.getByTestId("review-verdict"), entry.id + " exact runtime verdict")
+        .toContainText(expectedVerdict);
+    }
+    if (entry.state === "awaiting-review") {
+      await expect(workspace.getByRole("button", { name: "Accept candidate", exact: true }), entry.id + " admitted current decision").toBeEnabled();
+    }
+    if (entry.state === "report-form" || entry.state === "report-unclassified-form" ||
+        entry.state === "form-error" || entry.state === "mutation-conflict") {
+      const report = page.getByRole("dialog", { name: "Report finding", exact: true });
+      await expect(report.getByRole("combobox", { name: /^Task\\b/ }), entry.id + " exact selected member")
+        .toContainText("Prove the browser candidate surface");
+      if (entry.state === "report-unclassified-form") {
+        await expect(report.getByLabel("Observed behavior")).toHaveValue("Unclassified fixture observation");
+        await expect(report.getByRole("button", { name: "Report finding", exact: true })).toBeEnabled();
+      }
+      if (entry.state === "form-error" || entry.state === "mutation-conflict") {
+        await expect(report).toContainText("The decision could not be recorded.");
+        await expect(report.getByLabel("Observed behavior")).toHaveValue("Failed submission observation");
+      }
+    }
+    if (entry.state === "test-copy-error") {
+      await expect(page.getByRole("dialog", { name: "Prepare test copy", exact: true }))
+        .toContainText("The decision could not be recorded.");
+    }
+  }
   const declaredReference = referenceSurfaceById.get(entry.surface);
   if (declaredReference === undefined) {
     throw new TypeError("rendered evidence surface is missing from reference manifest: " + entry.surface);
@@ -8185,26 +8235,37 @@ test("native Acceptance uses one exact current decision and historical round sta
   // Hold the next real, exact-sequence background observation across Back.
   // This makes the previously timing-dependent unmount/focus failure repeatable.
   const proofRefresh=(url:URL)=>url.pathname.endsWith("/qa-events")&&url.searchParams.get("expectedReviewSequence")==="1";
-  let signalRefresh=()=>{};
-  let releaseRefresh=()=>{};
-  const refreshStarted=new Promise<void>(resolve=>{signalRefresh=resolve;});
-  const refreshHeld=new Promise<void>(resolve=>{releaseRefresh=resolve;});
-  await page.route(proofRefresh,async route=>{
-    signalRefresh();
-    await refreshHeld;
-    await route.continue();
-  });
-  try {
-    await refreshStarted;
+  const withHeldProofRefresh=async(check:()=>Promise<void>)=>{
+    let signalRefresh=()=>{};
+    let releaseRefresh=()=>{};
+    const refreshStarted=new Promise<void>(resolve=>{signalRefresh=resolve;});
+    const refreshHeld=new Promise<void>(resolve=>{releaseRefresh=resolve;});
+    let intercepted:Promise<void>|undefined;
+    await page.route(proofRefresh,route=>{
+      intercepted=(async()=>{
+        signalRefresh();
+        await refreshHeld;
+        await route.continue();
+      })();
+      return intercepted;
+    },{times:1});
+    try{
+      await refreshStarted;
+      await check();
+    }finally{
+      // Drain the single intercepted request before removing the route. The
+      // old release/unroute race could resume an already-handled request.
+      releaseRefresh();
+      try{await intercepted;}finally{await page.unroute(proofRefresh);}
+    }
+  };
+  await withHeldProofRefresh(async()=>{
     await page.getByRole("button",{name:"Back to workflow context",exact:true}).click();
     await expect(criteriaSection.getByText("Recorded member proof",{exact:true})).toBeVisible();
     await expect(workspace.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
     await expect(candidateSection.getByRole("button",{name:"Prepare test copy",exact:true})).toHaveCount(0);
     await expect(changes).toBeFocused();
-  } finally {
-    releaseRefresh();
-    await page.unroute(proofRefresh);
-  }
+  });
   await expect(criteriaSection.getByText("Member proof available",{exact:true})).toBeVisible();
   await expect(changes).toBeFocused();
   const validation=candidateSection.getByRole("button",{name:"View validation",exact:true});
@@ -8215,6 +8276,24 @@ test("native Acceptance uses one exact current decision and historical round sta
   await workspace.getByRole("button",{name:"Report finding for task",exact:true}).click();
   const reportDialog=page.getByRole("dialog",{name:"Report finding",exact:true});
   await reportDialog.getByLabel("Expected behavior").fill("draft retained");
+  await reportDialog.getByLabel("Observed behavior").fill("Observed behavior remains bound to this member");
+  await reportDialog.getByLabel("Reproduction").fill("Inspect the exact candidate");
+  await reportDialog.getByLabel("Impact").fill("Review continuity");
+  await reportDialog.getByLabel("Your name").fill("Browser QA operator");
+  const selectedTask=reportDialog.getByRole("combobox",{name:/^Task\\b/});
+  const reportSubmit=reportDialog.getByRole("button",{name:"Report finding",exact:true});
+  await expect(selectedTask).toContainText("Prove the browser candidate surface");
+  await expect(reportSubmit).toBeEnabled();
+  await withHeldProofRefresh(async()=>{
+    await expect(workspace.getByTestId("review-verdict")).toContainText("Loading current review");
+    await expect(selectedTask).toContainText("Prove the browser candidate surface");
+    await expect(selectedTask).toContainText("Recorded candidate");
+    await expect(reportDialog.getByLabel("Expected behavior")).toHaveValue("draft retained");
+    await expect(reportDialog.getByLabel("Observed behavior")).toHaveValue("Observed behavior remains bound to this member");
+    await expect(reportSubmit).toBeDisabled();
+  });
+  await expect(reportSubmit).toBeEnabled();
+  await expect(selectedTask).toContainText("Verified candidate");
   await reportDialog.getByRole("button",{name:"Open criterion",exact:true}).click();
   await expect(workspace.getByRole("button",{name:"Back to Acceptance",exact:true})).toBeVisible();
   await workspace.getByRole("button",{name:"Back to Acceptance",exact:true}).click();

@@ -326,7 +326,17 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   const field=(label:string,value:string,set:(value:string)=>void)=><TextInput label={label} value={value} onChange={set} isRequired width="100%"/>;
   const choice=(label:string,value:string,set:(value:string)=>void,options:readonly {value:string;label:string}[])=><Selector label={label} value={value} onChange={set} options={[...options]} isRequired width="100%"/>;
   const affirmation=(label:string)=><RadioList label={label} value={confirmed} onChange={setConfirmed} isRequired><RadioListItem value="yes" label="I confirm"/></RadioList>;
-  const taskOptions=tasks.filter(task=>form?.action==="REPORT"?actionAllowed("REPORT",task.id):eligibleReports.some(entry=>entry.event.taskId===task.id)).map(task=>({value:task.id,label:task.objective+" · "+(memberFor(task.id)?.event.tag==="TASK_ALREADY_SATISFIED"?"No change required":"Verified candidate")}));
+  // A draft's selected identity is observational during a proof refresh or
+  // rejected command. Retain its exact signed label, never its mutation grant.
+  // Other options still derive solely from current admission, and valid/stable
+  // continue to control submission. Never bind a draft to a different round.
+  const sameFormSelection=form!==null&&form.approvalId===approval?.id&&form.roundId===round?.id&&form.sequence===sequence;
+  const taskOptions=tasks.filter(task=>
+    (sameFormSelection&&task.id===taskId)||
+    (form?.action==="REPORT"?actionAllowed("REPORT",task.id):eligibleReports.some(entry=>entry.event.taskId===task.id))
+  ).map(task=>({value:task.id,label:task.objective+" · "+memberMeaning(task.id)}));
+  const formReports=reports.filter(entry=>eligibleReports.some(eligible=>eligible.id===entry.id)||
+    (sameFormSelection&&entry.event.taskId===taskId&&findingIds.includes(entry.id)));
   const resetTaskDraft=(value:string)=>{
     setTaskId(value);setFindingIds([]);setCriteria([]);setEvidenceIds([]);
     setActor("");setExpected("");setObserved("");setReproduction("");setImpact("");setRationale("");
@@ -348,12 +358,12 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
       <WorkbenchResourceList items={evidenceActions(input.runEvents.filter(event=>evidenceIds.includes(event.id)),"form-report")}/>
     </>:null}
     {form.action==="SUBMIT"?<>
-      <MultiSelector label="Findings" options={eligibleReports.filter(entry=>entry.event.taskId===taskId).map(entry=>({value:entry.id,label:entry.event.observed}))} value={findingIds} onChange={setFindingIds} width="100%"/>
-      <WorkbenchResourceList label="Selected findings" items={eligibleReports.filter(entry=>entry.event.taskId===taskId&&findingIds.includes(entry.id)).map(entry=>({id:entry.id,label:entry.event.observed}))}/>
+      <MultiSelector label="Findings" options={formReports.filter(entry=>entry.event.taskId===taskId).map(entry=>({value:entry.id,label:entry.event.observed}))} value={findingIds} onChange={setFindingIds} width="100%"/>
+      <WorkbenchResourceList label="Selected findings" items={formReports.filter(entry=>entry.event.taskId===taskId&&findingIds.includes(entry.id)).map(entry=>({id:entry.id,label:entry.event.observed}))}/>
       <p>Independent review and any required correction will be queued against this exact member. Other findings remain open.</p>
     </>:null}
     {form.action==="RETEST"?<>
-      {choice("Finding",findingIds[0]??"",id=>{setFindingIds([id]);setEvidenceIds([]);},reports.filter(entry=>findingAllowed("RETEST",entry.id)).map(entry=>({value:entry.id,label:entry.event.observed})))}
+      {choice("Finding",findingIds[0]??"",id=>{setFindingIds([id]);setEvidenceIds([]);},reports.filter(entry=>findingAllowed("RETEST",entry.id)||(sameFormSelection&&findingIds.includes(entry.id))).map(entry=>({value:entry.id,label:entry.event.observed})))}
       {chosenReport?<>{findingDetails(chosenReport,false)}
         <WorkbenchFacts items={[
           {id:"current-member",label:"Current member proof",value:memberMeaning(chosenReport.event.taskId)},
