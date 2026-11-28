@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Preserve exact Acceptance evidence inspection and return focus during background proof refresh while keeping current mutations fail-closed. Restore focus when the originating control is actually mounted, without stealing later operator focus; certify the held-refresh interaction and canonical proof identity.
+
 - Complete Native Acceptance member and criterion evidence inspection, explicit Changes/Independent validation/Manual test copy resources, no-change proof, exact historical return and focus, and explicit submission, retest and final decision context. Extend browser certification for current, historical, mixed and missing-proof cases.
 
 - Use the canonical deterministic JSON owner for Acceptance identity rechecks at command commit, consistent with authority observation.

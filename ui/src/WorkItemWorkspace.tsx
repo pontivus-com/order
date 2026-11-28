@@ -133,6 +133,7 @@ export const WorkItemWorkspace = ({
     useState<WorkspaceSelection | null>(null);
   const [returnSelection, setReturnSelection] = useState<WorkspaceSelection | null>(null);
   const [returnFocusName, setReturnFocusName] = useState<string | null>(null);
+  const returnFocusCleanup = useRef<(() => void) | null>(null);
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState(workItem.title);
   const [titleError, setTitleError] = useState<string | null>(null);
@@ -612,7 +613,9 @@ export const WorkItemWorkspace = ({
   const acceptanceInput = {
     current:workItem.stage === "AWAITING_ACCEPTANCE", coherent:acceptanceCoherent,
     mutationConflict, approval:currentApproval ?? null, history:currentReviewHistory,
-    currentProof:qaProofQuery.isSuccess && !qaProofQuery.isFetching ? qaProofQuery.data : null,
+    // Keep the last successful exact-key observation for inspection; coherent
+    // remains false during fetching, so the core still rejects every mutation.
+    currentProof:qaProofQuery.isSuccess ? qaProofQuery.data : null,
     diagnostic:acceptanceDiagnostic, rounds:currentRounds,tasks,runs,runEvents:allRunEvents,
   };
   let acceptanceDecision: ReturnType<typeof deriveAcceptanceDecision> = {tag:"NONE"};
@@ -818,6 +821,7 @@ export const WorkItemWorkspace = ({
 
   useEffect(() => {
     headingRef.current?.focus();
+    return () => { returnFocusCleanup.current?.(); };
   }, [workItem.id]);
 
   useEffect(() => {
@@ -873,6 +877,7 @@ export const WorkItemWorkspace = ({
     priorWorkItemStage.current = workItem.stage;
     if (selectedStep !== priorStage) return;
 
+    returnFocusCleanup.current?.();
     setSelectedStep(workItem.stage);
     setExplicitMaterial(null);
     setReturnSelection(null);
@@ -955,6 +960,7 @@ export const WorkItemWorkspace = ({
     next: WorkspaceSelection,
     nextReturnSelection: WorkspaceSelection | null = null,
   ): void => {
+    returnFocusCleanup.current?.();
     setSelectedStep(next.step);
     setExplicitMaterial(next.material);
     setReturnSelection(nextReturnSelection);
@@ -1057,15 +1063,41 @@ export const WorkItemWorkspace = ({
   };
 
   const focusReturnedControl = (name: string): void => {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        const target = Array.from(
-          document.querySelectorAll<HTMLButtonElement>("button"),
-        ).find((button) =>
-          button.getAttribute("data-testid") === name ||
-          button.getAttribute("aria-label") === name ||
-          button.textContent?.trim() === name);
-        target?.focus();
+    returnFocusCleanup.current?.();
+    let frame = 0;
+    // A returned selection may still be waiting on React/Suspense or query
+    // convergence. Restore once when its actual control is available; never
+    // steal focus after a subsequent operator interaction or navigation.
+    const cleanup = (): void => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      document.removeEventListener("pointerdown", cleanup, true);
+      document.removeEventListener("keydown", cleanup, true);
+      if (returnFocusCleanup.current === cleanup) returnFocusCleanup.current = null;
+    };
+    const restore = (): void => {
+      if (returnFocusCleanup.current !== cleanup) return;
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+        .filter(button => !button.disabled && button.getClientRects().length > 0 &&
+          button.closest("[inert], [aria-hidden='true']") === null);
+      const target = buttons.find(button => button.getAttribute("data-testid") === name) ??
+        buttons.find(button => button.getAttribute("aria-label") === name) ??
+        buttons.find(button => button.textContent?.trim() === name);
+      if (target === undefined) return;
+      target.focus();
+      if (document.activeElement === target) cleanup();
+    };
+    const observer = new MutationObserver(restore);
+    returnFocusCleanup.current = cleanup;
+    document.addEventListener("pointerdown", cleanup, true);
+    document.addEventListener("keydown", cleanup, true);
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        observer.observe(document.body, {
+          childList: true, subtree: true, attributes: true,
+          attributeFilter: ["disabled", "hidden", "inert", "aria-hidden", "class", "style"],
+        });
+        restore();
       });
     });
   };

@@ -1819,10 +1819,17 @@ type AcceptanceDecisionInput = Readonly<{
   runEvents: readonly RunEvent[];
 }>;
 
+// Exact canonical observation identity is also used for read-only inspection.
+// A cached matching observation never grants a mutation during convergence.
+export const candidateReviewProofMatchesHistory = (
+  history: readonly CandidateReviewEvent[],
+  currentProof: readonly CandidateReviewEvent[] | null,
+): boolean => currentProof !== null && history.length > 0 && canonicalJson(currentProof) === canonicalJson(history);
+
 const currentAcceptanceReview = (input: AcceptanceDecisionInput) => {
   if (!input.current || !input.coherent || input.mutationConflict || input.approval === null || input.diagnostic !== null) return null;
   const history = orderedCandidateReviewEvents(input.approval.id, input.history);
-  if (input.currentProof === null || canonicalJson(input.currentProof) !== canonicalJson(history) || history.length === 0) return null;
+  if (!candidateReviewProofMatchesHistory(history, input.currentProof)) return null;
   const review = foldCandidateReview(history, input.rounds, input.tasks, input.runs, input.runEvents);
   return review.terminal ? null : { history, ...review };
 };

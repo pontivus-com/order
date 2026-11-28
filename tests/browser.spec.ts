@@ -8182,7 +8182,30 @@ test("native Acceptance uses one exact current decision and historical round sta
   await changes.click();
   await expect(page.getByTestId("evidence-workspace")).toBeVisible();
   await expect(page.getByTestId("raw-content-view")).toContainText("export const a = 2;");
-  await page.getByRole("button",{name:"Back to workflow context",exact:true}).click();
+  // Hold the next real, exact-sequence background observation across Back.
+  // This makes the previously timing-dependent unmount/focus failure repeatable.
+  const proofRefresh=(url:URL)=>url.pathname.endsWith("/qa-events")&&url.searchParams.get("expectedReviewSequence")==="1";
+  let signalRefresh=()=>{};
+  let releaseRefresh=()=>{};
+  const refreshStarted=new Promise<void>(resolve=>{signalRefresh=resolve;});
+  const refreshHeld=new Promise<void>(resolve=>{releaseRefresh=resolve;});
+  await page.route(proofRefresh,async route=>{
+    signalRefresh();
+    await refreshHeld;
+    await route.continue();
+  });
+  try {
+    await refreshStarted;
+    await page.getByRole("button",{name:"Back to workflow context",exact:true}).click();
+    await expect(criteriaSection.getByText("Recorded member proof",{exact:true})).toBeVisible();
+    await expect(workspace.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
+    await expect(candidateSection.getByRole("button",{name:"Prepare test copy",exact:true})).toHaveCount(0);
+    await expect(changes).toBeFocused();
+  } finally {
+    releaseRefresh();
+    await page.unroute(proofRefresh);
+  }
+  await expect(criteriaSection.getByText("Member proof available",{exact:true})).toBeVisible();
   await expect(changes).toBeFocused();
   const validation=candidateSection.getByRole("button",{name:"View validation",exact:true});
   await validation.click();

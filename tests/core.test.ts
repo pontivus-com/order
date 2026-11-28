@@ -67,6 +67,7 @@ import {
   verifyCandidateRoundHashes,
   candidateFindingDispositions,
   deriveAcceptanceDecision,
+  candidateReviewProofMatchesHistory,
   candidateMemberActionIsAdmitted,
   candidateFindingActionIsAdmitted,
   candidateSubmitIsAdmitted,
@@ -3590,6 +3591,15 @@ describe("native Acceptance preparation", () => {
     expect(candidateMemberActionIsAdmitted(input,true,"REPORT",tasks[1]!.id,prior.result.id)).toBe(false);
     expect(candidateMemberActionIsAdmitted(input,false,"REPORT",tasks[0]!.id,prior.result.id)).toBe(false);
     expect(candidateMemberActionIsAdmitted({...input,currentProof:null},true,"REPORT",tasks[0]!.id,prior.result.id)).toBe(false);
+    expect(candidateReviewProofMatchesHistory(input.history,input.currentProof)).toBe(true);
+    expect(candidateReviewProofMatchesHistory(input.history,null)).toBe(false);
+    expect(candidateReviewProofMatchesHistory(input.history,[opened,first])).toBe(false);
+    expect(candidateReviewProofMatchesHistory(input.history,[opened,first,first])).toBe(false);
+    const refreshing={...input,coherent:false};
+    expect(candidateReviewProofMatchesHistory(refreshing.history,refreshing.currentProof)).toBe(true);
+    expect(deriveAcceptanceDecision(refreshing)).toEqual({tag:"NONE"});
+    expect(candidateMemberActionIsAdmitted(refreshing,true,"REPORT",tasks[0]!.id,prior.result.id)).toBe(false);
+    expect(candidateMemberActionIsAdmitted(refreshing,true,"PREPARE_TEST_COPY",tasks[0]!.id,prior.result.id)).toBe(false);
     expect(candidateFindingActionIsAdmitted(input,true,"WITHDRAW",first.id)).toBe(true);
     expect(candidateFindingActionIsAdmitted(input,false,"WITHDRAW",first.id)).toBe(false);
     expect(candidateFindingActionIsAdmitted(input,true,"RETEST",first.id)).toBe(false);

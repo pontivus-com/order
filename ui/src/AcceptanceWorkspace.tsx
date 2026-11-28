@@ -6,7 +6,7 @@ import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import type { Approval, ArtifactRef, AuthorityRef, ExecutionTask, CandidateReviewEvent, RunEvent, WorkItem } from "../../src/core/contracts.ts";
 import { candidateFindingActionIsAdmitted, candidateFindingDispositions, candidateMemberActionIsAdmitted, candidateEvidenceLineage,
-  candidateSubmitIsAdmitted, deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/lifecycle.ts";
+  candidateSubmitIsAdmitted, candidateReviewProofMatchesHistory, deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import { acceptanceRoundEntries as roundEntries, resolveAcceptanceSelection, eventEvidence, lifecycleArtifactLabel, type EvidenceSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
@@ -110,12 +110,17 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
     });
     return {member,state,validation};
   };
-  const proofAvailable=(id:string)=>memberProof(id)!==undefined&&
-    (!current||input.diagnostic===null&&decision.tag!=="NONE");
+  // A successful exact-sequence observation remains inspectable during an
+  // ordinary background refresh. Current verification and mutation admission
+  // still require fresh coherent proof; an actual error or mismatched history
+  // removes current proof access rather than substituting historical bytes.
+  const observedMemberProof=!current||input.diagnostic===null&&candidateReviewProofMatchesHistory(history,input.currentProof);
+  const proofAvailable=(id:string)=>observedMemberProof&&memberProof(id)!==undefined;
+  const proofConfirmed=(id:string)=>proofAvailable(id)&&(!current||decision.tag!=="NONE");
   const memberMeaning=(id:string)=>{
     const member=memberFor(id);
     if(member===undefined)return "Member proof unavailable";
-    if(!proofAvailable(id))return member.event.tag==="TASK_ALREADY_SATISFIED"?"Recorded no-change result":"Recorded candidate";
+    if(!proofConfirmed(id))return member.event.tag==="TASK_ALREADY_SATISFIED"?"Recorded no-change result":"Recorded candidate";
     return member.event.tag==="TASK_ALREADY_SATISFIED"?"No change required":"Verified candidate";
   };
   const validationResources=(id:string)=>{
@@ -379,7 +384,7 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
         items={task.acceptanceRefs.map(ref=>{
           const id="criterion:overview:"+task.id+":"+ref;
           const proofId=id+":member-proof";
-          return {id:ref,label:ref,detail:proofAvailable(task.id)?current?"Member proof available":"Historical member proof":"Member proof unavailable",
+          return {id:ref,label:ref,detail:proofConfirmed(task.id)?current?"Member proof available":"Historical member proof":proofAvailable(task.id)?"Recorded member proof":"Member proof unavailable",
             action:<><WorkbenchAction label="Open criterion" testId={id} loading={criterionPending===id} disabled={criterionPending!==null||approval===null}
               onClick={()=>{void openCriterion(task.id,ref,id);}}/>
               {proofAvailable(task.id)?<WorkbenchAction label="View evidence" testId={proofId} onClick={()=>inspectValidation(task.id,proofId)}/>:null}</>};
