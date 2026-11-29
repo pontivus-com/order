@@ -760,7 +760,7 @@ const captureRenderedAcceptance = async (
     if (entry.state === "report-form" || entry.state === "report-unclassified-form" ||
         entry.state === "form-error" || entry.state === "mutation-conflict") {
       const report = page.getByRole("dialog", { name: "Report finding", exact: true });
-      await expect(report.getByRole("combobox", { name: /^Task\\b/ }), entry.id + " exact selected member")
+      await expect(report.getByRole("combobox", { name: /^Task\b/ }), entry.id + " exact selected member")
         .toContainText("Prove the browser candidate surface");
       if (entry.state === "report-unclassified-form") {
         await expect(report.getByLabel("Observed behavior")).toHaveValue("Unclassified fixture observation");
@@ -8280,7 +8280,7 @@ test("native Acceptance uses one exact current decision and historical round sta
   await reportDialog.getByLabel("Reproduction").fill("Inspect the exact candidate");
   await reportDialog.getByLabel("Impact").fill("Review continuity");
   await reportDialog.getByLabel("Your name").fill("Browser QA operator");
-  const selectedTask=reportDialog.getByRole("combobox",{name:/^Task\\b/});
+  const selectedTask=reportDialog.getByRole("combobox",{name:/^Task\b/});
   const reportSubmit=reportDialog.getByRole("button",{name:"Report finding",exact:true});
   await expect(selectedTask).toContainText("Prove the browser candidate surface");
   await expect(reportSubmit).toBeEnabled();

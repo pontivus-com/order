@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Correct the Acceptance browser and rendered-evidence task-selector word boundary so the required signed member and proof-refresh assertions exercise the actual accessible control.
+
 - Preserve the exact selected signed Acceptance task/finding labels and draft during proof refresh without restoring mutation admission; drain the held browser proof request before route teardown and require the declared runtime verdict, selected member and error/draft evidence at capture time across responsive and theme variants.
 
 - Preserve exact Acceptance evidence inspection and return focus during background proof refresh while keeping current mutations fail-closed. Restore focus when the originating control is actually mounted, without stealing later operator focus; certify the held-refresh interaction and canonical proof identity.
