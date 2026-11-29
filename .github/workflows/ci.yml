@@ -21,7 +21,6 @@ jobs:
       PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state
       PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
       PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: /tmp/pontivus-order-opencode-drive
-      PONTIVUS_ORDER_REQUIRE_OPENCODE_DRIVE: "1"
     steps:
       - name: Checkout exact PR merge candidate
         shell: bash
@@ -101,7 +100,19 @@ jobs:
         run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
 
       - name: test
-        run: node node_modules/vitest/vitest.mjs run
+        id: required_verification
+        env:
+          ORDER_REQUIRED_CANDIDATE_SHA: ${{ github.sha }}
+        run: bun tests/run-required-verification.ts
+
+      - name: Upload required certification evidence
+        if: ${{ always() && steps.required_verification.outputs.report_dir != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: required-certification
+          path: ${{ steps.required_verification.outputs.report_dir }}
+          if-no-files-found: error
+          retention-days: 14
 
       - name: build
         run: node node_modules/vite/bin/vite.js build

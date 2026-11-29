@@ -1,0 +1,69 @@
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { mandatorySuite, mandatoryTitle } from "./required-case-inventory";
+
+function record(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid Vitest report record");
+  }
+  return value as Record<string, unknown>;
+}
+function array(value: unknown): readonly unknown[] {
+  if (!Array.isArray(value)) throw new Error("Invalid Vitest report array");
+  return value;
+}
+function fileWithin(root: string, name: unknown): string {
+  if (typeof name !== "string" || !isAbsolute(name)) {
+    throw new Error("Vitest suite filename is not absolute");
+  }
+  const path = relative(root, resolve(name));
+  if (!path || path === ".." || path.startsWith(".." + sep) || isAbsolute(path)) {
+    throw new Error("Vitest suite outside candidate: " + name);
+  }
+  return path.split(sep).join("/");
+}
+export function verifyRequiredReport(
+  reportValue: unknown, root: string, expectedNames: readonly string[],
+  invocationStartedAt: number,
+): readonly string[] {
+  const report = record(reportValue);
+  if (report.success !== true || typeof report.startTime !== "number" ||
+      !Number.isFinite(report.startTime) || report.startTime < invocationStartedAt) {
+    throw new Error("Vitest report unsuccessful, malformed or stale");
+  }
+  for (const key of ["numFailedTests", "numFailedTestSuites", "numRuntimeErrorTestSuites"]) {
+    if (report[key] !== undefined && report[key] !== 0) throw new Error(key + " is not zero");
+  }
+  const expected = new Set(expectedNames);
+  if (expected.size === 0 || expected.size !== expectedNames.length) {
+    throw new Error("Invalid required certification inventory");
+  }
+  const actual = new Set<string>();
+  const seenFiles = new Set<string>();
+  for (const rawFile of array(report.testResults)) {
+    const file = record(rawFile);
+    const path = fileWithin(root, file.name);
+    if (seenFiles.has(path)) throw new Error("Duplicate suite: " + path);
+    seenFiles.add(path);
+    if (file.status !== "passed") throw new Error("Unsuccessful suite: " + path);
+    for (const rawAssertion of array(file.assertionResults)) {
+      const assertion = record(rawAssertion);
+      if (typeof assertion.fullName !== "string" || typeof assertion.status !== "string") {
+        throw new Error("Invalid assertion identity or status");
+      }
+      if (!["passed", "pending", "skipped", "todo", "disabled"].includes(assertion.status)) {
+        throw new Error("Unsuccessful assertion: " + assertion.fullName);
+      }
+      const mandatory = path === mandatorySuite || assertion.fullName.startsWith(mandatoryTitle + " ");
+      if (!mandatory) continue;
+      if (path !== mandatorySuite || !expected.has(assertion.fullName)) {
+        throw new Error("Unexpected required assertion: " + path + ": " + assertion.fullName);
+      }
+      if (actual.has(assertion.fullName)) throw new Error("Duplicate required assertion: " + assertion.fullName);
+      if (assertion.status !== "passed") throw new Error("Required assertion did not pass: " + assertion.fullName);
+      actual.add(assertion.fullName);
+    }
+  }
+  const missing = expectedNames.filter(name => !actual.has(name));
+  if (missing.length) throw new Error("Missing required certification: " + missing.join(", "));
+  return [...actual].sort();
+}

@@ -28,6 +28,7 @@ jobs:
       CI: "1"
       PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state
       PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
+      PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: /tmp/pontivus-order-opencode-drive
       REQUESTED_TARGET_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.commit || github.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -39,6 +40,8 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --tags --force origin "+refs/heads/master:refs/remotes/origin/master"
 
+          test "${GITHUB_REF}" = "refs/heads/master"
+          git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/master
           target_sha="${REQUESTED_TARGET_SHA}"
           release_retry=false
           if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
@@ -57,6 +60,13 @@ jobs:
           git checkout --detach "${target_sha}"
           test "$(git rev-parse HEAD)" = "${target_sha}"
           git merge-base --is-ancestor "${target_sha}" refs/remotes/origin/master
+          # A retry must prove the current master-owned certification policy is
+          # identical in the historical candidate; never inject newer tests.
+          for policy in tests/run-required-verification.ts tests/required-report.ts tests/required-case-inventory.ts docs/architecture/opencode-integration.md tests/productive-certification.test.ts tests/opencode-drive-controller.ts tests/fixtures/opencode-drive-wrapper.sh; do
+            git show "${GITHUB_SHA}:${policy}" > "${RUNNER_TEMP}/order-current-policy"
+            git show "${target_sha}:${policy}" > "${RUNNER_TEMP}/order-target-policy"
+            cmp -s "${RUNNER_TEMP}/order-current-policy" "${RUNNER_TEMP}/order-target-policy"
+          done
           echo "TARGET_SHA=${target_sha}" >> "${GITHUB_ENV}"
           echo "RELEASE_RETRY=${release_retry}" >> "${GITHUB_ENV}"
 
@@ -93,6 +103,18 @@ jobs:
           rm -rf /tmp/pontivus-order-opencode
           BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.2.6
           test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.2.6"
+
+      - name: Install exact OpenCode Drive verification tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          mkdir -p "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          cd "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          printf '{"private":true,"type":"module"}\n' > package.json
+          bun add --exact opencode-drive@2.4.1 effect@4.0.1
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/opencode-drive/package.json').version")" = "2.4.1"
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/effect/package.json').version")" = "4.0.1"
 
       - name: Detect release version change
         id: release-change
@@ -131,8 +153,20 @@ jobs:
         run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
 
       - name: test
+        id: required_verification
         if: steps.release-change.outputs.changed == 'true'
-        run: node node_modules/vitest/vitest.mjs run
+        env:
+          ORDER_REQUIRED_CANDIDATE_SHA: ${{ env.TARGET_SHA }}
+        run: bun tests/run-required-verification.ts
+
+      - name: Upload required certification evidence
+        if: ${{ always() && steps.required_verification.outputs.report_dir != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: required-certification
+          path: ${{ steps.required_verification.outputs.report_dir }}
+          if-no-files-found: error
+          retention-days: 14
 
       - name: build
         if: steps.release-change.outputs.changed == 'true'
