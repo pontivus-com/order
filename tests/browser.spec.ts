@@ -726,6 +726,21 @@ const captureRenderedAcceptance = async (
     expect(await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches),
       entry.id + " effective system theme").toBe(entry.theme === "System/dark");
   }
+  if (entry.surface === "SURF-SET-001") {
+    const settings = page.getByTestId("settings-workspace");
+    if (entry.state === "explicit-settings-diagnostics") {
+      await expect(settings.getByTestId("settings-diagnostics")).toBeVisible();
+      await expect(settings.getByText("Configured model is unavailable", { exact: true })).toBeVisible();
+      await expect(settings.getByText("Setup requires attention", { exact: true })).toBeVisible();
+    } else {
+      await expect(settings.getByText(entry.state === "readiness-blocked"
+        ? "Setup requires attention" : "Ready for productive work", { exact: true })).toBeVisible();
+      await expect(settings.getByTestId("settings-diagnostics")).toHaveCount(0);
+    }
+  }
+  if (entry.surface === "SURF-SET-MODEL-001" && entry.state === "unavailable") {
+    await expect(page.getByTestId("settings-workspace").getByText("Configured model is unavailable", { exact: true })).toBeVisible();
+  }
   if (entry.workflowStep === "Approval" && !entry.state.includes("stale") &&
       (entry.surface === "SURF-STEP-APPROVAL-001" ||
        entry.surface === "SURF-MAT-APPROVAL-TASK-001")) {
@@ -1329,6 +1344,136 @@ test("appearance uses a direct compact mode switcher, follows system mode, and p
   await expectThemeControlContrast();
   await page.reload();
   await expect(page.getByRole("radio", { name: "System" })).toBeChecked();
+});
+
+// New targeted investigations of the existing overflow owners. Keyboard input,
+// not Playwright click auto-scrolling, must reach the real integrated controls.
+// Partial clipping is recorded separately from a completely invisible focus.
+const keyboardOverflowObservation = async (control: Locator, owner: string, labelSelector?: string) =>
+  control.evaluate((node, input) => {
+    const clip = node.closest(input.owner);
+    if (!(clip instanceof HTMLElement)) throw new TypeError("overflow owner missing");
+    const rect = clip.getBoundingClientRect();
+    const left = rect.left + clip.clientLeft;
+    const right = left + clip.clientWidth;
+    const box = (input.labelSelector === undefined ? node : node.querySelector(input.labelSelector))?.getBoundingClientRect();
+    if (box === undefined) throw new TypeError("focused label missing");
+    const visibleWidth = Math.max(0, Math.min(right, box.right) - Math.max(left, box.left));
+    const paint = getComputedStyle(node);
+    return { visibleWidth, labelWidth: box.width, scrollLeft: clip.scrollLeft,
+      scrollWidth: clip.scrollWidth, clientWidth: clip.clientWidth,
+      focused: document.activeElement === node, focusVisible: node.matches(":focus-visible"),
+      outlineStyle: paint.outlineStyle, outlineWidth: paint.outlineWidth };
+  }, { owner, labelSelector });
+
+test("VR-01 constrained workflow rail keyboard reach and historical selection", async ({page,request})=>{
+  test.setTimeout(120_000);
+  await authenticate(page,request);
+  const stages=["Work request","Research","Requirements","Solution design","Implementation plan",
+    "Readiness review","Approval","Implementation","Acceptance","Complete"] as const;
+  for(const width of [700,1000]){
+    await page.setViewportSize({width,height:800});
+    await page.goto("/");
+    await openWorkItem(page,"Native Acceptance review");
+    const rail=page.getByTestId("workflow-rail");
+    const current=rail.getByRole("button",{name:"Acceptance",exact:true});
+    await expect(rail.getByRole("button")).toHaveCount(10);
+    await expect(current).toHaveAttribute("aria-current","step");
+    await expect(current).toHaveAttribute("aria-pressed","true");
+    const observe=(button:Locator)=>keyboardOverflowObservation(button,".order-workbench-rail",".order-workbench-rail-label");
+    console.log("VR-01 initial",JSON.stringify({width,stage:"Acceptance",...await observe(current)}));
+    const first=rail.getByRole("button",{name:stages[0],exact:true});
+    await page.getByRole("link",{name:"Back to queue",exact:true}).focus();
+    for(let count=0;count<12;count++){
+      await page.keyboard.press("Tab");
+      if(await first.evaluate(node=>document.activeElement===node))break;
+    }
+    await expect(first).toBeFocused();
+    for(const [index,stage] of stages.entries()){
+      if(index>0)await page.keyboard.press("Tab");
+      const button=rail.getByRole("button",{name:stage,exact:true});
+      await expect(button).toBeFocused();
+      const observation=await observe(button);
+      console.log("VR-01 keyboard",JSON.stringify({width,stage,...observation}));
+      expect.soft(observation.focusVisible,width+" "+stage+" keyboard focus indicator").toBe(true);
+      expect.soft(observation.outlineStyle,width+" "+stage+" focus outline").not.toBe("none");
+      expect.soft(parseFloat(observation.outlineWidth),width+" "+stage+" focus outline width").toBeGreaterThan(0);
+      expect.soft(observation.visibleWidth,width+" "+stage+" focused label visibility").toBeGreaterThan(0);
+    }
+    const historical=rail.getByRole("button",{name:"Approval",exact:true});
+    await historical.focus();
+    await page.keyboard.press("Enter");
+    await expect(historical).toHaveAttribute("aria-pressed","true");
+    await expect(current).toHaveAttribute("aria-current","step");
+    await expect(current).toHaveAttribute("aria-pressed","false");
+    await expect(page.getByRole("button",{name:"Sign off exact package",exact:true})).toHaveCount(0);
+    await current.focus();
+    await page.keyboard.press("Enter");
+    await expect(current).toHaveAttribute("aria-pressed","true");
+    await expect(current).toHaveAttribute("aria-current","step");
+    await expect(page.getByRole("heading",{name:"Acceptance",exact:true})).toBeVisible();
+  }
+});
+
+test("VR-02 constrained application toolbar keyboard destinations and theme choices", async ({page,request})=>{
+  test.setTimeout(120_000);
+  await authenticate(page,request);
+  const toolbar=page.getByTestId("workbench-toolbar");
+  const root=page.locator("html");
+  const account=toolbar.getByTestId("opencode-account-trigger");
+  const radio=(name:"System"|"Light"|"Dark")=>toolbar.getByRole("radio",{name,exact:true});
+  const exercise=async(width:number,destination:"Queue"|"Work item"|"Settings")=>{
+    const navigation=toolbar.getByRole("link",{name:destination==="Settings"?"Work queue":"Settings",exact:true});
+    await radio("System").click();
+    await account.focus();
+    await page.keyboard.press("Tab");
+    await expect(navigation).toBeFocused();
+    const observe=async(control:Locator,label:string)=>{
+      const observation=await keyboardOverflowObservation(control,".order-workbench-toolbar-utilities");
+      console.log("VR-02 keyboard",JSON.stringify({width,destination,label,...observation}));
+      expect.soft(observation.focused,width+" "+destination+" "+label+" focus").toBe(true);
+      expect.soft(observation.visibleWidth,width+" "+destination+" "+label+" visible focus").toBeGreaterThan(0);
+    };
+    await observe(navigation,"Navigation");
+    await page.keyboard.press("Tab");
+    await expect(radio("System")).toBeFocused();
+    await observe(radio("System"),"System");
+    for(const theme of ["Light","Dark"] as const){
+      await page.keyboard.press("ArrowRight");
+      await expect(radio(theme)).toBeFocused();
+      await observe(radio(theme),theme);
+      await page.keyboard.press("Space");
+      await expect(radio(theme)).toBeChecked();
+      await expect(root).toHaveAttribute("data-theme",theme.toLowerCase());
+    }
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    await expect(radio("System")).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(radio("System")).toBeChecked();
+    await expect(root).not.toHaveAttribute("data-theme");
+    await navigation.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(account).toBeFocused();
+    await observe(account,"OpenCode");
+  };
+  for(const width of [700,1000]){
+    await page.setViewportSize({width,height:800});
+    await page.goto("/");
+    await expect(page.getByTestId("work-item-queue")).toBeVisible();
+    await exercise(width,"Queue");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("settings-opencode")).toBeVisible();
+    await exercise(width,"Settings");
+    await toolbar.getByRole("link",{name:"Work queue",exact:true}).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("work-item-queue")).toBeVisible();
+    await openWorkItem(page,"Awaiting sign-off");
+    await exercise(width,"Work item");
+    await toolbar.getByRole("link",{name:"Settings",exact:true}).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("settings-repositories")).toBeVisible();
+  }
 });
 
 test("System, Light and Dark preserve representative Workbench semantic roles", async ({
@@ -3657,8 +3802,9 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     workItemKind: "QUEUE",
     workflowStep: null,
     surface: "SURF-SET-001",
-    state: "repositories-current-diagnostics-closed",
-    fixture: "deterministic installation Settings",
+    state: await settings.getByText("Setup requires attention", { exact: true }).isVisible()
+      ? "readiness-blocked" : "ready",
+    fixture: "deterministic installation Settings (repositories; diagnostics closed)",
     viewport: light,
     theme: "Light",
     route: routeValue(),
@@ -3910,7 +4056,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     workItemKind: "QUEUE",
     workflowStep: null,
     surface: "SURF-SET-MODEL-001",
-    state: "configured-model-task",
+    state: "unavailable",
     fixture: "deterministic model/runtime settings",
     viewport: light,
     theme: "Light",
@@ -3923,7 +4069,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     workItemKind: "QUEUE",
     workflowStep: null,
     surface: "SURF-SET-MODEL-001",
-    state: "configured-model-task-dark",
+    state: "unavailable",
     fixture: "deterministic model/runtime settings",
     viewport: light,
     theme: "Dark",
@@ -3954,7 +4100,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     workItemKind: "QUEUE",
     workflowStep: null,
     surface: "SURF-SET-MODEL-001",
-    state: "configured-model-task-narrow",
+    state: "unavailable",
     fixture: "deterministic model/runtime settings",
     viewport: narrow,
     theme: "Light",

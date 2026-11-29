@@ -6,6 +6,9 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Add focused integrated keyboard reach investigations for the existing constrained-width workflow rail and global toolbar, recording actual clipping, focus and historical/current selection without changing visual composition or protected owners.
+- Bind Settings frame, unavailable model and explicit diagnostics comparison states to their actual rendered fixture semantics; remove the false ready/available reference comparison while preserving the reference atlas as derived evidence.
+
 - Bind documentation-Git confirmation and commit to the exact reviewed canonical status rather than a refreshed query; present branch, repository-local author and changed governed paths in human-facing consent, retaining exact reviewed identity after conflict.
 - Correct mislabeled archive light-theme captures and require runtime theme identity at rendered capture. Replace generic derived Settings and confirmation reference content with their DESIGN-specific fields, consequences and admitted actions without changing production Workbench chrome.
 

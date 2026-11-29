@@ -137,7 +137,8 @@
       "captureScope": "full-workbench",
       "states": [
         "ready",
-        "readiness-blocked"
+        "readiness-blocked",
+        "explicit-settings-diagnostics"
       ],
       "viewports": [
         "wide",
@@ -352,7 +353,8 @@
       "selector": "[data-surf=\"SURF-SET-MODEL-001\"]",
       "captureScope": "full-workbench",
       "states": [
-        "default"
+        "default",
+        "unavailable"
       ],
       "viewports": [
         "wide",
