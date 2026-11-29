@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import {
   ArtifactRefSchema, ApprovalSchema, InstallationReadinessSchema, RunSchema, RunEventSchema,
-  WorkItemSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema,
+  WorkItemSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema, ProviderDiagnosticRecordSchema,
   SignoffPackageSchema, ExecutionTaskSchema, CandidateReviewEventSchema, StageCompletionSchema, OpenCodeAccountStateSchema, type WorkItem, type Run, type RunEvent, type StageCompletion,
 } from "../src/core/contracts.ts";
 import { command, packageCandidate } from "./packaged-candidate.ts";
@@ -176,7 +176,8 @@ const patchFor=(path:string,text:string)=>"diff --git a/"+path+" b/"+path+"\nnew
 try{
   const anonymous=await request("GET","/api/work-items");
   assert(anonymous.status===401,"unauthenticated browser request admitted");
-  assert((await request("GET","/api/health")).status===200,"health unavailable");
+  const health=await request("GET","/api/health");
+  assert(health.status===200,"health unavailable");
   const token=runtime.loadDaemonToken(state);
   const readiness=InstallationReadinessSchema.parse(await (await request("GET","/api/settings/readiness",undefined,{Authorization:"Bearer "+token})).json());
   assert(readiness.ready,"packaged application is not productively ready: "+JSON.stringify(readiness));
@@ -187,11 +188,62 @@ try{
   assert(connected.status===303,"actual browser bootstrap failed");
   cookie=connected.headers.get("set-cookie")?.split(";")[0]??"";
   assert(cookie.startsWith("pontivus_order_session="),"browser session missing");
-  assert((await fetch(location,{redirect:"manual"})).status===401,"connect token was reusable");
+  const reused=await fetch(location,{redirect:"manual"});
+  assert(reused.status===401,"connect token was reusable");
   const rejectedOrigin=await request("POST","/api/work-items",{}, {Origin:"http://127.0.0.1:1"});
   assert(rejectedOrigin.status===403,"incorrect Origin accepted");
   let work=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:project,schemaId:"change-v2",title:"Exact export remediation",concernIds:["shell"]},201));
   assert(work.stage==="IDEA"&&existsSync(join(target,work.sourcePath)),"intake did not create canonical source");
+  // Run isolated failure-origin probes before the happy chain: a failed
+  // downstream stage must not masquerade as successful baseline reproduction.
+  const providerFailures: Record<string,{run:Run;events:readonly RunEvent[];diagnostics:unknown[];trace:unknown[]}>={};
+  const assertProviderFailure=async(item:WorkItem,run:Run,trace:unknown[]=[])=>{
+    const failed=await waitRun(item,run,"FAILED");
+    const history=await events(run);
+    const detail=history.find(event=>event.event.tag==="PROVIDER_FAILED");
+    assert(failed.terminalClassification==="PROVIDER_FAILURE"&&detail?.event.tag==="PROVIDER_FAILED"&&detail.event.detail.length>0,
+      "provider-origin failure not durably classified");
+    assert(!history.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED"||event.event.tag==="ARTIFACT_PROPOSAL_CREATED"||event.event.tag==="STAGE_COMPLETED"),
+      "provider failure was misclassified or promoted material");
+    const diagnostics=[];
+    for(const event of history){
+      if(event.event.tag!=="PROVIDER_DIAGNOSTICS_RECORDED")continue;
+      for(const evidence of event.event.evidence){
+        if(!evidence.relativePath.endsWith("/diagnostic.json"))continue;
+        const response=await request("GET","/api/runs/"+run.id+"/evidence?path="+encodeURIComponent(evidence.relativePath));
+        if(!response.ok)throw new Error("missing exact diagnostic evidence");
+        const bytes=new Uint8Array(await response.arrayBuffer());
+        assert("sha256:"+createHash("sha256").update(bytes).digest("hex")===evidence.sha256,"diagnostic evidence hash mismatch");
+        diagnostics.push(ProviderDiagnosticRecordSchema.parse(JSON.parse(new TextDecoder().decode(bytes))));
+      }
+    }
+    return {run:failed,events:history,diagnostics,trace};
+  };
+  {
+    const item=await create("Productive process startup failure");
+    const name="case-"+crypto.randomUUID(),dir=join(harness,name);mkdirSync(dir);
+    writeFileSync(join(dir,"startup-failure"),"fault\n");
+    writeFileSync(join(harness,"active-case"),name+"\n");
+    const run=await begin(item);
+    const failed=await assertProviderFailure(item,run);
+    assert(failed.run.providerSessionId===null,"failed startup bound a session");
+    assert(!existsSync(join(dir,"requests.jsonl")),"startup fault reached the model");
+    providerFailures["OC-41"]=failed;
+    rmSync(join(harness,"active-case"));
+  }
+  {
+    const item=await create("Exhausted provider format repair");
+    const scenario=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],
+      forbiddenContext:[dependencyMarker],steps:[],rawOutput:"not an event array",
+      continuations:[{prompt:"Re-encode the immediately preceding answer without changing its meaning.",
+        forbiddenContext:[],steps:[],rawOutput:"still not an event array"}]});
+    const run=await begin(item);
+    const failed=await assertProviderFailure(item,run);
+    const trace=await settle(scenario);
+    assert(trace.filter(entry=>entry.kind==="normal").length===2,"format repair did not have exactly two model exchanges");
+    assert(failed.diagnostics.length===1,"missing canonical failed-turn diagnostic");
+    providerFailures["OC-45"]={...failed,trace};
+  }
   const stageResults=[];
   for(const stage of ["R1","R2","DESIGN","PLAN","R3"] as const){
     const path=sources.workItemDocumentPath("docs/order/work-items",work.id,stage);
@@ -424,7 +476,8 @@ try{
   const renamed=OpenCodeAccountStateSchema.parse(await json("PATCH",accountUrl,{label:"Certification renamed"}));
   assert(renamed.accounts.some(account=>account.id===accountId&&account.label==="Certification renamed"),"actual account rename failed");
   const accountWorkspace=join(state,"opencode","account-control");
-  assert(!readdirSync(accountWorkspace,{recursive:true}).some(path=>String(path).endsWith("AGENTS.md")),"account workspace contains project instructions");
+  const accountWorkspacePaths=readdirSync(accountWorkspace,{recursive:true}).map(String);
+  assert(!accountWorkspacePaths.some(path=>path.endsWith("AGENTS.md")),"account workspace contains project instructions");
   const removed=OpenCodeAccountStateSchema.parse(await json("DELETE",accountUrl,{expectedActiveAccountId:accountId}));
   assert(removed.activeAccountId===null&&removed.accounts.length===0,"actual account removal failed");
   const unready=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
@@ -432,7 +485,9 @@ try{
   const missingAccount=await create("Research without ready Console account");
   const missingAccountResponse=await request("POST",workPath(missingAccount.id)+"/runs",{mode:"INTERACTIVE"});
   assert(missingAccountResponse.status>=400&&(await runs(missingAccount)).length===0,"missing account admitted productive Run");
-  observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,failureCases,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
+  observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,failureCases,providerFailures,
+    auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status},
+    accountWorkspacePaths,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
   console.log(JSON.stringify(observations[0]));
 }finally{
   try{await daemon.stop();}finally{for(const child of children){child.kill();await child.exited;}}

@@ -40,7 +40,16 @@ const controller=Bun.spawn(["bun",resolve("tests/opencode-drive-controller.ts")]
     ORDER_SD20_BACKEND_ENDPOINT:endpoints.backend,ORDER_DRIVE_SCENARIO_ROOT:harness},
   stdout:"ignore",stderr:"inherit",
 });
-const env={...process.env,PONTIVUS_ORDER_OPENCODE_BIN:wrapper};
+// Deliberately hostile ambient host configuration. The productive owner must
+// replace these roots, not merely rely on this fixture having an empty HOME.
+const ambientHome=join(root,"ambient-home"),ambientConfig=join(ambientHome,".config","opencode");
+mkdirSync(ambientConfig,{recursive:true});
+mkdirSync(join(ambientConfig,"skills","ambient"),{recursive:true});
+writeFileSync(join(ambientConfig,"AGENTS.md"),"ORDER_AMBIENT_HOST_INSTRUCTION\n");
+writeFileSync(join(ambientConfig,"skills","ambient","SKILL.md"),"---\nname: ambient\ndescription: ORDER_AMBIENT_HOST_SKILL\n---\nORDER_AMBIENT_HOST_SKILL\n");
+writeFileSync(join(ambientConfig,"opencode.json"),JSON.stringify({instructions:[join(ambientConfig,"AGENTS.md")]}));
+const env={...process.env,HOME:ambientHome,XDG_CONFIG_HOME:join(ambientHome,".config"),
+  OPENCODE_CONFIG:join(ambientConfig,"opencode.json"),PONTIVUS_ORDER_OPENCODE_BIN:wrapper};
 let settled=false;
 try{
   const control=await startOpenCodeAccountControl(state,env);
@@ -62,6 +71,10 @@ try{
   try{
     const version=(await admission.server.client.server.info()).version;
     const session=await admission.server.client.session.get({sessionID:admission.sessionId});
+    const skills=(await admission.server.client.skill.list({location:{directory:workspace}})).data;
+    const mcps=(await admission.server.client.mcp.list({location:{directory:workspace}})).data;
+    if(skills.some(skill=>skill.id==="ambient"||JSON.stringify(skill).includes("ORDER_AMBIENT_HOST_SKILL")))
+      throw new Error("ambient host skill entered productive catalog");
     const diagnostics:unknown[]=[];
     const events=await runOpenCodeTurn(admission.server,admission.sessionId,
       {id:"run_33333333-3333-4333-8333-333333333333",contextHash:"sha256:"+"b".repeat(64)},
@@ -88,7 +101,8 @@ try{
     console.log(JSON.stringify({version,model:session.model,permissions:session.permissions,
       before:{patchSha256:before.patchSha256,changedPaths:before.changedPaths},
       after:{patchSha256:after.patchSha256,changedPaths:after.changedPaths,patch:new TextDecoder().decode(after.patch)},
-      sessionId:admission.sessionId,accountId:admission.trustedAccountId,refs,events,additionalEvents,diagnostics,exchanges}));
+      sessionId:admission.sessionId,accountId:admission.trustedAccountId,refs,events,additionalEvents,diagnostics,exchanges,
+      skillIds:skills.map(skill=>skill.id).sort(),mcpNames:mcps.map(mcp=>mcp.name).sort()}));
   }finally{await stopOpenCodeServer(admission.server);}
 }finally{
   if(!settled){controller.kill();await controller.exited;}

@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Extend the actual packaged provider certification harness with isolated startup and exhausted-format-repair failure cases, persisted diagnostic hash checks, account-control workspace isolation and adversarial ambient host configuration/skill fixtures. No mandatory identity or gate relaxed.
+
 - Complete additional SD-02 exact proposal source and proof surfaces: base observation/recovery, Git mode preservation during preview and interrupted reconciliation, complete-document Markdown display with exact source, real Git parity and negative tests, and integrated proposal reference fixture. Verification remains required.
 
 - Remove the redundant WorkItem queue return and obsolete identity navigation region, retain the sole Project breadcrumb and correct its related destination/focus behavior, derived header references and focused multi-Project navigation/dirty-history verification. Address the observed compact-header overflow; exact rendered and behavioral verification remain outstanding.

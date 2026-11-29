@@ -52,6 +52,12 @@ if [[ "${1:-}" == "serve" ]]; then
     root="${root}/${selected}"
     test -d "${root}"
   fi
+  # Test-owned fault, after real binary/version and local productive admission.
+  # Account-control processes never reach this marker.
+  if [[ -f "${root}/startup-failure" ]]; then
+    echo "Certification: productive provider startup fault" >&2
+    exit 93
+  fi
   export OPENCODE_DRIVE=certification
   export DRIVE_REGISTRY_DIR="${root}"
 

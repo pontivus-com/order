@@ -1,4 +1,4 @@
-import { CandidateReviewEventSchema, WorkItemSchema, OpenCodeAccountStateSchema, InstallationReadinessSchema } from "../src/core/contracts.ts";
+import { CandidateReviewEventSchema, WorkItemSchema, OpenCodeAccountStateSchema, InstallationReadinessSchema, ProviderDiagnosticRecordSchema } from "../src/core/contracts.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,6 +68,7 @@ const nativeEvidenceSchema=z.object({
   version:z.literal("2.2.6"),
   model:z.object({providerID:z.literal("simulation"),id:z.literal("order-sim-model")}),
   sessionId:z.string().min(1),accountId:z.string().min(1),
+  skillIds:z.array(z.string()),mcpNames:z.array(z.string()),
   refs:z.array(ArtifactRefSchema),
   permissions:z.array(z.object({action:z.string(),resource:z.string(),effect:z.string()})),
   events:z.array(RunEventPayloadSchema),
@@ -96,7 +97,7 @@ function runNativeReadScenario() {
   const readStep=(path:string,required:string[],forbidden:string[]=[])=>({tool:"read",input:{path},required,forbidden});
   const scenario=driveScenarioSchema.parse({
     prompt:"Return canonical events after the controlled native tools "+crypto.randomUUID(),
-    forbiddenContext:[nearbyMarker],
+    forbiddenContext:[nearbyMarker,"ORDER_AMBIENT_HOST_INSTRUCTION","ORDER_AMBIENT_HOST_SKILL"],
     steps:[
       readStep("AGENTS.md",["# Root authority"]),
       readStep("nested/AGENTS.md",["# Nested authority"]),
@@ -229,6 +230,10 @@ const stageCertification=()=>{
       completionTrace:z.array(z.record(z.string(),z.unknown())),history:z.array(RunEventSchema)})).length(5),
     approval:ApprovalSchema,signoff:SignoffPackageSchema,tasks:z.array(ExecutionTaskSchema).length(1),work:WorkItemSchema,
     failureCases:z.record(z.string(),z.object({run:RunSchema,events:z.array(RunEventSchema),responseStatus:z.number().optional()})),
+    providerFailures:z.record(z.string(),z.object({run:RunSchema,events:z.array(RunEventSchema),
+      diagnostics:z.array(ProviderDiagnosticRecordSchema),trace:z.array(z.record(z.string(),z.unknown()))})),
+    auth:z.object({anonymous:z.literal(401),health:z.literal(200),connected:z.literal(303),reused:z.literal(401),rejectedOrigin:z.literal(403)}),
+    accountWorkspacePaths:z.array(z.string()),
     restart:z.object({interrupted:RunSchema,interruptedEvents:z.array(RunEventSchema),retry:RunSchema}),
     account:z.object({blockedAccounts:OpenCodeAccountStateSchema,activeRejections:z.array(z.number()),renamed:OpenCodeAccountStateSchema,removed:OpenCodeAccountStateSchema,unready:InstallationReadinessSchema,missingAccountStatus:z.number()}),
     execution:z.object({executionHistory:z.array(z.object({run:RunSchema,events:z.array(RunEventSchema)})),stages:z.array(z.string()).length(8),qaHistory:z.array(CandidateReviewEventSchema),accepted:CandidateReviewEventSchema,prematureStatus:z.number(),staleSubmitStatus:z.number(),duplicateAcceptStatus:z.number(),copyValue:z.string(),targetValue:z.string()}),
@@ -599,6 +604,13 @@ describe(mandatoryTitle, () => {
     expect(evidence.exchanges.find(exchange=>exchange.kind==="tool-result")).toMatchObject({tool:"read",content:expect.stringContaining("Permission denied")});
     expect(evidence.before.patchSha256).toBe(evidence.after.patchSha256);
   },250_000);
+  it("OC-72",()=>{
+    const {evidence}=native();
+    expect(evidence.skillIds).not.toContain("ambient");
+    expect(evidence.permissions.some(rule=>rule.action==="skill"&&rule.resource==="ambient"&&rule.effect==="allow")).toBe(false);
+    expect(JSON.stringify(evidence.exchanges)).not.toContain("ORDER_AMBIENT_HOST_INSTRUCTION");
+    expect(JSON.stringify(evidence.exchanges)).not.toContain("ORDER_AMBIENT_HOST_SKILL");
+  },250_000);
   it("OC-66",()=>{
     const {evidence,reference}=native();
     expect(evidence.permissions.filter(rule=>rule.action==="external_directory"&&rule.effect==="allow"))
@@ -643,6 +655,30 @@ describe(mandatoryTitle, () => {
     expect(proof.events.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")).toBe(true);
     expect(proof.events.some(event=>event.event.tag==="PROVIDER_FAILED")).toBe(false);
     if(id==="OC-49")expect(proof.responseStatus).toBeGreaterThanOrEqual(400);
+  },920_000);
+  it("OC-41",()=>{
+    const proof=stageEvidence().providerFailures["OC-41"]!;
+    expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE",providerSessionId:null});
+    expect(proof.events).toContainEqual(expect.objectContaining({event:expect.objectContaining({
+      tag:"PROVIDER_FAILED",detail:expect.stringMatching(/readiness|exit|startup/i),
+    })}));
+    expect(proof.events.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")).toBe(false);
+    expect(proof.trace).toEqual([]);
+  },920_000);
+  it("OC-45",()=>{
+    const proof=stageEvidence().providerFailures["OC-45"]!;
+    expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE"});
+    expect(proof.events).toContainEqual(expect.objectContaining({event:expect.objectContaining({tag:"PROVIDER_FAILED"})}));
+    expect(proof.diagnostics).toEqual([expect.objectContaining({outcome:"INVALID_OUTPUT",formatRepairAttempted:true,
+      formatRepairSucceeded:false,failurePhase:"FORMAT_REPAIR"})]);
+    expect(proof.trace.filter(row=>row.kind==="normal")).toHaveLength(2);
+    expect(proof.events.some(event=>event.event.tag==="STAGE_COMPLETED"||event.event.tag==="ARTIFACT_PROPOSAL_CREATED")).toBe(false);
+  },920_000);
+  it("OC-53",()=>{
+    const proof=stageEvidence();
+    expect(proof.accountWorkspacePaths.filter(path=>path.endsWith("AGENTS.md"))).toEqual([]);
+    expect(proof.account.renamed.accounts.some(account=>account.label==="Certification renamed")).toBe(true);
+    expect(proof.account.removed.accounts).toEqual([]);
   },920_000);
   it("OC-40",()=>{
     const proof=stageEvidence().account;
