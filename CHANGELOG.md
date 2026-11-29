@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Correct the first exact UAT integration feedback: canonical manifest parser and pattern owner, exclusive-only authority file creation edges, current lifecycle reference closure and historical ALIGN/R3 identities. Correct source/artifact presentation scope and unsupported compact-header icon names. Preserve exact historical campaign and separate remediation proof.
+
 - Bind expedited UAT integration to the exact historical T1 candidate and separately admitted path envelope; preserve original signed artifacts and frozen-input verification. Add focused Git drift negatives and admit the designated release integration PR to the existing verification workflow. Execution evidence remains required.
 
 - Extend mandatory provider certification with isolated exact-pin Drive scenarios, correlated native read/search/edit results, bounded settlement and actual Git candidate observations across productive role permissions. Preserve the full admitted permission envelope after deny-all format repair. Coverage and runtime verification remain incomplete.

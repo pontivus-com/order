@@ -7,7 +7,7 @@
 
 ## 1. Purpose
 
-`GW-FR-005-LOCAL-WORKBENCH` in `GW-DOC-WORK-LIFECYCLE-V1` already owns Order's general local-browser workbench requirement. This document does not replace or restate that concern.
+`GW-FR-005-LOCAL-WORKBENCH` in `GW-DOC-WORK-LIFECYCLE` already owns Order's general local-browser workbench requirement. This document does not replace or restate that concern.
 
 This document owns only the **new operator interaction consequences of source-backed Markdown WorkItems**:
 
@@ -22,7 +22,7 @@ This document owns only the **new operator interaction consequences of source-ba
 - terminal Markdown/result presentation for non-delivery investigation/audit completion;
 - repository-local documentation location/status and explicit human-triggered Git persistence for governed WorkItem Markdown.
 
-It does not own the generic queue, Run dialogue, artifact-proposal lifecycle, sign-off command, execution scheduler, validation semantics, candidate semantics, WorkItem-source identity/schema/reconciliation policy, lifecycle transitions, stage decision boundaries, technical architecture, persistence, or HTTP contracts. Those remain owned by `GW-DOC-WORK-LIFECYCLE-V1`, `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-VALIDATION-STANDARD-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
+It does not own the generic queue, Run dialogue, artifact-proposal lifecycle, sign-off command, execution scheduler, validation semantics, candidate semantics, WorkItem-source identity/schema/reconciliation policy, lifecycle transitions, stage decision boundaries, technical architecture, persistence, or HTTP contracts. Those remain owned by `GW-DOC-WORK-LIFECYCLE`, `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-VALIDATION-STANDARD-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
 
 ## 2. Operator model
 
@@ -111,7 +111,7 @@ A successful save must enter the same canonical freshness/conformance system use
 
 ### 6.2 R3 independence
 
-R3 is an independent readiness judgment under `GW-DOC-WORK-LIFECYCLE-V1` and `GW-DOC-LIFECYCLE-CONTEXT`.
+R3 is an independent readiness judgment under `GW-DOC-WORK-LIFECYCLE` and `GW-DOC-LIFECYCLE-CONTEXT`.
 
 The R3 Markdown result is viewable but not directly human-editable. If R3 is wrong or stale, the operator returns/reruns the owning readiness process rather than rewriting the independent verdict in place.
 
@@ -188,7 +188,7 @@ Run history, questions, evidence and artifact proposals remain inspectable from 
 
 ## 11. R3 and sign-off package review
 
-The exact sign-off package, approval baseline, task display, package hash and explicit approval action remain owned by `GW-DOC-WORK-LIFECYCLE-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
+The exact sign-off package, approval baseline, task display, package hash and explicit approval action remain owned by `GW-DOC-WORK-LIFECYCLE`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
 
 This extension adds two source-backed workbench behaviors to that existing surface:
 

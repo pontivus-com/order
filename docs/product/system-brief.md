@@ -107,7 +107,7 @@ verified no-code   coding agent
 
 Order carries untrusted software-work intent through governed definition before implementation authority can exist. Work may terminate successfully without code when governed investigation establishes that no candidate is required. When implementation is required, execution begins only after explicit human authorization of an exact current package and autonomously implements, validates, independently reviews and remediates it to a verified candidate. Candidate-producing work then enters interactive human QA/QC and explicit acceptance of the exact verified candidate before delivery eligibility. Human QA may report defects, request governed correction and retest; it is not a sequence of approvals during normal production. No-code results need no candidate acceptance.
 
-The exact WorkItem stages, transitions and pre-sign-off decision boundaries are owned by `GW-DOC-WORK-LIFECYCLE-V1`. The exact post-sign-off implementation, mechanical-verification, independent-review and bounded-remediation semantics are owned by `GW-DOC-VALIDATION-STANDARD-V1` and the downstream execution architecture.
+The exact WorkItem stages, transitions and pre-sign-off decision boundaries are owned by `GW-DOC-WORK-LIFECYCLE`. The exact post-sign-off implementation, mechanical-verification, independent-review and bounded-remediation semantics are owned by `GW-DOC-VALIDATION-STANDARD-V1` and the downstream execution architecture.
 
 This P2 owner therefore fixes the product outcome and authorization boundary, not another lifecycle state machine.
 
@@ -150,4 +150,4 @@ Anything less remains incomplete, returned to its owning stage, or blocked.
 
 **GW-P2-CONTROLLED-WORK** — Order exists so repeated coding-agent work progresses to implementation only when the work is factually grounded, explicitly specified, architecture-consistent, independently judged ready, explicitly authorized, and independently verified afterward.
 
-This is the stable P2 reference for the v1 functional requirements in [GW-DOC-WORK-LIFECYCLE-V1 §7](../requirements/work-lifecycle.md). It does not add behavior beyond §§1–7; it gives that already-approved product intent a machine-resolvable identity.
+This is the stable P2 reference for the v1 functional requirements in [GW-DOC-WORK-LIFECYCLE §7](../requirements/work-lifecycle.md). It does not add behavior beyond §§1–7; it gives that already-approved product intent a machine-resolvable identity.

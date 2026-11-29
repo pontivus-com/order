@@ -960,10 +960,20 @@ describe("architecture fitness", () => {
       )
       .sort();
     expect(fileWriteConsumers).toEqual([
+      "src/shell/authority-bytes.ts",
+      "src/shell/authority-catalog.ts",
       "src/shell/repository.ts",
       "src/shell/work-item-source.ts",
     ]);
 
+    for (const path of ["src/shell/authority-bytes.ts", "src/shell/authority-catalog.ts"]) {
+      const consumer = sourceText(path);
+      expect(consumer).toContain("import { createRegularFileExclusive } from \"./file-write.ts\";");
+      expect(consumer).not.toContain("replaceRegularFileExpectedHash");
+    }
+    const catalog = sourceText("src/shell/authority-catalog.ts");
+    expect(catalog).toContain("parseProjectManifestText(");
+    expect(catalog).toContain("repositoryPatternMatches(");
     const guardedWriter = sourceText("src/shell/file-write.ts");
     for (const requiredMechanic of [
       "O_EXCL",
@@ -2149,7 +2159,28 @@ describe("architecture fitness", () => {
     if (!source.startsWith("# Order 0.6.0 design campaign plan\n")) {
       violations.push("campaign must retain its canonical H1 as the first line");
     }
+    const remediationPath = join(campaignDirectory, "uat-remediation-specification.md");
+    const remediation = existsSync(join(repositoryRoot, remediationPath)) ? (() => {
+      const sections = [...sourceText(remediationPath).matchAll(/^~~~uat-remediation-paths\r?\n([\s\S]*?)^~~~$/gm)];
+      const bytes = sections[0]?.[1];
+      if (sections.length !== 1 || bytes === undefined ||
+          hashBlob(Buffer.from(bytes, "utf8")) !== "3df14e7265d24c8763613f567d04e50c4a59adfc") {
+        throw new Error("missing or changed exact UAT remediation path admission");
+      }
+      const paths = bytes.trimEnd().split("\n");
+      if (paths.some((path, index) => !path || (index > 0 && paths[index - 1]! >= path))) {
+        throw new Error("remediation scope must contain sorted unique exact paths");
+      }
+      return { historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231", allowedPaths: new Set(paths) };
+    })() : undefined;
     const gitBlobSha = (path: string): string => {
+      if (remediation !== undefined) {
+        const historicalBlob = execFileSync("git", ["rev-parse", remediation.historicalCandidate + ":" + path], {
+          cwd: repositoryRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+        }).trim();
+        if (!/^[0-9a-f]{40}$/.test(historicalBlob)) throw new Error("unresolved historical proof material: " + path);
+        return historicalBlob;
+      }
       const bytes = readFileSync(join(repositoryRoot, path));
       return createHash("sha1")
         .update("blob " + bytes.length + "\0")
@@ -2375,20 +2406,6 @@ describe("architecture fitness", () => {
       if (actualEvidence !== evidenceBlob) bindingErrors.push("retained original audit evidence changed: expected " + actualEvidence);
       try {
         if (!inputBlob) throw new Error("missing exact reviewed input digest");
-        const remediationPath = join(campaignDirectory, "uat-remediation-specification.md");
-        const remediation = existsSync(join(repositoryRoot, remediationPath)) ? (() => {
-          const sections = [...sourceText(remediationPath).matchAll(/^~~~uat-remediation-paths\r?\n([\s\S]*?)^~~~$/gm)];
-          const bytes = sections[0]?.[1];
-          if (sections.length !== 1 || bytes === undefined ||
-              hashBlob(Buffer.from(bytes, "utf8")) !== "eea250cf0c5a8652acabf36abafed5469d339498") {
-            throw new Error("missing or changed exact UAT remediation path admission");
-          }
-          const paths = bytes.trimEnd().split("\n");
-          if (paths.some((path, index) => !path || (index > 0 && paths[index - 1]! >= path))) {
-            throw new Error("remediation scope must contain sorted unique exact paths");
-          }
-          return { historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231", allowedPaths: new Set(paths) };
-        })() : undefined;
         verifyCampaignReviewedInputs(repositoryRoot, campaignPlanPath, inputBlob,
           campaignGateOrder.every((id) => gates.get(id)?.status === "PASS"), remediation);
       } catch (error) {

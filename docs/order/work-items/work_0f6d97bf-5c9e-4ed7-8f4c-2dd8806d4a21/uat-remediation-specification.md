@@ -238,6 +238,7 @@ The exact candidate path envelope below covers the current admitted T00–T11 ta
 .github/workflows/ci.yml
 .github/workflows/release.yml
 CHANGELOG.md
+docs/README.md
 docs/architecture/opencode-integration.md
 docs/architecture/technical-architecture.md
 docs/architecture/technical-architecture.v2.md
@@ -250,6 +251,7 @@ docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-
 docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-requirements.md
 docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-solution-design.md
 docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-specification.md
+docs/product/system-brief.md
 docs/references/workbench-ui/reference-atlas.html
 docs/references/workbench-ui/reference-manifest.json
 docs/requirements/installation-readiness.md
@@ -324,5 +326,7 @@ ui/src/primitives/WorkbenchToolbar.tsx
 ui/src/theme.css
 ui/src/workbench-presentation.ts
 ~~~
+
+Current-owner reference closure: CI 46251619853 demonstrated that the already-created lifecycle V2 pin requires 19 stable-reference corrections in eight current documentation consumers, including `docs/README.md` and `docs/product/system-brief.md`. Admit those two exact additional paths for reference-only integration; preserve all retained V1 snapshots and signed historical artifacts. The original ALIGN/R3 reference identities are read from the exact historical candidate, not rebound to changed current owners. The live candidate remains subject to the separate full tracked-path comparison and current-owner fitness. This is a required compatibility correction for the already-present T05 carrier change, not a new product intent or advancement of T05.
 
 T00 verification requires exact baseline ancestry, original historical proof, exact scoped current-tree comparison, and negative proof for out-of-scope change, protected historical drift and baseline substitution. Record actual evidence in the existing audit; do not infer PASS from the baseline run. Enable the already mandated T04 PR target admission as a T00 execution prerequisite, without advancing T04 or weakening the full verification job.

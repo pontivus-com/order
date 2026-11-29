@@ -1,11 +1,12 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { GitCommitSchema, OrderAuthorityCatalogSchema, ProjectManifestSchema,
+import { GitCommitSchema, OrderAuthorityCatalogSchema,
   type GitCommit, type OrderAuthorityCatalog, type RepositoryPath } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import { orderAuthoritySelectors, selectOrderAuthorityRanges } from "../core/authority-selection.ts";
 import { createRegularFileExclusive } from "./file-write.ts";
 import { proveRepositoryRoot, readCommittedFile, readWorkingTreeFile, resolveHeadCommit } from "./repository.ts";
+import { parseProjectManifestText, repositoryPatternMatches } from "./project.ts";
 import { byteEqual, sha256 } from "./runtime.ts";
 
 export const orderCatalogFilename="ORDER_AUTHORITY.json";
@@ -13,7 +14,7 @@ const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
 const appRoot=resolve(import.meta.dir,"../..");
 
 const deriveCatalog=async(commit:GitCommit,read:(path:RepositoryPath)=>Promise<Uint8Array>):Promise<OrderAuthorityCatalog>=>{
-  const manifest=ProjectManifestSchema.parse(Bun.TOML.parse(decoder.decode(await read("pontivus-order.toml"))));
+  const manifest=parseProjectManifestText(decoder.decode(await read("pontivus-order.toml")));
   const bytesByPath=new Map<RepositoryPath,Uint8Array>();
   const entries:OrderAuthorityCatalog["entries"][number][]=[];
   for(const ref of Object.keys(orderAuthoritySelectors).sort()){
@@ -22,7 +23,7 @@ const deriveCatalog=async(commit:GitCommit,read:(path:RepositoryPath)=>Promise<U
     const ownerPath=manifest.refs[selection.ownerVersion];
     if(path===undefined||path!==ownerPath)throw new TypeError("Order ref/version mapping missing or inconsistent: "+ref);
     const sources=manifest.authority[selection.authorityLayer.toLowerCase() as "p1"|"p3"|"p4"|"p6"];
-    if(!sources.some(pattern=>new Bun.Glob(pattern).match(path)))
+    if(!sources.some(pattern=>repositoryPatternMatches(pattern,path)))
       throw new TypeError("Order catalog source is outside declared authority layer: "+ref);
     let bytes=bytesByPath.get(path);
     if(bytes===undefined){bytes=await read(path);bytesByPath.set(path,bytes);}
