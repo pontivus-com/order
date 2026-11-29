@@ -291,6 +291,7 @@ src/shell/repository.ts
 src/shell/runtime.ts
 src/shell/setup.ts
 src/shell/sqlite.ts
+src/shell/work-item-source.ts
 tests/architecture.test.ts
 tests/browser.spec.ts
 tests/certification.test.ts
@@ -333,6 +334,8 @@ ui/src/workbench-presentation.ts
 Current-owner reference closure: CI 46251619853 demonstrated that the already-created lifecycle V2 pin requires 19 stable-reference corrections in eight current documentation consumers, including `docs/README.md` and `docs/product/system-brief.md`. Admit those two exact additional paths for reference-only integration; preserve all retained V1 snapshots and signed historical artifacts. The original ALIGN/R3 reference identities are read from the exact historical candidate, not rebound to changed current owners. The live candidate remains subject to the separate full tracked-path comparison and current-owner fitness. This is a required compatibility correction for the already-present T05 carrier change, not a new product intent or advancement of T05.
 
 T02 exact physical scope disposition: the existing redundant WorkItem queue-return is owned by `ui/src/WorkItemWorkspace.tsx`, `ui/src/WorkItemIdentityRow.tsx` and `ui/src/primitives/WorkbenchIdentity.tsx`. Admit exactly these three necessary paths to remove the obsolete navigation leaf, adapter input and primitive region together under FR-UAT-01/SD-01. The resulting identity row retains only identity and actions; the Project breadcrumb is the sole queue navigation owner. The archive-success callback remains internal application navigation, not a duplicate control. This is direct realization of approved intent, not a new product behavior, dependency or authority owner. Preserve all historical campaign artifacts; final canonical owner reconciliation remains T11.1.
+
+T07 exact physical scope disposition: admit the existing `src/shell/work-item-source.ts` path for non-mutating structural WorkItem-root proof and safe source-root creation. The existing manifest shell consumes only that owner's root assertion; no source discovery or writer is introduced in the manifest shell. Register the exact same-layer edge in the existing architecture sensor and P4 owner. This is the necessary containment correction for SD-04C/D, not an expanded product contract.
 
 T00 verification requires exact baseline ancestry, original historical proof, exact scoped current-tree comparison, and negative proof for out-of-scope change, protected historical drift and baseline substitution. Record actual evidence in the existing audit; do not infer PASS from the baseline run. Enable the already mandated T04 PR target admission as a T00 execution prerequisite, without advancing T04 or weakening the full verification job.
 

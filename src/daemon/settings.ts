@@ -1,3 +1,4 @@
+import { isWorkItemRootAccessFailure } from "../shell/work-item-source.ts";
 import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
@@ -188,7 +189,7 @@ const repositoryState = async (
       attention: [],
     };
   } catch (error) {
-    const workItemsRootInvalid =
+    const workItemsRootInvalid = isWorkItemRootAccessFailure(error) ||
       typeof error === "object" &&
       error !== null &&
       "issues" in error &&

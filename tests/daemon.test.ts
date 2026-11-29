@@ -1703,8 +1703,19 @@ describe("daemon control plane", () => {
       let authorityFailure="";
       try{await project.loadValidatedProjectManifest(root)}catch(error){authorityFailure=String(error)}
       const global=await settings.installationReadiness(owner);
+      let startRefused=false;
+      try{await coord.startStageRun(runtime,created.id,"INTERACTIVE")}catch{startRefused=true}
+      if(!startRefused||coord.listRuns(runtime,created.id).length!==0||
+         coord.getWorkItem(runtime,created.id).stage!=="IDEA")throw Error("missing authority admitted a productive Run");
       fs.renameSync(root+"/authority-recovery.md",root+"/AGENTS.md");
       const recovered=await project.loadValidatedProjectManifest(root);
+      const outside=state+"/outside-docs";fs.mkdirSync(outside);
+      fs.renameSync(root+"/docs",root+"/retained-docs");
+      fs.symlinkSync(outside,root+"/docs");
+      const unsafe=await settings.connectedRepositoryStates(config);
+      if(unsafe[0]?.status!=="ATTENTION"||!unsafe[0].attention.includes("WORKITEM_ROOT_INVALID")||
+        fs.readdirSync(outside).length!==0)throw Error("unsafe WorkItem root admitted");
+      fs.unlinkSync(root+"/docs");fs.renameSync(root+"/retained-docs",root+"/docs");
       console.log(JSON.stringify({observed,roots,projects:projects.map(p=>p.manifest.projectId),created,authorityFailure,global,recovered:recovered.projectId}));
       database.close();
     `,providerEnvironment(binary,state)) as {observed:Array<{status:string;projectId:string}>;roots:string[];projects:string[];created:{id:string};authorityFailure:string;global:{blockers:string[]};recovered:string};

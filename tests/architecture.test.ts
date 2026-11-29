@@ -1038,6 +1038,10 @@ describe("architecture fitness", () => {
         );
       }
     }
+    const manifestShell = sourceText("src/shell/project.ts");
+    if (!manifestShell.includes('import { assertWorkItemsDirectory } from "./work-item-source.ts";')) {
+      violations.push("manifest shell must delegate structural WorkItem root proof to its existing filesystem owner");
+    }
     const repositoryShell = sourceText("src/shell/repository.ts");
     if (!repositoryShell.includes("replaceRegularFileExpectedHash")) {
       violations.push(
@@ -1046,6 +1050,7 @@ describe("architecture fitness", () => {
     }
 
     const requiredShellOwners: Readonly<Record<string, readonly string[]>> = {
+      "src/shell/project.ts": ["src/shell/repository.ts", "src/shell/runtime.ts", "src/shell/work-item-source.ts"],
       "src/shell/file-write.ts": ["src/shell/runtime.ts"],
       "src/shell/authority-bytes.ts": ["src/shell/file-write.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],
       "src/shell/authority-catalog.ts": ["src/shell/file-write.ts", "src/shell/project.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],
@@ -2207,7 +2212,7 @@ describe("architecture fitness", () => {
       const sections = [...sourceText(remediationPath).matchAll(/^~~~uat-remediation-paths\r?\n([\s\S]*?)^~~~$/gm)];
       const bytes = sections[0]?.[1];
       if (sections.length !== 1 || bytes === undefined ||
-          hashBlob(Buffer.from(bytes, "utf8")) !== "f18e54f8c4a53c25d3991159ca9c50037011e04d") {
+          hashBlob(Buffer.from(bytes, "utf8")) !== "c9827c6c1af95779a665e26b013a6668204b158e") {
         throw new Error("missing or changed exact UAT remediation path admission");
       }
       const paths = bytes.trimEnd().split("\n");

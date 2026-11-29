@@ -531,3 +531,7 @@ Fixed-value writes and compensation now target the observed direct singleton rat
 ### T07 structural/activation correction
 
 Project manifest structural observation now remains independent of productive authority-source resolution. Catalog, intake, local authoring and setup use structural identity; existing productive stage/Approval boundaries retain strict authority resolution. Settings stage admission rejects duplicate project identities using the same connected observation. Add rechecks consented manifest/project/identity before source reconciliation, configuration CAS and scheduler activation. Added a daemon regression for authority disappearance/recovery while the same structural project stays available to intake. Exact-candidate execution remains outstanding.
+
+### T07 containment completion
+
+The structural catalog uses the existing source filesystem owner for non-mutating WorkItem-root containment, including every directory ancestor. Missing directories remain valid; existing/dangling symbolic links and non-directory components are rejected before discovery/creation. The exact manifest-to-source assertion edge and one necessary implementation path are admitted, with architecture enforcement. The daemon regression now invokes the actual stage command and checks zero Runs/unchanged IDEA on unavailable authority, and verifies that an escaping WorkItem root cannot be admitted. Execution remains to be proven.

@@ -19,6 +19,7 @@ import {
 import { resolveConcernIds } from "../core/governance.ts";
 import { sha256, sha256Text } from "./runtime.ts";
 import { proveRepositoryRoot, readWorkingTreeFile } from "./repository.ts";
+import { assertWorkItemsDirectory } from "./work-item-source.ts";
 
 const authorityLayers = ["p1", "p2", "p3", "p4", "p5", "p6"] as const;
 
@@ -40,6 +41,7 @@ export const readProjectManifestSnapshot = (
     throw new TypeError("legacy or conflicting project manifest requires explicit repository recovery");
   const bytes = readWorkingTreeFile(repositoryRoot, "pontivus-order.toml");
   const manifest = parseProjectManifestText(new TextDecoder("utf-8", {fatal:true,ignoreBOM:true}).decode(bytes));
+  assertWorkItemsDirectory(repositoryRoot,manifest.workItems.root);
   return {manifest,sha256:sha256(bytes)};
 };
 
@@ -229,6 +231,7 @@ export const inspectProjectManifestBootstrap = async (repositoryRoot: string): P
   }
   const text = bootstrapProjectManifestText(repositoryRoot);
   const manifest = parseProjectManifestText(text);
+  assertWorkItemsDirectory(repositoryRoot,manifest.workItems.root);
   await validateProjectManifestResolution(repositoryRoot, manifest);
   return {manifest,sha256:sha256Text(text)};
 };

@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Keep source-root containment in its filesystem owner, reject symbolic-link ancestors before catalog admission or directory creation, and cover missing authority with the actual stage ingress.
+
 - Preserve structural project identity through unavailable productive authority, and recheck consented Add identity through Settings activation without suppressing unrelated local authoring.
 
 - Harden direct-local Git identity writes and compensation against concurrent key replacement; distinguish control-only invalid values and cover real Git partial failure, include-only values and external drift.
