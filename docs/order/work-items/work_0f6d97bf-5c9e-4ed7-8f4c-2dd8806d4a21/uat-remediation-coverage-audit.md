@@ -192,3 +192,27 @@ Design consequence: Git's patch admission semantics are broader than the require
 ### F5. Evidence retained versus not yet established
 
 Narrow current source evidence worth retaining (not full 73-case audit): shell.test.ts:514,557,637 materialization, ignored dependency and symlink tests; opencode.test.ts:414,456,497 instruction closure/permission tests; core.test.ts:563 signed instruction-path restriction; daemon.test.ts:220 actual validator AGENTS denial; daemon.test.ts:7108–7350 checkpoint cases; architecture.test.ts:661 shared provider ownership sensor. Inspect exact assertions and map to case identities under T04; do not assign PASS from test names. Existing negative pin test and direct pinned provider case have been inspected above. Remaining: exhaustive command/73/V0–V7 assertion-level mapping, actual pinned Drive multi-turn/tool experiments and installed regression, Astryx rendering, final carrier selection, exact config/recovery effect tests. No claim that any of these passed.
+
+## G. Loose-coupling assessment and bounded Git identity probe (2026-11-29)
+
+Source inspected at `9fbc4c2268d5f9ccb273b5d9dbb6fd3a1a2abcb3`. This is additional factual investigation, not a claim that the proposed architecture is implemented.
+
+### G1. Actual dependency seams
+
+| Source | Finding / design consequence |
+|---|---|
+| src/core/work-item-source.ts:93ff; src/core/governance.ts:93–113,146–164 | Catalog pins logical refs; pure authority resolution already exists but its canonical resolution currently reduces refs to project-relative paths. Preserve purity; resolve source origin separately from semantic applicability; do not introduce physical paths in templates. |
+| src/daemon/authority.ts:554–566,652–734,987–1084 | Orchestration resolves stage context against one project manifest and materializes ArtifactRefs; default reachability and source selection are authority decisions, not provider responsibilities. |
+| src/daemon/run.ts:172–195; src/daemon/coordinator.ts:623–645; authority.ts:1222–1264,1582–1647 | Exact artifact read/hash logic repeated across rendering, inspection and signed closure, tied to WorkItem root. If carrier changes, centralize source-aware exact reads through existing cohesive owner rather than duplicating origin branches. Reuse canonical identity rules; distinguish current/committed/historical admission. |
+| src/daemon/stage.ts:766–775; execution.ts:431–460; shell/opencode.ts:1097–1147 | STAGE and execution already call the same admitProductiveOpenCode seam with canonical artifacts, task and protected paths. Provider does not resolve stage template refs or own sign-off. Retain this separation; no new provider adapter needed to repair UAT-04. |
+| src/shell/opencode.ts:875–945,952–980; execution.ts:475–480,882ff | Actual workspace instruction proof filters P1 AGENTS.md by repository path and verifies exact bytes; permission envelope denies protected project paths. If external Order authority is introduced, project-local instruction and mutation path projection must be explicit; do not leak a foreign source path into project permissions or require external source docs in the workspace. |
+| src/daemon/settings.ts:180–213,279–373,459–540 | Structural catalog and productive readiness share readyRepositoryRoots, reused for source reconciliation and scheduling; avoid propagating a new global readiness filter. Separate per-operation admission from structural visibility. |
+| GW-DOC-TECHNICAL-ARCHITECTURE §§5–8; GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1 P1 | Existing authority already requires cohesive functions, strict direction, independent effect boundaries and same-layer decomposition when justified; no object/service/DTO architecture. SD-08 is a remediation consequence of this, not a new permanent abstraction. |
+
+Legitimate coupling to exact typed context, immutable bytes and permissions remains required. The observed storage/identity assumptions are a carrier-design constraint, not justification for widening provider or UI coupling. SD-03D remains open; no chosen carrier or implementation.
+
+### G2. Actual local Git probe (isolated scratch repository, Git 2.47.3)
+
+Executed via local shell, not the Order connected repo/runtime: two direct-local user.name values First/Second; git config --local --get user.name returned only Second; --get-all returned both. Simple local write of Third failed with exit 5 and retained both. --replace-all replaced both with Third; --unset-all then yielded absent --get-all exit 1. A repository-local include.path referencing a config with user.name Included: default --local --get-all user.name exited 1, while explicit --includes returned Included. No production state touched.
+
+Consequence: do not infer that a scalar --get proves unambiguous local attribution; preserve actual direct-local prior values and avoid silent destructive replacement of duplicates or editing included files. SD-05A governs the conservative behavior and explicit recovery. Exact installed Git command behavior, effect-time races and compensation require T06 proof; this probe does not establish atomicity or test the Order commit command.

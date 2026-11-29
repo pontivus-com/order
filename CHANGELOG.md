@@ -6,6 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Govern loose coupling of authority/context, AI/OpenCode, configuration, UI and certification through existing FCIS owners, record actual source seams and local Git ambiguity evidence, and separate settled UAT design from remaining carrier and certification investigations.
 - Retain the actual bootstrap/readiness/Research source trace and narrow test evidence, prove single-baseline authority carrier constraints, refine operation-specific readiness/Git identity and shared exact proposal interpretation from isolated Git/decoder probes; implementation and installed verification remain outstanding.
 - Record the operator-approved compact integrated header and immediate Project navigation/switching, and align Order-owned authority resolution with actual OpenCode productive-path and certification remediation; no implementation implied.
 - Establish the operator-directed expedited UAT remediation path in the dedicated functional requirements, solution design and implementation plan, with post-remediation canonical reconciliation and exact final verification in T11; preserve historical signed artifacts.
