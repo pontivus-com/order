@@ -7,6 +7,7 @@ import {
   SegmentedControlItem,
 } from "@astryxdesign/core/SegmentedControl";
 
+import { WorkbenchIcon } from "./WorkbenchIcon.tsx";
 import { WorkbenchUtilityLink } from "./WorkbenchUtilityLink.tsx";
 import { useWorkbenchResponsiveClass } from "./workbench-responsive.ts";
 
@@ -125,7 +126,7 @@ export const WorkbenchToolbar = ({
         {compact ? (
           <Link label={navigation.label} href={navigation.href} isStandalone color="secondary"
             onClick={navigate(navigation.onNavigate)}>
-            <Icon icon="settings" size="md" />
+            <Icon icon="wrench" size="md" />
           </Link>
         ) : (
           <WorkbenchUtilityLink label={navigation.label} href={navigation.href}
@@ -136,7 +137,7 @@ export const WorkbenchToolbar = ({
             <DropdownMenu presentation="adaptive"
               renderTrigger={(props) => (
                 <IconButton {...props} label={"Theme: " + selectedTheme} variant="ghost" size="sm"
-                  icon={<Icon icon="sun" size="sm" />} />
+                  icon={<WorkbenchIcon name={theme.value} />} />
               )}
               items={themes.map((item) => ({
                 id: item.value, label: item.label,
