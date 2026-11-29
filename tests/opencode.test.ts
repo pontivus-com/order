@@ -41,28 +41,6 @@ const bunEval = (
   return JSON.parse(result.stdout.trim());
 };
 
-const bunDriveEval = (
-  code: string,
-  environment: Record<string, string>,
-): unknown => {
-  const result = spawnSync("bun", ["--eval", code], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    env: { ...process.env, ...environment },
-    timeout: 180_000,
-  });
-  if (result.status !== 0) {
-    throw new Error(result.stderr || result.stdout);
-  }
-  const lines = result.stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  const encoded = lines.at(-1);
-  if (encoded === undefined) throw new Error("Drive exact-pin test produced no JSON result");
-  return JSON.parse(encoded);
-};
-
 const fakeOpenCodeSource = `#!/usr/bin/env bun
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

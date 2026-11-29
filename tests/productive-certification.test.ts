@@ -95,7 +95,7 @@ function runNativeReadScenario() {
   const readStep=(path:string,required:string[],forbidden:string[]=[])=>({tool:"read",input:{path},required,forbidden});
   const scenario=driveScenarioSchema.parse({
     prompt:"Return canonical events after the controlled native tools "+crypto.randomUUID(),
-    forbiddenContext:[ignoredMarker,nearbyMarker],
+    forbiddenContext:[nearbyMarker],
     steps:[
       readStep("AGENTS.md",["# Root authority"]),
       readStep("nested/AGENTS.md",["# Nested authority"]),
@@ -108,10 +108,9 @@ function runNativeReadScenario() {
       readStep(join(reference,"reference.txt"),[referenceMarker],[nearbyMarker]),
     ],
   });
-  // The grep input itself legitimately contains the marker; the controller
-  // checks the marker in the tool result, not the assistant tool arguments.
-  const actualScenario={...scenario,forbiddenContext:[nearbyMarker]};
-  const path=join(root,"scenario.json");writeFileSync(path,JSON.stringify(actualScenario));
+  // The grep input legitimately contains the marker; its absence is asserted
+  // on the exact correlated native result, not the assistant tool arguments.
+  const path=join(root,"scenario.json");writeFileSync(path,JSON.stringify(scenario));
   const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,path,reference],{
     encoding:"utf8",timeout:240_000,
   });

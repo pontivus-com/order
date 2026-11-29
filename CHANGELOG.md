@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Extend mandatory provider certification with isolated exact-pin Drive scenarios, correlated native read/search/edit results, bounded settlement and actual Git candidate observations across productive role permissions. Preserve the full admitted permission envelope after deny-all format repair. Coverage and runtime verification remain incomplete.
+
 - Repository-local Git identity: exact direct-local observation, guarded repair, guided setup and Settings editing; ambiguous values no longer silently supply commit authors.
 
 - Workbench remediation: integrate Project queue navigation and switching into the compact application header; keep project context in guarded browser navigation.
