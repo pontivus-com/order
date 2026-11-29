@@ -34,18 +34,27 @@ if [[ "${1:-}" == "serve" ]]; then
   ')"
   export OPENCODE_CONFIG_CONTENT="${merged}"
   export OPENCODE_SIMULATE=1
-  export OPENCODE_DRIVE=1
+  export OPENCODE_DRIVE=certification
+  export DRIVE_REGISTRY_DIR="${root}"
 
   primed=0
   "${real}" "$@" | while IFS= read -r line; do
     if [[ "${primed}" -eq 0 && "${line}" =~ (http://127\.0\.0\.1:[0-9]+) ]]; then
       endpoint="${BASH_REMATCH[1]}"
-      curl -sS -u "opencode:${OPENCODE_PASSWORD}" \
+      curl --fail --silent --show-error --max-time 15 -u "opencode:${OPENCODE_PASSWORD}" \
         --get \
         --data-urlencode "location[directory]=${PWD}" \
         "${endpoint}/api/integration/opencode" \
-        >/dev/null 2>&1 || true
-      sleep 9
+        >/dev/null
+      deadline=$((SECONDS + 30))
+      until [[ -s "${root}/drive-compatible" ]]; do
+        if (( SECONDS >= deadline )); then
+          echo "Drive attachment deadline exceeded" >&2
+          exit 91
+        fi
+        sleep 0.1
+      done
+      test "$(cat "${root}/drive-compatible")" = attached
       primed=1
     fi
     printf '%s\n' "${line}"

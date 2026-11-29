@@ -674,11 +674,20 @@ describe("OpenCode shell", () => {
       );
       const compatibleMarker = join(harness, "drive-compatible");
       const output = bunDriveEval(`
-        import { existsSync } from "node:fs";
+        import { existsSync, readFileSync, writeFileSync } from "node:fs";
         const order = await import("./src/shell/opencode.ts");
 
         const stateRoot = ${JSON.stringify(state)};
         const workspace = ${JSON.stringify(workspace)};
+        const harness = ${JSON.stringify(harness)};
+        const transcript = harness + "/requests.jsonl";
+        const prompt = "Return the canonical event array. Certification " + crypto.randomUUID();
+        const reservation = () => Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+        const uiPort = reservation();
+        const backendPort = reservation();
+        const endpoints = { ui: "ws://127.0.0.1:" + uiPort.port, backend: "ws://127.0.0.1:" + backendPort.port };
+        writeFileSync(harness + "/certification.json", JSON.stringify({ endpoints }));
+        uiPort.stop(true); backendPort.stop(true);
         const controller = Bun.spawn(
           ["bun", ${JSON.stringify(controllerPath)}],
           {
@@ -688,6 +697,9 @@ describe("OpenCode shell", () => {
               PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT:
                 ${JSON.stringify(pinnedOpenCodeDriveRoot!)},
               ORDER_SD20_COMPATIBLE: ${JSON.stringify(compatibleMarker)},
+              ORDER_SD20_BACKEND_ENDPOINT: endpoints.backend,
+              ORDER_SD20_EXPECTED_PROMPT: prompt,
+              ORDER_SD20_TRANSCRIPT: transcript,
             },
             stdout: "ignore",
             stderr: "inherit",
@@ -777,7 +789,7 @@ describe("OpenCode shell", () => {
               "STAGE",
               null,
               [],
-              "Return the canonical event array.",
+              prompt,
               (record) => {
                 diagnostic = record;
               },
@@ -787,7 +799,8 @@ describe("OpenCode shell", () => {
               model: session.model,
               permissions: session.permissions,
               trustedAccountId: admission.trustedAccountId,
-              compatible: existsSync(${JSON.stringify(compatibleMarker)}),
+              compatible: existsSync(${JSON.stringify(compatibleMarker)}) && readFileSync(${JSON.stringify(compatibleMarker)}, "utf8").trim() === "attached",
+              exchanges: readFileSync(transcript, "utf8").trim().split("\\n").map(line => JSON.parse(line)),
               events,
               diagnostic,
             }));
@@ -807,6 +820,7 @@ describe("OpenCode shell", () => {
         permissions: unknown[];
         trustedAccountId: string;
         compatible: boolean;
+        exchanges: unknown[];
         events: unknown[];
         diagnostic: {
           outcome: string;
@@ -818,6 +832,7 @@ describe("OpenCode shell", () => {
 
       expect(output.version).toBe("2.2.6");
       expect(output.compatible).toBe(true);
+      expect(output.exchanges).toEqual([{ kind: "normal", id: expect.any(String), index: 0, model: "order-sim-model" }]);
       expect(output.model).toMatchObject({
         providerID: "simulation",
         id: "order-sim-model",
