@@ -1640,6 +1640,7 @@ test("UAT T02 project navigation preserves destination, dirty edits and history"
   await project.click();
   await expectQueue("order-e2e");
   await openWorkItem(page, "Source editing workbench");
+  await selectWorkflowStep(page, "Work request");
   const originalUrl = page.url();
   const originalId = new URL(originalUrl).searchParams.get("workItem");
   expect(originalId).not.toBeNull();
