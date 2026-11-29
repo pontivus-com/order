@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Revalidate UAT implementation readiness and reconcile exact stage authority projection, task/source prerequisites, installer versus packaged proof, controlled-provider teardown and bound MCP continuation. Documentation only; final verification remains outstanding.
+
 - Resolve remaining UAT remediation design-entry decisions: exact current/retained authority projection and per-stage P6 concern binding, selected-account protocol and catalog fixture, deterministic observed contribution cases, full required identity/constituent test bindings and aligned implementation tasks. Documentation only; final verification remains outstanding.
 
 - Correct the UAT remediation governing design for pinned Console HTTPS origin and isolated TLS protocol testing, actual production timeout proof budgets, real installed browser and governed-gate evidence, manifest-bound release retry policy, single actual manifest-gate invocation, stage-specific source applicability with invariant signed identity, and noncircular final verification dependencies. Documentation only; no intermediate CI or verification claim.
