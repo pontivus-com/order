@@ -92,9 +92,11 @@ const invalidateSettings = async (
 const SettingsNavigation = ({
   section,
   onNavigate,
+  hrefForSection,
 }: Readonly<{
   section: SettingsSection;
   onNavigate: (section: SettingsSection) => void;
+  hrefForSection: (section: SettingsSection) => string;
 }>) => (
   <nav className="order-settings-nav" aria-label="Settings sections">
     {([
@@ -103,7 +105,7 @@ const SettingsNavigation = ({
       ["model", "Model & runtime"],
     ] as const).map(([id, label]) => (
       <div key={id} className="order-settings-nav-item" aria-current={section === id ? "page" : undefined}>
-        <WorkbenchUtilityLink label={label} href={"/settings/" + id}
+        <WorkbenchUtilityLink label={label} href={hrefForSection(id)}
           onNavigate={(event) => {
             event.preventDefault();
             onNavigate(id);
@@ -113,13 +115,7 @@ const SettingsNavigation = ({
   </nav>
 );
 
-const RepositorySettings = ({
-  queueProjectId,
-  onQueueProjectChange,
-}: Readonly<{
-  queueProjectId: string;
-  onQueueProjectChange: (projectId: string) => void;
-}>) => {
+const RepositorySettings = () => {
   const queryClient = useQueryClient();
   const [repositoryRoot, setRepositoryRoot] = useState("");
   const [addRepositoryOpen, setAddRepositoryOpen] = useState(false);
@@ -217,11 +213,6 @@ const RepositorySettings = ({
   });
 
   const repositories = repositoriesQuery.data ?? [];
-  const readyProjects = repositories.flatMap((repository) =>
-    repository.status === "READY" && repository.projectId !== null
-      ? [repository.projectId]
-      : []
-  );
   const migrationTarget =
     repositories.find(
       (repository) =>
@@ -469,22 +460,6 @@ const RepositorySettings = ({
               ),
             },
           }))}
-        />
-      ) : null}
-
-      {readyProjects.length > 1 ? (
-        <Selector
-          label="Queue and creation context"
-          options={[
-            { value: "", label: "All ready repositories" },
-            ...readyProjects.map((projectId) => ({
-              value: projectId,
-              label: projectId,
-            })),
-          ]}
-          value={queueProjectId}
-          onChange={onQueueProjectChange}
-          width="100%"
         />
       ) : null}
 
@@ -750,13 +725,11 @@ const SettingsDiagnostics = ({
 export const SettingsWorkspace = ({
   section,
   onNavigate,
-  queueProjectId,
-  onQueueProjectChange,
+  hrefForSection,
 }: Readonly<{
   section: SettingsSection;
   onNavigate: (section: SettingsSection) => void;
-  queueProjectId: string;
-  onQueueProjectChange: (projectId: string) => void;
+  hrefForSection: (section: SettingsSection) => string;
 }>) => {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const readinessQuery = useQuery({
@@ -795,10 +768,7 @@ export const SettingsWorkspace = ({
             <span key={blocker}>
               {index > 0 ? " · " : ""}
               <Link
-                href={
-                  "/settings/" +
-                  settingsDestinationForReadinessBlocker(blocker)
-                }
+                href={hrefForSection(settingsDestinationForReadinessBlocker(blocker))}
                 isStandalone
                 onClick={(event) => {
                   event.preventDefault();
@@ -818,10 +788,7 @@ export const SettingsWorkspace = ({
 
   const content =
     section === "repositories" ? (
-      <RepositorySettings
-        queueProjectId={queueProjectId}
-        onQueueProjectChange={onQueueProjectChange}
-      />
+      <RepositorySettings />
     ) : section === "opencode" ? (
       <OpenCodeAccountSettings />
     ) : (
@@ -837,6 +804,7 @@ export const SettingsWorkspace = ({
       <WorkbenchSettingsLayout
         navigation={
           <SettingsNavigation
+            hrefForSection={hrefForSection}
             section={section}
             onNavigate={onNavigate}
           />

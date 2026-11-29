@@ -510,7 +510,13 @@ describe("Order cross-boundary certification", () => {
     expect(theme).not.toContain(".order-brand");
     expect(theme).not.toContain(".order-theme-control");
     expect(theme).not.toContain(".order-workbench-app-destination");
-    expect(theme).toContain("--order-toolbar-height: 3.25rem");
+    expect(theme).toContain("--order-toolbar-height: 3rem");
+    expect(toolbar).toContain('data-testid="project-queue-link"');
+    expect(toolbar).toContain('label="Switch project"');
+    expect(toolbar).toContain('aria-current="page"');
+    expect(toolbar).toContain('from "@astryxdesign/core/DropdownMenu"');
+    expect(toolbar).not.toContain('from "@astryxdesign/core/Selector"');
+    expect(theme).not.toContain(".order-workbench-project-context");
     const kindRule = theme.match(/\.order-workitem-kind\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(kindRule).not.toContain("--radius-full");
     expect(kindRule).not.toContain("background:");

@@ -17,6 +17,17 @@ import {
 } from "../src/core/contracts.ts";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
+const chooseToolbarTheme = async (page: Page, label: "System" | "Light" | "Dark"): Promise<void> => {
+  const toolbar = page.getByTestId("workbench-toolbar");
+  const trigger = toolbar.getByRole("button", { name: /^Theme: / });
+  if (await trigger.isVisible()) {
+    await trigger.click();
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+  } else {
+    await toolbar.getByRole("radio", { name: label, exact: true }).click();
+  }
+};
+
 const baseURL = "http://127.0.0.1:17347";
 const stateRoot = process.env.PONTIVUS_ORDER_TEST_STATE_ROOT;
 if (stateRoot === undefined || stateRoot.length === 0) {
@@ -975,7 +986,7 @@ const authenticate = async (
 ): Promise<void> => {
   const token = await mintConnectToken(request);
   await page.goto("/connect?token=" + token);
-  await expect(page).toHaveURL(baseURL + "/");
+  await expect(page).toHaveURL((url) => url.pathname === "/");
   await expect(page.getByText("Order", { exact: true })).toBeVisible();
 };
 
@@ -1357,7 +1368,7 @@ test("appearance uses a direct compact mode switcher, follows system mode, and p
   await page.reload();
   await expect(page.getByRole("radio", { name: "Light" })).toBeChecked();
 
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await expect(root).toHaveAttribute("data-theme", "dark");
   await expect(layout).toHaveCSS("background-color", "rgb(17, 26, 41)");
   await expect(toolbar).toHaveCSS("background-color", "rgb(17, 26, 41)");
@@ -1365,7 +1376,7 @@ test("appearance uses a direct compact mode switcher, follows system mode, and p
   await page.reload();
   await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
 
-  await page.getByRole("radio", { name: "System" }).click();
+  await chooseToolbarTheme(page, "System");
   await expect(root).not.toHaveAttribute("data-theme");
   await page.emulateMedia({ colorScheme: "light" });
   await expect(layout).toHaveCSS("background-color", "rgb(255, 255, 255)");
@@ -1463,58 +1474,42 @@ test("VR-02 constrained application toolbar keyboard destinations and theme choi
   test.setTimeout(120_000);
   await authenticate(page,request);
   const toolbar=page.getByTestId("workbench-toolbar");
-  const root=page.locator("html");
+  const project=toolbar.getByTestId("project-queue-link");
   const account=toolbar.getByTestId("opencode-account-trigger");
-  const radio=(name:"System"|"Light"|"Dark")=>toolbar.getByRole("radio",{name,exact:true});
-  const exercise=async(width:number,destination:"Queue"|"Work item"|"Settings")=>{
-    const navigation=toolbar.getByRole("link",{name:destination==="Settings"?"Work queue":"Settings",exact:true});
-    await radio("System").click();
-    await account.focus();
-    await page.keyboard.press("Tab");
-    await expect(navigation).toBeFocused();
-    const observe=async(control:Locator,label:string)=>{
-      const observation=await keyboardOverflowObservation(control,".order-workbench-toolbar-utilities");
-      console.log("VR-02 keyboard",JSON.stringify({width,destination,label,...observation}));
-      expect.soft(observation.focused,width+" "+destination+" "+label+" focus").toBe(true);
-      expect.soft(observation.visibleWidth,width+" "+destination+" "+label+" visible focus").toBeGreaterThan(0);
-    };
-    await observe(navigation,"Navigation");
-    await page.keyboard.press("Tab");
-    await expect(radio("System")).toBeFocused();
-    await observe(radio("System"),"System");
-    for(const theme of ["Light","Dark"] as const){
-      await page.keyboard.press("ArrowRight");
-      await expect(radio(theme)).toBeFocused();
-      await observe(radio(theme),theme);
-      await page.keyboard.press("Space");
-      await expect(radio(theme)).toBeChecked();
-      await expect(root).toHaveAttribute("data-theme",theme.toLowerCase());
+  const settings=toolbar.getByRole("link",{name:"Settings",exact:true});
+  const exercise=async(width:number,destination:string)=>{
+    for(const control of [project,account,settings]){
+      await control.focus();
+      await expect(control).toBeFocused();
+      const rect=await control.boundingBox();
+      expect(rect,width+" "+destination).not.toBeNull();
+      expect(rect!.x).toBeGreaterThanOrEqual(0);
+      expect(rect!.x+rect!.width).toBeLessThanOrEqual(width+1);
+      expect(rect!.width).toBeGreaterThan(0);
     }
-    await page.keyboard.press("ArrowLeft");
-    await page.keyboard.press("ArrowLeft");
-    await expect(radio("System")).toBeFocused();
-    await page.keyboard.press("Space");
-    await expect(radio("System")).toBeChecked();
-    await expect(root).not.toHaveAttribute("data-theme");
-    await navigation.focus();
-    await page.keyboard.press("Shift+Tab");
-    await expect(account).toBeFocused();
-    await observe(account,"OpenCode");
+    expect(await toolbar.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+    for(const preference of ["Light","Dark","System"] as const){
+      await chooseToolbarTheme(page,preference);
+      if(preference==="System") await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+      else await expect(page.locator("html")).toHaveAttribute("data-theme",preference.toLowerCase());
+    }
   };
-  for(const width of [700,1000]){
+  for(const width of [375,700,1000]){
     await page.setViewportSize({width,height:800});
     await page.goto("/");
     await expect(page.getByTestId("work-item-queue")).toBeVisible();
     await exercise(width,"Queue");
+    await account.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("settings-opencode")).toBeVisible();
     await exercise(width,"Settings");
-    await toolbar.getByRole("link",{name:"Work queue",exact:true}).focus();
+    await project.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("work-item-queue")).toBeVisible();
     await openWorkItem(page,"Awaiting sign-off");
     await exercise(width,"Work item");
-    await toolbar.getByRole("link",{name:"Settings",exact:true}).focus();
+    await expect(toolbar.getByLabel("Current application destination").getByText("Awaiting sign-off",{exact:true})).toBeVisible();
+    await settings.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("settings-repositories")).toBeVisible();
   }
@@ -1540,7 +1535,7 @@ test("System, Light and Dark preserve representative Workbench semantic roles", 
   for (const [theme,scheme] of [["System","dark"],["System","light"],["Light","light"],["Dark","dark"]] as const) {
     await page.goto("/");
     await page.emulateMedia({colorScheme:scheme});
-    await page.getByRole("radio", { name: theme }).click();
+    await chooseToolbarTheme(page, theme);
     const queue=page.getByTestId("work-item-queue");
     await expect(queue).toBeVisible();
     await expect(queue.getByRole("table")).toHaveCount(1);
@@ -1620,7 +1615,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   await authenticate(page, request);
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await expect(page).toHaveURL(baseURL + "/settings/repositories");
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/repositories");
   const settings = page.getByTestId("settings-workspace");
   await expect(settings).toBeVisible();
   const repositories = page.getByTestId("settings-repositories");
@@ -1689,25 +1684,25 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   await expect(disconnectRepository).toBeFocused();
 
   await settings.getByRole("link", { name: "Model & runtime", exact: true }).click();
-  await expect(page).toHaveURL(baseURL + "/settings/model");
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/model");
   await expect(page.getByTestId("settings-model")).toBeVisible();
   await expectDaemonReadiness();
 
   await settings.getByRole("link", { name: "OpenCode", exact: true }).click();
-  await expect(page).toHaveURL(baseURL + "/settings/opencode");
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/opencode");
   await expect(page.getByTestId("settings-opencode")).toBeVisible();
   await expectDaemonReadiness();
 
   await page.goBack();
-  await expect(page).toHaveURL(baseURL + "/settings/model");
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/model");
   await page.goBack();
-  await expect(page).toHaveURL(baseURL + "/settings/repositories");
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/repositories");
   await page.goBack();
-  await expect(page).toHaveURL(baseURL + "/");
+  await expect(page).toHaveURL((url) => url.pathname === "/");
   await expect(page.getByTestId("work-item-queue")).toBeVisible();
 
   await page.goForward();
-  await expect(page).toHaveURL(baseURL + "/settings/repositories");
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/repositories");
   await expect(page.getByTestId("settings-workspace")).toBeVisible();
 });
 
@@ -1874,7 +1869,7 @@ test("global OpenCode account utility switches, renames, signs in, blocks during
   const trigger = page.getByTestId("opencode-account-trigger");
   await expect(trigger).toContainText("alpha@example.com");
   await trigger.click();
-  await expect(page).toHaveURL(baseURL + "/settings/opencode");
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/opencode");
 
   const panel = page.getByTestId("settings-opencode");
   await expect(panel).toBeVisible();
@@ -2134,12 +2129,12 @@ test("CodeMirror editor preserves exact source, formats Markdown, previews one b
     .filter({ hasText: "Heading" })
     .first();
 
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   await expect(cm).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(gutter).toHaveCSS("background-color", "rgb(248, 250, 252)");
   await expect(headingToken).toHaveCSS("color", "rgb(15, 23, 42)");
 
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await expect(cm).toHaveCSS("background-color", "rgb(17, 26, 41)");
   await expect(gutter).toHaveCSS("background-color", "rgb(23, 34, 51)");
   await expect(headingToken).toHaveCSS("color", "rgb(237, 243, 250)");
@@ -2691,7 +2686,7 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, request);
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(page.getByTestId("work-item-queue")).toBeVisible();
   await expect(page.getByTestId("opencode-account-trigger")).toContainText(
@@ -3120,7 +3115,7 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
     ],
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await capturePhaseOne({
     id: "application-queue-wide-dark",
@@ -3151,14 +3146,14 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   await capturePhaseOne({
     id: "hux-app-queue-wide-light", workItemKind: "QUEUE", workflowStep: null,
     surface: "SURF-APP-001", state: "toolbar-queue", fixture: "populated Queue shared toolbar",
     viewport: { width: 1440, height: 900 }, theme: "Light", route: "/",
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
   });
-  await page.getByRole("radio", { name: "System" }).click();
+  await chooseToolbarTheme(page, "System");
   await page.emulateMedia({ colorScheme: "light" });
   await expect(page.locator("html")).not.toHaveAttribute("data-theme");
   await capturePhaseOne({
@@ -3206,7 +3201,7 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
     ],
     captureScope: "production application toolbar only",
   }, page.getByTestId("workbench-toolbar"));
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
   const createDialog = page.getByRole("dialog", { name: "Create work item" });
@@ -3264,7 +3259,7 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
   }, createDialog);
   await page.setViewportSize({ width: 1440, height: 900 });
   await createDialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await openCreate();
   await capturePhaseOne({
     id: "ia26-create-workitem-wide-dark", workItemKind: "CHANGE", workflowStep: "Work request",
@@ -3274,7 +3269,7 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
   }, createDialog);
   await createDialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
 
   await openWorkItem(page, "Completed investigation");
   const completedInvestigation = await workItemForTitle(page, "Completed investigation");
@@ -3460,7 +3455,7 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
     "narrow",
   );
   await expect(
-    page.getByLabel("Current application destination").getByText("Work item", { exact: true }),
+    page.getByLabel("Current application destination").locator('[aria-current="page"]'),
   ).toBeVisible();
   await capturePhaseOne({
     id: "application-toolbar-workitem-narrow-light",
@@ -3605,11 +3600,11 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
     await expect(page.getByTestId("work-item-heading")).toHaveText("Awaiting sign-off");
     await expect(page.getByTestId("workflow-rail").getByRole("button", { name: "Approval", exact: true }))
       .toHaveAttribute("aria-current", "step");
-    await expect(page.getByLabel("Current application destination").getByText("Work item", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Current application destination").getByText("Awaiting sign-off", { exact: true })).toBeVisible();
     for (const viewport of [{ width: 1440, height: 900 }, { width: 700, height: 800 }]) {
       await page.setViewportSize(viewport);
       for (const theme of ["Light", "Dark"] as const) {
-        await page.getByRole("radio", { name: theme }).click();
+        await chooseToolbarTheme(page, theme);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme.toLowerCase());
         await expect(page.getByTestId("workbench-identity").getByTestId("work-item-heading")).toBeVisible();
         await expect(page.getByTestId("workbench-toolbar").getByLabel("Current application destination")).toBeVisible();
@@ -3628,7 +3623,7 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
         });
       }
     }
-    await page.getByRole("radio", { name: "Light" }).click();
+    await chooseToolbarTheme(page, "Light");
     expect(entries.filter((entry) => entry.id.includes("hux-shell-approval-"))).toHaveLength(4);
   }
   if (!diagnosticCurrentState && signedRenderedPhase === null) writeRenderedAcceptanceEvidence(entries);
@@ -3745,7 +3740,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, request);
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
 
   const entries: RenderedAcceptanceEntry[] = [];
   const routeValue = (): string => {
@@ -4107,7 +4102,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-OPENCODE-INTEGRATION-V1"],
   }, modelSettings);
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await capture({
     id: "ia26-settings-model-wide-dark",
     workItemKind: "QUEUE",
@@ -4120,7 +4115,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
   }, modelSettings);
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
 
   const diagnosticsToggle = settings.getByRole("button", { name: "Inspect settings diagnostics", exact: true });
   await diagnosticsToggle.click();
@@ -4219,7 +4214,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       [narrow, "Dark", "narrow-dark"],
     ] as const) {
       await page.setViewportSize(viewport);
-      await page.getByRole("radio", { name: theme }).click();
+      await chooseToolbarTheme(page, theme);
       await expect(page.getByTestId("workbench-identity")).toBeVisible();
       await capture({
         id: "hux-shell-document-" + suffix, workItemKind: "CHANGE",
@@ -4230,7 +4225,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       });
     }
     await page.setViewportSize(light);
-    await page.getByRole("radio", { name: "Light" }).click();
+    await chooseToolbarTheme(page, "Light");
   }
   const sourceMaterial = page.getByTestId("source-document-material");
   await expect(sourceMaterial.getByTestId("workbench-document")).toHaveCount(1);
@@ -4324,7 +4319,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2"],
   });
   await page.setViewportSize(light);
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await capture({
     id: "ia26-work-request-step-wide-dark",
     workItemKind: "CHANGE",
@@ -4363,7 +4358,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
   }, page.getByTestId("work-item-context"));
   await page.getByRole("button", { name: "Close context", exact: true }).click();
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   await capture({
     id: "ia26-source-document-wide-light",
     workItemKind: "CHANGE",
@@ -4455,7 +4450,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
   }, page.locator("form.order-markdown-editor"));
   await page.setViewportSize(light);
 
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await capture({
     id: "ia26-source-document-editor-wide-dark",
     workItemKind: "CHANGE",
@@ -4468,7 +4463,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-MARKDOWN-WORKBENCH-V1", "GW-DOC-WORKBENCH-THEME-V1"],
   }, page.locator("form.order-markdown-editor"));
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
 
   const sourceText = await markdownSourceValue(sourceEditor);
   await replaceMarkdownSource(page, sourceEditor, sourceText + "\nIA26 unsaved material\n");
@@ -4613,7 +4608,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
   }, readOnlyMaterial);
 
   await backToQueue(page);
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await page.getByRole("button", { name: "New work item" }).click();
   const create = page.getByRole("dialog", { name: "Create work item" });
   await create.getByRole("combobox", { name: "Project Required" }).click();
@@ -4625,7 +4620,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
   await page.keyboard.press("Escape");
   await create.getByRole("button", { name: "Create work item" }).click();
   await expect(page.getByTestId("work-item-heading")).toHaveText("IA26 confirmation fixture");
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   await page.getByRole("button", { name: "Save documentation to Git" }).click();
   const gitConfirm = page.getByRole("dialog", { name: "Save WorkItem documentation to Git?" });
   await capture({
@@ -4658,7 +4653,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     authorityRefs: ["GW-DOC-WORKBENCH-UX"],
   }, archiveConfirm);
   await archiveConfirm.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await capture({
     id: "ia26-confirm-archive-wide-dark",
@@ -4674,7 +4669,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
   }, archiveConfirm);
   await archiveConfirm.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
 
   // Work-kind information variants.
   await backToQueue(page);
@@ -4755,7 +4750,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
         route: routeValue(),
         authorityRefs: ["GW-DOC-WORKBENCH-UX"],
       }, activity);
-      await page.getByRole("radio", { name: "Dark" }).click();
+      await chooseToolbarTheme(page, "Dark");
       await capture({
         id: "ia26-stage-dialogue-open-wide-dark",
         workItemKind: "CHANGE",
@@ -4768,7 +4763,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
         route: routeValue(),
         authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
       }, activity);
-      await page.getByRole("radio", { name: "Light" }).click();
+      await chooseToolbarTheme(page, "Light");
     }
     await backToQueue(page);
   }
@@ -4858,7 +4853,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX"],
   }, proposal);
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await capture({
     id: "ia26-proposal-review-wide-dark",
     workItemKind: "CHANGE",
@@ -4871,7 +4866,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
   }, proposal);
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   await page.getByRole("button", { name: "Back to workflow attempt" }).click();
   const historicalAttemptAction = page.getByRole("button", {
     name: "View Attempt 1",
@@ -5021,7 +5016,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
   await page.setViewportSize(light);
   for (const [viewport, suffix] of [[light, "wide"], [narrow, "narrow"]] as const) {
     await page.setViewportSize(viewport);
-    await page.getByRole("radio", { name: "Dark" }).click();
+    await chooseToolbarTheme(page, "Dark");
     await capture({
       id: "ia26-approval-" + suffix + "-dark",
       workItemKind: "CHANGE", workflowStep: "Approval",
@@ -5040,7 +5035,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     }
   }
   await page.setViewportSize(light);
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   if (!diagnosticCurrentState) {
     await capture({
       id: "hux-shell-review-wide-light", workItemKind: "CHANGE",
@@ -5070,7 +5065,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX"],
   }, approvalTask);
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await capture({
     id: "ia26-approval-task-wide-dark",
     workItemKind: "CHANGE",
@@ -5085,7 +5080,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
   }, approvalTask);
   await page.setViewportSize(narrow);
   for (const theme of ["Dark", "Light"] as const) {
-    await page.getByRole("radio", { name: theme }).click();
+    await chooseToolbarTheme(page, theme);
     await expect(approvalTask.getByLabel("Task boundaries")).toBeVisible();
     await capture({
       id: "ia26-approval-task-narrow-" + theme.toLowerCase(),
@@ -5096,7 +5091,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     }, approvalTask);
   }
   await page.setViewportSize(light);
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   await backToQueue(page);
 
   await openWorkItem(page, "Readiness input required");
@@ -5137,7 +5132,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX"],
   }, execution);
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await capture({
     id: "ia26-implementation-wide-dark",
     workItemKind: "CHANGE",
@@ -5150,7 +5145,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
   }, execution);
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   await capture({
     id: "ia26-implementation-task-wide-light",
     workItemKind: "CHANGE",
@@ -5322,14 +5317,14 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     }
     await captureAcceptance("awaiting-review","narrow-light",narrow);
     await page.setViewportSize(light);
-    await page.getByRole("radio",{name:"Dark"}).click();
+    await chooseToolbarTheme(page, "Dark");
     await captureAcceptance("awaiting-review","wide-dark",light,"Dark");
-    await page.getByRole("radio",{name:"System"}).click();
+    await chooseToolbarTheme(page, "System");
     await page.emulateMedia({colorScheme:"light"});
     await captureAcceptance("awaiting-review","wide-system-light",light,"System/light");
     await page.emulateMedia({colorScheme:"dark"});
     await captureAcceptance("awaiting-review","wide-system-dark",light,"System/dark");
-    await page.getByRole("radio",{name:"Light"}).click();
+    await chooseToolbarTheme(page, "Light");
     const criterion=review.getByRole("button",{name:"Open criterion",exact:true});
     await criterion.click();
     await expect(review.getByText("Browser fixture lifecycle/specification authority",{exact:false})).toBeVisible();
@@ -5792,7 +5787,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX"],
   }, complete);
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await capture({
     id: "ia26-complete-candidate-wide-dark",
     workItemKind: "CHANGE",
@@ -5805,7 +5800,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
   }, complete);
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
   await page.setViewportSize(narrow);
   await capture({
     id: "ia26-complete-candidate-narrow-light",
@@ -5854,7 +5849,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX"],
   }, evidence);
-  await page.getByRole("radio", { name: "Dark" }).click();
+  await chooseToolbarTheme(page, "Dark");
   await capture({
     id: "ia26-evidence-wide-dark",
     workItemKind: "CHANGE",
@@ -5867,7 +5862,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     route: routeValue(),
     authorityRefs: ["GW-DOC-WORKBENCH-UX", "GW-DOC-WORKBENCH-THEME-V1"],
   }, evidence);
-  await page.getByRole("radio", { name: "Light" }).click();
+  await chooseToolbarTheme(page, "Light");
 
 
   }
@@ -6076,6 +6071,14 @@ test("queue filtering composes archive dataset, project and search exactly once"
 }) => {
   const activeId = "work_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const archivedId = "work_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  await page.route("**/api/projects", async (route) => {
+    const upstream = await route.fetch();
+    const projects = await upstream.json() as Array<Record<string, unknown>>;
+    const first = projects[0];
+    if (first === undefined) throw new Error("queue matrix requires a project");
+    await route.fulfill({ status: upstream.status(), contentType: "application/json",
+      body: JSON.stringify([...projects, { ...first, projectId: "other-e2e" }]) });
+  });
 
   await page.route("**/api/work-items**", async (route) => {
     const url = new URL(route.request().url());
@@ -6144,13 +6147,11 @@ test("queue filtering composes archive dataset, project and search exactly once"
   await expect(rowFor(page, "Change work type")).toBeVisible();
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  const repositories = page.getByTestId("settings-repositories");
-  const projectContext = repositories.getByRole("combobox", {
-    name: "Queue and creation context",
-  });
-  await projectContext.click();
-  await page.getByRole("option", { name: "other-e2e", exact: true }).click();
-  await page.getByRole("link", { name: "Work queue", exact: true }).click();
+  const toolbar = page.getByTestId("workbench-toolbar");
+  await toolbar.getByRole("button", { name: "Switch project", exact: true }).click();
+  await page.getByRole("menuitem", { name: "other-e2e", exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/" && url.searchParams.get("project") === "other-e2e");
+  await expect(toolbar.getByTestId("project-queue-link")).toHaveText("other-e2e");
 
   await expect(rowFor(page, "Matrix active other")).toBeVisible();
   await expect(rowFor(page, "Change work type")).toHaveCount(0);

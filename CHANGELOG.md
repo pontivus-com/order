@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Workbench remediation: integrate Project queue navigation and switching into the compact application header; keep project context in guarded browser navigation.
+
 - Place formal remediation QA exclusively at T11.2 after canonical reconciliation and exact final technical verification/install; define final-only findings/retest/acceptance and AC-14 while preserving all intermediate architecture and implementation checks; record conditional staged implementation readiness.
 
 - Make full functional-pyramid and Order-adopted functional/data-oriented architecture conformance non-negotiable at every UAT task/milestone entry and exit; bind canonical rule/effect ownership, unconditional fitness, independent minimum-sufficient review and exact T03 shared-parser dependency disposition. No implementation or verification implied.
