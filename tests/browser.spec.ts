@@ -437,14 +437,16 @@ const canonicalReferenceState = (
     return "verified-candidate";
   }
   if (surface === "SURF-MAT-SOURCE-001") {
-    if (/dirty|canonical-document-changed/.test(runtimeState)) return "dirty";
-    if (runtimeState.includes("split")) return "split";
-    if (/preview|read-view/.test(runtimeState)) return "preview";
+    if (runtimeState === "canonical-document-changed") return "conflict";
+    if (runtimeState === "read-view") return "read";
+    if (runtimeState.includes("dirty")) return "dirty";
+    if (/split|active-editor/.test(runtimeState)) return "split";
+    if (runtimeState.includes("preview")) return "preview";
     return "edit";
   }
   if (surface === "SURF-MAT-DOC-001") {
     if (runtimeState.includes("stale")) return "stale";
-    if (runtimeState.includes("split")) return "split";
+    if (/split|active-editor/.test(runtimeState)) return "split";
     if (runtimeState.includes("preview")) return "preview";
     return "edit";
   }
@@ -493,6 +495,11 @@ const referenceLifecycleFixture = (entry: RenderedAcceptanceInput): Readonly<{
   current: string; reached: readonly string[];
 }> | null => {
   const precedingApproval = ["Work request", "Research", "Requirements", "Solution design", "Implementation plan", "Readiness review"];
+  // Deliberate source drift returns an already-reached Approval fixture to
+  // Research without erasing reached history.
+  if (entry.surface === "SURF-MAT-SOURCE-001" && entry.state === "canonical-document-changed") {
+    return { current: "Research", reached: [...precedingApproval.filter(stage => stage !== "Research"), "Approval"] };
+  }
   if (/^(Source editing workbench|Lifecycle editing workbench|Awaiting sign-off|unsaved Work request source)/.test(entry.fixture)) {
     return { current: "Approval", reached: precedingApproval };
   }
@@ -740,6 +747,33 @@ const captureRenderedAcceptance = async (
   }
   if (entry.surface === "SURF-SET-MODEL-001" && entry.state === "unavailable") {
     await expect(page.getByTestId("settings-workspace").getByText("Configured model is unavailable", { exact: true })).toBeVisible();
+  }
+  if (entry.surface === "SURF-MAT-SOURCE-001" || entry.surface === "SURF-MAT-DOC-001") {
+    const editor = page.locator("form.order-markdown-editor");
+    if (entry.state === "read-view") {
+      await expect(editor).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+    } else if (/active-editor|dirty-unsaved-buffer|canonical-document-changed/.test(entry.state)) {
+      await expect(editor.getByRole("radio", { name: "Split", exact: true })).toBeChecked();
+      await expect(editor.locator(".order-editor-mode-split")).toBeVisible();
+      if (entry.state === "canonical-document-changed") {
+        await expect(editor.getByText("Canonical document changed", { exact: true })).toBeVisible();
+        await expect(editor.getByRole("button", { name: "Reload current", exact: true })).toBeVisible();
+        await expect(editor.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+        await expect(page.getByTestId("workflow-rail").getByRole("button", { name: "Research", exact: true })).toHaveAttribute("aria-current", "step");
+      }
+    }
+  }
+  if (entry.surface === "SURF-MAT-ACTIVITY-001") {
+    const activity = page.getByTestId("activity-detail");
+    if (entry.state.startsWith("open-continuation") || entry.state === "required-input") {
+      await expect(activity.getByTestId("activity-composer").getByLabel("Message input")).toBeVisible();
+    } else if (entry.state === "processing" || entry.state === "closed-terminal-run") {
+      await expect(activity.getByTestId("activity-composer")).toHaveCount(0);
+      await expect(activity.getByText(entry.state === "processing"
+        ? "This workflow attempt is processing. Conversation will appear when the agent has something substantive to say."
+        : "No human/agent conversation was recorded for this attempt.", { exact: true })).toBeVisible();
+    }
   }
   if (entry.workflowStep === "Approval" && !entry.state.includes("stale") &&
       (entry.surface === "SURF-STEP-APPROVAL-001" ||
@@ -1398,7 +1432,17 @@ test("VR-01 constrained workflow rail keyboard reach and historical selection", 
       expect.soft(observation.focusVisible,width+" "+stage+" keyboard focus indicator").toBe(true);
       expect.soft(observation.outlineStyle,width+" "+stage+" focus outline").not.toBe("none");
       expect.soft(parseFloat(observation.outlineWidth),width+" "+stage+" focus outline width").toBeGreaterThan(0);
-      expect.soft(observation.visibleWidth,width+" "+stage+" focused label visibility").toBeGreaterThan(0);
+      expect.soft(observation.visibleWidth,width+" "+stage+" complete focused label visibility")
+        .toBeGreaterThanOrEqual(observation.labelWidth-1);
+    }
+    for(const stage of [...stages].reverse().slice(1)){
+      await page.keyboard.press("Shift+Tab");
+      const button=rail.getByRole("button",{name:stage,exact:true});
+      await expect(button).toBeFocused();
+      const observation=await observe(button);
+      expect.soft(observation.focusVisible,width+" reverse "+stage+" keyboard focus indicator").toBe(true);
+      expect.soft(observation.visibleWidth,width+" reverse "+stage+" complete focused label visibility")
+        .toBeGreaterThanOrEqual(observation.labelWidth-1);
     }
     const historical=rail.getByRole("button",{name:"Approval",exact:true});
     await historical.focus();
@@ -7412,6 +7456,40 @@ test("OPEN continuation keeps the agent anchor visible and admits exactly one cu
   await expect(composer.getByText("Answer the question above", { exact: true })).toHaveCount(0);
   await expect(detail.getByRole("heading", { name: "Research document", exact: true })).toBeVisible();
   await expect(detail.getByRole("button", { name: "View Research document", exact: true })).toBeVisible();
+  const support = detail.locator(".order-workbench-dialogue-activity");
+  for (const width of [1440, 1000, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const name of ["View Research document", "View Work request"]) {
+      const action = support.getByRole("button", { name, exact: true });
+      await expect(action).toBeVisible();
+      await expect.poll(() => action.evaluate(node => {
+        const owner = node.closest(".order-workbench-dialogue-activity");
+        if (!(owner instanceof HTMLElement)) throw new TypeError("Dialogue supporting region missing");
+        const outer = owner.getBoundingClientRect();
+        const inner = node.getBoundingClientRect();
+        return inner.left >= outer.left + owner.clientLeft - 1 &&
+          inner.right <= outer.left + owner.clientLeft + owner.clientWidth + 1;
+      }), width + "px " + name + " fully inside supporting region").toBe(true);
+    }
+    const label = support.locator(".order-workbench-resource-label").filter({ hasText: /^Work request$/ });
+    await expect(label).toHaveCount(1);
+    await expect.poll(() => label.evaluate(node => {
+      const text = node.firstChild;
+      if (text === null || text.nodeType !== Node.TEXT_NODE) return false;
+      const index = text.textContent?.indexOf("request") ?? -1;
+      if (index < 0) return false;
+      const range = document.createRange();
+      range.setStart(text, index);
+      range.setEnd(text, index + "request".length);
+      return range.getClientRects().length === 1;
+    }), width + "px readable Work request resource identity").toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await support.getByRole("button", { name: "View Work request", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Back to workflow context", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back to workflow context", exact: true }).click();
+  await expect(detail.getByRole("button", { name: "View Research document", exact: true })).toBeVisible();
+  await expect(composer.getByLabel("Message input")).toBeEditable();
   await expect(page.getByTestId("proposal-review-workspace")).toHaveCount(0);
 });
 

@@ -764,7 +764,9 @@
         "edit",
         "preview",
         "split",
-        "dirty"
+        "dirty",
+        "read",
+        "conflict"
       ],
       "viewports": [
         "wide",

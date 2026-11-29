@@ -1589,6 +1589,10 @@
   }
   .order-workbench-dialogue-conversation { padding: var(--spacing-3) var(--spacing-4) 0; }
   .order-workbench-dialogue-activity { border-inline-start: 0; border-top: 1px solid var(--color-border-emphasized); }
+  /* The scrollport's optimal viewing region keeps native keyboard focus
+     from stopping on a clipped stage. This changes neither cell geometry
+     nor the initial or manually scrolled rail position. */
+  .order-workbench-rail:focus-within { scroll-padding-inline: 40%; }
   .order-workbench-rail ol {
     grid-template-columns: none;
     grid-auto-flow: column;

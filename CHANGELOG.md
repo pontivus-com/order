@@ -6,6 +6,10 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Keep native keyboard focus within the visible workflow-rail scrollport at constrained widths using the existing rail stylesheet; preserve cell geometry, manual scrolling and historical/current selection semantics.
+- Keep Dialogue supporting material actions compact with the existing named icon-action primitive; preserve readable identity and exact inspection/return behavior.
+- Distinguish read, split, dirty and canonical-conflict document reference states and actual Dialogue transcript/action roles, including the Research return after source drift and viewport-contained composer.
+
 - Add focused integrated keyboard reach investigations for the existing constrained-width workflow rail and global toolbar, recording actual clipping, focus and historical/current selection without changing visual composition or protected owners.
 - Bind Settings frame, unavailable model and explicit diagnostics comparison states to their actual rendered fixture semantics; remove the false ready/available reference comparison while preserving the reference atlas as derived evidence.
 
