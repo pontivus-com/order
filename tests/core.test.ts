@@ -3563,8 +3563,10 @@ describe("native Acceptance preparation", () => {
     const accepted = reviewEvent(2, {tag: "ACCEPT", candidateHash: hashA,
       candidateMembers: CandidateMembersSchema.parse([[tasks[0]!.id, prior.result.id], [tasks[1]!.id, noOp.id]])});
     expect(() => admit(workItem, approval, 2, [opened, accepted])).toThrow(/identity/);
-    for (const status of ["RUNNING", "WAITING_FOR_INPUT"] as const) {
-      const active = RunSchema.parse({...reviewer, status, terminalClassification: null, endedAt: null});
+    const running = RunSchema.parse({...reviewer, status: "RUNNING", terminalClassification: null, endedAt: null});
+    const waiting = RunSchema.parse({...reviewer, role: "STAGE", stage: "R1", mode: "INTERACTIVE",
+      executionTaskId: null, triggerEventId: null, status: "WAITING_FOR_INPUT", terminalClassification: null, endedAt: null});
+    for (const active of [running, waiting]) {
       expect(() => admit(workItem, approval, 1, history, [active])).toThrow(/active Run/);
     }
     const finding = report(2, 0, prior.result.id);
