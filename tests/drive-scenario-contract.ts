@@ -25,6 +25,7 @@ const turnSchema=z.strictObject(turnShape).refine(turn=>!(turn.rawOutput!==undef
 export const driveScenarioSchema = z.strictObject({
   ...turnShape,
   continuations:z.array(turnSchema).default([]),
+  autoSettle:z.boolean().default(false),
   role: RunRoleSchema.default("STAGE"),
   task: ExecutionTaskSchema.nullable().default(null),
   protectedPaths: z.array(RepositoryPathSchema).default([]),

@@ -83,8 +83,9 @@ const program=Effect.scoped(Effect.gen(function*(){
       attached=true;
       yield* Effect.promise(()=>Bun.write(join(harness,"drive-compatible"),"attached\n"));
       const settleDeadline=Date.now()+150_000;
-      while(!existsSync(join(harness,"settle"))&&Date.now()<settleDeadline)yield* Effect.sleep("100 millis");
-      if(!existsSync(join(harness,"settle")))return yield* Effect.die(new Error("Scenario settlement was not requested"));
+      const settlementRequested=()=>existsSync(join(harness,"settle"))||(scenario.autoSettle&&observed===total);
+      while(!settlementRequested()&&Date.now()<settleDeadline)yield* Effect.sleep("10 millis");
+      if(!settlementRequested())return yield* Effect.die(new Error("Scenario settlement was not requested"));
       yield* controller.settle();
       if(observed!==total||turnIndex!==turns.length)return yield* Effect.die(new Error("Incomplete native tool scenario"));
       yield* Effect.promise(()=>Bun.write(join(harness,"settled"),"settled\n"));

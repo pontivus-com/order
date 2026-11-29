@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { mandatoryTitle } from "./required-case-inventory.ts";
 import { z } from "zod";
-import { ArtifactRefSchema, ExecutionTaskSchema, RunEventPayloadSchema } from "../src/core/contracts.ts";
+import { ArtifactRefSchema, ExecutionTaskSchema, RunEventPayloadSchema, RunSchema, RunEventSchema, ApprovalSchema, SignoffPackageSchema } from "../src/core/contracts.ts";
 import { driveScenarioSchema } from "./drive-scenario-contract.ts";
 
 const roots: string[] = [];
@@ -231,6 +231,30 @@ describe("focused STAGE workspace ownership",()=>{
     expect(actual).toEqual({failure:{detail:expect.stringContaining("workspace must not already exist"),classification:"PRECONDITION_FAILED"},sentinel:"untouched"});
   });
 });
+
+
+const stageCertification=()=>{
+  const root=mkdtempSync(join(tmpdir(),"order-productive-stage-"));roots.push(root);
+  const child=spawnSync("bun",["tests/run-stage-certification.ts",root],{encoding:"utf8",maxBuffer:32*1024*1024,timeout:900_000});
+  if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+  const result=z.object({
+    candidate:z.object({sourceCommit:z.string().regex(/^[0-9a-f]{40}$/),baseline:z.string().regex(/^[0-9a-f]{40}$/),patchSha256:z.string()}),
+    readiness:z.object({ready:z.literal(true),blockers:z.array(z.unknown()).length(0)}),
+    setupExit:z.literal(0),ignoredStillExists:z.literal(true),
+    stageResults:z.array(z.object({stage:z.enum(["R1","R2","DESIGN","PLAN","R3"]),next:z.string(),
+      proposing:RunSchema,completed:RunSchema,adopted:ArtifactRefSchema,proposalTrace:z.array(z.record(z.string(),z.unknown())),
+      completionTrace:z.array(z.record(z.string(),z.unknown())),history:z.array(RunEventSchema)})).length(5),
+    approval:ApprovalSchema,signoff:SignoffPackageSchema,tasks:z.array(ExecutionTaskSchema).length(1),
+  }).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+  return result;
+};
+let stageResult:ReturnType<typeof stageCertification>|undefined;
+let stageFailure:unknown;
+const stageEvidence=()=>{
+  if(stageResult===undefined&&stageFailure===undefined){try{stageResult=stageCertification();}catch(error){stageFailure=error;}}
+  if(stageFailure!==undefined)throw stageFailure;
+  return stageResult!;
+};
 
 describe(mandatoryTitle, () => {
   it("OC-03", () => {
@@ -608,6 +632,37 @@ describe(mandatoryTitle, () => {
     expect(resultFor("external").content).toContain(referenceMarker);
     expect(evidence.refs.every(ref=>!ref.repositoryPath.includes("reference.txt"))).toBe(true);
   },250_000);
+  it("OC-10",()=>{
+    const result=stageEvidence();
+    const research=result.stageResults[0]!;
+    expect(research.stage).toBe("R1");
+    expect(research.proposalTrace).toContainEqual(expect.objectContaining({kind:"tool-result",tool:"read",content:expect.stringContaining("File not found")}));
+    expect(JSON.stringify(research.proposalTrace)).not.toContain("CERTIFICATION_IGNORED_RECHARTS_INSTRUCTIONS");
+    expect(research.proposing.providerSessionId).not.toBeNull();
+    expect(result.ignoredStillExists).toBe(true);
+  },920_000);
+  for(const [id,stage,next] of [
+    ["OC-28","R1","R2"],["OC-29","R2","DESIGN"],["OC-30","DESIGN","PLAN"],
+    ["OC-31","PLAN","R3"],["OC-32","R3","AWAITING_SIGNOFF"],
+  ] as const)it(id,()=>{
+    const result=stageEvidence().stageResults.find(row=>row.stage===stage)!;
+    expect(result.next).toBe(next);
+    expect(result.completed.status).toBe("COMPLETED");
+    expect(result.completed.providerSessionId).not.toBe(result.proposing.providerSessionId);
+    expect(result.adopted.role).toBe(stage);
+    expect(result.completionTrace).toContainEqual(expect.objectContaining({kind:"normal",model:"order-sim-model"}));
+    expect(result.history).toContainEqual(expect.objectContaining({event:expect.objectContaining({
+      tag:"CONFORMANCE_PASSED",stage,outputArtifactRefIds:[result.adopted.id],contextHash:result.completed.contextHash,
+    })}));
+  },920_000);
+  it("OC-50",()=>{
+    const result=stageEvidence().stageResults[0]!;
+    expect(result.completed.providerSessionId).not.toBe(result.proposing.providerSessionId);
+    expect(result.proposalTrace.filter(row=>row.kind==="normal")).toHaveLength(4);
+    expect(result.history).toContainEqual(expect.objectContaining({event:expect.objectContaining({
+      tag:"CONFORMANCE_PASSED",outputArtifactRefIds:[result.adopted.id],
+    })}));
+  },920_000);
   it("OC-37", () => {
     const root = fixture();
     const outcome = workspaceObservation(root, [

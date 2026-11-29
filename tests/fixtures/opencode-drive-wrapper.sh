@@ -34,6 +34,12 @@ if [[ "${1:-}" == "serve" ]]; then
     unset OPENCODE_DRIVE
     exec "${real}" "$@"
   fi
+  if [[ -f "${root}/active-case" ]]; then
+    selected="$(cat "${root}/active-case")"
+    [[ "${selected}" =~ ^case-[a-f0-9-]+$ ]]
+    root="${root}/${selected}"
+    test -d "${root}"
+  fi
   export OPENCODE_DRIVE=certification
   export DRIVE_REGISTRY_DIR="${root}"
 

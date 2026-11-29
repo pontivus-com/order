@@ -62,7 +62,7 @@ jobs:
           git merge-base --is-ancestor "${target_sha}" refs/remotes/origin/master
           # A retry must prove the current master-owned certification policy is
           # identical in the historical candidate; never inject newer tests.
-          for policy in tests/run-required-verification.ts tests/required-report.ts tests/required-case-inventory.ts docs/architecture/opencode-integration.md tests/productive-certification.test.ts tests/opencode-drive-controller.ts tests/drive-scenario-contract.ts tests/run-drive-scenario.ts tests/fixtures/opencode-drive-wrapper.sh; do
+          for policy in tests/run-required-verification.ts tests/required-report.ts tests/required-case-inventory.ts docs/architecture/opencode-integration.md tests/productive-certification.test.ts tests/opencode-drive-controller.ts tests/drive-scenario-contract.ts tests/run-drive-scenario.ts tests/packaged-candidate.ts tests/run-stage-certification.ts tests/fixtures/opencode-drive-wrapper.sh; do
             git show "${GITHUB_SHA}:${policy}" > "${RUNNER_TEMP}/order-current-policy"
             git show "${target_sha}:${policy}" > "${RUNNER_TEMP}/order-target-policy"
             cmp -s "${RUNNER_TEMP}/order-current-policy" "${RUNNER_TEMP}/order-target-policy"
