@@ -5,7 +5,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import type { Approval, ArtifactRef, AuthorityRef, ExecutionTask, CandidateReviewEvent, RunEvent, WorkItem } from "../../src/core/contracts.ts";
-import { candidateFindingActionIsAdmitted, candidateFindingDispositions, candidateMemberActionIsAdmitted, candidateEvidenceLineage,
+import { candidateFindingActionIsAdmitted, candidateFindingReviewStates, candidateMemberActionIsAdmitted, candidateEvidenceLineage,
   candidateSubmitIsAdmitted, candidateReviewProofMatchesHistory, deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
@@ -29,19 +29,19 @@ const formTitles: Record<FormAction,string> = {
 };
 
 export const AcceptanceWorkspace = ({workItem,material,approvals,histories,historyPending,historyError,input,decision,
-  signedArtifacts,active,onDirtyChange,onSelectMaterial,onReturnCurrent,onOpenEvidence,onOpenDocument,onOpenAttempt,onMutationError}:Readonly<{
+  signedArtifacts,active,onDirtyChange,onSelectMaterial,onReturnCurrent,onOpenEvidence,onOpenDocument,onOpenAttempt,onOpenWorkItem,onMutationError}:Readonly<{
   workItem:WorkItem; material:Material; approvals:readonly Approval[]; histories:readonly CandidateReviewEvent[];
   historyPending:boolean; historyError:unknown; input:Parameters<typeof deriveAcceptanceDecision>[0];
   decision:ReturnType<typeof deriveAcceptanceDecision>; signedArtifacts:readonly ArtifactRef[];
   active:boolean; onDirtyChange:(dirty:boolean)=>void;
-  onSelectMaterial:(material:Material)=>void; onReturnCurrent:()=>void; onOpenEvidence:(selection:EvidenceSelection,focusId?:string)=>void;
+  onSelectMaterial:(material:Material,focusId?:string)=>void; onOpenWorkItem:(id:WorkItem["id"])=>void; onReturnCurrent:()=>void; onOpenEvidence:(selection:EvidenceSelection,focusId?:string)=>void;
   onOpenDocument:(artifactId:ArtifactRef["id"],focusId?:string)=>void; onOpenAttempt:(taskId:string,runId:string,focusId?:string)=>void; onMutationError:(error:unknown)=>void;
 }>) => {
   const queryClient=useQueryClient();
   const {approval,history,round,latest,visibleHistory}=resolveAcceptanceSelection(material,approvals,histories,input.approval);
   const current=input.current && approval!==null && approval.id===input.approval?.id && round!==undefined && round.id===latest?.id && material.roundId===undefined;
   const selectedFinding=material.findingId??null;
-  const setSelectedFinding=(id:string|null)=>onSelectMaterial({...material,findingId:id??undefined});
+  const setSelectedFinding=(id:string|null)=>onSelectMaterial({...material,findingId:id??undefined},id===null&&selectedFinding!==null?"qa-finding:"+selectedFinding:undefined);
   const [form,setForm]=useState<Readonly<{action:FormAction;approvalId:string;roundId:string;sequence:number;hash:string;decision:typeof decision}>|null>(null);
   const [taskId,setTaskId]=useState("");
   const [findingIds,setFindingIds]=useState<string[]>([]);
@@ -83,15 +83,24 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   });
   const artifacts=approval?.id===input.approval?.id?signedArtifacts:artifactsQuery.data??[];
   const followupsQuery=useQuery({queryKey:workbenchQueryKeys.workItems,queryFn:api.listWorkItems,enabled:form?.action==="WITHDRAW"});
+  const selectedDisposition=visibleHistory.findLast(entry=>entry.event.tag==="DISPOSITION"&&entry.event.findingId===selectedFinding);
+  const selectedFollowupId=selectedDisposition?.event.tag==="DISPOSITION"?selectedDisposition.event.followupWorkItemId:null;
+  const selectedFollowupQuery=useQuery({
+    queryKey:workbenchQueryKeys.workItem(selectedFollowupId??workItem.id),
+    queryFn:()=>api.getWorkItem(selectedFollowupId??workItem.id),
+    enabled:selectedFollowupId!==null,retry:false,
+  });
+  const selectedFollowup=selectedFollowupId!==null&&selectedFollowupQuery.data?.id===selectedFollowupId&&
+    selectedFollowupQuery.data.projectId===workItem.projectId?selectedFollowupQuery.data:null;
   const tasks=input.tasks.filter(task=>task.approvalId===approval?.id);
   let members:readonly (readonly [string,string])[]=[];
-  let dispositions:ReturnType<typeof candidateFindingDispositions>=new Map();
+  let dispositions:ReturnType<typeof candidateFindingReviewStates>=new Map();
   let observationError=false;
   if(approval!==null&&round!==undefined) {
     try {
       const rounds=reconstructCandidateRounds(approval,input.tasks,input.runs,input.runEvents,history);
       members=rounds.get(round.id)??[];
-      dispositions=candidateFindingDispositions(visibleHistory,rounds,input.tasks,input.runs,input.runEvents);
+      dispositions=candidateFindingReviewStates(visibleHistory,rounds,input.tasks,input.runs,input.runEvents);
     } catch { members=[]; observationError=true; }
   }
   const memberFor=(id:string)=>input.runEvents.find(event=>event.id===members.find(member=>member[0]===id)?.[1]);
@@ -287,10 +296,13 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
           value:assessment===undefined?"No finding-specific assessment recorded.":assessment.verdict==="SATISFIED"?"Satisfied":assessment.verdict==="NOT_REPRODUCED"?"Not reproduced":assessment.verdict==="UPSTREAM"?"Upstream authority":"Repair required"},
         ...(assessment===undefined?[]:[{id:"assessment-rationale",label:"Assessment rationale",value:assessment.rationale}]),
         ...(retest?.event.tag==="RETEST_FAILED"?[{id:"retest-observed",label:"Retest observation",value:retest.event.observed},{id:"retest-rationale",label:"Retest rationale",value:retest.event.rationale}]:[]),
-        ...(disposition?.event.tag==="DISPOSITION"?[{id:"disposition",label:dispositions.get(entry.id)==="DISPOSED"?"Human disposition":"Prior human disposition",value:(disposition.event.outcome==="RESOLVED"?"Resolved":"Withdrawn")+" · "+disposition.actor+" · "+new Date(disposition.occurredAt).toLocaleString()},{id:"disposition-rationale",label:"Disposition rationale",value:disposition.event.rationale}]:[]),
+        ...(disposition?.event.tag==="DISPOSITION"?[{id:"disposition",label:["RESOLVED","WITHDRAWN"].some(value=>value===dispositions.get(entry.id))?"Human disposition":"Prior human disposition",value:(disposition.event.outcome==="RESOLVED"?"Resolved":"Withdrawn")+" · "+disposition.actor+" · "+new Date(disposition.occurredAt).toLocaleString()},{id:"disposition-rationale",label:"Disposition rationale",value:disposition.event.rationale}]:[]),
       ]}/>
       {(()=>{const task=tasks.find(value=>value.id===entry.event.taskId);return task===undefined?null:criterionRows(task,entry.event.acceptanceRefs,inspect?"finding":"form-finding");})()}
       <WorkbenchResourceList items={evidenceActions(input.runEvents.filter(event=>entry.event.evidence.includes(event.id)||(retest?.event.tag==="RETEST_FAILED"&&retest.event.evidence.includes(event.id))),inspect?"finding":"form-finding")}/>
+      {inspect&&disposition?.event.tag==="DISPOSITION"&&disposition.event.followupWorkItemId!==null?
+        <WorkbenchResourceList items={[{id:"follow-up",label:"Follow-up WorkItem",detail:selectedFollowup?.title??"Follow-up WorkItem unavailable",
+          action:selectedFollowup===null?undefined:<WorkbenchAction label="Open follow-up WorkItem" onClick={()=>onOpenWorkItem(selectedFollowup.id)}/>} ]}/>:null}
       {assessment!==undefined&&review!==undefined?<WorkbenchResourceList items={assessment.evidence.map(ref=>{
         const id="qa-assessment:"+(inspect?"finding":"form-finding")+":"+review.id+":"+ref.relativePath;
         return {id:review.id+":"+ref.relativePath,label:"Independent assessment evidence",action:<WorkbenchAction label="View evidence" testId={id} onClick={()=>onOpenEvidence({kind:"EVIDENCE",runId:review.runId,relativePath:ref.relativePath},id)}/>};
@@ -300,7 +312,7 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   const verdict:WorkbenchReviewProps["verdict"]=(()=>{
     if(historyPending)return {label:"Loading current review",tone:"info",description:"Please wait."};
     if(historyError!=null||feedback!==null&&form===null)return {label:"Review could not be updated",tone:"danger",description:"Reinspect current evidence."};
-    if(!current)return {label:history.some(entry=>entry.event.tag==="ACCEPT")?"Accepted candidate":workItem.stage==="EXECUTION"?"Correction in progress":"Historical review",tone:"neutral",currentness:"Read-only"};
+    if(!current)return {label:visibleHistory.some(entry=>entry.event.tag==="ACCEPT")?"Accepted candidate":round?.id===latest?.id&&approval?.id===input.approval?.id&&workItem.stage==="EXECUTION"?"Correction in progress":"Historical review",tone:"neutral",currentness:"Read-only"};
     switch(decision.tag){
       case "ACCEPT":return {label:"Verified candidate",tone:"success",description:"Awaiting human review."};
       case "SUBMIT_FINDINGS":return {label:"Findings open",tone:"warning",description:"Action required."};
@@ -312,6 +324,18 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
       default:return {label:observationError?"Candidate proof unavailable":"Loading current review",tone:observationError?"danger":"info",description:"No decision is admitted until current proof is available."};
     }
   })();
+  const findingStateLabel=(id:CandidateReviewEvent["id"]):string=>{
+    switch(dispositions.get(id)){
+      case "QUEUED":return "Correction queued";
+      case "CORRECTION_IN_PROGRESS":return "Correction in progress";
+      case "RESOLVED":return "Resolved";
+      case "WITHDRAWN":return "Withdrawn";
+      case "RETEST_REQUIRED":return "Retest required";
+      case "RETEST_FAILED":return "Retest failed";
+      case "OPEN":return "Open";
+      default:return "Finding state unavailable";
+    }
+  };
   const primaryAction=()=>{
     if(!current)return <WorkbenchAction label={workItem.stage==="COMPLETE"?"View final result":workItem.stage==="AWAITING_ACCEPTANCE"?"Return to current review":"Return to current step"} tone="primary" onClick={onReturnCurrent}/>;
     switch(decision.tag){
@@ -420,11 +444,11 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
           ]}/>;
         })}
         <WorkbenchResourceList items={artifacts.map(artifact=>({id:artifact.id,label:lifecycleArtifactLabel(artifact.role),detail:"Read-only signed material",
-          action:<WorkbenchAction label="Open document" onClick={()=>onOpenDocument(artifact.id)}/> }))}/>
+          action:<WorkbenchAction label="Open document" testId={"qa-document:"+artifact.id} onClick={()=>onOpenDocument(artifact.id,"qa-document:"+artifact.id)}/> }))}/>
       </>},
       {id:"findings",title:"QA findings",content:<>{report===undefined?<>{tasks.map(task=><WorkbenchResourceList key={task.id} label={task.objective} items={reports.filter(entry=>entry.event.taskId===task.id).map(entry=>({id:entry.id,label:entry.event.observed,detail:task.objective,
-        meta:<WorkbenchStatus tone="neutral" label={dispositions.get(entry.id)==="DISPOSED"?"Disposed":dispositions.get(entry.id)==="RETEST_REQUIRED"?"Retest required":dispositions.get(entry.id)==="RETEST_FAILED"?"Retest failed":"Open"}/>,
-        action:<WorkbenchAction label="Inspect finding" onClick={()=>setSelectedFinding(entry.id)}/> }))}/>)}{reports.length===0?<p>No findings reported.</p>:null}</>:<>
+        meta:<WorkbenchStatus tone="neutral" label={findingStateLabel(entry.id)}/>,
+        action:<WorkbenchAction label="Inspect finding" testId={"qa-finding:"+entry.id} onClick={()=>setSelectedFinding(entry.id)}/> }))}/>)}{reports.length===0?<p>No findings reported.</p>:null}</>:<>
         <WorkbenchAction label="Back to findings" onClick={()=>setSelectedFinding(null)}/>
         {findingDetails(report)}
         {findingAllowed("RETEST",report.id)?<WorkbenchAction label="Record retest" onClick={()=>open("RETEST","",report.id)}/>:null}

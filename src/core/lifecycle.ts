@@ -1804,6 +1804,26 @@ export const candidateFindingDispositions = (
 ): ReadonlyMap<CandidateReviewEventId, FindingDisposition> =>
   foldCandidateReview(history, rounds, tasks, runs, runEvents).findings;
 
+// Read-only finding meaning from the same admitted review fold. The pending
+// submission owns only its exact selected reports; disposed outcomes retain
+// their explicit human meaning until the fold reopens them for retest.
+export const candidateFindingReviewStates = (
+  history: readonly CandidateReviewEvent[], rounds: ReadonlyMap<CandidateReviewEventId, CandidateMembers>,
+  tasks: readonly ExecutionTask[], runs: readonly Run[], runEvents: readonly RunEvent[],
+): ReadonlyMap<CandidateReviewEventId, Exclude<FindingDisposition, "DISPOSED"> | "RESOLVED" | "WITHDRAWN" | "QUEUED" | "CORRECTION_IN_PROGRESS"> => {
+  const review = foldCandidateReview(history, rounds, tasks, runs, runEvents);
+  const submission = review.submission;
+  const pending = submission?.event.tag === "SUBMIT" ? submission.event.findingIds : [];
+  const started = submission !== null && history.some(entry => entry.event.tag === "REVIEW_STARTED" && entry.event.submissionId === submission.id);
+  return new Map([...review.findings].map(([id, state]) => {
+    if (pending.includes(id)) return [id, started ? "CORRECTION_IN_PROGRESS" : "QUEUED"] as const;
+    if (state !== "DISPOSED") return [id, state] as const;
+    const disposition = history.findLast(entry => entry.event.tag === "DISPOSITION" && entry.event.findingId === id);
+    if (disposition?.event.tag !== "DISPOSITION") throw new TypeError("disposed finding lacks exact human disposition");
+    return [id, disposition.event.outcome] as const;
+  }));
+};
+
 // Pure local input to decisions, not a persisted or transported state projection.
 type AcceptanceDecisionInput = Readonly<{
   current: boolean;

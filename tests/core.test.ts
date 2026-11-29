@@ -66,6 +66,7 @@ import {
   reconstructCandidateRounds,
   verifyCandidateRoundHashes,
   candidateFindingDispositions,
+  candidateFindingReviewStates,
   deriveAcceptanceDecision,
   candidateReviewProofMatchesHistory,
   candidateMemberActionIsAdmitted,
@@ -3655,7 +3656,13 @@ describe("native Acceptance preparation", () => {
     expect(rounds.get(completed.id)).toEqual([[tasks[0]!.id,result.result.id],[tasks[1]!.id,noOp.id]]);
     verifyCandidateRoundHashes(history,new Map([[opened.id,hashA],[completed.id,hashB]]));
     expect(()=>verifyCandidateRoundHashes(history,new Map([[opened.id,hashA],[completed.id,hashA]]))).toThrow(/hash mismatch/);
+    const queued=candidateFindingReviewStates(history.slice(0,7),rounds,tasks,runs,events);
+    expect(queued.get(first.id)).toBe("WITHDRAWN");
+    expect(queued.get(submitted.id)).toBe("QUEUED");
+    expect(queued.get(other.id)).toBe("OPEN");
+    expect(candidateFindingReviewStates(history.slice(0,8),rounds,tasks,runs,events).get(submitted.id)).toBe("CORRECTION_IN_PROGRESS");
     const findings = candidateFindingDispositions(history,rounds,tasks,runs,events);
+    expect(candidateFindingReviewStates(history,rounds,tasks,runs,events).get(first.id)).toBe("RETEST_REQUIRED");
     expect(findings.get(first.id)).toBe("RETEST_REQUIRED");
     expect(findings.get(submitted.id)).toBe("RETEST_REQUIRED");
     expect(findings.get(other.id)).toBe("OPEN");

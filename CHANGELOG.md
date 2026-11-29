@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Preserve exact historical Acceptance verdict and finding-state meaning, expose admitted follow-up WorkItems and exact inspection return focus, identify pending dirty-navigation targets, and align the derived Approval task-detail reference with signed task semantics.
+
 - Correct the Acceptance browser and rendered-evidence task-selector word boundary so the required signed member and proof-refresh assertions exercise the actual accessible control.
 
 - Preserve the exact selected signed Acceptance task/finding labels and draft during proof refresh without restoring mutation admission; drain the held browser proof request before route teardown and require the declared runtime verdict, selected member and error/draft evidence at capture time across responsive and theme variants.

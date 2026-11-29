@@ -31,6 +31,8 @@ import {
   runIsActive,
   workflowStepState,
   workflowMaterialIdentity,
+  workflowMaterialLabel,
+  lifecycleArtifactLabel,
   workflowPresentation,
   workflowSteps,
   type EvidenceSelection,
@@ -104,6 +106,7 @@ export const WorkItemWorkspace = ({
   onContextSelectionChange,
   onContextDocumentChange,
   onCreateRemediation,
+  onOpenWorkItem,
   onDirtyChange,
 }: Readonly<{
   workItem: WorkItem;
@@ -121,6 +124,7 @@ export const WorkItemWorkspace = ({
   ) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: ArtifactRef["id"] | null) => void;
   onCreateRemediation: (workItem: WorkItem) => void;
+  onOpenWorkItem: (id: WorkItem["id"]) => void;
   onDirtyChange: (dirty: boolean) => void;
 }>) => {
   const queryClient = useQueryClient();
@@ -1419,6 +1423,19 @@ export const WorkItemWorkspace = ({
     />
   );
 
+  const pendingMaterialLabel=(():string=>{
+    if(pendingSelection===null)return "";
+    const target=pendingSelection.material;
+    const step=workflowPresentation(pendingSelection.step).label;
+    if(target===null)return step;
+    const detail=target.kind==="STAGE_DOCUMENT"||target.kind==="SUPPORTING_DOCUMENT"
+      ? inspectionArtifacts.find(artifact=>artifact.id===target.artifactId)
+      : undefined;
+    const task=target.kind==="EXECUTION_TASK"||target.kind==="APPROVAL_PACKAGE"
+      ? tasks.find(value=>value.id===target.taskId||value.planTaskId===target.taskId)
+      : undefined;
+    return step+" / "+(detail===undefined?task?.objective??workflowMaterialLabel(target):lifecycleArtifactLabel(detail.role));
+  })();
   const workflowRail = (
     <WorkflowRail items={railItems} onSelect={inspectWorkflowStep} />
   );
@@ -1430,7 +1447,7 @@ export const WorkItemWorkspace = ({
     :null;
   const acceptanceInspection=(nextMaterial:WorkflowMaterial,focusId?:string):void=>{
     if(material.kind!=="ACCEPTANCE_REVIEW")return;
-    if(focusId!==undefined)setReturnFocusName(focusId);
+    setReturnFocusName(focusId??null);
     // Observational inspection keeps this exact Review owner mounted, with no
     // second visible interaction and no discard/rebinding of its local form.
     commitSelection({step:"AWAITING_ACCEPTANCE",material:nextMaterial},{step:selectedStep,material});
@@ -1450,12 +1467,16 @@ export const WorkItemWorkspace = ({
             histories={allReviewEvents} historyPending={approvalsQuery.isPending || qaHistories.some(query=>query.isPending)}
             historyError={approvalsQuery.error ?? qaHistories.find(query=>query.isError)?.error ?? null}
             input={acceptanceInput} decision={acceptanceDecision} signedArtifacts={signedArtifacts}
-            onSelectMaterial={next=>requestSelection({step:"AWAITING_ACCEPTANCE",material:next})}
+            onSelectMaterial={(next,focusId)=>{
+              requestSelection({step:"AWAITING_ACCEPTANCE",material:next});
+              if(!dirty&&focusId!==undefined)focusReturnedControl(focusId);
+            }}
+            onOpenWorkItem={onOpenWorkItem}
             onReturnCurrent={()=>requestSelection({step:workItem.stage,material:null})}
             onOpenEvidence={(selection,focusId)=>acceptanceInspection({kind:"EVIDENCE",selection},focusId)}
             onOpenDocument={(artifactId,focusId)=>acceptanceInspection({kind:"SUPPORTING_DOCUMENT",artifactId},focusId)}
             onOpenAttempt={(taskId,runId,focusId)=>{
-              if(focusId!==undefined)setReturnFocusName(focusId);
+              setReturnFocusName(focusId??null);
               requestSelection({step:"EXECUTION",material:{kind:"EXECUTION_TASK",taskId,runId}},{step:selectedStep,material});
             }}
             onMutationError={reportMutationError} />
@@ -1753,7 +1774,7 @@ export const WorkItemWorkspace = ({
           }
         }}
         title={acceptanceMaterial!==null?"Discard unsaved review form?":"Discard unsaved Markdown?"}
-        description={acceptanceMaterial!==null?"Changing workflow step or material would discard the current unsaved review form.":"Changing workflow step or material would discard the current unsaved Markdown buffer."}
+        description={"Switching to "+pendingMaterialLabel+" would discard the current unsaved "+(acceptanceMaterial!==null?"review form.":"Markdown buffer.")}
         confirmLabel="Discard unsaved changes"
         pending={false}
         onConfirm={() => {

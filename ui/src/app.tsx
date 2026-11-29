@@ -368,6 +368,11 @@ export const App = () => {
     }
   };
 
+  const pendingDestinationLabel=pendingDestination===undefined?"":pendingDestination.settingsSection!==null
+    ? "Settings / "+({repositories:"Repositories",opencode:"OpenCode",model:"Model"} as const)[pendingDestination.settingsSection]
+    : pendingDestination.workItemId===null?"Work queue"
+      : workItems.find(item=>item.id===pendingDestination.workItemId)?.title??
+        (selectedWorkItem?.id===pendingDestination.workItemId?selectedWorkItem.title:"Selected WorkItem");
   const applicationDestination =
     settingsSection !== null
       ? "Settings"
@@ -492,6 +497,7 @@ export const App = () => {
         onContextSelectionChange={updateContextSelection}
         onContextDocumentChange={updateContextDocument}
         onCreateRemediation={startRemediation}
+        onOpenWorkItem={requestSelection}
         onDirtyChange={setWorkspaceDirty}
       />
     </Suspense>
@@ -615,8 +621,8 @@ export const App = () => {
         kind="destructive"
         open={pendingDestination !== undefined}
         onOpenChange={(open) => { if (!open) setPendingDestination(undefined); }}
-        title="Discard unsaved Markdown?"
-        description="Leaving this WorkItem would discard the current unsaved Markdown buffer."
+        title={contextStep==="AWAITING_ACCEPTANCE"?"Discard unsaved review form?":"Discard unsaved Markdown?"}
+        description={"Opening "+pendingDestinationLabel+" would discard the current unsaved "+(contextStep==="AWAITING_ACCEPTANCE"?"review form.":"Markdown buffer.")}
         confirmLabel="Discard unsaved changes"
         pending={false}
         onConfirm={() => {

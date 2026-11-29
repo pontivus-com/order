@@ -4325,6 +4325,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
 
   await page.getByTestId("workflow-rail").getByRole("button", { name: "Research", exact: true }).click();
   const dirtyMaterial = page.getByRole("alertdialog", { name: "Discard unsaved Markdown?" });
+  await expect(dirtyMaterial).toContainText("Switching to Research");
   await capture({
     id: "ia26-confirm-dirty-material-wide-light",
     workItemKind: "CHANGE",
@@ -4342,6 +4343,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
 
   await page.getByRole("link", { name: "Back to queue" }).click();
   const dirtyDestination = page.getByRole("alertdialog", { name: "Discard unsaved Markdown?" });
+  await expect(dirtyDestination).toContainText("Opening Work queue");
   await capture({
     id: "ia26-confirm-dirty-destination-wide-light",
     workItemKind: "CHANGE",
@@ -5191,6 +5193,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       await captureAcceptance("withdraw-form","wide-light");
       await withdraw.getByRole("button",{name:"Cancel",exact:true}).click();
       await review.getByRole("button",{name:"Back to findings",exact:true}).click();
+      await expect(review.getByRole("button",{name:"Inspect finding",exact:true})).toBeFocused();
       await review.getByRole("button",{name:"Submit findings",exact:true}).click();
       const submit=page.getByRole("dialog",{name:"Submit findings",exact:true});
       await expect(submit).toBeVisible();
@@ -5236,6 +5239,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       await expect(review.getByTestId("review-verdict")).toContainText("Correction queued");
       await expect(review.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
       await expect(review.getByRole("button",{name:"Submit findings",exact:true})).toHaveCount(0);
+      await expect(review.locator('[data-review-section="findings"]')).toContainText("Correction queued");
       await captureAcceptance("correction-queued","wide-light",light,"Light","Native Acceptance queued correction");
       await backToQueue(page);
 
@@ -5272,6 +5276,12 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
         await captureDependent("SURF-MAT-EVIDENCE-001","qa-successor","Acceptance","Native Acceptance successor evidence");
         await page.getByRole("button",{name:"Back to workflow context",exact:true}).click();
       }
+      const priorWithdrawal=review.getByText("Previously withdrawn finding",{exact:true}).locator("xpath=ancestor::*[@role='listitem' or self::li][1]").getByRole("button",{name:"Inspect finding",exact:true});
+      await priorWithdrawal.click();
+      await expect(review.getByRole("button",{name:"Open follow-up WorkItem",exact:true})).toBeVisible();
+      await expect(review.locator('[data-review-section="findings"]')).toContainText("Native Acceptance review");
+      await review.getByRole("button",{name:"Back to findings",exact:true}).click();
+      await expect(priorWithdrawal).toBeFocused();
       const retest=page.getByRole("dialog",{name:"Record retest",exact:true});
       const inspectFinding=async(label:string)=>{
         const resource=review.getByText(label,{exact:true});
@@ -5307,6 +5317,17 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       await expect(review.getByTestId("review-verdict")).toContainText("Findings open");
       await expect(review.getByText("Retest failed",{exact:true})).toBeVisible();
       await captureAcceptance("retest-failed","wide-light",light,"Light","Native Acceptance retest history");
+      await backToQueue(page);
+
+      // Historical verdict belongs to the selected member set, not the
+      // later accepted successor in the same Approval. No QA action is admitted.
+      await openWorkItem(page,"Native Acceptance accepted successor");
+      await selectWorkflowStep(page,"Acceptance");
+      await expect(review.getByTestId("review-verdict")).toContainText("Accepted candidate");
+      await expect(review.locator('[data-review-section="findings"]')).toContainText("Resolved");
+      await review.getByText("Review round 1",{exact:true}).locator("xpath=ancestor::*[@role='listitem' or self::li][1]").getByRole("button",{name:"Inspect round",exact:true}).click();
+      await expect(review.getByTestId("review-verdict")).toContainText("Historical review");
+      await expect(review.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
       await backToQueue(page);
 
       // Mixed candidate: challenge the no-op member, rather than treating

@@ -1688,6 +1688,7 @@ if(nativeRendered){
     ["running","Native Acceptance running correction"],
     ["blocked","Native Acceptance blocked correction"],
     ["retest","Native Acceptance retest history"],
+    ["accepted","Native Acceptance accepted successor"],
     ["mixed","Native Acceptance mixed candidate"],
     ["copy","Native Acceptance test copy"],
     ["loading","Native Acceptance pending observation"],
@@ -1786,7 +1787,7 @@ for(const [kind,item] of nativeHistoryItems){
   const submit=(findingId:ReturnType<typeof newCandidateReviewEventId>)=>appendQa({tag:"SUBMIT",candidateHash:currentHash,findingIds:[findingId]},"Fixture operator");
   const dispose=(findingId:ReturnType<typeof newCandidateReviewEventId>,outcome:"RESOLVED"|"WITHDRAWN")=>appendQa({
     tag:"DISPOSITION",candidateHash:currentHash,findingId,outcome,rationale:"The fixture operator recorded the required disposition.",
-    followupWorkItemId:null,withdrawalAttestation:outcome==="WITHDRAWN"?"NOT_A_KNOWN_UNMET_OBLIGATION":null},"Fixture operator");
+    followupWorkItemId:outcome==="WITHDRAWN"?nativeAcceptanceItem.id:null,withdrawalAttestation:outcome==="WITHDRAWN"?"NOT_A_KNOWN_UNMET_OBLIGATION":null},"Fixture operator");
   const correction=(findingId:ReturnType<typeof newCandidateReviewEventId>,mode:"COMPLETED"|"RUNNING"|"BLOCKED")=>{
     const submission=submit(findingId);
     if(kind==="queued")return;
@@ -1834,6 +1835,12 @@ for(const [kind,item] of nativeHistoryItems){
     dispose(historical.id,"RESOLVED");
     const newest=report("Current independently assessed finding");
     correction(newest.id,"COMPLETED");
+  }else if(kind==="accepted"){
+    const finding=report("Original candidate finding");
+    correction(finding.id,"COMPLETED");
+    dispose(finding.id,"RESOLVED");
+    appendQa({tag:"ACCEPT",candidateHash:currentHash,candidateMembers:[[fixture.task.id,currentMember.id]]},"Fixture operator");
+    updateWorkItemLifecycle(database,item.id,{stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE"});
   }else{
     const finding=report("Submitted correction finding");
     correction(finding.id,kind==="running"?"RUNNING":kind==="blocked"?"BLOCKED":"COMPLETED");
