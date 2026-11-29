@@ -1182,7 +1182,8 @@ export const runInstaller = async (
     }
     // v2 transformation above produces v3; direct v3 and transformed v2
     // candidates use the same existing archive and compensation ownership.
-    if (databaseArchive !== null && databaseArchive.preparedCandidates.size > 0) {
+    if (databaseArchive !== null && databaseArchive.preparedCandidates.size > 0 &&
+        !databaseArchive.suffix.startsWith(".legacy-v4.")) {
       if (databaseCandidates === undefined) throw new TypeError("database candidate custody unavailable before v4 migration");
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, !databaseCandidateEffectsStarted);
       databaseWriterBaseline = databaseCandidates;
@@ -1192,6 +1193,17 @@ export const runInstaller = async (
       databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(databaseCustody, true, databaseWriterBaseline, true);
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
       process.stdout.write("Order installer — verified additive SQLite v4 migration\n");
+    }
+    if (databaseArchive !== null && databaseArchive.preparedCandidates.size > 0) {
+      if (databaseCandidates === undefined) throw new TypeError("database candidate custody unavailable before v5 migration");
+      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, !databaseCandidateEffectsStarted);
+      databaseWriterBaseline = databaseCandidates;
+      databaseCandidates = undefined;
+      databaseCandidateEffectsStarted = true;
+      sqliteUpgradeModule.migrateOrderDatabaseV4ToV5(databaseArchive, databaseWriterBaseline);
+      databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(databaseCustody, true, databaseWriterBaseline, true);
+      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
+      process.stdout.write("Order installer — verified additive SQLite v5 migration\n");
     }
     step("installing and starting user service");
     activateService(locations, launcher, prior, environment,

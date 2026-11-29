@@ -59,6 +59,7 @@ import {
   type ResolvedProjectAuthority,
   priorStagesForStage,
   sortedMaterialProjection,
+  materialIdentity,
 } from "../core/governance.ts";
 import {
   admitSignedTaskBlockForSchema,
@@ -1503,7 +1504,7 @@ const changedMaterialOwners = (
     if (
       signedArtifact !== undefined &&
       currentArtifact !== undefined &&
-      signedArtifact.sha256 === currentArtifact.sha256
+      materialIdentity(signedArtifact) === materialIdentity(currentArtifact)
     ) {
       continue;
     }
@@ -1811,10 +1812,8 @@ const persistCommittedApprovalClosure = (
 
   const committedForPrior = (prior: ArtifactRef): ArtifactRef => {
     const matches = committedArtifacts.filter((artifact) =>
-      artifact.repositoryPath === prior.repositoryPath &&
-      artifact.role === prior.role &&
-      artifact.authorityLayer === prior.authorityLayer &&
-      artifact.sha256 === prior.sha256
+      artifactSemanticIdentityKey(artifact) === artifactSemanticIdentityKey(prior) &&
+      materialIdentity(artifact) === materialIdentity(prior)
     );
     if (matches.length !== 1 || matches[0] === undefined) {
       throw new TypeError(
@@ -1832,6 +1831,7 @@ const persistCommittedApprovalClosure = (
       authorityLayer: artifact.authorityLayer,
       sha256: artifact.sha256,
       gitCommit: artifact.gitCommit,
+      ...(artifact.orderSource === undefined ? {} : { orderSource: artifact.orderSource }),
     });
     if (existing === null) storeArtifact(runtime.database, artifact);
   }

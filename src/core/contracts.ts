@@ -702,6 +702,18 @@ export const ArtifactRoleSchema = z.enum([
   "VERIFICATION_MATERIAL",
 ]);
 
+// Immutable installed Order material has a distinct semantic origin but
+// remains part of the existing ArtifactRef contract.
+export const OrderAuthoritySourceSchema = z.strictObject({
+  ref: AuthorityRefSchema.min(1),
+  ownerVersion: AuthorityRefSchema.regex(/^GW-DOC-.+-V[1-9]\d*$/),
+  ranges: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().positive()]).readonly())
+    .min(1).readonly().refine(ranges => ranges.every(([start, end], index) =>
+      Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end &&
+      (index === 0 || ranges[index - 1]![1] < start)),
+      "Order authority ranges must be sorted, nonempty and coalesced"),
+});
+
 export const ArtifactRefSchema = z.strictObject({
   id: ArtifactRefIdSchema,
   workItemId: WorkItemIdSchema,
@@ -710,6 +722,16 @@ export const ArtifactRefSchema = z.strictObject({
   authorityLayer: AuthorityLayerSchema.nullable(),
   sha256: Sha256Schema,
   gitCommit: GitCommitSchema.nullable(),
+  orderSource: OrderAuthoritySourceSchema.optional(),
+}).superRefine((artifact, ctx) => {
+  if (Object.hasOwn(artifact, "orderSource") && artifact.orderSource === undefined) {
+    ctx.addIssue({ code: "custom", message: "absent Order source must be omitted" });
+  }
+  if (artifact.orderSource !== undefined &&
+      (artifact.role !== "GOVERNANCE" || artifact.gitCommit === null ||
+       artifact.authorityLayer === null || !["P1", "P3", "P4", "P6"].includes(artifact.authorityLayer))) {
+    ctx.addIssue({ code: "custom", message: "Order authority requires governance role, source commit and admitted layer" });
+  }
 });
 
 export type AuthorityLayer = z.infer<typeof AuthorityLayerSchema>;

@@ -18,8 +18,7 @@ import {
   artifactSemanticIdentityKey,
   canonicalJson,
   compareArtifactSemanticIdentity,
-  projectArtifactIdentity,
-  type ArtifactIdentityProjection,
+  currentArtifactIdentity,
 } from "./canonical.ts";
 
 export type PreSignoffStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
@@ -452,7 +451,7 @@ export const deduplicateArtifacts = (
   for (const artifact of artifacts) {
     const key = artifactSemanticIdentityKey(artifact);
     const current = byIdentity.get(key);
-    if (current !== undefined && current.sha256 !== artifact.sha256) {
+    if (current !== undefined && materialIdentity(current) !== materialIdentity(artifact)) {
       throw new TypeError("resolved context contains contradictory semantic artifact identity");
     }
     byIdentity.set(key, artifact);
@@ -469,7 +468,7 @@ export const deduplicateArtifactsPreservingOrder = (
     const key = artifactSemanticIdentityKey(artifact);
     const current = byIdentity.get(key);
     if (current !== undefined) {
-      if (current.sha256 !== artifact.sha256) {
+      if (materialIdentity(current) !== materialIdentity(artifact)) {
         throw new TypeError(
           "resolved context contains contradictory semantic artifact identity",
         );
@@ -524,8 +523,8 @@ export const resolveApplicableArtifactIds = (
   ]);
 
 export const materialIdentity = (
-  value: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256">,
-): string => canonicalJson(projectArtifactIdentity(value));
+  value: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256" | "orderSource">,
+): string => canonicalJson(currentArtifactIdentity(value));
 
 export const approvalMaterialIsFresh = (
   signed: readonly ArtifactRef[],
@@ -547,8 +546,8 @@ export const approvalMaterialIsFresh = (
 
 export const sortedMaterialProjection = (
   artifacts: readonly ArtifactRef[],
-): readonly ArtifactIdentityProjection[] =>
-  [...artifacts].sort(compareArtifactSemanticIdentity).map(projectArtifactIdentity);
+): readonly ReturnType<typeof currentArtifactIdentity>[] =>
+  [...artifacts].sort(compareArtifactSemanticIdentity).map(currentArtifactIdentity);
 
 export type ArtifactDependencyEdge = readonly [ArtifactRefId, ArtifactRefId];
 

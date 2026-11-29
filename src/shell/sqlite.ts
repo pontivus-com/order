@@ -45,6 +45,8 @@ import { parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { workItemSourcePathForId } from "../core/work-item-source.ts";
 import { ensureSupportedStateRoot, sha256, statePaths } from "./runtime.ts";
 
+const orderSourceColumnSql = "orderSourceJson TEXT CHECK (orderSourceJson IS NULL OR (json_valid(orderSourceJson) AND role='GOVERNANCE' AND authorityLayer IS NOT NULL AND gitCommit IS NOT NULL))";
+
 const candidateReviewSchemaSql = `
 CREATE TABLE candidateReviewEvents (
   id TEXT PRIMARY KEY,
@@ -79,7 +81,8 @@ CREATE TABLE artifactRefs (
   role TEXT NOT NULL,
   authorityLayer TEXT,
   sha256 TEXT NOT NULL,
-  gitCommit TEXT
+  gitCommit TEXT,
+  ${orderSourceColumnSql}
 ) STRICT;
 
 CREATE INDEX artifactRefs_workItemId ON artifactRefs(workItemId);
@@ -254,10 +257,23 @@ const requireV4ReviewSchema = (database: Database): void => {
   }
 };
 
+const requireV5ArtifactSchema = (database: Database): void => {
+  const columns = database.query("PRAGMA table_info(artifactRefs);").all().map(recordRow);
+  const expected = ["id", "workItemId", "repositoryPath", "role", "authorityLayer", "sha256", "gitCommit", "orderSourceJson"];
+  if (canonicalJson(columns.map(row => row.name)) !== canonicalJson(expected) ||
+      columns.at(-1)?.type !== "TEXT" || columns.at(-1)?.notnull !== 0) {
+    throw new TypeError("Order SQLite v5 ArtifactRef columns are inconsistent");
+  }
+  const schema = queryTextScalar(database, "SELECT sql FROM sqlite_master WHERE type='table' AND name='artifactRefs';", "sql");
+  if (!schema.replace(/\s+/g, " ").includes(orderSourceColumnSql))
+    throw new TypeError("Order SQLite v5 authority-source constraint is inconsistent");
+};
+
 const initializeSchema = (database: Database): void => {
   const version = userVersion(database);
-  if (version === 4) {
+  if (version === 5) {
     requireV4ReviewSchema(database);
+    requireV5ArtifactSchema(database);
     return;
   }
   if (version !== 0) {
@@ -266,9 +282,10 @@ const initializeSchema = (database: Database): void => {
   database.transaction(() => {
     database.exec(schemaSql);
     requireV4ReviewSchema(database);
-    database.exec("PRAGMA user_version = 4;");
+    requireV5ArtifactSchema(database);
+    database.exec("PRAGMA user_version = 5;");
   })();
-  if (userVersion(database) !== 4) throw new TypeError("Order SQLite schema initialization did not set user_version=4");
+  if (userVersion(database) !== 5) throw new TypeError("Order SQLite schema initialization did not set user_version=5");
 };
 
 const removeSqliteFiles = (path: string): void => {
@@ -429,7 +446,7 @@ export const readLegacyWorkItemRepositoryRootsForInstall = (
   // Opening the original directly, even readonly, can mutate its WAL index.
   return probeInstallerDatabase(stateRoot, originals, database => {
     const version = userVersion(database);
-    if (version === 4 || version === 3 || version === 2) return [];
+    if (version === 5 || version === 4 || version === 3 || version === 2) return [];
     if (version !== 1) {
       throw new TypeError(
         `unsupported Order SQLite schema version during update: ${version}`,
@@ -618,7 +635,7 @@ export const prepareOrderDatabaseForInstall = (
       throw new TypeError("installer database state root changed during preparation: " + stateRoot);
     }
   } catch (error) { onIncompleteRestore(); throw error; }
-  if (version === null || version === 4) {
+  if (version === null || version === 5) {
     const preparedCandidates = new Map<string, InstallerDatabaseFileIdentity>();
     for (const original of originals) {
       if (original.identity !== null) preparedCandidates.set(original.path, original.identity);
@@ -631,7 +648,7 @@ export const prepareOrderDatabaseForInstall = (
     catch (error) { onIncompleteRestore(); throw error; }
     return null;
   }
-  if (version !== 1 && version !== 2 && version !== 3) {
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
     throw new TypeError(`unsupported Order SQLite schema version during update: ${version}`);
   }
 
@@ -650,7 +667,7 @@ export const prepareOrderDatabaseForInstall = (
       effects.rename(original.path, original.path + suffix);
       moved.push(original);
     }
-    if (version === 2 || version === 3) {
+    if (version === 2 || version === 3 || version === 4) {
       for (const original of moved) {
         requireInstallerDatabaseRoot(archive);
         copyInstallerDatabaseOriginal(original, original.path + suffix, original.path,
@@ -859,7 +876,7 @@ export const openOrderDatabase = (stateRoot: string): Database => {
 
   try {
     const version = userVersion(database);
-    if (version !== 0 && version !== 4) throw new TypeError(`unsupported Order SQLite schema version: ${version}; installer migration required`);
+    if (version !== 0 && version !== 5) throw new TypeError(`unsupported Order SQLite schema version: ${version}; installer migration required`);
     configureDatabase(database);
     verifyCapabilities(database);
     initializeSchema(database);
@@ -891,8 +908,17 @@ const workItemSelect =
           w.stage, w.status, w.outcome, w.concernIdsJson, w.archived, w.createdAt
    FROM workItems w
    JOIN workItemSources s ON s.workItemId = w.id`;
-const artifactSelect =
+const legacyArtifactSelect =
   "SELECT id, workItemId, repositoryPath, role, authorityLayer, sha256, gitCommit FROM artifactRefs";
+const artifactSelect =
+  "SELECT id, workItemId, repositoryPath, role, authorityLayer, sha256, gitCommit, orderSourceJson FROM artifactRefs";
+const parseArtifactRow = (value: unknown): ArtifactRef => {
+  const { orderSourceJson, ...fields } = recordRow(value);
+  if (orderSourceJson === null) return ArtifactRefSchema.parse(fields);
+  const source = persistedJson(orderSourceJson);
+  if (canonicalJson(source) !== orderSourceJson) throw new TypeError("noncanonical persisted Order authority source");
+  return ArtifactRefSchema.parse({ ...fields, orderSource: source });
+};
 const approvalSelect =
   "SELECT id, workItemId, baselineCommit, packageHash, planArtifactRefId, r3ArtifactRefId, sourceSha256, approvedBy, approvedAt FROM approvals";
 const runSelect =
@@ -967,7 +993,7 @@ export const readOrderV2MigrationStateForInstall = (
     return workItems.map((workItem) => {
       const artifactsById = new Map(
         database
-          .query(`${artifactSelect} WHERE workItemId=?1;`)
+          .query(`${legacyArtifactSelect} WHERE workItemId=?1;`)
           .all(workItem.id)
           .map((row) => ArtifactRefSchema.parse(row))
           .map((artifact) => [artifact.id, artifact] as const),
@@ -1134,6 +1160,48 @@ export const migrateOrderDatabaseV3ToV4 = (
   }
 };
 
+// Additive migration of a candidate under the existing archive custody.
+export const migrateOrderDatabaseV4ToV5 = (
+  archive: LegacyDatabaseArchive,
+  candidates: ReadonlyMap<string, InstallerDatabaseCandidate | null>,
+): void => {
+  const path = statePaths(archive.stateRoot).database;
+  if (!archive.preparedCandidates.has(path) ||
+      ![".legacy-v2.", ".legacy-v3.", ".legacy-v4."].some(prefix => archive.suffix.startsWith(prefix)))
+    throw new TypeError("v4→v5 requires archived original and verified migration candidate");
+  requireInstallerDatabaseCandidates(archive, candidates, false);
+  const database = new Database(path, {create:false, strict:true});
+  try {
+    configureDatabase(database);
+    verifyCapabilities(database);
+    if (userVersion(database) !== 4) throw new TypeError("v4→v5 requires exact schema version 4");
+    requireV4ReviewSchema(database);
+    const tables = database.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;")
+      .all().map(row => recordRow(row).name);
+    if (tables.some(name => typeof name !== "string") ||
+        !["workItems","workItemSources","artifactRefs","artifactDependencies","approvals","executionTasks","runs","runEvents","candidateReviewEvents"].every(name=>tables.includes(name)))
+      throw new TypeError("v4 schema table membership is inconsistent");
+    const snapshot = (): string => canonicalJson(tables.map(name => {
+      if (typeof name !== "string") throw new TypeError("invalid table name");
+      const statement = name === "artifactRefs" ? legacyArtifactSelect :
+        'SELECT * FROM "' + name.replaceAll('"','""') + '"';
+      return [name, database.query(statement).all().map(row=>canonicalJson(recordRow(row))).sort()];
+    }));
+    database.transaction(() => {
+      const before = snapshot();
+      database.exec("ALTER TABLE artifactRefs ADD COLUMN " + orderSourceColumnSql + ";");
+      requireV5ArtifactSchema(database);
+      if (snapshot() !== before || database.query("SELECT id FROM artifactRefs WHERE orderSourceJson IS NOT NULL;").all().length !== 0)
+        throw new TypeError("v4→v5 changed historical row projections");
+      if (database.query("PRAGMA foreign_key_check;").all().length !== 0 ||
+          queryTextScalar(database,"PRAGMA integrity_check;","integrity_check") !== "ok")
+        throw new TypeError("v4→v5 integrity verification failed");
+      database.exec("PRAGMA user_version = 5;");
+      if (userVersion(database) !== 5) throw new TypeError("v4→v5 failed to establish schema version");
+    })();
+  } finally { database.close(); }
+};
+
 export const loadWorkItems = (
   database: Database,
 ): readonly WorkItem[] =>
@@ -1183,7 +1251,7 @@ export const loadArtifactsForWorkItem = (
   database
     .query(`${artifactSelect} WHERE workItemId = ?1 ORDER BY repositoryPath, role, authorityLayer, id;`)
     .all(WorkItemIdSchema.parse(workItemId))
-    .map((row) => ArtifactRefSchema.parse(row));
+    .map(parseArtifactRow);
 
 export const loadArtifact = (
   database: Database,
@@ -1193,7 +1261,7 @@ export const loadArtifact = (
     .query(`${artifactSelect} WHERE id = ?1;`)
     .get(ArtifactRefIdSchema.parse(artifactRefId));
   if (row === null) throw new TypeError("ArtifactRef does not exist");
-  return ArtifactRefSchema.parse(row);
+  return parseArtifactRow(row);
 };
 
 export const loadApproval = (
@@ -1451,7 +1519,7 @@ export const findArtifactSnapshot = (
     .query(
       `${artifactSelect} WHERE workItemId=?1 AND repositoryPath=?2 AND role=?3 AND
        ((authorityLayer IS NULL AND ?4 IS NULL) OR authorityLayer=?4) AND sha256=?5 AND
-       ((gitCommit IS NULL AND ?6 IS NULL) OR gitCommit=?6)
+       ((gitCommit IS NULL AND ?6 IS NULL) OR gitCommit=?6) AND orderSourceJson IS ?7
        ORDER BY id LIMIT 1;`,
     )
     .get(
@@ -1461,8 +1529,9 @@ export const findArtifactSnapshot = (
       artifact.authorityLayer,
       artifact.sha256,
       artifact.gitCommit,
+      artifact.orderSource === undefined ? null : canonicalJson(artifact.orderSource),
     );
-  return row === null ? null : ArtifactRefSchema.parse(row);
+  return row === null ? null : parseArtifactRow(row);
 };
 
 export const storeArtifact = (
@@ -1472,7 +1541,7 @@ export const storeArtifact = (
   const value = ArtifactRefSchema.parse(artifact);
   database
     .query(
-      "INSERT INTO artifactRefs(id, workItemId, repositoryPath, role, authorityLayer, sha256, gitCommit) VALUES (?1,?2,?3,?4,?5,?6,?7);",
+      "INSERT INTO artifactRefs(id, workItemId, repositoryPath, role, authorityLayer, sha256, gitCommit, orderSourceJson) VALUES (?1,?2,?3,?4,?5,?6,?7,?8);",
     )
     .run(
       value.id,
@@ -1482,6 +1551,7 @@ export const storeArtifact = (
       value.authorityLayer,
       value.sha256,
       value.gitCommit,
+      value.orderSource === undefined ? null : canonicalJson(value.orderSource),
     );
 };
 
