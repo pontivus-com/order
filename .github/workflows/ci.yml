@@ -174,7 +174,19 @@ jobs:
           const wrapperSource=readFileSync("tests/fixtures/opencode-drive-wrapper.sh","utf8");
           const marker='  if [[ -f "${root}/case-queue" ]]; then';
           assert(wrapperSource.includes(marker),"productive invocation marker anchor absent");
-          writeFileSync(wrapper,wrapperSource.replace(marker,'  printf "%s\\n" "$PWD" >> "${root}/productive-start-attempts"\n'+marker),{mode:0o755});
+          const controlExec='    exec "${real}" "$@"';
+          assert(wrapperSource.includes(controlExec),"control wrapper anchor absent");
+          const primeControl=[
+            '    "${real}" "$@" | while IFS= read -r line; do',
+            '      if [[ "$line" =~ (http://127\\.0\\.0\\.1:[0-9]+) ]]; then',
+            '        endpoint="${BASH_REMATCH[1]}"',
+            '        curl --fail --silent --show-error --retry 3 --retry-delay 1 --max-time 15 -u "opencode:${OPENCODE_PASSWORD}" --get --data-urlencode "location[directory]=${PWD}" "${endpoint}/api/integration/opencode" >/dev/null',
+            '      fi',
+            '      printf "%s\\n" "$line"',
+            '    done',
+            '    exit "${PIPESTATUS[0]}"',
+          ].join("\n");
+          writeFileSync(wrapper,wrapperSource.replace(controlExec,primeControl).replace(marker,'  printf "%s\\n" "$PWD" >> "${root}/productive-start-attempts"\n'+marker),{mode:0o755});
           writeFileSync(join(harness,"real-path"),binary+"\n");
           const reserve=()=>Bun.listen({hostname:"127.0.0.1",port:0,socket:{data(){}}});
           const port=reserve();const bind="127.0.0.1:"+port.port;port.stop(true);
