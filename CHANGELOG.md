@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Refine the 0.6.0 UAT remediation design and existing task set against the exact change-set audit: source-purpose authority, provider readiness and failure origin, retained guided Git identity, structured diff, certification completeness and canonical reconciliation; retain final-only CI.
+
 - Resolve installation model discovery through the existing private OpenCode account-control workspace and its bounded integration-readiness admission, independently of target repository selection.
 
 - Fix the rendered long-Project breadcrumb overflow using the pinned Astryx Link's own one-line text truncation, retaining full identity, direct queue navigation and accessible focus.
