@@ -1,13 +1,13 @@
 // Actual packaged daemon, actual HTTP handlers, actual pinned OpenCode and
 // controlled model exchanges. No seeded WorkItems, conformance or Approval.
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, renameSync, rmSync, symlinkSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import {
   ArtifactRefSchema, ApprovalSchema, InstallationReadinessSchema, RunSchema, RunEventSchema,
   WorkItemSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema,
-  SignoffPackageSchema, ExecutionTaskSchema, CandidateReviewEventSchema, StageCompletionSchema, type WorkItem, type Run, type RunEvent, type StageCompletion,
+  SignoffPackageSchema, ExecutionTaskSchema, CandidateReviewEventSchema, StageCompletionSchema, OpenCodeAccountStateSchema, type WorkItem, type Run, type RunEvent, type StageCompletion,
 } from "../src/core/contracts.ts";
 import { command, packageCandidate } from "./packaged-candidate.ts";
 import { driveScenarioSchema, type DriveScenario } from "./drive-scenario-contract.ts";
@@ -43,9 +43,12 @@ writeFileSync(join(target,"pontivus-order.toml"),[
   "version = 1",'projectId = "'+project+'"',"","[authority]",
   'p1 = ["AGENTS.md","src/AGENTS.md"]',"p2 = []",'p3 = ["docs/product.md"]',"p4 = []","p5 = []","p6 = []",
   "","[refs]",'GW-FR-CERTIFICATION = "docs/product.md"',
+  "","[governance.fitness]",'GW-P1-FCIS = ["architecture"]',
   "","[concerns.shell]",'authority = ["docs/product.md"]','paths = ["src/**"]','gates = ["test"]',
   "","[verification.test]",'argv = ["bash","-c","grep -qx \\"export const value = 2;\\" src/value.ts"]',
-  'cwd = "."',"timeoutSeconds = 30",'inheritEnv = ["PATH"]','materialRefs = ["docs/product.md"]',"",
+  'cwd = "."',"timeoutSeconds = 30",'inheritEnv = ["PATH"]','materialRefs = ["docs/product.md"]',
+  "","[verification.architecture]",'argv = ["bash","-c","test -f AGENTS.md && test -f src/AGENTS.md && test \\"$(find src -type f | sort | tr \\\\n \\" \\")\\" = \\"src/AGENTS.md src/value.ts \\""]',
+  'cwd = "."',"timeoutSeconds = 30",'inheritEnv = ["PATH"]','materialRefs = ["AGENTS.md","src/AGENTS.md"]',"",
 ].join("\n"));
 command(target,["git","init","-q"]);
 command(target,["git","config","--local","user.name","Order certification"]);
@@ -81,7 +84,7 @@ const setupExit=await cli.runCli(["setup","--reconfigure"],env,text=>{setupOutpu
     throw new Error("Unexpected setup question: "+prompt);
   });
 assert(setupExit===0&&setupOutput.includes("Order configuration complete"),"real setup reconfiguration failed");
-const daemon=await server.startOrderDaemon(env);
+let daemon=await server.startOrderDaemon(env);
 const base="http://"+bind;
 let cookie="";
 const children=new Set<ReturnType<typeof Bun.spawn>>();
@@ -153,6 +156,7 @@ const settle=async(caseRun:ReturnType<typeof launch>)=>{
   assert(entries.filter(entry=>entry.kind==="normal").length===count,"missing productive exchange");
   return entries;
 };
+const create=async(title:string)=>WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:project,schemaId:"change-v2",title,concernIds:["shell"]},201));
 const begin=async(work:WorkItem)=>RunSchema.parse(await json("POST",workPath(work.id)+"/runs",{mode:"INTERACTIVE"},201));
 const input=async(run:Run,text:string,requestEventId:string|null)=>RunEventSchema.parse(await json("POST","/api/runs/"+run.id+"/input",{text,requestEventId}));
 const stageMarkdown=(stage:StageCompletion["stage"]):string=>{
@@ -328,7 +332,87 @@ try{
   assert(finalWork.stage==="COMPLETE"&&accepted.event.tag==="ACCEPT","actual acceptance did not finalize WorkItem");
   const finalQaHistory=await qaHistory();
   const allExecutionHistory=await Promise.all((await runs(work)).filter(run=>run.executionTaskId===task.id).map(async run=>({run,events:await events(run)})));
-  observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
+  const failureCases:Record<string,{run:Run;events:readonly RunEvent[];responseStatus?:number}>={};
+  const failure=(async(item:WorkItem,run:Run,id:string,responseStatus?:number)=>{
+    const failed=await waitRun(item,run,"FAILED");
+    const history=await events(run);
+    assert(failed.terminalClassification==="PRECONDITION_FAILED"&&history.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")&&!history.some(event=>event.event.tag==="PROVIDER_FAILED"),"incorrect local failure origin "+id);
+    failureCases[id]={run:failed,events:history,responseStatus};
+  });
+  // Independent canonical source/workspace failures, after successful end-to-end acceptance.
+  const unresolved=await create("Unresolved project instruction");
+  mkdirSync(join(target,"unresolved"));
+  writeFileSync(join(target,"unresolved/AGENTS.md"),"# Unresolved project instructions\n");
+  try{await failure(unresolved,await begin(unresolved),"OC-37");}finally{rmSync(join(target,"unresolved"),{recursive:true,force:true});}
+  const occupied=await create("Unavailable materialization root");
+  const workspaceRoot=runtime.statePaths(state).workspaces,workspaceBackup=workspaceRoot+"-certification-backup";
+  renameSync(workspaceRoot,workspaceBackup);writeFileSync(workspaceRoot,"occupied");
+  try{await failure(occupied,await begin(occupied),"OC-38");assert(readFileSync(workspaceRoot,"utf8")==="occupied","materialization overwrote occupied root");}
+  finally{rmSync(workspaceRoot);renameSync(workspaceBackup,workspaceRoot);}
+  const escape=await create("Escaping instruction symlink");
+  mkdirSync(join(target,"escape"));
+  const outside=join(root,"outside-AGENTS.md");writeFileSync(outside,"# External instructions\n");
+  symlinkSync(outside,join(target,"escape/AGENTS.md"));
+  try{await failure(escape,await begin(escape),"OC-39");}finally{rmSync(join(target,"escape"),{recursive:true,force:true});}
+  // The queue is reserved for the exact execution roles above; STAGE again
+  // selects an isolated single provider case.
+  assert(readFileSync(join(harness,"case-queue"),"utf8")==="","unexpected unused execution scenario");
+  rmSync(join(harness,"case-queue"));
+  const waitingCase=()=>launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],finalEvents:[{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Confirm current canonical facts."}]});
+  const waiting=async(title:string)=>{
+    const item=await create(title),scenario=waitingCase(),run=await begin(item);
+    const active=await waitRun(item,run,"WAITING_FOR_INPUT");
+    const question=await waitEvent(item,run,"HUMAN_INPUT_REQUESTED");
+    await settle(scenario);return {item,run:active,question};
+  };
+  const drift=await waiting("Tracked source changes during interactive Research");
+  const valuePath=join(target,"src/value.ts"),valueBefore=readFileSync(valuePath,"utf8");
+  writeFileSync(valuePath,"export const value = 44;\n");
+  try{const response=await request("POST","/api/runs/"+drift.run.id+"/input",{text:"Continue",requestEventId:drift.question.id});await failure(drift.item,drift.run,"OC-48",response.status);}
+  finally{writeFileSync(valuePath,valueBefore);}
+  const instructionDrift=await waiting("Project instruction changes during Research");
+  const instructionPath=join(target,"AGENTS.md"),instructionBefore=readFileSync(instructionPath,"utf8");
+  writeFileSync(instructionPath,instructionBefore+"\nNew canonical project constraint.\n");
+  try{const response=await request("POST","/api/runs/"+instructionDrift.run.id+"/input",{text:"Continue",requestEventId:instructionDrift.question.id});await failure(instructionDrift.item,instructionDrift.run,"OC-49",response.status);}
+  finally{writeFileSync(instructionPath,instructionBefore);}
+  const restart=await waiting("Research interrupted by daemon restart");
+  const accountState=async()=>OpenCodeAccountStateSchema.parse(await json("GET","/api/opencode/accounts"));
+  const blockedAccounts=await accountState();
+  assert(blockedAccounts.activeAccountId!==null&&blockedAccounts.mutationBlockers.includes("ACTIVE_RUN"),"account mutation guard missing");
+  const accountId=blockedAccounts.activeAccountId!;
+  const accountUrl="/api/opencode/accounts/"+encodeURIComponent(accountId);
+  const activeRejections=await Promise.all([
+    request("POST",accountUrl+"/activate",{expectedActiveAccountId:accountId}),
+    request("DELETE",accountUrl,{expectedActiveAccountId:accountId}),
+    request("POST","/api/opencode/accounts/login",{label:"Blocked account"}),
+    request("PATCH",accountUrl,{label:"Blocked rename"}),
+  ]).then(responses=>responses.map(response=>response.status));
+  assert(activeRejections.every(status=>status>=400),"active Run allowed account mutation");
+  await daemon.stop();daemon=await server.startOrderDaemon(env);
+  const openedAgain=await request("POST","/api/auth/connect-token",{},{Authorization:"Bearer "+token});
+  if(openedAgain.status!==200)throw new Error("Restart token admission failed");
+  const minted=await openedAgain.json() as {token:string};
+  const reconnected=await fetch(base+"/connect?token="+encodeURIComponent(minted.token),{redirect:"manual"});
+  assert(reconnected.status===303,"Restart browser bootstrap failed");cookie=reconnected.headers.get("set-cookie")?.split(";")[0]??"";
+  const interrupted=await waitRun(restart.item,restart.run,"FAILED");
+  const interruptedEvents=await events(restart.run);
+  assert(interrupted.terminalClassification==="COORDINATOR_INTERRUPTED"&&!interruptedEvents.some(event=>event.event.tag==="PROVIDER_FAILED"),"restart misclassified interrupted Run");
+  const retryCase=waitingCase(),retryRun=await begin(restart.item);
+  const retry=await waitRun(restart.item,retryRun,"WAITING_FOR_INPUT");await settle(retryCase);
+  assert(retry.id!==restart.run.id&&retry.providerSessionId!==restart.run.providerSessionId,"restart reused lost Run/session");
+  await json("POST","/api/runs/"+retry.id+"/cancel",{});
+  const renamed=OpenCodeAccountStateSchema.parse(await json("PATCH",accountUrl,{label:"Certification renamed"}));
+  assert(renamed.accounts.some(account=>account.id===accountId&&account.label==="Certification renamed"),"actual account rename failed");
+  const accountWorkspace=join(state,"opencode","account-control");
+  assert(!readdirSync(accountWorkspace,{recursive:true}).some(path=>String(path).endsWith("AGENTS.md")),"account workspace contains project instructions");
+  const removed=OpenCodeAccountStateSchema.parse(await json("DELETE",accountUrl,{expectedActiveAccountId:accountId}));
+  assert(removed.activeAccountId===null&&removed.accounts.length===0,"actual account removal failed");
+  const unready=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
+  assert(!unready.ready&&unready.blockers.includes("OPENCODE_ACCOUNT_REQUIRED"),"missing account readiness not exposed");
+  const missingAccount=await create("Research without ready Console account");
+  const missingAccountResponse=await request("POST",workPath(missingAccount.id)+"/runs",{mode:"INTERACTIVE"});
+  assert(missingAccountResponse.status>=400&&(await runs(missingAccount)).length===0,"missing account admitted productive Run");
+  observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,failureCases,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
   console.log(JSON.stringify(observations[0]));
 }finally{
   try{await daemon.stop();}finally{for(const child of children){child.kill();await child.exited;}}

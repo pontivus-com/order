@@ -1,4 +1,4 @@
-import { CandidateReviewEventSchema, WorkItemSchema } from "../src/core/contracts.ts";
+import { CandidateReviewEventSchema, WorkItemSchema, OpenCodeAccountStateSchema, InstallationReadinessSchema } from "../src/core/contracts.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -228,6 +228,9 @@ const stageCertification=()=>{
       proposing:RunSchema,completed:RunSchema,adopted:ArtifactRefSchema,proposalTrace:z.array(z.record(z.string(),z.unknown())),
       completionTrace:z.array(z.record(z.string(),z.unknown())),history:z.array(RunEventSchema)})).length(5),
     approval:ApprovalSchema,signoff:SignoffPackageSchema,tasks:z.array(ExecutionTaskSchema).length(1),work:WorkItemSchema,
+    failureCases:z.record(z.string(),z.object({run:RunSchema,events:z.array(RunEventSchema),responseStatus:z.number().optional()})),
+    restart:z.object({interrupted:RunSchema,interruptedEvents:z.array(RunEventSchema),retry:RunSchema}),
+    account:z.object({blockedAccounts:OpenCodeAccountStateSchema,activeRejections:z.array(z.number()),renamed:OpenCodeAccountStateSchema,removed:OpenCodeAccountStateSchema,unready:InstallationReadinessSchema,missingAccountStatus:z.number()}),
     execution:z.object({executionHistory:z.array(z.object({run:RunSchema,events:z.array(RunEventSchema)})),stages:z.array(z.string()).length(8),qaHistory:z.array(CandidateReviewEventSchema),accepted:CandidateReviewEventSchema,copyValue:z.string(),targetValue:z.string()}),
   }).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
   return result;
@@ -394,19 +397,6 @@ describe(mandatoryTitle, () => {
       "console.log(JSON.stringify(error));",
     ].join("\n"));
     expect(result).toEqual({classification:"PRECONDITION_FAILED",message:expect.stringContaining("workspace symlink escapes admitted workspace: escape.txt")});
-  });
-  it("OC-39",()=>{
-    const root=fixture();
-    writeFileSync(join(root,"outside.txt"),"external instruction\n");
-    mkdirSync(join(root,"source","escape"));
-    symlinkSync(join(root,"outside.txt"),join(root,"source","escape","AGENTS.md"));
-    const result=workspaceObservation(root,[
-      "let error=null;try{await admitProductiveOpenCode(join(root,'state'),first,{providerID:'simulation',id:'model'},",
-      "{...process.env,PONTIVUS_ORDER_OPENCODE_BIN:join(root,'nonexistent')},'STAGE',null,[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')],[]);}",
-      "catch(e){error={classification:productiveInvocationFailureClassification(e),message:String(e)};}",
-      "console.log(JSON.stringify(error));",
-    ].join("\n"));
-    expect(result).toEqual({classification:"PRECONDITION_FAILED",message:expect.stringContaining("AGENTS.md must be a regular non-symlink file")});
   });
   it("OC-19",()=>{
     const {results,evidence}=roleEvidence("BUILDER");
@@ -647,17 +637,32 @@ describe(mandatoryTitle, () => {
       tag:"CONFORMANCE_PASSED",outputArtifactRefIds:[result.adopted.id],
     })}));
   },920_000);
-  it("OC-37", () => {
-    const root = fixture();
-    const outcome = workspaceObservation(root, [
-      "let failure=null; try { await admitProductiveOpenCode(join(root,'state'),first,{providerID:'simulation',id:'model'},",
-      "{...process.env,PONTIVUS_ORDER_OPENCODE_BIN:join(root,'nonexistent-provider')},'STAGE',null,[ref(first,'AGENTS.md')],[]); }",
-      "catch(error) {failure={classification:productiveInvocationFailureClassification(error),message:String(error)};}",
-      "console.log(JSON.stringify(failure));",
-    ].join("\n"));
-    expect(outcome).toEqual({ classification: "PRECONDITION_FAILED",
-      message: expect.stringContaining("nested/AGENTS.md") });
-  });
+  for(const id of ["OC-37","OC-38","OC-39","OC-48","OC-49"] as const)it(id,()=>{
+    const proof=stageEvidence().failureCases[id]!;
+    expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PRECONDITION_FAILED"});
+    expect(proof.events.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")).toBe(true);
+    expect(proof.events.some(event=>event.event.tag==="PROVIDER_FAILED")).toBe(false);
+    if(id==="OC-49")expect(proof.responseStatus).toBeGreaterThanOrEqual(400);
+  },920_000);
+  it("OC-40",()=>{
+    const proof=stageEvidence().account;
+    expect(proof.unready.ready).toBe(false);
+    expect(proof.unready.blockers).toContain("OPENCODE_ACCOUNT_REQUIRED");
+    expect(proof.missingAccountStatus).toBeGreaterThanOrEqual(400);
+  },920_000);
+  for(const id of ["OC-46","OC-51"] as const)it(id,()=>{
+    const proof=stageEvidence().restart;
+    expect(proof.interrupted.terminalClassification).toBe("COORDINATOR_INTERRUPTED");
+    expect(proof.interruptedEvents.some(event=>event.event.tag==="PROVIDER_FAILED")).toBe(false);
+    expect(proof.retry.id).not.toBe(proof.interrupted.id);
+    expect(proof.retry.providerSessionId).not.toBe(proof.interrupted.providerSessionId);
+  },920_000);
+  it("OC-69",()=>{
+    const proof=stageEvidence().account;
+    expect(proof.blockedAccounts.activeAccountId).not.toBeNull();
+    expect(proof.blockedAccounts.mutationBlockers).toContain("ACTIVE_RUN");
+    expect(proof.activeRejections.every(status=>status>=400)).toBe(true);
+  },920_000);
   it("OC-56", () => {
     for (const path of ["src/daemon/stage.ts","src/daemon/execution.ts"]) {
       const source = read(path);
