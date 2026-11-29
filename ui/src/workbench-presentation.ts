@@ -98,6 +98,8 @@ export const installationReadinessBlockerText = (
       return "Target repository required";
     case "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION":
       return "Repository configuration needs attention";
+    case "ORDER_AUTHORITY_REQUIRED":
+      return "Installed Order framework authority is unavailable; repair the installation";
     case "REPOSITORY_GIT_IDENTITY_REQUIRED":
       return "Repository-local Git identity requires attention";
     case "MODEL_INVALID":

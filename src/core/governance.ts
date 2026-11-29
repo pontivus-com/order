@@ -146,8 +146,9 @@ export const resolveAuthorityRefClosure = (
   authority: Pick<ResolvedProjectAuthority, "authorityRefs">,
   dependencies: ProjectManifest["refDependencies"],
   seeds: readonly AuthorityRef[],
+  admittedOrderRefs: readonly AuthorityRef[] = [],
 ): readonly AuthorityRef[] => {
-  const reachable = new Set(authority.authorityRefs.map(([ref]) => ref));
+  const reachable = new Set([...authority.authorityRefs.map(([ref]) => ref),...admittedOrderRefs]);
   const visited = new Set<AuthorityRef>();
   const pending = [...seeds];
   while (pending.length > 0) {
@@ -162,9 +163,40 @@ export const resolveAuthorityRefClosure = (
   return [...visited].sort();
 };
 
+// Resolve by declared selection purpose before deduplicating any ref spelling.
+export const resolveSourceAwareAuthorityRefs = (
+  authority: Pick<ResolvedProjectAuthority,"authorityRefs">,
+  catalogRefs: readonly AuthorityRef[],
+  dependencies: ProjectManifest["refDependencies"],
+  mandatoryOrder: readonly AuthorityRef[],
+  explicit: readonly AuthorityRef[],
+  projectOnly: readonly AuthorityRef[],
+): Readonly<{projectRefs:readonly AuthorityRef[];orderRefs:readonly AuthorityRef[]}> => {
+  const project=new Set(authority.authorityRefs.map(([ref])=>ref));
+  const order=new Set(catalogRefs);
+  const projectRefs=new Set<AuthorityRef>();
+  const orderRefs=new Set<AuthorityRef>();
+  for(const ref of mandatoryOrder){
+    if(!order.has(ref))throw new TypeError("mandatory Order authority is unavailable: "+ref);
+    orderRefs.add(ref);
+  }
+  for(const ref of projectOnly){
+    if(!project.has(ref))throw new TypeError("project-owned AuthorityRef is unavailable: "+ref);
+    projectRefs.add(ref);
+  }
+  const closure=resolveAuthorityRefClosure(authority,dependencies,[...explicit,...projectOnly],catalogRefs);
+  for(const ref of closure){
+    if(project.has(ref))projectRefs.add(ref);
+    else if(order.has(ref))orderRefs.add(ref);
+    else throw new TypeError("unresolved explicit AuthorityRef: "+ref);
+  }
+  return {projectRefs:[...projectRefs].sort(),orderRefs:[...orderRefs].sort()};
+};
+
 export const resolveProjectAuthority = (
   manifest: ProjectManifest,
   expandedSources: ExpandedAuthoritySources,
+  admittedOrderRefs: readonly AuthorityRef[] = [],
 ): ResolvedProjectAuthority => {
   const layers: ResolvedAuthorityLayer[] = projectAuthorityLayers.map((layer) => {
     const supplied = expandedSources[layer];
@@ -213,6 +245,7 @@ export const resolveProjectAuthority = (
       ...Object.keys(manifest.refDependencies),
       ...Object.values(manifest.stageAuthorityRefs).flatMap((refs) => refs ?? []),
     ],
+    admittedOrderRefs,
   );
 
   const p1Sources = new Set(

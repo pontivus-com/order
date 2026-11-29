@@ -74,8 +74,8 @@ export const readCurrentOrderAuthorityCatalog=async():Promise<OrderAuthorityCata
 export const readCurrentOrderAuthoritySource=async(catalog:OrderAuthorityCatalog,path:RepositoryPath):Promise<Uint8Array>=>{
   const root=realpathSync(appRoot);
   if(lstatSync(join(root,orderCatalogFilename),{throwIfNoEntry:false})!==undefined){
-    const current=await verifyOrderAuthorityCatalog(root,catalog.gitCommit);
-    if(canonicalJson(current)!==canonicalJson(catalog))throw new TypeError("Order authority catalog changed");
+    if(decoder.decode(readWorkingTreeFile(root,orderCatalogFilename))!==canonicalJson(catalog))
+      throw new TypeError("Order authority catalog changed");
     return readWorkingTreeFile(root,path);
   }
   if(await resolveHeadCommit(root)!==catalog.gitCommit)throw new TypeError("Order source commit changed during resolution");

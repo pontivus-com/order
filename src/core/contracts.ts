@@ -250,6 +250,7 @@ export const InstallationReadinessBlockerSchema = z.enum([
   "REPOSITORY_REQUIRED",
   "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
   "REPOSITORY_GIT_IDENTITY_REQUIRED",
+  "ORDER_AUTHORITY_REQUIRED",
   "MODEL_INVALID",
   "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
   "OPENCODE_ACCOUNT_REQUIRED",
@@ -1466,23 +1467,8 @@ export const ProjectManifestSchema = z
       .default({ root: "docs/order/work-items" }),
   })
   .superRefine((value, ctx) => {
-    for (const [stage, refs] of Object.entries(value.stageAuthorityRefs)) {
-      for (const ref of refs ?? []) {
-        if (!Object.hasOwn(value.refs, ref)) {
-          ctx.addIssue({ code: "custom", path: ["stageAuthorityRefs", stage], message: `unresolved AuthorityRef: ${ref}` });
-        }
-      }
-    }
-    for (const [ref, dependencies] of Object.entries(value.refDependencies)) {
-      if (!Object.hasOwn(value.refs, ref)) {
-        ctx.addIssue({ code: "custom", path: ["refDependencies", ref], message: `unresolved AuthorityRef: ${ref}` });
-      }
-      for (const dependency of dependencies) {
-        if (!Object.hasOwn(value.refs, dependency)) {
-          ctx.addIssue({ code: "custom", path: ["refDependencies", ref], message: `unresolved AuthorityRef: ${dependency}` });
-        }
-      }
-    }
+    // Existence of stage/dependency refs is resolved against the admitted
+    // combined sources at productive admission, never by the structural grammar.
     const overrideIds = value.governance.overrides.map((rule) => rule.defaultRuleId);
     if (!unique(overrideIds)) {
       ctx.addIssue({ code: "custom", message: "duplicate governance override defaultRuleId" });

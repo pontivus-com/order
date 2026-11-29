@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ArtifactRefSchema, type ArtifactRef } from "../core/contracts.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
 import { createRegularFileExclusive } from "./file-write.ts";
@@ -60,8 +60,10 @@ export const retainOrderAuthority = (
   verifyOrderAuthorityBytes(artifact,bytes);
   exactDirectory(stateRoot);
   for (const root of projectRoots) {
-    exactDirectory(root);
-    if (canonicalAbsolutePathIsWithinRoot(stateRoot,root) || canonicalAbsolutePathIsWithinRoot(root,stateRoot))
+    if(resolve(root)!==root)throw new TypeError("configured repository root is not canonical");
+    const physical=lstatSync(root,{throwIfNoEntry:false})===undefined?root:realpathSync(root);
+    if (canonicalAbsolutePathIsWithinRoot(stateRoot,root) || canonicalAbsolutePathIsWithinRoot(root,stateRoot) ||
+        canonicalAbsolutePathIsWithinRoot(stateRoot,physical) || canonicalAbsolutePathIsWithinRoot(physical,stateRoot))
       throw new TypeError("Order authority state and target roots must be disjoint");
   }
   const path = authorityBlobPath(stateRoot,artifact,true);

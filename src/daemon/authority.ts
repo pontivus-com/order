@@ -6,7 +6,7 @@ import {
   type RunEventId,
   ApprovalSchema,
   type AuthorityRef,
-  AuthorityRefSchema,
+  type OrderAuthorityCatalog,
   type ArtifactRef,
   type ArtifactRefId,
   ArtifactRefSchema,
@@ -54,7 +54,7 @@ import {
   deduplicateArtifactsPreservingOrder,
   projectAuthorityForSources,
   resolveProjectAuthority,
-  resolveAuthorityRefClosure,
+  resolveSourceAwareAuthorityRefs,
   type PreSignoffStage,
   type ResolvedProjectAuthority,
   priorStagesForStage,
@@ -79,13 +79,14 @@ import {
   loadValidatedProjectManifest,
   parseProjectManifestText,
   repositoryPatternMatches,
-  resolveAuthorityRef,
   resolveAuthoritySources,
   resolveConcernAuthoritySources,
   resolveConcernGateIds,
   validateProjectManifestResolution,
 } from "../shell/project.ts";
-import { readArtifactBytes, readRetainedOrderAuthority } from "../shell/authority-bytes.ts";
+import { applicableOrderSource, mandatoryOrderRuntimeRefs } from "../core/authority-selection.ts";
+import { readCurrentOrderAuthorityCatalog, readCurrentOrderAuthoritySource } from "../shell/authority-catalog.ts";
+import { readArtifactBytes, readRetainedOrderAuthority, retainOrderAuthority, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 import {
   readCommittedFile,
   readWorkingTreeFile,
@@ -558,15 +559,17 @@ const resolvedContext = (
 export const resolveCurrentStageAuthority = async (
   workItem: WorkItem,
   stage: PreSignoffStage,
+  catalog?: OrderAuthorityCatalog,
 ): Promise<readonly [ProjectManifest, ResolvedProjectAuthority]> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   if (manifest.projectId !== workItem.projectId) {
     throw new TypeError("WorkItem projectId no longer matches pontivus-order.toml");
   }
   const sources = await resolveAuthoritySources(workItem.repositoryRoot, manifest);
+  const admitted = catalog ?? await readCurrentOrderAuthorityCatalog();
   return [
     manifest,
-    resolveProjectAuthority(manifest, sources),
+    resolveProjectAuthority(manifest, sources,admitted.entries.map(entry=>entry.orderSource.ref)),
   ];
 };
 
@@ -580,77 +583,32 @@ const bodyContainsAuthorityRef = (
     .some((token) => token === authorityRef);
 
 const stageTemplateAuthorityRefs = (
-  workItem: WorkItem,
-  stage: PreSignoffStage,
-  authority: ResolvedProjectAuthority,
+  workItem: WorkItem, stage: PreSignoffStage,
 ): readonly AuthorityRef[] => {
-  const template = stageTemplateForSchema(workItem.schemaId, stage);
-  if (template === null) return [];
-  const reachable = new Set(authority.authorityRefs.map(([authorityRef]) => authorityRef));
-  const required = stageDocumentAuthorityRefs(workItem.schemaId, stage, template);
-  for (const authorityRef of required) {
-    if (!reachable.has(authorityRef)) {
-      throw new TypeError(
-        "stage template AuthorityRef is not reachable in " + stage + " context: " + authorityRef,
-      );
-    }
-  }
-  return required;
+  const template=stageTemplateForSchema(workItem.schemaId,stage);
+  return template===null?[]:stageDocumentAuthorityRefs(workItem.schemaId,stage,template);
 };
 
 const stageArtifactAuthorityRefs = (
-  workItem: WorkItem,
-  manifest: ProjectManifest,
+  workItem: WorkItem, manifest: ProjectManifest, authority: ResolvedProjectAuthority,
   artifact: ArtifactRef,
-): readonly AuthorityRef[] => {
-  const role = artifact.role;
-  if (role !== "R1" && role !== "R2" && role !== "DESIGN" && role !== "PLAN" && role !== "R3") {
+): Readonly<{mandatory:readonly AuthorityRef[];explicit:readonly AuthorityRef[];projectOnly:readonly AuthorityRef[]}> => {
+  const role=artifact.role;
+  if(role!=="R1"&&role!=="R2"&&role!=="DESIGN"&&role!=="PLAN"&&role!=="R3")
     throw new TypeError("authority declarations require a lifecycle output");
-  }
-  if (
-    artifact.workItemId !== workItem.id ||
-    artifact.repositoryPath !== workItemDocumentPath(manifest.workItems.root, workItem.id, role)
-  ) {
+  if(artifact.orderSource!==undefined||artifact.workItemId!==workItem.id||
+    artifact.repositoryPath!==workItemDocumentPath(manifest.workItems.root,workItem.id,role))
     throw new TypeError("authority declarations require the exact canonical WorkItem output");
-  }
-  const bytes = readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath);
-  if (sha256(bytes) !== artifact.sha256) {
-    throw new TypeError("authority declaration output bytes are stale");
-  }
-  const markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  return [
-    ...stageDocumentAuthorityRefs(workItem.schemaId, role, markdown),
-    ...authorityDispositionOwnerRefs(workItem.schemaId, role, markdown),
-    ...(role === "PLAN"
-      ? parseSignedTaskBlockFromPlan(bytes).tasks.flatMap((task) => [
-          ...task.acceptanceRefs, ...task.authorityRefs,
-        ])
-      : []),
-  ];
-};
-
-const explicitUpstreamAuthorityRefs = (
-  workItem: WorkItem,
-  manifest: ProjectManifest,
-  authority: ResolvedProjectAuthority,
-  upstreamArtifacts: readonly ArtifactRef[],
-): readonly AuthorityRef[] => {
-  if (workItem.schemaId.endsWith("-v2")) {
-    return upstreamArtifacts.flatMap((artifact) =>
-      stageArtifactAuthorityRefs(workItem, manifest, artifact)
-    );
-  }
-  // Retained v1 pins keep their published historical selection policy.
-  const bodies = upstreamArtifacts.map((artifact) =>
-    new TextDecoder().decode(
-      readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath),
-    )
-  );
-  return authority.authorityRefs
-    .map(([authorityRef]) => authorityRef)
-    .filter((authorityRef) =>
-      bodies.some((body) => bodyContainsAuthorityRef(body, authorityRef))
-    );
+  const bytes=readWorkingTreeFile(workItem.repositoryRoot,artifact.repositoryPath);
+  if(sha256(bytes)!==artifact.sha256)throw new TypeError("authority declaration output bytes are stale");
+  const markdown=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+  const mandatory=stageTemplateAuthorityRefs(workItem,role);
+  const explicit=workItem.schemaId.endsWith("-v2")
+    ? stageDocumentAuthorityRefs(workItem.schemaId,role,markdown).filter(ref=>!mandatory.includes(ref))
+    : authority.authorityRefs.map(([ref])=>ref).filter(ref=>!mandatory.includes(ref)&&bodyContainsAuthorityRef(markdown,ref));
+  return {mandatory,explicit:[...explicit,...(role==="PLAN"?
+    parseSignedTaskBlockFromPlan(bytes).tasks.flatMap(task=>[...task.acceptanceRefs,...task.authorityRefs]):[])],
+    projectOnly:authorityDispositionOwnerRefs(workItem.schemaId,role,markdown)};
 };
 
 const applicableAuthorityPaths = async (
@@ -658,6 +616,7 @@ const applicableAuthorityPaths = async (
   stage: PreSignoffStage,
   manifest: ProjectManifest,
   authority: ResolvedProjectAuthority,
+  catalog: OrderAuthorityCatalog,
   upstreamArtifacts: readonly ArtifactRef[],
   producingOutput: ArtifactRef | null,
 ): Promise<Readonly<{
@@ -666,40 +625,28 @@ const applicableAuthorityPaths = async (
     authorityLayer: NonNullable<ArtifactRef["authorityLayer"]>;
   }>[];
   concernOnly: readonly RepositoryPath[];
+  orderRefs:readonly AuthorityRef[];
 }>> => {
-  const currentV2 = workItem.schemaId.endsWith("-v2");
-  if (currentV2 && producingOutput !== null && producingOutput.role !== stage) {
+  const currentV2=workItem.schemaId.endsWith("-v2");
+  if(currentV2&&producingOutput!==null&&producingOutput.role!==stage)
     throw new TypeError("producing output does not belong to the current stage");
-  }
-  const applicableRefs = new Set<AuthorityRef>([
-    ...stageTemplateAuthorityRefs(workItem, stage, authority),
-    ...(currentV2 ? manifest.stageAuthorityRefs[stage] ?? [] : []),
-    ...explicitUpstreamAuthorityRefs(workItem, manifest, authority, upstreamArtifacts),
-    ...(currentV2 && producingOutput !== null
-      ? stageArtifactAuthorityRefs(workItem, manifest, producingOutput)
-      : []),
-    ...authority.overrides.map((rule) => rule.authorityRef),
-    ...authority.extensions.map((rule) => rule.authorityRef),
-  ]);
-  const reachableRefs = new Map(authority.authorityRefs);
-  for (const defaultRuleId of authority.inheritedDefaultRuleIds) {
-    const parsed = AuthorityRefSchema.safeParse(defaultRuleId);
-    if (parsed.success && reachableRefs.has(parsed.data)) {
-      applicableRefs.add(parsed.data);
-    }
-  }
-
-  const applicablePaths = new Set<RepositoryPath>();
-  const exactRefs = currentV2
-    ? resolveAuthorityRefClosure(authority, manifest.refDependencies, [...applicableRefs])
-    : applicableRefs;
-  for (const authorityRef of exactRefs) {
-    const path = reachableRefs.get(authorityRef);
-    if (path === undefined) {
-      throw new TypeError(
-        "applicable AuthorityRef is not reachable in " + stage + " context: " + authorityRef,
-      );
-    }
+  const declarations=[...upstreamArtifacts,...(currentV2&&producingOutput!==null?[producingOutput]:[])]
+    .map(artifact=>stageArtifactAuthorityRefs(workItem,manifest,authority,artifact));
+  const mandatory=[...mandatoryOrderRuntimeRefs,...authority.inheritedDefaultRuleIds,
+    ...stageTemplateAuthorityRefs(workItem,stage),...declarations.flatMap(value=>value.mandatory)];
+  const explicit=[...(currentV2?manifest.stageAuthorityRefs[stage]??[]:[]),
+    ...declarations.flatMap(value=>value.explicit)];
+  const projectOnly=[...authority.overrides.map(rule=>rule.authorityRef),...authority.extensions.map(rule=>rule.authorityRef),
+    ...declarations.flatMap(value=>value.projectOnly)];
+  const replaced=new Set<AuthorityRef>(authority.overrides.map(rule=>rule.defaultRuleId));
+  const refs=resolveSourceAwareAuthorityRefs(authority,
+    catalog.entries.map(entry=>entry.orderSource.ref).filter(ref=>!replaced.has(ref)),
+    currentV2?manifest.refDependencies:{},mandatory,explicit,projectOnly);
+  const reachableRefs=new Map(authority.authorityRefs);
+  const applicablePaths=new Set<RepositoryPath>();
+  for(const ref of refs.projectRefs){
+    const path=reachableRefs.get(ref);
+    if(path===undefined)throw new TypeError("project authority is not reachable: "+ref);
     applicablePaths.add(path);
   }
 
@@ -735,6 +682,7 @@ const applicableAuthorityPaths = async (
   return {
     resolved,
     concernOnly: concernPaths.filter((path) => !resolvedPaths.has(path)),
+    orderRefs:refs.orderRefs,
   };
 };
 
@@ -998,7 +946,8 @@ export const resolveStageContextState = async (
   const validated = await revalidateWorkItemSource(runtime, workItem.id);
   workItem = validated.workItem;
   const source = validated.source;
-  const [manifest, authority] = await resolveCurrentStageAuthority(workItem, stage);
+  const catalog=await readCurrentOrderAuthorityCatalog();
+  const [manifest, authority] = await resolveCurrentStageAuthority(workItem, stage,catalog);
   const resolveCurrentArtifact = (
     path: RepositoryPath,
     role: ArtifactRef["role"],
@@ -1030,6 +979,7 @@ export const resolveStageContextState = async (
     stage,
     manifest,
     authority,
+    catalog,
     priorOutputs,
     workItem.schemaId.endsWith("-v2")
       ? producingOutput === undefined
@@ -1054,6 +1004,30 @@ export const resolveStageContextState = async (
     artifacts.push(
       await resolveCurrentArtifact(path, "GOVERNANCE", null),
     );
+  }
+  const bytesByPath=new Map<RepositoryPath,Uint8Array>();
+  for(const ref of applicable.orderRefs){
+    const entry=catalog.entries.find(value=>value.orderSource.ref===ref);
+    if(entry===undefined)throw new TypeError("Order catalog reference is absent: "+ref);
+    let bytes=bytesByPath.get(entry.repositoryPath);
+    if(bytes===undefined){
+      bytes=await readCurrentOrderAuthoritySource(catalog,entry.repositoryPath);
+      bytesByPath.set(entry.repositoryPath,bytes);
+    }
+    const artifact=ArtifactRefSchema.parse({
+      id:newArtifactRefId(),workItemId:workItem.id,repositoryPath:entry.repositoryPath,
+      role:"GOVERNANCE",authorityLayer:entry.authorityLayer,sha256:entry.sha256,gitCommit:catalog.gitCommit,
+      orderSource:applicableOrderSource(entry,authority.inheritedDefaultRuleIds),
+    });
+    verifyOrderAuthorityBytes(artifact,bytes);
+    if(materializeArtifacts){
+      retainOrderAuthority(runtime.stateRoot,runtime.config.repositoryRoots,artifact,bytes);
+      const {id:_,...snapshot}=artifact;
+      const existing=findArtifactSnapshot(runtime.database,snapshot);
+      if(existing!==null){artifacts.push(existing);continue;}
+      storeArtifact(runtime.database,artifact);
+    }
+    artifacts.push(artifact);
   }
 
   artifacts.push(
@@ -1420,7 +1394,7 @@ export const approvalContextForRun = async (
 const currentApprovalMaterialSet = async (
   runtime: CoordinatorRuntime,
   approval: Approval,
-): Promise<readonly ArtifactRef[]> => {
+): Promise<Readonly<{material:readonly ArtifactRef[];staleStage:PreSignoffStage|null}>> => {
   const workItem = getWorkItem(runtime, approval.workItemId);
   const closure = approvalClosure(runtime, approval);
   const signed = deduplicateArtifacts([closure.plan, closure.r3, ...closure.material]);
@@ -1436,14 +1410,14 @@ const currentApprovalMaterialSet = async (
     signedManifest.repositoryPath,
   );
   if (sha256(currentManifestBytes) !== signedManifest.sha256) {
-    return [
+    return {material:[
       await inspectCurrentFileArtifact(
         workItem,
         signedManifest.repositoryPath,
         "PROJECT_MANIFEST",
         null,
       ),
-    ];
+    ],staleStage:"R1"};
   }
 
   const currentState = await resolveStageContextState(
@@ -1479,7 +1453,7 @@ const currentApprovalMaterialSet = async (
     }
   }
 
-  return deduplicateArtifacts(current);
+  return {material:deduplicateArtifacts(current),staleStage:currentState.staleStage};
 };
 
 const changedMaterialOwners = (
@@ -1540,13 +1514,14 @@ export const approvalFreshness = async (
   const signed = deduplicateArtifacts([closure.plan, closure.r3, ...closure.material]);
   const current = await currentApprovalMaterialSet(runtime, approval);
 
-  if (approvalMaterialIsFresh(signed, current)) {
+  if (current.staleStage!==null) return {fresh:false,changedOwners:[current.staleStage]};
+  if (approvalMaterialIsFresh(signed, current.material)) {
     return { fresh: true, changedOwners: [] };
   }
 
   return {
     fresh: false,
-    changedOwners: changedMaterialOwners(signed, current),
+    changedOwners: changedMaterialOwners(signed, current.material),
   };
 };
 

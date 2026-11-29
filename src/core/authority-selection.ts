@@ -61,9 +61,9 @@ const contractsV3=definition(contracts+"-V3","P6",[...sections(5,6,13,14,39),...
 const documentsV1=definition(documents+"-V1","P3",sections(3,4,5,6,7,9));
 const disposition=h("### GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION");
 const documentsV2=definition(documents+"-V2","P3",[...sections(3,4,5,6,7,9),disposition]);
-const specificationV1=definition(specification+"-V1","P6",sections(1,2,3,4,5));
+const specificationV1=definition(specification+"-V1","P3",sections(1,2,3,4,5));
 const topology=h("### GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW");
-const specificationV2=definition(specification+"-V2","P6",sections(1,2,3,4,5));
+const specificationV2=definition(specification+"-V2","P3",sections(1,2,3,4,5));
 
 export const orderAuthoritySelectors:Readonly<Record<string,Selection>>={
   ...defaultRules,
@@ -76,7 +76,7 @@ export const orderAuthoritySelectors:Readonly<Record<string,Selection>>={
   [documents]:documentsV2,[documents+"-V1"]:documentsV1,[documents+"-V2"]:documentsV2,
   "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION":definition(documents+"-V2","P3",[disposition]),
   [specification]:specificationV2,[specification+"-V1"]:specificationV1,[specification+"-V2"]:specificationV2,
-  "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW":definition(specification+"-V2","P6",[topology]),
+  "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW":definition(specification+"-V2","P3",[topology]),
 };
 
 export const mandatoryOrderRuntimeRefs = [
@@ -108,10 +108,12 @@ const exactSpan = (text:string,selector:Selector):Range=>{
   const index=found[0]!;
   const start=lines[index]!.index!;
   const depth=selector.kind==="heading"?/^#+/.exec(lineText(lines[index]!))![0].length:0;
+  const listItem=/^(?:\d+\. |- )/.test(lineText(lines[index]!));
   let cursor=index+1;
   for(;cursor<lines.length;cursor++){
     const content=lineText(lines[cursor]!);
-    if(selector.kind==="paragraph"?content.trim()==="":
+    if(selector.kind==="paragraph"?(content.trim()===""||/^#{1,6} /.test(content)||
+       (listItem&&/^(?:\d+\. |- )/.test(content))):
       new RegExp("^#{1,"+depth+"} ").test(content))break;
   }
   const end=lines[cursor]?.index??text.length;

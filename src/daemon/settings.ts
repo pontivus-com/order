@@ -22,6 +22,7 @@ import {
   type UpdateReferenceRoots,
   type WorkItemId,
 } from "../core/contracts.ts";
+import { readCurrentOrderAuthorityCatalog } from "../shell/authority-catalog.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
 import {
   proveConfiguredDirectoryRoots,
@@ -279,8 +280,8 @@ const providerReadinessBlockers = async (
 ): Promise<readonly InstallationReadiness["blockers"][number][]> => {
   const runtime = owner.current;
   const blockers: InstallationReadiness["blockers"][number][] = [];
-  const accounts = await openCodeAccountState(runtime);
-  const active = accounts.activeAccountId === null
+  const accounts = await openCodeAccountState(runtime).catch(()=>null);
+  const active = accounts === null || accounts.activeAccountId === null
     ? null
     : accounts.accounts.find((account) => account.id === accounts.activeAccountId) ?? null;
   const usableAccount = active?.status.status === "READY";
@@ -312,6 +313,9 @@ const providerReadinessBlockers = async (
   return blockers;
 };
 
+const orderAuthorityAvailable = async (): Promise<boolean> =>
+  readCurrentOrderAuthorityCatalog().then(()=>true,()=>false);
+
 export const installationReadiness = async (
   owner: CoordinatorRuntimeOwner,
 ): Promise<InstallationReadiness> => {
@@ -335,6 +339,7 @@ export const installationReadiness = async (
     blockers.push("REPOSITORY_GIT_IDENTITY_REQUIRED");
   }
 
+  if (!await orderAuthorityAvailable()) blockers.push("ORDER_AUTHORITY_REQUIRED");
   if (!referenceRootsAreReady(runtime.config)) {
     blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
@@ -362,6 +367,7 @@ const affectedProductiveBlockers = async (
       blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
     }
   }
+  if (!await orderAuthorityAvailable()) blockers.push("ORDER_AUTHORITY_REQUIRED");
   if (includeReferenceRoots && !referenceRootsAreReady(runtime.config)) {
     blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
@@ -395,6 +401,7 @@ export const requireStageRunReadiness = async (
 export const executionReadyRepositoryRoots = async (
   owner: CoordinatorRuntimeOwner,
 ): Promise<readonly string[]> => {
+  if (!await orderAuthorityAvailable()) return [];
   const readyRoots = await readyRepositoryRoots(owner.current.config);
   const providerBlockers = await providerReadinessBlockers(owner, readyRoots);
   return providerBlockers.length === 0 ? readyRoots : [];
