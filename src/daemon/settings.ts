@@ -258,26 +258,15 @@ const referenceRootsAreReady = (config: OrderConfig): boolean => {
   }
 };
 
-const modelWorkspace = (
-  runtime: CoordinatorRuntime,
-  readyRoots: readonly string[],
-): string => readyRoots[0] ?? runtime.stateRoot;
-
 export const availableOpenCodeModels = async (
   owner: CoordinatorRuntimeOwner,
 ): Promise<readonly OpenCodeModelRef[]> => {
   const runtime = owner.current;
-  const roots = await readyRepositoryRoots(runtime.config);
-  return listAvailableOpenCodeModels(
-    runtime.stateRoot,
-    modelWorkspace(runtime, roots),
-    runtime.environment,
-  );
+  return listAvailableOpenCodeModels(runtime.stateRoot, runtime.environment);
 };
 
 const providerReadinessBlockers = async (
   owner: CoordinatorRuntimeOwner,
-  readyRoots: readonly string[],
 ): Promise<readonly InstallationReadiness["blockers"][number][]> => {
   const runtime = owner.current;
   const blockers: InstallationReadiness["blockers"][number][] = [];
@@ -297,7 +286,6 @@ const providerReadinessBlockers = async (
     try {
       const models = await listAvailableOpenCodeModels(
         runtime.stateRoot,
-        modelWorkspace(runtime, readyRoots),
         runtime.environment,
       );
       if (!models.some((model) =>
@@ -322,9 +310,6 @@ export const installationReadiness = async (
 ): Promise<InstallationReadiness> => {
   const runtime = owner.current;
   const repositories = await connectedRepositoryStates(runtime.config);
-  const readyRoots = repositories
-    .filter((state) => state.status === "READY")
-    .map((state) => state.repositoryRoot);
   const blockers: InstallationReadiness["blockers"][number][] = [];
 
   if (runtime.config.repositoryRoots.length === 0) {
@@ -345,7 +330,7 @@ export const installationReadiness = async (
     blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
 
-  blockers.push(...await providerReadinessBlockers(owner, readyRoots));
+  blockers.push(...await providerReadinessBlockers(owner));
 
   return InstallationReadinessSchema.parse({
     ready: blockers.length === 0,
@@ -373,8 +358,7 @@ const affectedProductiveBlockers = async (
   if (includeReferenceRoots && !referenceRootsAreReady(runtime.config)) {
     blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
-  const readyRoots = await readyRepositoryRoots(runtime.config);
-  blockers.push(...await providerReadinessBlockers(owner, readyRoots));
+  blockers.push(...await providerReadinessBlockers(owner));
   return [...new Set(blockers)];
 };
 
@@ -405,7 +389,7 @@ export const executionReadyRepositoryRoots = async (
 ): Promise<readonly string[]> => {
   if (!await orderAuthorityAvailable()) return [];
   const readyRoots = await readyRepositoryRoots(owner.current.config);
-  const providerBlockers = await providerReadinessBlockers(owner, readyRoots);
+  const providerBlockers = await providerReadinessBlockers(owner);
   return providerBlockers.length === 0 ? readyRoots : [];
 };
 

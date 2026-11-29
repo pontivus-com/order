@@ -125,6 +125,15 @@ const server = Bun.serve({
     }
 
     if (request.method === "GET" && url.pathname === "/api/model") {
+      if (config.modelRecordPath) {
+        writeFileSync(config.modelRecordPath, JSON.stringify({
+          cwd: process.cwd(), integrationListCount,
+          location: url.searchParams.get("location[directory]"),
+        }));
+      }
+      if (config.requireModelIntegrationReady && integrationListCount <= (config.integrationUnavailableCount ?? 0)) {
+        return json({ message: "Location plugins did not finish activating" }, 503);
+      }
       return json({
         location: { directory: process.cwd() },
         data: config.models ?? [
@@ -552,7 +561,11 @@ describe("OpenCode shell", () => {
   it("lists only enabled exact models from the private V2 catalog", () => {
     const workspace = tempDir("order-opencode-models-");
     const state = tempDir("order-opencode-models-state-");
+    const modelRecord = join(workspace, "model-record.json");
     const binary = createFakeOpenCode(workspace, {
+      integrationUnavailableCount: 2,
+      requireModelIntegrationReady: true,
+      modelRecordPath: modelRecord,
       models: [
         { providerID: "zeta", id: "disabled", enabled: false },
         { providerID: "opencode", id: "glm-5.3-flash-free", enabled: true },
@@ -564,7 +577,6 @@ describe("OpenCode shell", () => {
       const o = await import("./src/shell/opencode.ts");
       console.log(JSON.stringify(await o.listAvailableOpenCodeModels(
         ${JSON.stringify(state)},
-        ${JSON.stringify(workspace)},
         process.env,
       )));
     `, providerEnvironment(binary)) as unknown[];
@@ -573,6 +585,10 @@ describe("OpenCode shell", () => {
       { providerID: "anthropic", id: "claude" },
       { providerID: "opencode", id: "glm-5.3-flash-free" },
     ]);
+    const observation = JSON.parse(readFileSync(modelRecord, "utf8"));
+    expect(observation.cwd).toBe(join(state, "opencode", "account-control"));
+    expect(observation.location).toBe(observation.cwd);
+    expect(observation.integrationListCount).toBeGreaterThanOrEqual(3);
   });
 
   it("waits for account integration registration before reading saved accounts", () => {

@@ -780,17 +780,13 @@ export const cancelOpenCodeAccountOAuth = async (
 
 export const listAvailableOpenCodeModels = async (
   stateRoot: string,
-  workspace: string,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
 ): Promise<readonly OpenCodeModelRef[]> => {
-  const provider = await startOpenCodeProviderProcess(
-    stateRoot,
-    workspace,
-    sourceEnvironment,
-  );
+  // Model discovery is installation-owned control, not productive project work.
+  const provider = await startOpenCodeAccountControl(stateRoot, sourceEnvironment);
   try {
     const result = await provider.client.model.list(
-      { location: { directory: workspace } },
+      { location: { directory: provider.workspace } },
       { signal: withDeadlineSignal(provider.deadline, Math.max(1, provider.deadline - Date.now())) },
     );
     const models = new Map<string, OpenCodeModelRef>();
@@ -806,7 +802,7 @@ export const listAvailableOpenCodeModels = async (
       (left.providerID + "/" + left.id).localeCompare(right.providerID + "/" + right.id)
     );
   } finally {
-    await provider.process.terminate();
+    await stopOpenCodeAccountControl(provider);
   }
 };
 

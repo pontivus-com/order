@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Resolve installation model discovery through the existing private OpenCode account-control workspace and its bounded integration-readiness admission, independently of target repository selection.
+
 - Fix the rendered long-Project breadcrumb overflow using the pinned Astryx Link's own one-line text truncation, retaining full identity, direct queue navigation and accessible focus.
 
 - Extend productive certification with isolated account-control failure and later-Run selected-integration identity proof.

@@ -565,7 +565,7 @@ const runGuidedSetupInternal = async (
   };
   let models = existing === null
     ? []
-    : await providerOperation(workspace => listAvailableOpenCodeModels(stateRoot, workspace, environment), () => []);
+    : await providerOperation(() => listAvailableOpenCodeModels(stateRoot, environment), () => []);
   if (installerRoots !== null && models.length > 0) {
     const choice = (await question("Retain saved OpenCode credentials or login again? [retain/login]: ")).trim().toLowerCase();
     if (choice === "login") models = [];
@@ -604,7 +604,7 @@ const runGuidedSetupInternal = async (
     ));
     if (login.cancelled) return 130;
     if (login.exitCode !== 0) return login.exitCode;
-    models = await providerOperation(workspace => listAvailableOpenCodeModels(stateRoot, workspace, environment));
+    models = await providerOperation(() => listAvailableOpenCodeModels(stateRoot, environment));
   }
   if (models.length === 0) {
     throw new TypeError("no enabled OpenCode models are available after provider authentication");
