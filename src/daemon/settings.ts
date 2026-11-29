@@ -33,7 +33,7 @@ import {
   listAvailableOpenCodeModels,
 } from "../shell/opencode.ts";
 import {
-  readValidatedProjectManifestSnapshot,
+  readProjectManifestSnapshot,
   inspectProjectManifestBootstrap,
   prepareProjectRootForInstall,
   restoreInstallerManifest,
@@ -176,7 +176,7 @@ const repositoryState = async (
   }
 
   try {
-    const snapshot = await readValidatedProjectManifestSnapshot(repositoryRoot);
+    const snapshot = readProjectManifestSnapshot(repositoryRoot);
     return {
       repositoryRoot,
       status: "READY",
@@ -362,8 +362,9 @@ const affectedProductiveBlockers = async (
   if (!runtime.config.repositoryRoots.includes(repositoryRoot)) {
     blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
   } else {
-    const state = await repositoryState(repositoryRoot);
-    if (state.status !== "READY") {
+    const state = (await connectedRepositoryStates(runtime.config))
+      .find(candidate => candidate.repositoryRoot === repositoryRoot);
+    if (state?.status !== "READY") {
       blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
     }
   }
@@ -534,6 +535,7 @@ const activateConfigurationUnlocked = async (
   oldRuntime: CoordinatorRuntime,
   expectedConfigSha256: OrderConfigState["sha256"],
   proposed: OrderConfig,
+  requireCandidate: () => Promise<void> = async () => {},
 ): Promise<SettingsActivationResult> => {
   const oldSchedulerStopped = oldRuntime.schedulerStopped;
   const oldState = readOrderConfigState(oldRuntime.stateRoot);
@@ -558,7 +560,9 @@ const activateConfigurationUnlocked = async (
     await stopCoordinatorScheduler(oldRuntime);
     candidate = proposedRuntime(oldRuntime, canonical);
     candidate.schedulerStopped = true;
+    await requireCandidate();
     await reconcileSources(candidate, candidateRoots);
+    await requireCandidate();
 
     const write = writeOrderConfigExpected(
       oldRuntime.stateRoot,
@@ -572,6 +576,7 @@ const activateConfigurationUnlocked = async (
     owner.current = candidate;
 
     const readiness = await installationReadiness(owner);
+    await requireCandidate();
     await startCoordinatorScheduler(
       candidate,
       () => runReadyCoordinatorTick(owner),
@@ -655,17 +660,22 @@ export const connectRepository = async (
         undefined,command.createManifestSha256);
       if (prepared === null || prepared[1] === null) throw new TypeError("consented manifest was not created");
     }
-    const admitted = await readValidatedProjectManifestSnapshot(root);
+    const admitted = readProjectManifestSnapshot(root);
     if (admitted.sha256 !== (command.expectedManifestSha256 ?? command.createManifestSha256) ||
         admitted.manifest.projectId !== before.projectId)
       throw new TypeError("repository manifest changed before activation");
     writtenIdentity = await repairRepositoryLocalIdentity(root,command.expectedGitIdentity,command.authorName,command.authorEmail);
-    const observed = await repositoryState(root);
-    if (observed.status !== "READY" || observed.manifestSha256 !== admitted.sha256 ||
-        JSON.stringify(observed.gitIdentity) !== JSON.stringify(writtenIdentity))
-      throw new TypeError("repository setup drifted before configuration activation");
-    return await activateConfigurationUnlocked(owner,runtime,command.expectedConfigSha256,
-      OrderConfigSchema.parse({...current.config,repositoryRoots:[...current.config.repositoryRoots,root]}));
+    const proposed = OrderConfigSchema.parse({...current.config,repositoryRoots:[...current.config.repositoryRoots,root]});
+    const requireCandidate = async (): Promise<void> => {
+      const observed = (await connectedRepositoryStates(proposed))
+        .find(state=>state.repositoryRoot===root);
+      if (observed?.status !== "READY" || observed.projectId !== admitted.manifest.projectId ||
+          observed.manifestSha256 !== admitted.sha256 ||
+          JSON.stringify(observed.gitIdentity) !== JSON.stringify(writtenIdentity))
+        throw new TypeError("repository setup drifted before configuration activation");
+    };
+    await requireCandidate();
+    return await activateConfigurationUnlocked(owner,runtime,command.expectedConfigSha256,proposed,requireCandidate);
   } catch (error) {
     const recovery: unknown[] = [];
     let canRestore = false;

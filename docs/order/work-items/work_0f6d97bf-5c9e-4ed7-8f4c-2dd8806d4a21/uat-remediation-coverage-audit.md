@@ -527,3 +527,7 @@ The previous SQLite tests still asserted productive v4, inserted seven values in
 ### T06 direct identity effect hardening
 
 Fixed-value writes and compensation now target the observed direct singleton rather than a broad key replacement; absent direct values use append, and full readback detects drift. Control-only direct values are invalid, not missing. Added real Git include-only and injected second-write failure/external-drift fixtures. These operations are not a cross-process atomic CAS; a conflicting writer is an explicit recovery condition. Source changes are not yet exact-candidate execution evidence.
+
+### T07 structural/activation correction
+
+Project manifest structural observation now remains independent of productive authority-source resolution. Catalog, intake, local authoring and setup use structural identity; existing productive stage/Approval boundaries retain strict authority resolution. Settings stage admission rejects duplicate project identities using the same connected observation. Add rechecks consented manifest/project/identity before source reconciliation, configuration CAS and scheduler activation. Added a daemon regression for authority disappearance/recovery while the same structural project stays available to intake. Exact-candidate execution remains outstanding.

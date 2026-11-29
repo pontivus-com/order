@@ -1677,6 +1677,46 @@ describe("daemon control plane", () => {
     expect(output.executionRoots).toEqual([readyRepository]);
   });
 
+  it("keeps a structurally valid project visible and authorable when declared authority is unavailable", () => {
+    const repository=createRepository("structural-recovery");
+    const state=tempDir("order-structural-recovery-");
+    const binary=createFakeOpenCode();
+    const output=bunEval(`
+      const cfg=await import("./src/shell/config.ts");
+      const sql=await import("./src/shell/sqlite.ts");
+      const rt=await import("./src/daemon/runtime.ts");
+      const coord=await import("./src/daemon/coordinator.ts");
+      const settings=await import("./src/daemon/settings.ts");
+      const project=await import("./src/shell/project.ts");
+      const fs=await import("node:fs");
+      const root=${JSON.stringify(repository)},state=${JSON.stringify(state)};
+      const config=cfg.buildOrderConfig(null,[root],[]);
+      cfg.writeOrderConfig(state,config);
+      const database=sql.openOrderDatabase(state),runtime=rt.createCoordinatorRuntime(database,state,process.env,config);
+      runtime.schedulerStopped=true;
+      const owner=settings.createCoordinatorRuntimeOwner(runtime);
+      fs.renameSync(root+"/AGENTS.md",root+"/authority-recovery.md");
+      const observed=await settings.connectedRepositoryStates(config);
+      const roots=await settings.readyRepositoryRoots(config);
+      const projects=await project.loadConfiguredProjects(roots);
+      const created=await coord.createWorkItem(runtime,{projectId:"structural-recovery",schemaId:"change-v1",title:"Author recovery",concernIds:["shell"]},roots);
+      let authorityFailure="";
+      try{await project.loadValidatedProjectManifest(root)}catch(error){authorityFailure=String(error)}
+      const global=await settings.installationReadiness(owner);
+      fs.renameSync(root+"/authority-recovery.md",root+"/AGENTS.md");
+      const recovered=await project.loadValidatedProjectManifest(root);
+      console.log(JSON.stringify({observed,roots,projects:projects.map(p=>p.manifest.projectId),created,authorityFailure,global,recovered:recovered.projectId}));
+      database.close();
+    `,providerEnvironment(binary,state)) as {observed:Array<{status:string;projectId:string}>;roots:string[];projects:string[];created:{id:string};authorityFailure:string;global:{blockers:string[]};recovered:string};
+    expect(output.observed[0]).toMatchObject({status:"READY",projectId:"structural-recovery"});
+    expect(output.roots).toEqual([repository]);
+    expect(output.projects).toEqual(["structural-recovery"]);
+    expect(output.created.id).toMatch(/^work_/);
+    expect(output.authorityFailure).toContain("source is not selected");
+    expect(output.global.blockers).not.toContain("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
+    expect(output.recovered).toBe("structural-recovery");
+  });
+
   it("activates connected repositories through immutable runtime replacement and rejects stale config identity", () => {
     const repository = createRepository("settings-connect");
     const state = tempDir("order-settings-connect-");

@@ -33,10 +33,18 @@ const parseToml = (text: string): unknown => {
 export const parseProjectManifestText = (text: string): ProjectManifest =>
   ProjectManifestSchema.parse(parseToml(text));
 
-export const readProjectManifest = (repositoryRoot: string): ProjectManifest => {
-  return parseProjectManifestText(new TextDecoder("utf-8", {fatal:true,ignoreBOM:true})
-    .decode(readWorkingTreeFile(repositoryRoot, "pontivus-order.toml")));
+export const readProjectManifestSnapshot = (
+  repositoryRoot: string,
+): Readonly<{ manifest: ProjectManifest; sha256: Sha256 }> => {
+  if (lstatSync(join(repositoryRoot,"gateweft.toml"),{throwIfNoEntry:false}) !== undefined)
+    throw new TypeError("legacy or conflicting project manifest requires explicit repository recovery");
+  const bytes = readWorkingTreeFile(repositoryRoot, "pontivus-order.toml");
+  const manifest = parseProjectManifestText(new TextDecoder("utf-8", {fatal:true,ignoreBOM:true}).decode(bytes));
+  return {manifest,sha256:sha256(bytes)};
 };
+
+export const readProjectManifest = (repositoryRoot: string): ProjectManifest =>
+  readProjectManifestSnapshot(repositoryRoot).manifest;
 
 export const repositoryPatternMatches = (
   pattern: RepositoryPattern,
@@ -173,12 +181,11 @@ export const loadValidatedProjectManifest = async (
 export const readValidatedProjectManifestSnapshot = async (
   repositoryRoot: string,
 ): Promise<Readonly<{ manifest: ProjectManifest; sha256: import("../core/contracts.ts").Sha256 }>> => {
-  const bytes = readWorkingTreeFile(repositoryRoot, "pontivus-order.toml");
-  const manifest = parseProjectManifestText(new TextDecoder("utf-8", {fatal:true,ignoreBOM:true}).decode(bytes));
-  await validateProjectManifestResolution(repositoryRoot, manifest);
-  if (sha256(readWorkingTreeFile(repositoryRoot,"pontivus-order.toml")) !== sha256(bytes))
+  const snapshot = readProjectManifestSnapshot(repositoryRoot);
+  await validateProjectManifestResolution(repositoryRoot, snapshot.manifest);
+  if (readProjectManifestSnapshot(repositoryRoot).sha256 !== snapshot.sha256)
     throw new TypeError("project manifest changed during observation");
-  return { manifest, sha256: sha256(bytes) };
+  return snapshot;
 };
 
 const bootstrapProjectId = (repositoryRoot: string): string => {
@@ -356,7 +363,7 @@ export const prepareProjectRootForInstall = async (
   if (existing !== undefined) {
     if (expectedBootstrapSha256 !== undefined) throw new TypeError("consented absent project manifest now exists");
     if (!existing.isFile()) throw new TypeError("project manifest is not a regular file: " + manifestPath);
-    await loadValidatedProjectManifest(repositoryRoot);
+    readProjectManifest(repositoryRoot);
     return [repositoryRoot, null];
   }
 
@@ -517,7 +524,9 @@ export const loadConfiguredProjects = async (
     }
     return {
       repositoryRoot,
-      manifest: await loadValidatedProjectManifest(repositoryRoot),
+      // Catalog membership is structural; productive authority is re-resolved
+      // by the owning stage/Approval/task boundary, not by discovery.
+      manifest: readProjectManifest(repositoryRoot),
     } satisfies ConfiguredProject;
   }));
   const ids = projects.map((project) => project.manifest.projectId);
