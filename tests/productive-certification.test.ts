@@ -242,7 +242,9 @@ const stageCertification=()=>{
     missingAuthorityStatus:z.number(),
     accountWorkspacePaths:z.array(z.string()),
     restart:z.object({interrupted:RunSchema,interruptedEvents:z.array(RunEventSchema),retry:RunSchema}),
-    account:z.object({blockedAccounts:OpenCodeAccountStateSchema,activeRejections:z.array(z.number()),renamed:OpenCodeAccountStateSchema,removed:OpenCodeAccountStateSchema,unready:InstallationReadinessSchema,missingAccountStatus:z.number()}),
+    account:z.object({blockedAccounts:OpenCodeAccountStateSchema,activeRejections:z.array(z.number()),renamed:OpenCodeAccountStateSchema,removed:OpenCodeAccountStateSchema,unready:InstallationReadinessSchema,missingAccountStatus:z.number(),
+      switched:OpenCodeAccountStateSchema,switchedRun:RunSchema,boundBefore:z.string(),boundAfter:z.string(),
+      controlFailureStatus:z.number(),controlFailureBody:z.string(),accountControlWorkspaces:z.array(z.string()).min(1)}),
     execution:z.object({executionHistory:z.array(z.object({run:RunSchema,events:z.array(RunEventSchema)})),stages:z.array(z.string()).length(8),qaHistory:z.array(CandidateReviewEventSchema),accepted:CandidateReviewEventSchema,prematureStatus:z.number(),staleSubmitStatus:z.number(),duplicateAcceptStatus:z.number(),copyValue:z.string(),targetValue:z.string()}),
   }).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
   return result;
@@ -705,6 +707,24 @@ describe(mandatoryTitle, () => {
     expect(proof.blockedAccounts.activeAccountId).not.toBeNull();
     expect(proof.blockedAccounts.mutationBlockers).toContain("ACTIVE_RUN");
     expect(proof.activeRejections.every(status=>status>=400)).toBe(true);
+  },920_000);
+  it("OC-55",()=>{
+    const proof=stageEvidence().account;
+    expect(proof.controlFailureStatus).toBeGreaterThanOrEqual(400);
+    expect(proof.controlFailureBody).not.toMatch(/unresolved.*AGENTS|instruction.*admission/i);
+    expect(new Set(proof.accountControlWorkspaces).size).toBe(1);
+    expect(proof.accountControlWorkspaces[0]).toMatch(/\/opencode\/account-control$/);
+    expect(proof.renamed.activeAccountId).toBe(proof.boundBefore);
+  },920_000);
+  it("OC-71",()=>{
+    const result=stageEvidence(),proof=result.account;
+    expect(proof.activeRejections).toHaveLength(4);
+    expect(proof.activeRejections.every(status=>status>=400)).toBe(true);
+    expect(proof.boundBefore).toBe(proof.blockedAccounts.activeAccountId);
+    expect(proof.boundAfter).toBe(proof.switched.activeAccountId);
+    expect(proof.boundAfter).not.toBe(proof.boundBefore);
+    expect(proof.switchedRun.providerSessionId).not.toBe(result.restart.retry.providerSessionId);
+    expect(proof.removed.accounts).toEqual([]);
   },920_000);
   it("PV-AUTH",()=>{
     expect(stageEvidence().auth).toEqual({anonymous:401,health:200,connected:303,reused:401,rejectedOrigin:403,

@@ -32,6 +32,11 @@ if [[ "${1:-}" == "serve" ]]; then
   # productive scenario or consume its exchanges.
   if [[ -z "${OPENCODE_CONFIG_DIR:-}" ]]; then
     unset OPENCODE_DRIVE
+    printf '%s\n' "$PWD" >> "${root}/account-control-workspaces"
+    if [[ -f "${root}/account-control-failure" ]]; then
+      echo "Certification: isolated account-control startup fault" >&2
+      exit 94
+    fi
     exec "${real}" "$@"
   fi
   if [[ -f "${root}/case-queue" ]]; then

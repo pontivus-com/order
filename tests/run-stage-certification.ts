@@ -27,7 +27,7 @@ const op:typeof import("../src/shell/opencode.ts")=await import(installed("src/s
 const runtime:typeof import("../src/shell/runtime.ts")=await import(installed("src/shell/runtime.ts"));
 const sources:typeof import("../src/core/work-item-source.ts")=await import(installed("src/core/work-item-source.ts"));
 const hash=(text:string)=>"sha256:"+createHash("sha256").update(text).digest("hex");
-const assert=(condition:unknown,detail:string):void=>{if(!condition)throw new Error(detail);};
+const assert: (condition:unknown,detail:string)=>asserts condition=(condition,detail)=>{if(!condition)throw new Error(detail);};
 
 const target=join(root,"adopter"),state=join(root,"state"),harness=join(root,"drive"),home=join(root,"home");
 for(const path of [target,state,harness,home,join(target,"docs"),join(target,"src")])mkdirSync(path);
@@ -623,19 +623,38 @@ try{
   writeFileSync(instructionPath,instructionBefore+"\nNew canonical project constraint.\n");
   try{const response=await request("POST","/api/runs/"+instructionDrift.run.id+"/input",{text:"Continue",requestEventId:instructionDrift.question.id});await failure(instructionDrift.item,instructionDrift.run,"OC-49",response.status);}
   finally{writeFileSync(instructionPath,instructionBefore);}
+  // Two real saved simulated credentials; only the actual Order command
+  // may switch their selected identity during the certification exercise.
+  const secondaryControl=await op.startOpenCodeAccountControl(state,env);
+  try{
+    await secondaryControl.client.credential.create({
+      integrationID:"opencode",label:"certification secondary",value:{
+        type:"oauth",methodID:"device",refresh:"order-secondary-refresh",access:"order-secondary-access",
+        expires:Date.now()+86_400_000,metadata:{orgName:"Secondary certification"},
+      },activate:false,
+    });
+  }finally{await op.stopOpenCodeAccountControl(secondaryControl);}
   const restart=await waiting("Research interrupted by daemon restart");
   const accountState=async()=>OpenCodeAccountStateSchema.parse(await json("GET","/api/opencode/accounts"));
   const blockedAccounts=await accountState();
   assert(blockedAccounts.activeAccountId!==null&&blockedAccounts.mutationBlockers.includes("ACTIVE_RUN"),"account mutation guard missing");
   const accountId=blockedAccounts.activeAccountId!;
+  const secondaryAccount=blockedAccounts.accounts.find(account=>account.label==="certification secondary");
+  assert(secondaryAccount!==undefined&&!secondaryAccount.active,"secondary credential not inactive");
+  const secondaryUrl="/api/opencode/accounts/"+encodeURIComponent(secondaryAccount.id);
+  const boundBefore=daemon.coordinator.activeProviders.get(restart.run.id)?.trustedAccountId;
+  assert(boundBefore===accountId,"active productive session was not bound to the selected credential");
   const accountUrl="/api/opencode/accounts/"+encodeURIComponent(accountId);
   const activeRejections=await Promise.all([
-    request("POST",accountUrl+"/activate",{expectedActiveAccountId:accountId}),
+    request("POST",secondaryUrl+"/activate",{expectedActiveAccountId:accountId}),
     request("DELETE",accountUrl,{expectedActiveAccountId:accountId}),
     request("POST","/api/opencode/accounts/login",{label:"Blocked account"}),
     request("PATCH",accountUrl,{label:"Blocked rename"}),
   ]).then(responses=>responses.map(response=>response.status));
   assert(activeRejections.every(status=>status>=400),"active Run allowed account mutation");
+  assert((await accountState()).activeAccountId===accountId&&
+    daemon.coordinator.activeProviders.get(restart.run.id)?.trustedAccountId===boundBefore,
+    "blocked mutation altered active integration");
   await daemon.stop();daemon=await server.startOrderDaemon(env);
   const openedAgain=await request("POST","/api/auth/connect-token",{},{Authorization:"Bearer "+token});
   if(openedAgain.status!==200)throw new Error("Restart token admission failed");
@@ -649,11 +668,37 @@ try{
   const retry=await waitRun(restart.item,retryRun,"WAITING_FOR_INPUT");await settle(retryCase);
   assert(retry.id!==restart.run.id&&retry.providerSessionId!==restart.run.providerSessionId,"restart reused lost Run/session");
   await json("POST","/api/runs/"+retry.id+"/cancel",{});
+  const switched=OpenCodeAccountStateSchema.parse(await json("POST",secondaryUrl+"/activate",{expectedActiveAccountId:accountId}));
+  assert(switched.activeAccountId===secondaryAccount.id,"actual saved-account selection failed");
+  const switchedRun=await waiting("Research under newly selected Console identity");
+  const boundAfter=daemon.coordinator.activeProviders.get(switchedRun.run.id)?.trustedAccountId;
+  assert(boundAfter===secondaryAccount.id&&switchedRun.run.providerSessionId!==retry.providerSessionId,
+    "later Run did not use newly selected integration");
+  await json("POST","/api/runs/"+switchedRun.run.id+"/cancel",{});
+  const restoredSelection=OpenCodeAccountStateSchema.parse(await json("POST",accountUrl+"/activate",{expectedActiveAccountId:secondaryAccount.id}));
+  assert(restoredSelection.activeAccountId===accountId,"original selected credential not restored");
+  await json("DELETE",secondaryUrl,{expectedActiveAccountId:accountId});
+  // Actual account-control startup failure must affect the control request,
+  // not create a productive Run or classify repository instructions as faulty.
+  const runsBeforeControlFailure=JSON.stringify(await runs(restart.item));
+  writeFileSync(join(harness,"account-control-failure"),"fault\n");
+  let controlFailureStatus:number;
+  let controlFailureBody:string;
+  try{
+    const response=await request("GET","/api/opencode/accounts");
+    controlFailureStatus=response.status;controlFailureBody=await response.text();
+    assert(controlFailureStatus>=400&&!/unresolved.*AGENTS|instruction.*admission/i.test(controlFailureBody),"account control fault mislabeled as project admission");
+    assert(JSON.stringify(await runs(restart.item))===runsBeforeControlFailure,"account control fault mutated Run history");
+  }finally{rmSync(join(harness,"account-control-failure"));}
+  assert((await accountState()).activeAccountId===accountId,"account control did not recover exact selected identity");
   const renamed=OpenCodeAccountStateSchema.parse(await json("PATCH",accountUrl,{label:"Certification renamed"}));
   assert(renamed.accounts.some(account=>account.id===accountId&&account.label==="Certification renamed"),"actual account rename failed");
   const accountWorkspace=join(state,"opencode","account-control");
   const accountWorkspacePaths=readdirSync(accountWorkspace,{recursive:true}).map(String);
   assert(!accountWorkspacePaths.some(path=>path.endsWith("AGENTS.md")),"account workspace contains project instructions");
+  const accountControlWorkspaces=readFileSync(join(harness,"account-control-workspaces"),"utf8").trim().split("\n");
+  assert(accountControlWorkspaces.length>0&&accountControlWorkspaces.every(path=>path===accountWorkspace),
+    "account-control process was launched outside its private workspace");
   const removed=OpenCodeAccountStateSchema.parse(await json("DELETE",accountUrl,{expectedActiveAccountId:accountId}));
   assert(removed.activeAccountId===null&&removed.accounts.length===0,"actual account removal failed");
   const unready=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
@@ -666,7 +711,8 @@ try{
       unauthorizedToken:unauthorizedToken.status,invalidToken:invalidToken.status,invalidReadiness:invalidReadiness.status,bearerWork:bearerWork.status,
       expired:expiredStatus,bearerReadiness:bearerReadiness.status,browserOnlyToken:browserOnlyToken.status,browserReady:browserReadiness.ready},
     settingsProof,sourceProof,approvalProof,missingAuthorityStatus,staleQaObservation:staleQaObservation.status,
-    accountWorkspacePaths,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
+    accountWorkspacePaths,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status,
+      switched,switchedRun:switchedRun.run,boundBefore,boundAfter,controlFailureStatus,controlFailureBody,accountControlWorkspaces},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
   console.log(JSON.stringify(observations[0]));
 }finally{
   try{await daemon.stop();}finally{for(const child of children){child.kill();await child.exited;}}

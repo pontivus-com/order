@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Extend productive certification with isolated account-control failure and later-Run selected-integration identity proof.
+
 - Extend the actual packaged HTTP certification path for authentication, signed Approval observations, consented Settings Add/identity/readback, schema-pin intake and local authoring recovery.
 
 - Keep source-root containment in its filesystem owner, reject symbolic-link ancestors before catalog admission or directory creation, and cover missing authority with the actual stage ingress.
