@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Repository-local Git identity: exact direct-local observation, guarded repair, guided setup and Settings editing; ambiguous values no longer silently supply commit authors.
+
 - Workbench remediation: integrate Project queue navigation and switching into the compact application header; keep project context in guarded browser navigation.
 
 - Place formal remediation QA exclusively at T11.2 after canonical reconciliation and exact final technical verification/install; define final-only findings/retest/acceptance and AC-14 while preserving all intermediate architecture and implementation checks; record conditional staged implementation readiness.

@@ -15,6 +15,7 @@ import {
   CommitWorkItemDocumentationSchema,
   ConnectRepositorySchema,
   ConnectedRepositoryStateSchema,
+  UpdateRepositoryGitIdentitySchema,
   CreateWorkItemSourceSchema,
   DisconnectRepositorySchema,
   ExpectedHashMarkdownWriteSchema,
@@ -56,6 +57,7 @@ import {
   type CommitWorkItemDocumentation,
   type ConnectRepository,
   type ConnectedRepositoryState,
+  type UpdateRepositoryGitIdentity,
   type CreateWorkItemSource,
   type DisconnectRepository,
   type ExpectedHashMarkdownWrite,
@@ -536,6 +538,14 @@ export const connectRepository = async (
     "/api/settings/repositories/connect",
     mutation("POST", ConnectRepositorySchema.parse(input)),
   );
+
+export const updateRepositoryGitIdentity = async (
+  input: UpdateRepositoryGitIdentity,
+): Promise<ConnectedRepositoryState> =>
+  ConnectedRepositoryStateSchema.parse(await json(
+    "/api/settings/repositories/git-identity",
+    mutation("PUT", UpdateRepositoryGitIdentitySchema.parse(input)),
+  ));
 
 export const disconnectRepository = async (
   input: DisconnectRepository,

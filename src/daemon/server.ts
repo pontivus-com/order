@@ -22,6 +22,7 @@ import {
   ArtifactRefIdSchema,
   CommitWorkItemDocumentationSchema,
   ConnectRepositorySchema,
+  UpdateRepositoryGitIdentitySchema,
   DisconnectRepositorySchema,
   MigrateWorkItemDocumentRootSchema,
   CreateWorkItemSourceSchema,
@@ -120,6 +121,7 @@ import {
   availableOpenCodeModels,
   connectRepository,
   connectedRepositoryStates,
+  updateRepositoryGitIdentity,
   createCoordinatorRuntimeOwner,
   disconnectRepository,
   installationReadiness,
@@ -634,6 +636,11 @@ const routeApi = async (
       ConnectRepositorySchema.parse(await readJsonBody(request))
     );
     return jsonResponse(await connectRepository(owner, body));
+  }
+  if (request.method === "PUT" && url.pathname === "/api/settings/repositories/git-identity") {
+    const body = await parseRequest(async () =>
+      UpdateRepositoryGitIdentitySchema.parse(await readJsonBody(request)));
+    return jsonResponse(await updateRepositoryGitIdentity(owner, body));
   }
   if (request.method === "POST" && url.pathname === "/api/settings/repositories/disconnect") {
     const body = await parseRequest(async () =>

@@ -3,6 +3,9 @@ import { isAbsolute, join, relative, sep } from "node:path";
 
 import {
   InstallationReadinessSchema,
+  admittedGitIdentityValue,
+  gitIdentityValueStatus,
+  GitIdentityValueSchema,
   OrderConfigSchema,
   type InstallationReadiness,
   type LegacyOrderConfigV2,
@@ -38,6 +41,8 @@ import {
 import {
   createWorkingTreeFileExclusive,
   readWorkingTreeFile,
+  repositoryLocalIdentity,
+  repairRepositoryLocalIdentity,
 } from "./repository.ts";
 import { loadDaemonToken, resolveStateRoot, sha256 } from "./runtime.ts";
 import {
@@ -670,6 +675,24 @@ const runGuidedSetupInternal = async (
     : OrderConfigSchema.parse({
         version: 4, model: selectedModel, repositoryRoots, referenceRoots,
       });
+  // Establish local attribution only after the operator sees the exact root
+  // and the observed/proposed values; established recovery remains nonmutating.
+  for (const root of config.repositoryRoots) {
+    const before = await repositoryLocalIdentity(root);
+    const name = admittedGitIdentityValue(before.authorNameValues);
+    const email = admittedGitIdentityValue(before.authorEmailValues);
+    if (name !== null && email !== null) continue;
+    if ([before.authorNameValues, before.authorEmailValues].some(values =>
+      ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values))))
+      throw new TypeError("Repair ambiguous or invalid repository-local Git identity for " + root);
+    const desiredName = name ?? GitIdentityValueSchema.parse((await question("Git author name for " + root + ": ")).trim());
+    const desiredEmail = email ?? GitIdentityValueSchema.parse((await question("Git author email for " + root + ": ")).trim());
+    writeStdout("Repository-local Git identity: " + root + "\nCurrent: " + JSON.stringify(before) +
+      "\nProposed: " + JSON.stringify({ authorName: desiredName, authorEmail: desiredEmail }) + "\n");
+    if ((await question("Confirm repository-local Git identity? [yes/no]: ")).trim().toLowerCase() !== "yes")
+      return 130;
+    await repairRepositoryLocalIdentity(root, before, desiredName, desiredEmail);
+  }
   writeOrderConfig(stateRoot, config, publication);
   writeStdout(
     upgrading

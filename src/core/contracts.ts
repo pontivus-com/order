@@ -212,12 +212,30 @@ export const OrderConfigStateSchema = z.strictObject({
   sha256: Sha256Schema,
 });
 
+export const RepositoryGitIdentitySchema = z.strictObject({
+  authorNameValues: z.array(z.string()).readonly(),
+  authorEmailValues: z.array(z.string()).readonly(),
+});
+export type RepositoryGitIdentity = Readonly<z.infer<typeof RepositoryGitIdentitySchema>>;
+export const GitIdentityValueSchema = z.string().min(1).refine(
+  value => value === value.trim() && !/[\u0000-\u001f\u007f-\u009f]/.test(value),
+  "Git identity requires a nonempty trimmed value without control characters",
+);
+export const gitIdentityValueStatus = (values: readonly string[]): "MISSING" | "VALID" | "INVALID" | "AMBIGUOUS" =>
+  values.length > 1 ? "AMBIGUOUS" :
+  values.length === 0 || values[0]!.trim().length === 0 ? "MISSING" :
+  /[\u0000-\u001f\u007f-\u009f]/.test(values[0]!) ||
+  !GitIdentityValueSchema.safeParse(values[0]!.trim()).success ? "INVALID" : "VALID";
+export const admittedGitIdentityValue = (values: readonly string[]): string | null =>
+  gitIdentityValueStatus(values) === "VALID" ? values[0]!.trim() : null;
+
 export const ConnectedRepositoryStateSchema = z.strictObject({
   repositoryRoot: AbsoluteDirectoryPathSchema,
   status: z.enum(["READY", "ATTENTION"]),
   projectId: ProjectIdSchema.nullable(),
   workItemsRoot: RepositoryPathSchema.nullable(),
   manifestSha256: Sha256Schema.nullable(),
+  gitIdentity: RepositoryGitIdentitySchema.nullable(),
   attention: z.array(z.enum([
     "REPOSITORY_UNAVAILABLE",
     "REPOSITORY_IDENTITY_INVALID",
@@ -230,6 +248,7 @@ export const ConnectedRepositoryStateSchema = z.strictObject({
 export const InstallationReadinessBlockerSchema = z.enum([
   "REPOSITORY_REQUIRED",
   "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
+  "REPOSITORY_GIT_IDENTITY_REQUIRED",
   "MODEL_INVALID",
   "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
   "OPENCODE_ACCOUNT_REQUIRED",
@@ -248,6 +267,15 @@ export const ConnectRepositorySchema = z.strictObject({
   expectedConfigSha256: Sha256Schema,
   repositoryRoot: AbsoluteDirectoryPathSchema,
 });
+
+export const UpdateRepositoryGitIdentitySchema = z.strictObject({
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  expectedConfigSha256: Sha256Schema,
+  expectedGitIdentity: RepositoryGitIdentitySchema,
+  authorName: GitIdentityValueSchema,
+  authorEmail: GitIdentityValueSchema,
+});
+export type UpdateRepositoryGitIdentity = Readonly<z.infer<typeof UpdateRepositoryGitIdentitySchema>>;
 
 export const DisconnectRepositorySchema = z.strictObject({
   expectedConfigSha256: Sha256Schema,

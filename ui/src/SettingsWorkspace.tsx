@@ -7,6 +7,10 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 
 import {
   type ConnectedRepositoryState,
+  type UpdateRepositoryGitIdentity,
+  admittedGitIdentityValue,
+  gitIdentityValueStatus,
+  GitIdentityValueSchema,
   type OpenCodeModelRef,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
@@ -65,6 +69,7 @@ const invalidateSettings = async (
   queryClient: ReturnType<typeof useQueryClient>,
 ): Promise<void> => {
   await Promise.all([
+    queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemDocumentationGitStatusRoot }),
     queryClient.invalidateQueries({
       queryKey: workbenchQueryKeys.settingsConfig,
     }),
@@ -118,6 +123,10 @@ const SettingsNavigation = ({
 const RepositorySettings = () => {
   const queryClient = useQueryClient();
   const [repositoryRoot, setRepositoryRoot] = useState("");
+  const [identityEdit, setIdentityEdit] = useState<ConnectedRepositoryState | null>(null);
+  const [identityConfigHash, setIdentityConfigHash] = useState<string | null>(null);
+  const [authorName, setAuthorName] = useState("");
+  const [authorEmail, setAuthorEmail] = useState("");
   const [addRepositoryOpen, setAddRepositoryOpen] = useState(false);
   const [disconnectRepositoryRoot, setDisconnectRepositoryRoot] =
     useState<string | null>(null);
@@ -159,6 +168,20 @@ const RepositorySettings = () => {
       await invalidateSettings(queryClient);
     },
   });
+
+  const identityRepair = useMutation({
+    mutationFn: (command: UpdateRepositoryGitIdentity) => api.updateRepositoryGitIdentity(command),
+    onSuccess: async () => { setIdentityEdit(null); await invalidateSettings(queryClient); },
+    onError: async () => { await invalidateSettings(queryClient); },
+  });
+  const beginIdentityEdit = (repository: ConnectedRepositoryState): void => {
+    if (repository.gitIdentity === null || configQuery.data === undefined) return;
+    identityRepair.reset();
+    setIdentityEdit(repository);
+    setIdentityConfigHash(configQuery.data.sha256);
+    setAuthorName(admittedGitIdentityValue(repository.gitIdentity.authorNameValues) ?? "");
+    setAuthorEmail(admittedGitIdentityValue(repository.gitIdentity.authorEmailValues) ?? "");
+  };
 
   const disconnect = useMutation({
     mutationFn: (root: string) => {
@@ -408,6 +431,10 @@ const RepositorySettings = () => {
                 <WorkbenchFacts label="Repository identity" items={[
                   { id: "project", label: "Project", value: repository.projectId ?? "Repository needs attention", emphasis: "strong" },
                   { id: "git-root", label: "Git root", value: <code>{repository.repositoryRoot}</code> },
+                  { id: "git-identity", label: "Local Git identity", value: repository.gitIdentity === null
+                    ? "Observation unavailable"
+                    : "Name: " + gitIdentityValueStatus(repository.gitIdentity.authorNameValues) +
+                      " · Email: " + gitIdentityValueStatus(repository.gitIdentity.authorEmailValues) },
                   { id: "workitems", label: "WorkItem documents", value: <code>{repository.workItemsRoot ?? "Unavailable until configuration is valid"}</code> },
                 ]} />
               ),
@@ -424,6 +451,12 @@ const RepositorySettings = () => {
               ),
               actions: (
                 <div className="order-inline-actions">
+                  {repository.gitIdentity !== null && <WorkbenchAction
+                    label={"Edit Git identity for " + (repository.projectId ?? repository.repositoryRoot)}
+                    disabled={identityRepair.isPending || configQuery.data === undefined ||
+                      [repository.gitIdentity.authorNameValues, repository.gitIdentity.authorEmailValues].some(values =>
+                        ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values)))}
+                    onClick={() => beginIdentityEdit(repository)} />}
                   {repository.status === "READY" ? (
                     <WorkbenchAction
                       label={
@@ -500,6 +533,30 @@ const RepositorySettings = () => {
           }
         />} />
 
+      <WorkbenchConfirmation kind="safety" open={identityEdit !== null}
+        onOpenChange={open => { if (!open) setIdentityEdit(null); }}
+        title="Confirm repository-local Git identity"
+        description={identityEdit === null ? null : <>
+          <p>Only this repository's direct-local Git values will be changed. No commit will be created.</p>
+          <WorkbenchFacts label="Observed identity" items={[
+            {id:"root",label:"Git root",value:<code>{identityEdit.repositoryRoot}</code>},
+            {id:"name",label:"Current name",value:JSON.stringify(identityEdit.gitIdentity?.authorNameValues ?? [])},
+            {id:"email",label:"Current email",value:JSON.stringify(identityEdit.gitIdentity?.authorEmailValues ?? [])},
+          ]}/>
+          <TextInput label="New author name" value={authorName} onChange={setAuthorName} width="100%"/>
+          <TextInput label="New author email" value={authorEmail} onChange={setAuthorEmail} width="100%"/>
+          {identityRepair.error && <WorkbenchNotice tone="danger" title="Git identity could not be saved"
+            description={errorText(identityRepair.error)} />}
+          {(!GitIdentityValueSchema.safeParse(authorName).success || !GitIdentityValueSchema.safeParse(authorEmail).success) &&
+            <p>Enter nonempty trimmed values without control characters.</p>}
+        </>}
+        confirmLabel="Save local Git identity" pending={identityRepair.isPending}
+        onConfirm={() => {
+          if (identityEdit?.gitIdentity == null || identityConfigHash === null ||
+              !GitIdentityValueSchema.safeParse(authorName).success || !GitIdentityValueSchema.safeParse(authorEmail).success) return;
+          identityRepair.mutate({repositoryRoot:identityEdit.repositoryRoot,expectedConfigSha256:identityConfigHash,
+            expectedGitIdentity:identityEdit.gitIdentity,authorName,authorEmail});
+        }}/>
       <WorkbenchConfirmation
         kind="destructive"
         open={disconnectTarget !== null}

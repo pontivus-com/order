@@ -79,6 +79,39 @@ const initGitRepo = (root: string): string => {
   return run(["git", "rev-parse", "HEAD"], root).stdout.trim();
 };
 
+describe("direct repository-local Git identity", () => {
+  it("preserves direct values, rejects duplicate values and stale expected identity, and repairs missing values", () => {
+    const root = tempDir("order-git-identity-");
+    initGitRepo(root);
+    run(["git","config","--local","--unset","user.email"],root);
+    const output = JSON.parse(bunEval(`
+      const r = await import("./src/shell/repository.ts");
+      const root = ${JSON.stringify(root)};
+      const before = await r.repositoryLocalIdentity(root);
+      const after = await r.repairRepositoryLocalIdentity(root,before,"Order Test","new@example.invalid");
+      let stale = false;
+      try { await r.repairRepositoryLocalIdentity(root,before,"Wrong","wrong@example.invalid"); } catch { stale = true; }
+      console.log(JSON.stringify({before,after,stale,final:await r.repositoryLocalIdentity(root)}));
+    `,process.cwd()));
+    expect(output.before).toEqual({authorNameValues:["Order Test"],authorEmailValues:[]});
+    expect(output.after).toEqual({authorNameValues:["Order Test"],authorEmailValues:["new@example.invalid"]});
+    expect(output.stale).toBe(true);
+    expect(output.final).toEqual(output.after);
+    run(["git","config","--local","--add","user.name","Duplicate"],root);
+    const duplicate = JSON.parse(bunEval(`
+      const r = await import("./src/shell/repository.ts");
+      const root = ${JSON.stringify(root)};
+      const before = await r.repositoryLocalIdentity(root);
+      let rejected = false;
+      try { await r.repairRepositoryLocalIdentity(root,before,"Replacement","new@example.invalid"); } catch { rejected = true; }
+      console.log(JSON.stringify({before,rejected,after:await r.repositoryLocalIdentity(root)}));
+    `,process.cwd()));
+    expect(duplicate.before.authorNameValues).toEqual(["Order Test","Duplicate"]);
+    expect(duplicate.rejected).toBe(true);
+    expect(duplicate.after).toEqual(duplicate.before);
+  });
+});
+
 describe("runtime shell", () => {
   it("retains current incomplete v4 exactly during installer update without prompting", () => {
     const home = tempDir("order-update-home-");

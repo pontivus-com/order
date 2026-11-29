@@ -3,6 +3,9 @@ import { join } from "node:path";
 
 import {
   InstallationReadinessSchema,
+  UpdateRepositoryGitIdentitySchema,
+  admittedGitIdentityValue,
+  type UpdateRepositoryGitIdentity,
   MigrateWorkItemDocumentRootSchema,
   OrderConfigSchema,
   type ConnectedRepositoryState,
@@ -38,7 +41,7 @@ import {
   verifyWorkItemsRootMigration,
   type StagedWorkItemsRootMigration,
 } from "../shell/project-config.ts";
-import { proveRepositoryRoot } from "../shell/repository.ts";
+import { proveRepositoryRoot, repositoryLocalIdentity, repairRepositoryLocalIdentity } from "../shell/repository.ts";
 import {
   loadRunsForWorkItem,
   loadWorkItems,
@@ -101,6 +104,7 @@ const executionWorkItemExistsForRepository = (
 const repositoryState = async (
   repositoryRoot: string,
 ): Promise<ConnectedRepositoryState> => {
+  let gitIdentity: ConnectedRepositoryState["gitIdentity"] = null;
   if (!existsSync(repositoryRoot)) {
     return {
       repositoryRoot,
@@ -108,6 +112,7 @@ const repositoryState = async (
       projectId: null,
       workItemsRoot: null,
       manifestSha256: null,
+      gitIdentity,
       attention: ["REPOSITORY_UNAVAILABLE"],
     };
   }
@@ -121,6 +126,7 @@ const repositoryState = async (
         projectId: null,
         workItemsRoot: null,
         manifestSha256: null,
+      gitIdentity,
         attention: ["REPOSITORY_IDENTITY_INVALID"],
       };
     }
@@ -131,10 +137,12 @@ const repositoryState = async (
       projectId: null,
       workItemsRoot: null,
       manifestSha256: null,
+      gitIdentity,
       attention: ["REPOSITORY_IDENTITY_INVALID"],
     };
   }
 
+  try { gitIdentity = await repositoryLocalIdentity(repositoryRoot); } catch { /* unavailable observation, not structural failure */ }
   const manifestPath = join(repositoryRoot, "pontivus-order.toml");
   if (!existsSync(manifestPath)) {
     return {
@@ -143,6 +151,7 @@ const repositoryState = async (
       projectId: null,
       workItemsRoot: null,
       manifestSha256: null,
+      gitIdentity,
       attention: ["PROJECT_MANIFEST_MISSING"],
     };
   }
@@ -155,6 +164,7 @@ const repositoryState = async (
       projectId: snapshot.manifest.projectId,
       workItemsRoot: snapshot.manifest.workItems.root,
       manifestSha256: snapshot.sha256,
+      gitIdentity,
       attention: [],
     };
   } catch (error) {
@@ -172,6 +182,7 @@ const repositoryState = async (
       projectId: null,
       workItemsRoot: null,
       manifestSha256: null,
+      gitIdentity,
       attention: [workItemsRootInvalid ? "WORKITEM_ROOT_INVALID" : "PROJECT_MANIFEST_INVALID"],
     };
   }
@@ -197,6 +208,7 @@ export const connectedRepositoryStates = async (
           projectId: null,
           workItemsRoot: null,
           manifestSha256: null,
+          gitIdentity: state.gitIdentity,
           attention: ["PROJECT_MANIFEST_INVALID" as const],
         }
       : state
@@ -290,6 +302,13 @@ export const installationReadiness = async (
     blockers.push("REPOSITORY_REQUIRED");
   } else if (repositories.some((state) => state.status === "ATTENTION")) {
     blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
+  }
+
+  if (repositories.some(state => state.status === "READY" &&
+      (state.gitIdentity === null ||
+       admittedGitIdentityValue(state.gitIdentity.authorNameValues) === null ||
+       admittedGitIdentityValue(state.gitIdentity.authorEmailValues) === null))) {
+    blockers.push("REPOSITORY_GIT_IDENTITY_REQUIRED");
   }
 
   if (!referenceRootsAreReady(runtime.config)) {
@@ -435,6 +454,29 @@ const beginSettingsMutation = (
   }
   owner.settingsMutationActive = true;
   return runtime;
+};
+
+export const updateRepositoryGitIdentity = async (
+  owner: CoordinatorRuntimeOwner, input: UpdateRepositoryGitIdentity,
+): Promise<ConnectedRepositoryState> => {
+  const command = UpdateRepositoryGitIdentitySchema.parse(input);
+  const runtime = beginSettingsMutation(owner);
+  try {
+    const current = readOrderConfigState(runtime.stateRoot);
+    if (current.sha256 !== command.expectedConfigSha256 ||
+        JSON.stringify(current.config) !== JSON.stringify(runtime.config))
+      throw new TypeError("Order configuration changed since it was loaded");
+    if (!current.config.repositoryRoots.includes(command.repositoryRoot))
+      throw new TypeError("configured repository does not exist");
+    const observed = await repairRepositoryLocalIdentity(command.repositoryRoot,
+      command.expectedGitIdentity, command.authorName, command.authorEmail);
+    const state = await repositoryState(command.repositoryRoot);
+    if (JSON.stringify(state.gitIdentity) !== JSON.stringify(observed))
+      throw new TypeError("Git identity changed after repair; inspect repository Settings");
+    return state;
+  } finally {
+    owner.settingsMutationActive = false;
+  }
 };
 
 const proposedRuntime = (

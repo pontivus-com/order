@@ -98,6 +98,8 @@ export const installationReadinessBlockerText = (
       return "Target repository required";
     case "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION":
       return "Repository configuration needs attention";
+    case "REPOSITORY_GIT_IDENTITY_REQUIRED":
+      return "Repository-local Git identity requires attention";
     case "MODEL_INVALID":
       return "Model unavailable / invalid";
     case "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION":

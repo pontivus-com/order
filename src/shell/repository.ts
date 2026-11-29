@@ -14,6 +14,11 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 import {
   GitCommitSchema,
+  GitIdentityValueSchema,
+  RepositoryGitIdentitySchema,
+  admittedGitIdentityValue,
+  gitIdentityValueStatus,
+  type RepositoryGitIdentity,
   MarkdownTextSchema,
   RepositoryPathSchema,
   Sha256Schema,
@@ -794,12 +799,87 @@ const optionalGitText = async (
   return value.length === 0 ? null : value;
 };
 
-const repositoryLocalIdentity = async (
+const directLocalGitValues = async (
+  repositoryRoot: string, key: "user.name" | "user.email",
+): Promise<readonly string[]> => {
+  const result = await gitProcess(repositoryRoot, ["config", "--local", "--no-includes", "--null", "--get-all", key]);
+  if (result.timedOut || result.cancelled) throw new TypeError("Git identity observation did not complete");
+  if (result.exitCode === 1 && result.stdout.length === 0 && result.stderr.length === 0) return [];
+  if (result.exitCode !== 0) throw new TypeError("Git identity observation failed for " + key);
+  const output = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.stdout);
+  if (!output.endsWith("\0")) throw new TypeError("Git identity observation is not NUL terminated");
+  return output.slice(0, -1).split("\0");
+};
+
+export const repositoryLocalIdentity = async (repositoryRoot: string): Promise<RepositoryGitIdentity> => {
+  if (await proveRepositoryRoot(repositoryRoot) !== repositoryRoot)
+    throw new TypeError("Git identity requires the exact canonical repository root");
+  return RepositoryGitIdentitySchema.parse({
+    authorNameValues: await directLocalGitValues(repositoryRoot, "user.name"),
+    authorEmailValues: await directLocalGitValues(repositoryRoot, "user.email"),
+  });
+};
+
+const sameIdentityValues = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+const sameGitIdentity = (a: RepositoryGitIdentity, b: RepositoryGitIdentity): boolean =>
+  sameIdentityValues(a.authorNameValues, b.authorNameValues) &&
+  sameIdentityValues(a.authorEmailValues, b.authorEmailValues);
+
+export const repairRepositoryLocalIdentity = async (
   repositoryRoot: string,
-): Promise<Readonly<{ authorName: string | null; authorEmail: string | null }>> => ({
-  authorName: await optionalGitText(repositoryRoot, ["config", "--local", "--get", "user.name"]),
-  authorEmail: await optionalGitText(repositoryRoot, ["config", "--local", "--get", "user.email"]),
-});
+  expected: RepositoryGitIdentity,
+  authorName: string,
+  authorEmail: string,
+): Promise<RepositoryGitIdentity> => {
+  const before = RepositoryGitIdentitySchema.parse(expected);
+  const desiredName = GitIdentityValueSchema.parse(authorName);
+  const desiredEmail = GitIdentityValueSchema.parse(authorEmail);
+  if ([before.authorNameValues, before.authorEmailValues].some(values =>
+    ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values))))
+    throw new TypeError("ambiguous or invalid direct-local Git values require explicit repository repair");
+  let anticipated = before;
+  const requireExpected = async (): Promise<void> => {
+    if (!sameGitIdentity(await repositoryLocalIdentity(repositoryRoot), anticipated))
+      throw new TypeError("repository-local Git identity changed since observation");
+  };
+  const owned: { field: keyof RepositoryGitIdentity; key: "user.name" | "user.email"; written: string }[] = [];
+  const changes = [
+    ["authorNameValues", "user.name", desiredName],
+    ["authorEmailValues", "user.email", desiredEmail],
+  ] as const;
+  try {
+    await requireExpected();
+    for (const [field, key, desired] of changes) {
+      await requireExpected();
+      if (admittedGitIdentityValue(before[field]) === desired) continue;
+      await runGit(repositoryRoot, ["config", "--local", "--no-includes", key, desired]);
+      owned.push({ field, key, written: desired });
+      anticipated = { ...anticipated, [field]: [desired] };
+      await requireExpected();
+    }
+    const observed = await repositoryLocalIdentity(repositoryRoot);
+    if (!sameGitIdentity(observed, anticipated)) throw new TypeError("Git identity readback changed");
+    return observed;
+  } catch (error) {
+    let unresolved = false;
+    for (const { field, key, written } of owned.reverse()) {
+      try {
+        const observed = await repositoryLocalIdentity(repositoryRoot);
+        if (!sameIdentityValues(observed[field], [written])) { unresolved = true; continue; }
+        const previous = before[field];
+        if (previous.length === 0)
+          await runGit(repositoryRoot, ["config", "--local", "--no-includes", "--fixed-value", "--unset", key, written]);
+        else
+          await runGit(repositoryRoot, ["config", "--local", "--no-includes", key, previous[0]!]);
+        if (!sameIdentityValues((await repositoryLocalIdentity(repositoryRoot))[field], previous))
+          unresolved = true;
+      } catch { unresolved = true; }
+    }
+    if (unresolved) throw new TypeError("Git identity repair could not safely restore invocation-owned values; inspect repository Settings", { cause: error });
+    throw error;
+  }
+};
 
 const attachedBranch = async (repositoryRoot: string): Promise<string | null> => {
   const symbolic = await optionalGitText(repositoryRoot, ["symbolic-ref", "-q", "HEAD"]);
@@ -905,7 +985,9 @@ export const inspectDocumentationGit = async (
   }
   const headCommit = await resolveHeadCommit(repositoryRoot);
   const branch = await attachedBranch(repositoryRoot);
-  const { authorName, authorEmail } = await repositoryLocalIdentity(repositoryRoot);
+  const identity = await repositoryLocalIdentity(repositoryRoot);
+  const authorName = admittedGitIdentityValue(identity.authorNameValues);
+  const authorEmail = admittedGitIdentityValue(identity.authorEmailValues);
   const operationActive = await gitOperationActive(repositoryRoot);
   const statuses: WorkItemDocumentGitPathStatus[] = [];
   for (const path of paths) {
