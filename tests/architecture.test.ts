@@ -1007,7 +1007,7 @@ describe("architecture fitness", () => {
     const requiredShellOwners: Readonly<Record<string, readonly string[]>> = {
       "src/shell/file-write.ts": ["src/shell/runtime.ts"],
       "src/shell/authority-bytes.ts": ["src/shell/file-write.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],
-      "src/shell/authority-catalog.ts": ["src/shell/file-write.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],
+      "src/shell/authority-catalog.ts": ["src/shell/file-write.ts", "src/shell/project.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],
       "src/shell/work-item-source.ts": [
         "src/shell/file-write.ts",
         "src/shell/runtime.ts",
@@ -2159,6 +2159,8 @@ describe("architecture fitness", () => {
     if (!source.startsWith("# Order 0.6.0 design campaign plan\n")) {
       violations.push("campaign must retain its canonical H1 as the first line");
     }
+    const hashBlob = (bytes: Buffer): string =>
+      createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex");
     const remediationPath = join(campaignDirectory, "uat-remediation-specification.md");
     const remediation = existsSync(join(repositoryRoot, remediationPath)) ? (() => {
       const sections = [...sourceText(remediationPath).matchAll(/^~~~uat-remediation-paths\r?\n([\s\S]*?)^~~~$/gm)];
@@ -2359,8 +2361,6 @@ describe("architecture fitness", () => {
       const end = auditSource.indexOf(endToken, start + startToken.length);
       return start >= 0 && end >= 0 ? auditSource.slice(start, end + endToken.length) : null;
     };
-    const hashBlob = (bytes: Buffer): string =>
-      createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex");
     const hasCurrentAuthorization = /^\*\*Current (?:normal authorization: T1 only|bounded authorization: IA27\/IA28 only)\.\*\*$/m.test(source);
     if (reuseSection === "" && (hasCurrentAuthorization || gates.get("G6")?.status === "PASS")) {
       violations.push("current readiness/authorization requires exact reviewed input and audit binding");
