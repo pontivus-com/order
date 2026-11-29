@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Remove the redundant WorkItem queue return and obsolete identity navigation region, retain the sole Project breadcrumb and correct its related destination/focus behavior, derived header references and focused multi-Project navigation/dirty-history verification. Address the observed compact-header overflow; exact rendered and behavioral verification remain outstanding.
+
 - Correct the compact header feasibility candidate to preserve primary breadcrumb label room, compact the secondary account name without losing its accessible identity or visible readiness, and cover long WorkItem titles in the focused render matrix. Actual rendered proof remains required.
 
 - Add focused pinned header rendering and geometry diagnostics for SD-01 across destinations, viewport classes, theme and Project/account states; separate design feasibility from productive certification. No visual acceptance or task closure implied.

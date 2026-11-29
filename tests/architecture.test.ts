@@ -2207,7 +2207,7 @@ describe("architecture fitness", () => {
       const sections = [...sourceText(remediationPath).matchAll(/^~~~uat-remediation-paths\r?\n([\s\S]*?)^~~~$/gm)];
       const bytes = sections[0]?.[1];
       if (sections.length !== 1 || bytes === undefined ||
-          hashBlob(Buffer.from(bytes, "utf8")) !== "3df14e7265d24c8763613f567d04e50c4a59adfc") {
+          hashBlob(Buffer.from(bytes, "utf8")) !== "f18e54f8c4a53c25d3991159ca9c50037011e04d") {
         throw new Error("missing or changed exact UAT remediation path admission");
       }
       const paths = bytes.trimEnd().split("\n");

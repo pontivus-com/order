@@ -1081,7 +1081,7 @@ const openWorkItem = async (page: Page, title: string): Promise<void> => {
 };
 
 const backToQueue = async (page: Page): Promise<void> => {
-  await page.getByRole("link", { name: "Back to queue" }).click();
+  await page.getByTestId("project-queue-link").click();
   await expect(page.getByTestId("work-item-queue")).toBeVisible();
 };
 
@@ -1429,7 +1429,7 @@ test("VR-01 constrained workflow rail keyboard reach and historical selection", 
     const observe=(button:Locator)=>keyboardOverflowObservation(button,".order-workbench-rail",".order-workbench-rail-label");
     console.log("VR-01 initial",JSON.stringify({width,stage:"Acceptance",...await observe(current)}));
     const first=rail.getByRole("button",{name:stages[0],exact:true});
-    await page.getByRole("link",{name:"Back to queue",exact:true}).focus();
+    await page.getByTestId("project-queue-link").focus();
     for(let count=0;count<12;count++){
       await page.keyboard.press("Tab");
       if(await first.evaluate(node=>document.activeElement===node))break;
@@ -1594,6 +1594,84 @@ test("UAT T01 pinned header rendered feasibility", async ({ page, request }, tes
     });
     console.log("T01_HEADER_GEOMETRY", JSON.stringify(observations));
   }
+});
+
+test("UAT T02 project navigation preserves destination, dirty edits and history", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const other = "other-e2e";
+  await page.route("**/api/projects", async (route) => {
+    const upstream = await route.fetch();
+    const projects = ProjectManifestSchema.array().parse(await upstream.json());
+    const first = projects.find(project => project.projectId === "order-e2e");
+    if (!first) throw new Error("missing canonical browser fixture project");
+    await route.fulfill({ status: upstream.status(),
+      json: [...projects, ProjectManifestSchema.parse({ ...first, projectId: other })] });
+  });
+  await authenticate(page, request);
+  const toolbar = page.getByTestId("workbench-toolbar");
+  const project = toolbar.getByTestId("project-queue-link");
+  const switcher = toolbar.getByRole("button", { name: "Switch project", exact: true });
+  const selectProject = async (next: string) => {
+    await switcher.click();
+    await page.getByRole("menuitem", { name: next, exact: true }).click();
+  };
+  const expectQueue = async (id: string) => {
+    await expect(page.getByTestId("work-item-queue")).toBeVisible();
+    await expect(project).toHaveText(id);
+    await expect(page).toHaveURL(url => url.pathname === "/" && url.searchParams.get("project") === id && !url.searchParams.has("workItem"));
+  };
+  await expectQueue("order-e2e");
+  await selectProject(other);
+  await expectQueue(other);
+  await page.goBack();
+  await expectQueue("order-e2e");
+  await page.goForward();
+  await expectQueue(other);
+  await selectProject("order-e2e");
+  await expectQueue("order-e2e");
+  await toolbar.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page.getByTestId("settings-repositories")).toBeVisible();
+  await selectProject(other);
+  await expectQueue(other);
+  await page.goBack();
+  await expect(page.getByTestId("settings-repositories")).toBeVisible();
+  await expect(project).toHaveText("order-e2e");
+  await project.click();
+  await expectQueue("order-e2e");
+  await openWorkItem(page, "Source editing workbench");
+  const originalUrl = page.url();
+  const originalId = new URL(originalUrl).searchParams.get("workItem");
+  expect(originalId).not.toBeNull();
+  await expect(page.getByTestId("workbench-identity").getByRole("navigation")).toHaveCount(0);
+  const mutations: string[] = [];
+  page.on("request", req => {
+    if (new URL(req.url()).pathname.startsWith("/api/") && req.method() !== "GET") mutations.push(req.method() + " " + new URL(req.url()).pathname);
+  });
+  const editor = await openMarkdownEditor(page, "Work request Markdown source");
+  const initial = await markdownSourceValue(editor);
+  await replaceMarkdownSource(page, editor, initial + "\nT02 unsaved navigation fixture\n");
+  await selectProject(other);
+  const dialog = page.getByRole("alertdialog", { name: "Discard unsaved Markdown?" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page).toHaveURL(originalUrl);
+  await expect(project).toHaveText("order-e2e");
+  await expect.poll(() => markdownSourceValue(editor)).toContain("T02 unsaved navigation fixture");
+  await page.goBack();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page).toHaveURL(originalUrl);
+  await expect.poll(() => markdownSourceValue(editor)).toContain("T02 unsaved navigation fixture");
+  await selectProject(other);
+  await dialog.getByRole("button", { name: "Discard unsaved changes" }).click();
+  await expectQueue(other);
+  await page.goBack();
+  await expect(page.getByTestId("work-item-heading")).toHaveText("Source editing workbench");
+  await expect(page).toHaveURL(originalUrl);
+  await expect(project).toHaveText("order-e2e");
+  await page.goForward();
+  await expectQueue(other);
+  expect(mutations).toEqual([]);
 });
 
 test("VR-02 constrained application toolbar keyboard destinations and theme choices", async ({page,request})=>{
@@ -3443,25 +3521,25 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
   const currentAttention = page.locator(".order-workbench-attention");
   await expect(shellChrome).toBeVisible();
   const identity = page.getByTestId("workbench-identity");
-  await expect(identity.getByRole("navigation", { name: "Work item navigation" }).getByRole("link", { name: "Back to queue" })).toBeVisible();
+  await expect(page.getByTestId("project-queue-link")).toBeVisible();
+  await expect(identity.getByRole("navigation", { name: "Work item navigation" })).toHaveCount(0);
   await expect(identity.locator(".order-workbench-identity-primary").getByTestId("work-item-heading")).toBeVisible();
-  // HUX-11: navigation is subordinate and title is the dominant identity.
+  // SD-01 supersedes the duplicate identity-row navigation; identity and
+  // actions remain subordinate to the sole application breadcrumb.
   const identityHierarchy = await identity.evaluate((node) => {
-    const nav = node.querySelector(".order-workbench-identity-navigation")!;
     const primary = node.querySelector(".order-workbench-identity-primary")!;
     const title = primary.querySelector("h1")!;
     const utilities = node.querySelector(".order-workbench-identity-utilities")!;
+    const project = document.querySelector('[data-testid="project-queue-link"]')!;
     return {
-      navCenter: (nav.getBoundingClientRect().top + nav.getBoundingClientRect().bottom) / 2,
       primaryCenter: (primary.getBoundingClientRect().top + primary.getBoundingClientRect().bottom) / 2,
       utilityCenter: (utilities.getBoundingClientRect().top + utilities.getBoundingClientRect().bottom) / 2,
       primaryRight: primary.getBoundingClientRect().right,
       utilityLeft: utilities.getBoundingClientRect().left,
       titleSize: Number.parseFloat(getComputedStyle(title).fontSize),
-      navSize: Number.parseFloat(getComputedStyle(nav.querySelector("a")!).fontSize),
+      navSize: Number.parseFloat(getComputedStyle(project).fontSize),
     };
   });
-  expect(Math.abs(identityHierarchy.primaryCenter - identityHierarchy.navCenter)).toBeLessThanOrEqual(4);
   expect(Math.abs(identityHierarchy.primaryCenter - identityHierarchy.utilityCenter)).toBeLessThanOrEqual(4);
   expect(identityHierarchy.primaryRight).toBeLessThanOrEqual(identityHierarchy.utilityLeft);
   expect(identityHierarchy.titleSize).toBeGreaterThan(identityHierarchy.navSize);
@@ -3600,15 +3678,12 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
     captureScope: "production application toolbar only; WorkItem body excluded",
   }, page.getByTestId("workbench-toolbar"));
   const narrowIdentity = await identity.evaluate((node) => {
-    const navigation = node.querySelector(".order-workbench-identity-navigation")!.getBoundingClientRect();
     const primary = node.querySelector(".order-workbench-identity-primary")!.getBoundingClientRect();
     const utilities = node.querySelector(".order-workbench-identity-utilities")!.getBoundingClientRect();
-    return { navigationTop: navigation.top, utilitiesTop: utilities.top,
-      primaryTop: primary.top, primaryWidth: primary.width, identityWidth: node.getBoundingClientRect().width,
-      navigationBottom: navigation.bottom, utilitiesBottom: utilities.bottom };
+    return { utilitiesTop: utilities.top, primaryBottom: primary.bottom,
+      primaryWidth: primary.width, identityWidth: node.getBoundingClientRect().width };
   });
-  expect(Math.abs(narrowIdentity.navigationTop - narrowIdentity.utilitiesTop)).toBeLessThanOrEqual(8);
-  expect(narrowIdentity.primaryTop).toBeGreaterThanOrEqual(Math.max(narrowIdentity.navigationBottom, narrowIdentity.utilitiesBottom));
+  expect(narrowIdentity.utilitiesTop).toBeGreaterThanOrEqual(narrowIdentity.primaryBottom);
   expect(narrowIdentity.primaryWidth).toBeGreaterThan(narrowIdentity.identityWidth * 0.85);
   await capturePhaseOne({
     id: "workitem-shell-narrow-light-chrome",
@@ -4661,9 +4736,9 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
   }, dirtyMaterial);
   await dirtyMaterial.getByRole("button", { name: "Cancel", exact: true }).click();
 
-  await page.getByRole("link", { name: "Back to queue" }).click();
+  await page.getByTestId("project-queue-link").click();
   const dirtyDestination = page.getByRole("alertdialog", { name: "Discard unsaved Markdown?" });
-  await expect(dirtyDestination).toContainText("Opening Work queue");
+  await expect(dirtyDestination).toContainText("Opening order-e2e / Work queue");
   await capture({
     id: "ia26-confirm-dirty-destination-wide-light",
     workItemKind: "CHANGE",
@@ -8319,13 +8394,13 @@ test("dirty Markdown navigation is explicit, preserves the buffer when cancelled
   await expect.poll(() => markdownSourceValue(planEditor)).toContain("unsaved guard");
   expect(workflowMutations).toEqual([]);
 
-  await page.getByRole("link", { name: "Back to queue" }).click();
+  await page.getByTestId("project-queue-link").click();
   const guard = page.getByRole("alertdialog", { name: "Discard unsaved Markdown?" });
   await expect(guard).toBeVisible();
   await guard.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect.poll(() => markdownSourceValue(planEditor)).toContain("unsaved guard");
 
-  await page.getByRole("link", { name: "Back to queue" }).click();
+  await page.getByTestId("project-queue-link").click();
   await page.getByRole("alertdialog", { name: "Discard unsaved Markdown?" })
     .getByRole("button", { name: "Discard unsaved changes" })
     .click();

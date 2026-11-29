@@ -289,7 +289,7 @@ export const App = () => {
         const row = targetId === null
           ? null
           : document.querySelector<HTMLElement>('[data-testid="work-item-row-' + targetId + '"]');
-        (row ?? document.querySelector<HTMLElement>('[aria-label="Search work items"]'))?.focus();
+        (row ?? document.querySelector<HTMLElement>('[data-testid="workbench-search"] input'))?.focus();
       });
     }
   }, [activeProjectId, selectedWorkItemId]);
@@ -570,7 +570,7 @@ export const App = () => {
               const destination = section === "repositories" ? "Repositories" : section === "opencode" ? "OpenCode accounts" : "Model & runtime";
               return <div className="order-app-readiness-item" key={blocker}>
                 <div><strong>{installationReadinessBlockerText(blocker)}</strong><span>Required before productive work</span></div>
-                <Link href={"/settings/" + section} isStandalone onClick={(event) => { event.preventDefault(); navigateSettings(section); }}>{"Open " + destination}</Link>
+                <Link href={destinationHref(settingsDestination(section))} isStandalone onClick={(event) => { event.preventDefault(); navigateSettings(section); }}>{"Open " + destination}</Link>
               </div>;
             })}
           </div>

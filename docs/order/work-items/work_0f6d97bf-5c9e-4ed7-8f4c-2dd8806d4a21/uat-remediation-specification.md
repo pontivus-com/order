@@ -320,14 +320,19 @@ ui/src/DocumentChangeView.tsx
 ui/src/DocumentWorkspace.tsx
 ui/src/ProposalReview.tsx
 ui/src/SettingsWorkspace.tsx
+ui/src/WorkItemIdentityRow.tsx
+ui/src/WorkItemWorkspace.tsx
 ui/src/app.tsx
 ui/src/http.ts
+ui/src/primitives/WorkbenchIdentity.tsx
 ui/src/primitives/WorkbenchToolbar.tsx
 ui/src/theme.css
 ui/src/workbench-presentation.ts
 ~~~
 
 Current-owner reference closure: CI 46251619853 demonstrated that the already-created lifecycle V2 pin requires 19 stable-reference corrections in eight current documentation consumers, including `docs/README.md` and `docs/product/system-brief.md`. Admit those two exact additional paths for reference-only integration; preserve all retained V1 snapshots and signed historical artifacts. The original ALIGN/R3 reference identities are read from the exact historical candidate, not rebound to changed current owners. The live candidate remains subject to the separate full tracked-path comparison and current-owner fitness. This is a required compatibility correction for the already-present T05 carrier change, not a new product intent or advancement of T05.
+
+T02 exact physical scope disposition: the existing redundant WorkItem queue-return is owned by `ui/src/WorkItemWorkspace.tsx`, `ui/src/WorkItemIdentityRow.tsx` and `ui/src/primitives/WorkbenchIdentity.tsx`. Admit exactly these three necessary paths to remove the obsolete navigation leaf, adapter input and primitive region together under FR-UAT-01/SD-01. The resulting identity row retains only identity and actions; the Project breadcrumb is the sole queue navigation owner. The archive-success callback remains internal application navigation, not a duplicate control. This is direct realization of approved intent, not a new product behavior, dependency or authority owner. Preserve all historical campaign artifacts; final canonical owner reconciliation remains T11.1.
 
 T00 verification requires exact baseline ancestry, original historical proof, exact scoped current-tree comparison, and negative proof for out-of-scope change, protected historical drift and baseline substitution. Record actual evidence in the existing audit; do not infer PASS from the baseline run. Enable the already mandated T04 PR target admission as a T00 execution prerequisite, without advancing T04 or weakening the full verification job.
 

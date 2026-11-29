@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@astryxdesign/core/Link";
 import { TextInput } from "@astryxdesign/core/TextInput";
 
 import type { ArtifactRef, Run, RunEvent, Sha256, SignoffPackage, WorkItem, WorkItemSchemaCatalogEntry } from "../../src/core/contracts.ts";
@@ -1377,11 +1376,6 @@ export const WorkItemWorkspace = ({
 
   const identity = (
     <WorkItemIdentityRow
-      navigation={
-        <Link href="/" isStandalone color="secondary" onClick={(event) => { event.preventDefault(); onBack(); }}>
-          <span className="order-workitem-back"><WorkbenchIcon name="back" />Back to queue</span>
-        </Link>
-      }
       title={workItem.title}
       kind={workItemKindLabel}
       headingRef={headingRef}

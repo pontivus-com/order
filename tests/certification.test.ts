@@ -467,7 +467,10 @@ describe("Order cross-boundary certification", () => {
     expect(toolbar).toContain('className="order-workbench-toolbar-theme"');
     const identity = read("ui/src/primitives/WorkbenchIdentity.tsx");
     expect(identity).toContain('aria-label="Selected work item"');
-    expect(identity).toContain('aria-label="Work item navigation"');
+    expect(identity).not.toContain('aria-label="Work item navigation"');
+    expect(read("ui/src/WorkItemWorkspace.tsx")).not.toContain("Back to queue");
+    expect(toolbar).toContain('data-testid="project-queue-link"');
+    expect(toolbar).toContain('label="Switch project"');
     expect(identity).toContain('aria-label="Work item actions"');
     expect(toolbar).not.toContain("WorkbenchToolbarGroup");
     expect(toolbar).not.toContain("WorkbenchToolbarSearch");
