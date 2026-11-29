@@ -6,6 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Record the operator-approved compact integrated header and immediate Project navigation/switching, and align Order-owned authority resolution with actual OpenCode productive-path and certification remediation; no implementation implied.
 - Establish the operator-directed expedited UAT remediation path in the dedicated functional requirements, solution design and implementation plan, with post-remediation canonical reconciliation and exact final verification in T11; preserve historical signed artifacts.
 - Record the governed UAT pre-implementation investigation, exact template reference/authority-protection findings, active T1 scope and integration blocker, and explicit final certification obligations; proposal evidence only, no production change or grant.
 - Record the 0.6.0 UAT remediation functional/design/plan package and workflow-wide productive coverage audit, including real command/role certification, release and governed-gate simulation gaps, header/breadcrumb reconstruction, lossless document review, and framework/Git identity onboarding; no implementation or sign-off implied.
