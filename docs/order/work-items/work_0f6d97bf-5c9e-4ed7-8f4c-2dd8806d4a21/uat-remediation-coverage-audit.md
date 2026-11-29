@@ -428,3 +428,49 @@ Pinned Vitest 5.0.5 json.ts:16–69,134–137,155–230 exposes statuses and abs
 Additional observed harness risk: tests/fixtures/opencode-drive-wrapper.sh:39–53 pipes real process stdout, ignores priming curl failure and sleeps 9 seconds; controller:50–54 writes compatible marker **before** controller.attach. Marker is not a proof of attached readiness. Actual probe must prove negotiated attached state, successful first real request and bounded fail behavior, no fixed sleep or ignored prerequisite failure. SD-06A governs remedy; don't change production transport based on a fixture weakness.
 
 GitHub connector can read/write source and inspect workflow runs but exposes no arbitrary remote execution or workflow-dispatch action. PR-triggered workflow-run lookup for `f47d7b49e0567635a009dcb55c0aafa4ba182de0` returned no runs (first page wrapper, not an assertion about all checks). AGENTS permits temporary PR-branch Actions scaffolding only for already-authorized exact execution and requires immediate removal after result/failure. No temporary workflow created: no supported synchronous run/result path, exact pinned probes not yet implemented, and leaving scaffolding would violate cleanup. Existing normal CI cannot substitute for absent integrated scenarios. P1–P9 actual pinned experiments, baseline installed reproduction, rendered handler assertion audit and final exact-candidate verification remain open; implementation team must execute under supported environment or bounded authorized temporary workflow with cleanup.
+
+## J. Independent review corrections (reviewed head `15f2b1808b673c65d91e4aa2f22c489c8e6928c1`)
+
+| Finding | Corrected location | Remaining decision/evidence |
+|---|---|---|
+| F-01 | Plan §4.1 / SD-07E explicit noncircular milestones | Actual baseline, isolated mechanism, corrected installed P1–P9 |
+| F-02 | SD-03G exact conflicting owner propositions and replacement/exclusion law; T05.1/2 | Material carrier, exact clause selectors/version disposition, current runtime authority before code/proof |
+| F-03 | SD-03G continuity matrix and T05.3 | Genuine v4 migration/rollback/active-state evidence |
+| F-04 | SD-05B/04D exact proposed local identity/Add contracts; T06/07 | Narrow P6 disposition and real effect tests |
+| F-05 | J2 additional concrete required identities, T04.1/3 and SD-07E | Exact assertion/handler/test-name binding, full execution |
+| F-06 | Plan §6 explicit affected owners and T11; runtime authority T05.2 | Actual final consolidation and post-T11 proof |
+| F-07 | Current design reading precedence and plan §9.4, superseded alternatives rationale | Independent review of admitted final design |
+
+### J2. Additional mandatory productive identities
+
+OC-01–OC-73 from H3 remain mandatory unchanged. Each PV-* identity below is a required proposition set, not a generic smoke test. Every listed route/method/discriminant/transition requires exact assertion/handler binding or explicitly justified equivalent actual-boundary evidence; W/A as in H4. Use one designated suite and exact file/fullName per ID (e.g. tests/productive-certification.test.ts / "Order required certification PV-BOOT"); T04.1 finalizes binding, T04.3 implements one test-owned inventory and mechanical report checks. Any newly discovered material obligation adds a case before admitting the runner, not silently reducing the set. No second normative authority or evidence store. H3/H4 retain source evidence and limitations; all outcomes here are unexecuted.
+
+| Required ID | Concrete required ingress/propositions | Owner and effect/negative proof |
+|---|---|---|
+| PV-BOOT | fresh checkout/package install; established upgrade; interrupted setup/rollback; CLI setup/reconfigure, daemon/open/status/version, provider login | installer/CLI; deployed bytes, readiness, actual recovery |
+| PV-AUTH | GET health; POST connect-token; GET /connect; browser/bearer readiness authorization | server 565–623/1130ff; exact token/origin/expiry/reuse denial |
+| PV-SETTINGS | GET config/readiness/repositories/models; POST connect/disconnect; PUT document-root/model/reference-roots; candidateRoot observation; PUT git-identity | server 609–663 and SD-04D/05B; exact effects/consent/hash/readback/rollback/active exclusion |
+| PV-ACCOUNT | GET accounts; POST login; GET/DELETE login attempt; DELETE/PATCH account; POST activate | server 666–748; actual selected identity, cancel/active mutation denial |
+| PV-INTAKE | GET work-items incl archived/schemas/projects/source diagnostics; POST reconcile all/exact Acceptance identity; POST create; discovery; all eight schema pins | server 755–800; exact source, invalid/duplicate rejection |
+| PV-SOURCE | GET W/artifacts/lifecycle-artifacts/source; PUT source/source body; PATCH title/archive/restore | server 802–848; readback, stale/foreign/hash/active exclusion, retention |
+| PV-GIT | GET documentation-git-status; POST documentation-commit; guided identity and loss/recovery; independent Save | server 851–865; exact author/path/staged preservation, no-effect rejection |
+| PV-APPROVAL | GET current-approval/approvals/A artifacts full and criterion filtered/QA events/signoff-package/signoff-package artifacts; POST signoff | server 867–899,962–972,1006–1014; exact closure/legacy/hash/member and negatives |
+| PV-QA | POST report/submit/retest-failed/disposition/reanalysis NO_OP_CHALLENGE and upstream/accept/prepare-test-copy | server 901–938; real lineage/hash/sequence, stale/foreign/unresolved refusal |
+| PV-TASK | GET tasks; POST task start/tick; startup/periodic eligibility; manual start; no-work/concurrent tick | server 940–961,592–605; coordinator 324–479; exact dependencies and no unauthorized Run |
+| PV-STAGE | GET/POST W/runs; POST resume/reconcile-authority; IDEA→R1; R1/R2/DESIGN/PLAN/R3 conformance/promotion/return; Investigation/Audit terminal; retries/drift | server 973–1005; actual context/session, no unauthorized invocation or terminal delivery |
+| PV-RUN | GET events/evidence; POST input/cancel; actual continuation, repair, process loss, interrupted recovery | server 1018–1048/coordinator 406–418; persisted exact events/sequence, bounded failure/no effect |
+| PV-PROPOSAL | GET proposal-target; POST adopt/reject; GET/PUT artifact content; adoption intent/effect/reconciliation; invalid/stale diff | server 1052–1113/SD-02B; exact bytes and review/admission parity, historical read-only |
+| PV-EXECUTION | Builder edit, Reviewer read-only, Remediator bounded correction, checkpoint gate/continuation, capture/replay/aggregate, bounded replacement, correction/retest/stale return | H4 coordinator/execution; actual role/permission/native tools, exact candidate/lineage |
+| PV-MIGRATION | genuine v4 completed/archived, IDEA, pre-signoff, EXECUTION, AWAITING_ACCEPTANCE, interrupted Run/adoption, rollback, history, unchanged/changed material | SD-03G; original hash/rows/membership, exact stale owner, no rebind |
+| PV-UI | Queue/WorkItem/Settings switch/return, dirty cancel/confirm, history/focus, narrow/themes, exact review and Settings recovery, rendered mutation handlers | SD-01/02/04/05; actual browser/HTTP/effects, seeded visual separate |
+| PV-RUNNER | exact toolchain/candidate, absent pins/flag, missing/skip/duplicate/filter/malformed/stale report, wrong policy/old retry, PR/governed/release | SD-07D/E; actual runner evidence, fail closed |
+| PV-V0 | signed closure and dependency admission | H4 validation 82–127; tamper/no effect |
+| PV-V1 | actual baseline/freshness | H4 validation 129–156; changed vs unchanged source |
+| PV-V2 | scope and immutable authority | H4 validation 157–184; candidate and denial |
+| PV-V3 | mechanical signed gates | H4 execution 901–906; exit/evidence and failure |
+| PV-V4 | independent semantic review | H4 execution 908–1006; read-only actual Reviewer |
+| PV-V5 | architecture/governance fitness | H4 execution 1008–1032; actual signed sensor |
+| PV-V6 | minimum change | H4 execution 1038–1068; actual independent variance review |
+| PV-V7 | final exact candidate gates | H4 execution 1069–1093; no stale pass reuse |
+
+T04.1 still must inspect exact rendered handlers and assertion bodies, specify each material negative and bind concrete test file/fullName. Grouped proofs may share setup but all constituent obligations must be asserted. No passing group from unrelated assertion. T04.2 isolated mechanism does not require installed positive case PASS; T04.3 fail-closed runner; T08/T09 actual mandatory case proof; T10/T11 exact candidate. This correction did not execute tests or change production source.
