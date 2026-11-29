@@ -1702,6 +1702,10 @@ describe("daemon control plane", () => {
       const activated = await settings.connectRepository(owner, {
         expectedConfigSha256: before.sha256,
         repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
       });
       let stale = null;
       try {
@@ -1830,6 +1834,10 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
@@ -1870,6 +1878,10 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
@@ -1975,6 +1987,10 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
         mutationFailure = error instanceof Error ? error.message : String(error);
@@ -1995,6 +2011,10 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
         loginFailure = error instanceof Error ? error.message : String(error);
@@ -2062,6 +2082,10 @@ describe("daemon control plane", () => {
       await settings.connectRepository(owner, {
         expectedConfigSha256: second.sha256,
         repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
       });
       const visible = coord.listWorkItems(owner.current).map((item) => item.id);
       console.log(JSON.stringify({ createdId: created.id, hidden, visible }));
@@ -2133,6 +2157,10 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(candidateRepository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(candidateRepository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(candidateRepository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);

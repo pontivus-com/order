@@ -121,6 +121,7 @@ import {
   availableOpenCodeModels,
   connectRepository,
   connectedRepositoryStates,
+  inspectRepositoryCandidate,
   updateRepositoryGitIdentity,
   createCoordinatorRuntimeOwner,
   disconnectRepository,
@@ -626,6 +627,8 @@ const routeApi = async (
     return jsonResponse(await installationReadiness(owner));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/repositories") {
+    const candidate = url.searchParams.get("candidateRoot");
+    if (candidate !== null) return jsonResponse([await inspectRepositoryCandidate(candidate)]);
     return jsonResponse(await connectedRepositoryStates(runtime.config));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/models") {

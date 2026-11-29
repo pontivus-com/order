@@ -528,6 +528,15 @@ export const getConnectedRepositories = async (): Promise<readonly ConnectedRepo
     await json("/api/settings/repositories"),
   );
 
+export const inspectRepositoryCandidate = async (root: string): Promise<ConnectedRepositoryState> => {
+  const exact = AbsoluteDirectoryPathSchema.parse(root);
+  const rows = ConnectedRepositoryStateSchema.array().length(1).parse(
+    await json("/api/settings/repositories?candidateRoot="+encodeURIComponent(exact)));
+  const result = rows[0]!;
+  if (result.repositoryRoot !== exact) throw new TypeError("candidate repository identity changed");
+  return result;
+};
+
 export const getAvailableOpenCodeModels = async (): Promise<readonly OpenCodeModelRef[]> =>
   OpenCodeModelRefSchema.array().readonly().parse(await json("/api/settings/models"));
 

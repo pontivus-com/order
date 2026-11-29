@@ -236,6 +236,7 @@ export const ConnectedRepositoryStateSchema = z.strictObject({
   workItemsRoot: RepositoryPathSchema.nullable(),
   manifestSha256: Sha256Schema.nullable(),
   gitIdentity: RepositoryGitIdentitySchema.nullable(),
+  bootstrapManifestSha256: Sha256Schema.nullable(),
   attention: z.array(z.enum([
     "REPOSITORY_UNAVAILABLE",
     "REPOSITORY_IDENTITY_INVALID",
@@ -266,7 +267,13 @@ export const InstallationReadinessSchema = z.strictObject({
 export const ConnectRepositorySchema = z.strictObject({
   expectedConfigSha256: Sha256Schema,
   repositoryRoot: AbsoluteDirectoryPathSchema,
-});
+  expectedManifestSha256: Sha256Schema.nullable(),
+  createManifestSha256: Sha256Schema.nullable(),
+  expectedGitIdentity: RepositoryGitIdentitySchema,
+  authorName: GitIdentityValueSchema,
+  authorEmail: GitIdentityValueSchema,
+}).refine(value => (value.expectedManifestSha256 === null) !== (value.createManifestSha256 === null),
+  "connect requires exactly one existing or explicitly consented bootstrap manifest hash");
 
 export const UpdateRepositoryGitIdentitySchema = z.strictObject({
   repositoryRoot: AbsoluteDirectoryPathSchema,

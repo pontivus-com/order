@@ -123,6 +123,9 @@ const SettingsNavigation = ({
 const RepositorySettings = () => {
   const queryClient = useQueryClient();
   const [repositoryRoot, setRepositoryRoot] = useState("");
+  const [candidate, setCandidate] = useState<ConnectedRepositoryState | null>(null);
+  const [candidateConfigHash, setCandidateConfigHash] = useState<string | null>(null);
+  const [bootstrapConsent, setBootstrapConsent] = useState(false);
   const [identityEdit, setIdentityEdit] = useState<ConnectedRepositoryState | null>(null);
   const [identityConfigHash, setIdentityConfigHash] = useState<string | null>(null);
   const [authorName, setAuthorName] = useState("");
@@ -151,19 +154,39 @@ const RepositorySettings = () => {
     }
   }, [configQuery.data?.sha256]);
 
+  const inspectCandidate = useMutation({
+    mutationFn: (root:string) => api.inspectRepositoryCandidate(root),
+    onSuccess: observed => {
+      setCandidate(observed);
+      setBootstrapConsent(false);
+      setAuthorName(admittedGitIdentityValue(observed.gitIdentity?.authorNameValues ?? []) ?? "");
+      setAuthorEmail(admittedGitIdentityValue(observed.gitIdentity?.authorEmailValues ?? []) ?? "");
+    },
+  });
+  const candidateAdmitted = candidate !== null && candidate.repositoryRoot === repositoryRoot.trim() &&
+    candidateConfigHash !== null && candidate.gitIdentity !== null && candidate.projectId !== null &&
+    (candidate.manifestSha256 !== null || (candidate.bootstrapManifestSha256 !== null && bootstrapConsent)) &&
+    [candidate.gitIdentity.authorNameValues,candidate.gitIdentity.authorEmailValues].every(values =>
+      !["INVALID","AMBIGUOUS"].includes(gitIdentityValueStatus(values))) &&
+    GitIdentityValueSchema.safeParse(authorName).success && GitIdentityValueSchema.safeParse(authorEmail).success;
+
   const connect = useMutation({
     mutationFn: () => {
-      const config = configQuery.data;
-      if (config === undefined) {
-        throw new TypeError("Order configuration is unavailable");
-      }
+      if (!candidateAdmitted || candidate?.gitIdentity == null || candidateConfigHash === null)
+        throw new TypeError("Exact candidate and explicit setup consent are required");
       return api.connectRepository({
-        expectedConfigSha256: config.sha256,
-        repositoryRoot: repositoryRoot.trim(),
+        expectedConfigSha256:candidateConfigHash,
+        repositoryRoot:candidate.repositoryRoot,
+        expectedManifestSha256:candidate.manifestSha256,
+        createManifestSha256:candidate.manifestSha256 === null && bootstrapConsent ? candidate.bootstrapManifestSha256 : null,
+        expectedGitIdentity:candidate.gitIdentity,authorName,authorEmail,
       });
     },
     onSuccess: async () => {
       setRepositoryRoot("");
+      setCandidate(null);
+      setCandidateConfigHash(null);
+      setBootstrapConsent(false);
       setAddRepositoryOpen(false);
       await invalidateSettings(queryClient);
     },
@@ -321,61 +344,46 @@ const RepositorySettings = () => {
 
   if (addRepositoryOpen) {
     return (
-      <section
-        className="order-settings-pane"
-        data-testid="settings-repositories"
-      >
+      <section className="order-settings-pane" data-testid="settings-repositories">
         <div className="order-settings-bounded-task" data-testid="add-repository-form">
-          <WorkbenchSectionHeader
-            title="Add repository"
-            description="Connect an existing Git repository. Order does not create or initialize repositories here."
-          />
-          <WorkbenchForm
-            content={
-              <TextInput
-                label="Exact Git root"
-                value={repositoryRoot}
-                onChange={setRepositoryRoot}
-                placeholder="/absolute/path/to/repository"
-                width="100%"
-              />
-            }
-            actions={
-              <>
-                <WorkbenchAction
-                  label="Connect repository"
-                  tone="primary"
-                  loading={connect.isPending}
-                  disabled={
-                    connect.isPending || configQuery.data === undefined ||
-                    repositoryRoot.trim().length === 0
-                  }
-                  onClick={() => connect.mutate()}
-                />
-                <WorkbenchAction
-                  label="Cancel add repository"
-                  disabled={connect.isPending}
-                  onClick={() => {
-                    setRepositoryRoot("");
-                    setAddRepositoryOpen(false);
-                  }}
-                />
-              </>
-            }
-            feedback={
-              connect.error ? (
-                <WorkbenchNotice
-                  tone="danger"
-                  title="Repository could not be connected"
-                  description={errorText(connect.error)}
-                />
-              ) : undefined
-            }
-          />
-          <WorkbenchSection content={
-            <p>Choose an existing Git repository with a valid Order project manifest.
-              The connection must not duplicate or overlap an existing target repository.</p>
-          } />
+          <WorkbenchSectionHeader title="Add repository"
+            description="Connect an existing Git repository. Order does not create or initialize repositories here."/>
+          <WorkbenchForm content={<>
+            <TextInput label="Exact Git root" value={repositoryRoot}
+              onChange={value=>{setRepositoryRoot(value);setCandidate(null);setCandidateConfigHash(null);setBootstrapConsent(false);}}
+              placeholder="/absolute/path/to/repository" width="100%" isDisabled={inspectCandidate.isPending || connect.isPending}/>
+            {candidate !== null && <>
+              <WorkbenchFacts label="Observed repository" items={[
+                {id:"root",label:"Exact Git root",value:<code>{candidate.repositoryRoot}</code>},
+                {id:"project",label:"Project",value:candidate.projectId??"Unavailable"},
+                {id:"manifest",label:"Manifest",value:candidate.manifestSha256??candidate.bootstrapManifestSha256??"Unavailable"},
+                {id:"local-name",label:"Current local name",value:JSON.stringify(candidate.gitIdentity?.authorNameValues??[])},
+                {id:"local-email",label:"Current local email",value:JSON.stringify(candidate.gitIdentity?.authorEmailValues??[])},
+              ]}/>
+              {candidate.bootstrapManifestSha256!==null && <WorkbenchNotice tone="warning" title="Project manifest is absent"
+                description="Create only the displayed deterministic bootstrap manifest. It records repository facts, not invented project authority. No Git commit is created."
+                action={<WorkbenchAction label={bootstrapConsent?"Withdraw manifest creation consent":"Consent to create this manifest"}
+                  onClick={()=>setBootstrapConsent(!bootstrapConsent)} disabled={connect.isPending}/>}/>}
+              {candidate.manifestSha256===null && candidate.bootstrapManifestSha256===null &&
+                <WorkbenchNotice tone="danger" title="Manifest repair required" description={repositoryAttentionText(candidate)}/>}
+              {candidate.gitIdentity!==null && <>
+                <TextInput label="Repository-local author name" value={authorName} onChange={setAuthorName} width="100%"/>
+                <TextInput label="Repository-local author email" value={authorEmail} onChange={setAuthorEmail} width="100%"/>
+                <p>Confirming connection authorizes the displayed local Git values for this exact repository.</p>
+              </>}
+            </>}
+          </>} actions={<>
+            <WorkbenchAction label="Inspect repository" tone="secondary" loading={inspectCandidate.isPending}
+              disabled={connect.isPending||inspectCandidate.isPending||configQuery.data===undefined||repositoryRoot.trim().length===0}
+              onClick={()=>{if(configQuery.data===undefined)return;setCandidate(null);setCandidateConfigHash(configQuery.data.sha256);
+                inspectCandidate.mutate(repositoryRoot.trim());}}/>
+            <WorkbenchAction label="Connect repository" tone="primary" loading={connect.isPending}
+              disabled={!candidateAdmitted||connect.isPending||inspectCandidate.isPending}
+              onClick={()=>connect.mutate()}/>
+            <WorkbenchAction label="Cancel add repository" disabled={connect.isPending||inspectCandidate.isPending}
+              onClick={()=>{setRepositoryRoot("");setCandidate(null);setCandidateConfigHash(null);setBootstrapConsent(false);setAddRepositoryOpen(false);}}/>
+          </>} feedback={connect.error||inspectCandidate.error?<WorkbenchNotice tone="danger"
+            title="Repository setup failed" description={errorText(connect.error??inspectCandidate.error)}/>:undefined}/>
         </div>
       </section>
     );

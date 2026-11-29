@@ -826,6 +826,39 @@ const sameGitIdentity = (a: RepositoryGitIdentity, b: RepositoryGitIdentity): bo
   sameIdentityValues(a.authorNameValues, b.authorNameValues) &&
   sameIdentityValues(a.authorEmailValues, b.authorEmailValues);
 
+const gitIdentityFields = [
+  ["authorNameValues", "user.name"],
+  ["authorEmailValues", "user.email"],
+] as const;
+
+// Restore only values this invocation can attribute to its own successful
+// writes; unrelated or externally changed values are never overwritten.
+export const restoreRepositoryLocalIdentity = async (
+  repositoryRoot: string,
+  before: RepositoryGitIdentity,
+  written: RepositoryGitIdentity,
+): Promise<void> => {
+  let unresolved = false;
+  for (const [field,key] of [...gitIdentityFields].reverse()) {
+    if (sameIdentityValues(before[field],written[field])) continue;
+    try {
+      const observed = await repositoryLocalIdentity(repositoryRoot);
+      if (!sameIdentityValues(observed[field],written[field]) ||
+          written[field].length !== 1 || before[field].length > 1) {
+        unresolved = true; continue;
+      }
+      const prior = before[field];
+      if (prior.length === 0)
+        await runGit(repositoryRoot,["config","--local","--no-includes","--fixed-value","--unset",key,written[field][0]!]);
+      else
+        await runGit(repositoryRoot,["config","--local","--no-includes",key,prior[0]!]);
+      if (!sameIdentityValues((await repositoryLocalIdentity(repositoryRoot))[field],prior))
+        unresolved = true;
+    } catch { unresolved = true; }
+  }
+  if (unresolved) throw new TypeError("Git identity compensation could not safely restore invocation-owned values; inspect repository Settings");
+};
+
 export const repairRepositoryLocalIdentity = async (
   repositoryRoot: string,
   expected: RepositoryGitIdentity,
@@ -843,7 +876,6 @@ export const repairRepositoryLocalIdentity = async (
     if (!sameGitIdentity(await repositoryLocalIdentity(repositoryRoot), anticipated))
       throw new TypeError("repository-local Git identity changed since observation");
   };
-  const owned: { field: keyof RepositoryGitIdentity; key: "user.name" | "user.email"; written: string }[] = [];
   const changes = [
     ["authorNameValues", "user.name", desiredName],
     ["authorEmailValues", "user.email", desiredEmail],
@@ -854,7 +886,6 @@ export const repairRepositoryLocalIdentity = async (
       await requireExpected();
       if (admittedGitIdentityValue(before[field]) === desired) continue;
       await runGit(repositoryRoot, ["config", "--local", "--no-includes", key, desired]);
-      owned.push({ field, key, written: desired });
       anticipated = { ...anticipated, [field]: [desired] };
       await requireExpected();
     }
@@ -862,21 +893,8 @@ export const repairRepositoryLocalIdentity = async (
     if (!sameGitIdentity(observed, anticipated)) throw new TypeError("Git identity readback changed");
     return observed;
   } catch (error) {
-    let unresolved = false;
-    for (const { field, key, written } of owned.reverse()) {
-      try {
-        const observed = await repositoryLocalIdentity(repositoryRoot);
-        if (!sameIdentityValues(observed[field], [written])) { unresolved = true; continue; }
-        const previous = before[field];
-        if (previous.length === 0)
-          await runGit(repositoryRoot, ["config", "--local", "--no-includes", "--fixed-value", "--unset", key, written]);
-        else
-          await runGit(repositoryRoot, ["config", "--local", "--no-includes", key, previous[0]!]);
-        if (!sameIdentityValues((await repositoryLocalIdentity(repositoryRoot))[field], previous))
-          unresolved = true;
-      } catch { unresolved = true; }
-    }
-    if (unresolved) throw new TypeError("Git identity repair could not safely restore invocation-owned values; inspect repository Settings", { cause: error });
+    try { await restoreRepositoryLocalIdentity(repositoryRoot,before,anticipated); }
+    catch (recovery) { throw new AggregateError([error,recovery],"Git identity repair recovery incomplete: "+String(recovery)); }
     throw error;
   }
 };
