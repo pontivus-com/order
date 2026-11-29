@@ -498,6 +498,7 @@ const configureOrder = async (
   question: typeof terminalQuestion,
   onIncompleteDatabaseInspection: () => void,
   manifestEffects?: InstallerManifestEffects,
+  identityWritten?: Parameters<typeof import("./shell/setup.ts").runInstallerGuidedSetup>[8],
 ) => {
   const setupUrl = pathToFileURL(
     join(locations.installRoot, "app", "src", "shell", "setup.ts"),
@@ -516,6 +517,7 @@ const configureOrder = async (
     projectManifestCreated,
     onIncompleteDatabaseInspection,
     manifestEffects,
+    identityWritten,
   );
   if (code !== 0) fail("Order guided configuration did not complete");
   return { setupModule, legacyV2Config } as const;
@@ -1084,6 +1086,7 @@ export const runInstaller = async (
   let sqliteUpgradeModule: typeof import("./shell/sqlite.ts") | null = null;
   let configuredSetup: Awaited<ReturnType<typeof configureOrder>> | null = null;
   const createdProjectManifests = new Map<string, InstallerManifestCustody>();
+  const writtenGitIdentities: Parameters<NonNullable<Parameters<typeof import("./shell/setup.ts").runInstallerGuidedSetup>[8]>>[] = [];
   const marker = join(locations.installRoot, "SOURCE_COMMIT");
   let temporaryMarker: string | null = null;
   let markerIdentity: InstallerFileIdentity | null = null;
@@ -1156,7 +1159,8 @@ export const runInstaller = async (
       snapshot: configSnapshot, onPublished: identity => { published = identity; }, effects: configEffects,
     }, custody => {
       createdProjectManifests.set(custody.path, custody);
-    }, question, () => { databaseRestoreIncomplete = true; }, manifestEffects);
+    }, question, () => { databaseRestoreIncomplete = true; }, manifestEffects,
+      (...identity) => { writtenGitIdentities.push(identity); });
 
     sqliteUpgradeModule = await import(pathToFileURL(join(locations.installRoot, "app", "src", "shell", "sqlite.ts")).href) as typeof import("./shell/sqlite.ts");
     databaseArchive = sqliteUpgradeModule.prepareOrderDatabaseForInstall(locations.stateRoot,
@@ -1230,7 +1234,7 @@ export const runInstaller = async (
 
     // Readiness is an observation of the admitted deployment, not permission
     // to publish a marker into a replacement directory or changed unit/config.
-    const requireCommitCustody = (): void => {
+    const requireCommitCustody = async (): Promise<void> => {
       if (stagingIdentity === null || launcherIdentity === null || unitPublished === null ||
           setupModule === null || configSnapshot === null || sqliteUpgradeModule === null ||
           databaseCustody === null || databaseCandidates === undefined) {
@@ -1241,9 +1245,13 @@ export const runInstaller = async (
       requireInstallerFile(prior.unitPath, unitPublished);
       setupModule.requireInstallerConfigPublication(configSnapshot, published);
       for (const custody of createdProjectManifests.values()) setupModule.requireInstallerManifest(custody);
+      for(const [root,,written] of writtenGitIdentities){
+        if(JSON.stringify(await setupModule.repositoryLocalIdentity(root))!==JSON.stringify(written))
+          throw new TypeError("Installer-owned repository Git identity changed before commit: "+root);
+      }
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
     };
-    requireCommitCustody();
+    await requireCommitCustody();
 
     // Installation commit: all reversible admission conditions have passed.
     if (footprintEntryExists(marker)) fail("unexpected installation commit marker: " + marker);
@@ -1264,7 +1272,7 @@ export const runInstaller = async (
     } finally { closeSync(markerDescriptor); }
     // Marker preparation is itself an effect. Re-establish the entire
     // admitted deployment's custody before the irreversible publication.
-    requireCommitCustody();
+    await requireCommitCustody();
     requireInstallerFile(temporaryMarker, markerIdentity);
     if (footprintEntryExists(marker)) fail("unexpected installation commit marker: " + marker);
     rename(temporaryMarker, marker);
@@ -1311,6 +1319,12 @@ export const runInstaller = async (
       const module = setupModule;
       compensate("configuration restoration incomplete: " + (snapshot.recoveryPath ?? snapshot.target),
         () => module.restoreInstallerConfig(snapshot, published, configEffects));
+    }
+    for(const [root,before,written] of [...writtenGitIdentities].reverse()){
+      try{
+        if(setupModule===null)throw new TypeError("Installed Git identity owner unavailable");
+        await setupModule.restoreRepositoryLocalIdentity(root,before,written);
+      }catch(failure){failures.push(new Error("Repository Git identity restoration incomplete: "+root,{cause:failure}));}
     }
     for (const custody of [...createdProjectManifests.values()].reverse()) {
       compensate("manifest restoration incomplete: " + custody.path, () => {

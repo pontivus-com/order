@@ -1065,16 +1065,14 @@ const submitRunInputUnlocked = async (
 
   const workItem = getWorkItem(runtime, run.workItemId);
   const contextState = await resolveStageContextState(runtime, workItem, run.stage);
-  if (contextState.staleStage !== null) {
-    await stopActiveProvider(runtime, run.id);
-    throw new TypeError(
-      `current upstream conformance is missing or stale: ${contextState.staleStage}`,
-    );
-  }
   const context = contextState.context;
-  const contextChanged = context.contextHash !== run.contextHash;
-  if (contextChanged) {
-    await stopActiveProvider(runtime, run.id);
+  if(contextState.staleStage!==null||context.contextHash!==run.contextHash){
+    await stopActiveProvider(runtime,run.id);
+    const detail=contextState.staleStage===null
+      ? "STAGE canonical context changed; retry after re-resolution"
+      : "current upstream conformance is missing or stale: "+contextState.staleStage;
+    failRunForProductiveInvocation(runtime,run.id,"PRECONDITION_FAILED",new TypeError(detail));
+    throw new TypeError(detail);
   }
 
   const received = withTransaction(runtime.database, () => {
@@ -1104,12 +1102,6 @@ const submitRunInputUnlocked = async (
     }
     if (currentRun.status === "WAITING_FOR_INPUT") {
       updateRun(runtime, currentRun.id, { status: "RUNNING" });
-    }
-    if (contextChanged) {
-      updateRun(runtime, currentRun.id, {
-        contextHash: context.contextHash,
-        providerSessionId: null,
-      });
     }
     return appendRunEvent(runtime, currentRun.id, {
       tag: "HUMAN_INPUT_RECEIVED",
