@@ -254,6 +254,7 @@ export const stagePrompt = async (
   completionArtifacts: readonly ArtifactRef[] = currentStageDrafts,
   decisionEvidence: readonly RunEvent[] = [],
   adoptedDecisionArtifacts: readonly ArtifactRef[] = [],
+  stateRoot?: string,
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const expectedOutputPath = workItemDocumentPath(
@@ -312,7 +313,7 @@ export const stagePrompt = async (
         ].join("\n")
       : [
           "Current stage draft for review (own-stage output, not higher authority):",
-          await renderArtifacts(workItem, reviewArtifacts),
+          await renderArtifacts(workItem, reviewArtifacts, stateRoot),
           "Coordinator-owned completion bindings: " + canonicalJson(completionBindings),
           completionBindings.length === 0
             ? "Completion is not yet admissible: no exact current completion binding exists."
@@ -339,7 +340,7 @@ export const stagePrompt = async (
           "These locations may be inspected only as evidence. They are not project authority unless adopted through the governed artifact/authority flow.",
         ].join("\n"),
     "Resolved canonical sources:",
-    await renderArtifacts(workItem, context.artifacts),
+    await renderArtifacts(workItem, context.artifacts, stateRoot),
   ].filter((value) => value.length > 0).join("\n\n");
 };
 
@@ -839,6 +840,7 @@ export const runStageTurn = async (
         currentStageCompletionArtifacts(runtime, workItem, run.stage),
         decisionEvidence,
         adoptedDecisionArtifacts,
+        runtime.stateRoot,
       ),
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(

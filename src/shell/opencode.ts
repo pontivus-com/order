@@ -960,6 +960,7 @@ export const assertAgentInstructionsResolved = async (
   const resolved = new Map(
     resolvedArtifacts
       .filter((artifact) =>
+        artifact.orderSource === undefined &&
         artifact.authorityLayer === "P1" &&
         repositoryPathNamesAgentInstruction(artifact.repositoryPath)
       )

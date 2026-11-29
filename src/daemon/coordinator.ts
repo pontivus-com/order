@@ -35,6 +35,7 @@ import {
   stageRunCancellationIsAdmitted,
   transitionWorkItem,
 } from "../core/lifecycle.ts";
+import { readArtifactBytes } from "../shell/authority-bytes.ts";
 import { workItemSchemaCatalog } from "../core/work-item-source.ts";
 import {
   repositoryRootIsAllowed,
@@ -43,9 +44,7 @@ import {
   loadConfiguredProjects,
 } from "../shell/project.ts";
 import {
-  readCommittedFile,
   prepareCandidateTestCopy,
-  readWorkingTreeFile,
   replaceWorkingTreeMarkdown,
 } from "../shell/repository.ts";
 import {
@@ -626,22 +625,7 @@ export const readArtifactContent = async (
 ): Promise<Uint8Array> => {
   const artifact = getArtifact(runtime, artifactRefId);
   const workItem = getWorkItem(runtime, artifact.workItemId);
-  if (artifact.gitCommit !== null) {
-    const bytes = await readCommittedFile(
-      workItem.repositoryRoot,
-      artifact.gitCommit,
-      artifact.repositoryPath,
-    );
-    if (sha256(bytes) !== artifact.sha256) {
-      throw new TypeError("ArtifactRef committed bytes no longer match");
-    }
-    return bytes;
-  }
-  const bytes = readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath);
-  if (sha256(bytes) !== artifact.sha256) {
-    throw new TypeError("ArtifactRef working-tree bytes no longer match");
-  }
-  return bytes;
+  return readArtifactBytes(runtime.stateRoot,workItem.repositoryRoot,artifact);
 };
 
 const saveArtifactContentUnlocked = async (

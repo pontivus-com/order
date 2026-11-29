@@ -960,6 +960,7 @@ describe("architecture fitness", () => {
 
     const requiredShellOwners: Readonly<Record<string, readonly string[]>> = {
       "src/shell/file-write.ts": ["src/shell/runtime.ts"],
+      "src/shell/authority-bytes.ts": ["src/shell/file-write.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],
       "src/shell/work-item-source.ts": [
         "src/shell/file-write.ts",
         "src/shell/runtime.ts",

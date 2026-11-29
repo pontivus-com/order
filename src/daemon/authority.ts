@@ -85,6 +85,7 @@ import {
   resolveConcernGateIds,
   validateProjectManifestResolution,
 } from "../shell/project.ts";
+import { readArtifactBytes, readRetainedOrderAuthority } from "../shell/authority-bytes.ts";
 import {
   readCommittedFile,
   readWorkingTreeFile,
@@ -256,8 +257,10 @@ const signedCriterionResolver = async (
     throw new TypeError("signed project manifest is invalid", { cause: error });
   }
   return (ref) => {
-    const path = resolveAuthorityRef(manifest, ref);
-    const matches = signed.filter(value => value.repositoryPath === path && value.role === "GOVERNANCE");
+    const path = manifest.refs[ref];
+    const matches = signed.filter(value => value.role === "GOVERNANCE" &&
+      (path === undefined ? value.orderSource?.ref === ref :
+        value.orderSource === undefined && value.repositoryPath === path));
     if (matches.length !== 1) throw new TypeError("signed criterion does not resolve to an exact authority ArtifactRef");
     return matches[0]!;
   };
@@ -538,7 +541,7 @@ const resolvedContext = (
     authority,
     artifacts: resolved,
     p1Paths: resolved
-      .filter((artifact) => artifact.authorityLayer === "P1")
+      .filter((artifact) => artifact.orderSource === undefined && artifact.authorityLayer === "P1")
       .map((artifact) => artifact.repositoryPath),
     contextHash: sha256Text(
       canonicalJson({
@@ -1247,18 +1250,11 @@ export const verifyApprovalClosureBytes = async (
   for (const artifact of [closure.plan, closure.r3, ...closure.material]) {
     if (
       artifact.workItemId !== workItem.id ||
-      artifact.gitCommit !== approval.baselineCommit
+      (artifact.orderSource === undefined && artifact.gitCommit !== approval.baselineCommit)
     ) {
       throw new TypeError("approval closure contains artifact outside its baseline");
     }
-    const bytes = await readCommittedFile(
-      workItem.repositoryRoot,
-      approval.baselineCommit,
-      artifact.repositoryPath,
-    );
-    if (sha256(bytes) !== artifact.sha256) {
-      throw new TypeError("approval closure bytes do not match ArtifactRef");
-    }
+    await readArtifactBytes(runtime.stateRoot,workItem.repositoryRoot,artifact);
   }
   return closure;
 };
@@ -1275,7 +1271,7 @@ export const validateTaskDefinitions = async (
     parseSignedTaskBlockFromPlan(planBytes),
   );
   const materialPaths = new Set(
-    closureArtifacts.map((artifact) => artifact.repositoryPath),
+    closureArtifacts.filter(artifact=>artifact.orderSource===undefined).map((artifact) => artifact.repositoryPath),
   );
 
   for (const task of block.tasks) {
@@ -1296,7 +1292,11 @@ export const validateTaskDefinitions = async (
       }
     }
     for (const authorityRef of [...task.acceptanceRefs, ...task.authorityRefs]) {
-      resolveAuthorityRef(manifest, authorityRef);
+      const path = manifest.refs[authorityRef];
+      const matches = closureArtifacts.filter(artifact=>artifact.role==="GOVERNANCE" &&
+        (path===undefined ? artifact.orderSource?.ref===authorityRef :
+          artifact.orderSource===undefined && artifact.repositoryPath===path));
+      if (matches.length!==1) throw new TypeError("signed task references unresolved material authority: "+authorityRef);
     }
     for (const path of task.changeSurface) {
       if (!task.scope.some((pattern) => repositoryPatternMatches(pattern, path))) {
@@ -1334,7 +1334,7 @@ export const approvalContext = async (
     reachableAuthority,
     material
       .filter((artifact) =>
-        artifact.role === "GOVERNANCE" && artifact.authorityLayer !== null
+        artifact.orderSource === undefined && artifact.role === "GOVERNANCE" && artifact.authorityLayer !== null
       )
       .map((artifact) => artifact.repositoryPath),
   );
@@ -1390,7 +1390,7 @@ export const approvalContext = async (
     authority,
     artifacts: material,
     p1Paths: material
-      .filter((artifact) => artifact.authorityLayer === "P1")
+      .filter((artifact) => artifact.orderSource === undefined && artifact.authorityLayer === "P1")
       .map((artifact) => artifact.repositoryPath),
     contextHash,
     ...(qaContext === undefined ? {} : { qa: qaContext }),
@@ -1601,6 +1601,12 @@ export const rematerializeCommittedApprovalClosure = async (
   const idMap = new Map<ArtifactRefId, ArtifactRef>();
 
   for (const prior of priorArtifacts) {
+    if (prior.orderSource !== undefined) {
+      if (prior.workItemId !== workItem.id) throw new TypeError("foreign WorkItem authority in closure");
+      readRetainedOrderAuthority(runtime.stateRoot,prior);
+      idMap.set(prior.id,prior);
+      continue;
+    }
     const bytes = await readCommittedFile(
       workItem.repositoryRoot,
       baselineCommit,
@@ -1737,6 +1743,10 @@ export const computeSignoffPackage = async (
   const { plan, r3, material } = committedClosure;
 
   for (const artifact of [plan, r3, ...material]) {
+    if (artifact.orderSource !== undefined) {
+      readRetainedOrderAuthority(runtime.stateRoot,artifact);
+      continue;
+    }
     if (artifact.gitCommit !== baselineCommit) {
       throw new TypeError("sign-off material is not committed at the selected baseline");
     }
@@ -2008,6 +2018,10 @@ const signOffWorkItemUnlocked = async (
       prepared.r3,
       ...prepared.material,
     ]) {
+      if (artifact.orderSource !== undefined) {
+        readRetainedOrderAuthority(runtime.stateRoot,artifact);
+        continue;
+      }
       if (
         sha256(
           readWorkingTreeFile(
