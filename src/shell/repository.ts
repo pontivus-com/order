@@ -24,6 +24,7 @@ import {
   type WorkItemDocumentGitPathStatus,
   type WorkItemDocumentationExpectedPath,
 } from "../core/contracts.ts";
+import { interpretMarkdownProposal } from "../core/markdown-proposal.ts";
 import { createRegularFileExclusive, replaceRegularFileExpectedHash } from "./file-write.ts";
 import { runProcess } from "./process.ts";
 import { byteEqual, sha256 } from "./runtime.ts";
@@ -255,6 +256,23 @@ const ensureInsideRoot = (
   return resolvedTarget;
 };
 
+export const readProposalBase = (
+  repositoryRoot: string,
+  path: RepositoryPath,
+  baseSha256: Sha256 | null,
+): Uint8Array | null => {
+  const target = ensureInsideRoot(repositoryRoot, path, baseSha256 === null);
+  if (baseSha256 === null) {
+    if (lstatSync(target, { throwIfNoEntry: false }) !== undefined)
+      throw new TypeError("new proposal target already exists");
+    return null;
+  }
+  const bytes = new Uint8Array(readFileSync(target));
+  if (sha256(bytes) !== Sha256Schema.parse(baseSha256))
+    throw new TypeError("proposal base hash does not match current target bytes");
+  return bytes;
+};
+
 const patchPaths = async (
   repositoryRoot: string,
   patch: Uint8Array,
@@ -301,14 +319,16 @@ const previewProposalPatch = async (
   target: string,
   baseSha256: Sha256 | null,
   patch: Uint8Array,
+  unifiedDiff: string,
 ): Promise<Sha256> => {
   const scratch = mkdtempSync(join(tmpdir(), "order-proposal-preview-"));
   try {
-    if (baseSha256 !== null) {
-      const bytes = readFileSync(target);
-      if (sha256(bytes) !== Sha256Schema.parse(baseSha256)) {
-        throw new TypeError("proposal base hash does not match current target bytes");
-      }
+    const bytes = baseSha256 === null ? null : new Uint8Array(readFileSync(target));
+    if (bytes !== null && sha256(bytes) !== Sha256Schema.parse(baseSha256))
+      throw new TypeError("proposal base hash does not match current target bytes");
+    const interpreted = interpretMarkdownProposal(canonicalTarget, baseSha256, bytes, unifiedDiff);
+    if (interpreted.kind === "failure") throw new TypeError(interpreted.reason);
+    if (bytes !== null) {
       createWorkingTreeFileExclusive(scratch, canonicalTarget, bytes);
       chmodSync(join(scratch, canonicalTarget), lstatSync(target).mode & 0o777);
     }
@@ -318,7 +338,10 @@ const previewProposalPatch = async (
     if (!postimage?.isFile()) {
       throw new TypeError("proposal must produce a regular target file");
     }
-    return sha256(readWorkingTreeFile(scratch, canonicalTarget));
+    const actual = readWorkingTreeFile(scratch, canonicalTarget);
+    if (!byteEqual(actual, interpreted.postimage))
+      throw new TypeError("Git postimage differs from exact proposal interpretation");
+    return sha256(actual);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -347,7 +370,7 @@ export const verifyProposalPatchAdoption = async (
 
   const patch = new TextEncoder().encode(unifiedDiff);
   await requireProposalPatchTarget(repositoryRoot, patch, canonicalTarget);
-  await previewProposalPatch(canonicalTarget, target, baseSha256, patch);
+  await previewProposalPatch(canonicalTarget, target, baseSha256, patch, unifiedDiff);
   await runGit(repositoryRoot, ["apply", "--check", "--binary", "-"], patch);
 };
 
@@ -383,6 +406,11 @@ export const adoptProposalPatch = async (
         : sha256(readWorkingTreeFile(scratch, canonicalTarget)) !== Sha256Schema.parse(baseSha256)) {
         throw new TypeError("proposal reconstructed base does not match recorded base");
       }
+      const recovered = baseSha256 === null ? null : readWorkingTreeFile(scratch, canonicalTarget);
+      const interpreted = interpretMarkdownProposal(canonicalTarget, baseSha256, recovered, unifiedDiff);
+      if (interpreted.kind === "failure") throw new TypeError(interpreted.reason);
+      if (!byteEqual(interpreted.postimage, observed))
+        throw new TypeError("observed target differs from exact proposal interpretation");
       await runGit(scratch, ["apply", "--check", "--binary", "-"], patch);
       await runGit(scratch, ["apply", "--binary", "-"], patch);
       if (!byteEqual(readWorkingTreeFile(scratch, canonicalTarget), observed)) {
@@ -406,7 +434,7 @@ export const adoptProposalPatch = async (
     }
   }
 
-  const expectedPostimage = await previewProposalPatch(canonicalTarget, target, baseSha256, patch);
+  const expectedPostimage = await previewProposalPatch(canonicalTarget, target, baseSha256, patch, unifiedDiff);
   await runGit(repositoryRoot, ["apply", "--check", "--binary", "-"], patch);
   if (baseSha256 === null
     ? existsSync(ensureInsideRoot(repositoryRoot, canonicalTarget, true))

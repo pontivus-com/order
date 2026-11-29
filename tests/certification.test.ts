@@ -1027,7 +1027,11 @@ describe("Order cross-boundary certification", () => {
     expect(proposalReview).not.toContain("order-proposal-facts");
     expect(documentChangeView).toContain("Proposed document");
     expect(documentChangeView).toContain('data-testid="document-change-region"');
-    expect(documentChangeView).toContain("removedBefore");
+    expect(documentChangeView).toContain('data-change={run.kind}');
+    expect(documentChangeView).toContain('run.text');
+    expect(documentChangeView).not.toContain('applyUnifiedDiff');
+    expect(proposalReview).toContain('interpretMarkdownProposal');
+    expect(proposalReview).toContain('interpretation?.kind !== "success"');
     expect(documentChangeView).toContain('label="View exact diff"');
     expect(documentChangeView).toContain("<CodeBlock");
     expect(documentChangeView.indexOf("order-document-change-content"))

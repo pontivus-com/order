@@ -54,6 +54,7 @@ import {
   captureCandidate,
   materializeStageInspectionWorkspace,
   readWorkingTreeFile,
+  readProposalBase,
   verifyProposalPatchAdoption,
   resolveHeadCommit,
 } from "../shell/repository.ts";
@@ -1197,19 +1198,10 @@ export const readArtifactProposalTarget = (
   if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
     throw new TypeError("proposalEventId does not identify an artifact proposal");
   }
-  if (proposal.event.baseSha256 === null) {
-    return new Uint8Array();
-  }
   const run = getRun(runtime, proposal.runId);
   const workItem = getWorkItem(runtime, run.workItemId);
-  const bytes = readWorkingTreeFile(
-    workItem.repositoryRoot,
-    proposal.event.targetPath,
-  );
-  if (sha256(bytes) !== proposal.event.baseSha256) {
-    throw new TypeError("artifact proposal baseSha256 is stale");
-  }
-  return bytes;
+  return readProposalBase(workItem.repositoryRoot, proposal.event.targetPath,
+    proposal.event.baseSha256) ?? new Uint8Array();
 };
 
 const adoptArtifactProposalUnlocked = async (

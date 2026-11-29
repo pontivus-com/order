@@ -543,10 +543,19 @@ describe("architecture fitness", () => {
             importSpecifiers(sourceText(sourcePath)).filter(candidate =>
               resolvedRepositoryImport(sourcePath, candidate) === targetPath).length === 1 &&
             /^import\s+\{\s*linkedRemediationIsAllowed\s*\}\s+from\s+"\.\.\/\.\.\/src\/core\/work-item-source\.ts";$/m.test(sourceText(sourcePath));
+          const exactMarkdownProposalImport =
+            targetPath === "src/core/markdown-proposal.ts" &&
+            specifier === "../../src/core/markdown-proposal.ts" &&
+            importSpecifiers(sourceText(sourcePath)).filter(candidate =>
+              resolvedRepositoryImport(sourcePath, candidate) === targetPath).length === 1 &&
+            ((sourcePath === "ui/src/ProposalReview.tsx" &&
+              /^import \{ interpretMarkdownProposal \} from "\.\.\/\.\.\/src\/core\/markdown-proposal\.ts";$/m.test(sourceText(sourcePath))) ||
+             (sourcePath === "ui/src/DocumentChangeView.tsx" &&
+              /^import type \{ MarkdownProposalInterpretation \} from "\.\.\/\.\.\/src\/core\/markdown-proposal\.ts";$/m.test(sourceText(sourcePath))));
           if (
             targetLayer === "core" &&
             !["src/core/contracts.ts", "src/core/lifecycle.ts"].includes(targetPath) &&
-            !exactPlanParserImport && !exactLinkedRemediationImport
+            !exactPlanParserImport && !exactLinkedRemediationImport && !exactMarkdownProposalImport
           ) {
             violations.push(
               `${sourcePath} -> ${targetPath}: UI may import only browser-safe canonical contracts or lifecycle policy from core`,
@@ -741,6 +750,7 @@ describe("architecture fitness", () => {
       "src/core/lifecycle.ts": ["src/core/contracts.ts", "src/core/canonical.ts"],
       "src/core/work-item-source.ts": ["src/core/contracts.ts"],
       "src/core/execution.ts": ["src/core/contracts.ts"],
+      "src/core/markdown-proposal.ts": ["src/core/contracts.ts"],
     };
 
     const daemonAllowed: Readonly<Record<string, readonly string[]>> = {

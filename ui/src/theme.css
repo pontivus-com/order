@@ -1434,6 +1434,21 @@
   border-inline-start: var(--spacing-1) solid var(--color-border-emphasized);
   background: var(--color-background-muted);
 }
+.order-document-change-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-family-code);
+}
+.order-document-change-region[data-change="added"] {
+  background: var(--color-success-muted);
+  border-inline-start-color: var(--color-text-success);
+}
+.order-document-change-region[data-change="removed"] {
+  background: var(--color-error-muted);
+  border-inline-start-color: var(--color-text-error);
+}
+.order-document-change-region[data-change="added"] strong { color: var(--color-text-success); }
+.order-document-change-region[data-change="removed"] strong { color: var(--color-text-error); }
 .order-document-change-region-label {
   display: flex;
   align-items: baseline;
