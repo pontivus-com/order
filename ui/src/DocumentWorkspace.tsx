@@ -7,6 +7,7 @@ import {
   type Sha256,
   type WorkItem,
   type WorkItemDocumentGitPathStatus,
+  type WorkItemDocumentationGitStatus,
   type WorkItemSchemaCatalogEntry,
 } from "../../src/core/contracts.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../../src/core/execution.ts";
@@ -93,7 +94,10 @@ const useDocumentationGitProjection = (
   selectedRepositoryPath: string | null,
 ) => {
   const queryClient = useQueryClient();
-  const [reviewOpen, setReviewOpen] = useState(false);
+  // The canonical status observed when consent begins owns both the review
+  // content and the exact command. A query refresh cannot retarget consent.
+  const [reviewedStatus, setReviewedStatus] = useState<WorkItemDocumentationGitStatus | null>(null);
+  const reviewStatus = reviewedStatus?.workItemId === workItem.id ? reviewedStatus : null;
 
   const sourceQuery = useQuery({
     queryKey: workbenchQueryKeys.workItemSource(workItem.id),
@@ -130,10 +134,10 @@ const useDocumentationGitProjection = (
     invalidateWorkbenchMutation(queryClient, workItem.id);
 
   const commit = useMutation({
-    mutationFn: async () => {
-      const status = statusQuery.data;
-      if (status === undefined) {
-        throw new TypeError("Documentation Git status is unavailable");
+    mutationFn: async (status: WorkItemDocumentationGitStatus) => {
+      if (status.workItemId !== workItem.id || status.blockers.length > 0 ||
+          !status.paths.some(committablePath)) {
+        throw new TypeError("Review the current documentation changes before saving to Git.");
       }
       return api.commitWorkItemDocumentation(workItem.id, {
         expectedHeadCommit: status.headCommit,
@@ -146,18 +150,30 @@ const useDocumentationGitProjection = (
       });
     },
     onSuccess: async () => {
-      setReviewOpen(false);
+      setReviewedStatus(null);
       await invalidateDocumentation();
     },
     onError: invalidateDocumentation,
   });
 
+  const openReview = (): void => {
+    const status = statusQuery.data;
+    if (dirty || status === undefined || status.workItemId !== workItem.id ||
+        status.blockers.length > 0 || !status.paths.some(committablePath) || commit.isPending) return;
+    commit.reset();
+    setReviewedStatus(status);
+  };
+  const closeReview = (): void => {
+    if (!commit.isPending) setReviewedStatus(null);
+  };
+
   return {
     changedPaths,
     commit,
-    reviewOpen,
+    reviewStatus,
     selectedPath,
-    setReviewOpen,
+    openReview,
+    closeReview,
     sourceQuery,
     statusLabel,
     statusQuery,
@@ -207,7 +223,7 @@ const DocumentationGitAction = ({
             projection.commit.isPending
           }
           loading={projection.commit.isPending}
-          onClick={() => projection.setReviewOpen(true)}
+          onClick={projection.openReview}
         />
       )}
     </span>
@@ -237,7 +253,7 @@ const DocumentationGitFeedback = ({
           description={gitBlockerText(blocker)}
         />
       ))}
-      {projection.commit.error ? (
+      {projection.reviewStatus === null && projection.commit.error ? (
         <WorkbenchNotice
           tone="danger"
           title="Documentation Git save failed"
@@ -251,23 +267,34 @@ const DocumentationGitFeedback = ({
 const DocumentationGitReview = ({
   projection,
 }: Readonly<{ projection: DocumentationGitProjection }>) => {
+  const reviewed = projection.reviewStatus;
   return (
     <WorkbenchConfirmation
       kind="safety"
-      open={projection.reviewOpen}
-      onOpenChange={projection.setReviewOpen}
+      open={reviewed !== null}
+      onOpenChange={(open) => { if (!open) projection.closeReview(); }}
       title="Save WorkItem documentation to Git?"
       description={<>
-        <p>Only the exact governed paths reviewed in WorkItemDocumentationGitStatus will be committed.</p>
+        <p>Only the reviewed WorkItem documentation changes listed below will be committed. Other repository files remain unchanged.</p>
+        {reviewed?.branch == null ? null : <p>Branch: {reviewed.branch}</p>}
+        {reviewed?.authorName == null || reviewed.authorEmail == null ? null : (
+          <p>Commit author: {reviewed.authorName} ({reviewed.authorEmail})</p>
+        )}
         <ul className="order-document-reviewed-paths">
-          {projection.changedPaths.map((path) => (
+          {reviewed?.paths.filter(committablePath).map((path) => (
             <li key={path.repositoryPath}><code>{path.repositoryPath}</code><span>{"[" + path.state + "]"}</span></li>
           ))}
         </ul>
+        {projection.commit.error === null ? null : (
+          <WorkbenchNotice tone="danger" title="Documentation Git save failed"
+            description={errorText(projection.commit.error) + " Close this review and inspect the current changes before trying again."} />
+        )}
       </>}
       confirmLabel="Save documentation to Git"
       pending={projection.commit.isPending}
-      onConfirm={() => projection.commit.mutate()}
+      onConfirm={() => {
+        if (reviewed !== null) projection.commit.mutate(reviewed);
+      }}
     />
   );
 };

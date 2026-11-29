@@ -13,6 +13,7 @@ import {
   WorkItemSchema,
   ApprovalSchema,
   WorkItemSourceSnapshotSchema,
+  WorkItemDocumentationGitStatusSchema,
 } from "../src/core/contracts.ts";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
@@ -717,6 +718,14 @@ const captureRenderedAcceptance = async (
   mkdirSync(renderedAcceptanceDir, { recursive: true });
   const screenshot = entry.id + ".png";
   expect(page.viewportSize(), entry.id + " runtime viewport").toEqual(entry.viewport);
+  const root = page.locator("html");
+  if (entry.theme === "Light" || entry.theme === "Dark") {
+    await expect(root, entry.id + " runtime theme").toHaveAttribute("data-theme", entry.theme.toLowerCase());
+  } else {
+    await expect(root, entry.id + " runtime system preference").not.toHaveAttribute("data-theme");
+    expect(await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches),
+      entry.id + " effective system theme").toBe(entry.theme === "System/dark");
+  }
   if (entry.workflowStep === "Approval" && !entry.state.includes("stale") &&
       (entry.surface === "SURF-STEP-APPROVAL-001" ||
        entry.surface === "SURF-MAT-APPROVAL-TASK-001")) {
@@ -4443,7 +4452,6 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     authorityRefs: ["GW-DOC-MARKDOWN-WORKBENCH-V1"],
   }, gitConfirm);
   await gitConfirm.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("radio", { name: "Dark" }).click();
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   const archiveConfirm = page.getByRole("dialog", { name: "Archive work item?" });
   await capture({
@@ -4459,6 +4467,9 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     captureScope: "production confirmation only",
     authorityRefs: ["GW-DOC-WORKBENCH-UX"],
   }, archiveConfirm);
+  await archiveConfirm.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("radio", { name: "Dark" }).click();
+  await page.getByRole("button", { name: "Archive", exact: true }).click();
   await capture({
     id: "ia26-confirm-archive-wide-dark",
     workItemKind: "CHANGE",
@@ -6000,7 +6011,10 @@ test("repository-native WorkItem management keeps project, Git, title, and archi
   const gitDialog = page.getByRole("dialog", {
     name: "Save WorkItem documentation to Git?",
   });
-  await expect(gitDialog).toContainText("Only the exact governed paths reviewed in WorkItemDocumentationGitStatus will be committed.");
+  await expect(gitDialog).toContainText("Only the reviewed WorkItem documentation changes listed below will be committed.");
+  await expect(gitDialog).not.toContainText("WorkItemDocumentationGitStatus");
+  await expect(gitDialog).toContainText("Branch:");
+  await expect(gitDialog).toContainText("Commit author:");
   await expect(gitDialog).toContainText("work-request.md");
   await expect(gitDialog).toContainText("[UNTRACKED]");
   await gitDialog.getByRole("button", { name: "Save documentation to Git" }).click();
@@ -6099,6 +6113,74 @@ test("documentation Git blockers remain canonical and visible in the browser", a
     await expect(page.getByRole("button", { name: "Save documentation to Git" }))
       .toBeDisabled();
   }
+});
+
+test("documentation Git consent retains the exact reviewed paths and hashes across a rejected commit and refreshed status", async ({
+  page,
+  request,
+}) => {
+  await authenticate(page, request);
+  const item = await workItemForTitle(page, "Source editing workbench");
+  const statusUrl = "/api/work-items/" + item.id + "/documentation-git-status";
+  const response = await page.context().request.get(statusUrl);
+  expect(response.status()).toBe(200);
+  const base = WorkItemDocumentationGitStatusSchema.parse(await response.json());
+  expect(base.branch).not.toBeNull();
+  const original = WorkItemDocumentationGitStatusSchema.parse({
+    ...base, blockers: [],
+    paths: base.paths.map((path, index) => index === 0
+      ? { ...path, state: "MODIFIED", headSha256: "sha256:" + "1".repeat(64), workingTreeSha256: "sha256:" + "2".repeat(64) }
+      : path),
+  });
+  const changed = WorkItemDocumentationGitStatusSchema.parse({
+    ...original, headCommit: "3".repeat(40),
+    paths: original.paths.map((path, index) => index === 0
+      ? { ...path, workingTreeSha256: "sha256:" + "4".repeat(64) }
+      : path),
+  });
+  let current = original;
+  let statusReads = 0;
+  const submissions: unknown[] = [];
+  await page.route("**" + statusUrl, async (route) => {
+    statusReads += 1;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(current) });
+  });
+  await page.route("**/api/work-items/" + item.id + "/documentation-commit", async (route) => {
+    submissions.push(route.request().postDataJSON());
+    current = changed;
+    await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({
+      code: "CURRENT_STATE_CONFLICT", message: "Documentation changed after review.",
+      sourceDiagnostic: null, staleAuthorityOwner: null,
+    }) });
+  });
+  await openWorkItem(page, "Source editing workbench");
+  await selectWorkflowStep(page, "Work request");
+  const entry = page.getByRole("button", { name: "Save documentation to Git", exact: true });
+  await expect(entry).toBeEnabled();
+  await entry.click();
+  const dialog = page.getByRole("dialog", { name: "Save WorkItem documentation to Git?" });
+  const confirm = dialog.getByRole("button", { name: "Save documentation to Git", exact: true });
+  const expected = (status: typeof original) => ({
+    expectedHeadCommit: status.headCommit,
+    expectedPaths: status.paths.filter(path => ["MODIFIED", "UNTRACKED", "DELETED"].includes(path.state))
+      .map(path => ({ repositoryPath: path.repositoryPath, sha256: path.state === "DELETED" ? null : path.workingTreeSha256 })),
+  });
+  const before = statusReads;
+  await confirm.click();
+  await expect(dialog).toContainText("Documentation changed after review.");
+  await expect.poll(() => statusReads).toBeGreaterThan(before);
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect.poll(() => submissions.length).toBe(2);
+  expect(submissions).toEqual([expected(original), expected(original)]);
+  await expect(confirm).toBeEnabled();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await entry.click();
+  await confirm.click();
+  await expect.poll(() => submissions.length).toBe(3);
+  expect(submissions[2]).toEqual(expected(changed));
+  await expect(confirm).toBeEnabled();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
 test("long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths", async ({

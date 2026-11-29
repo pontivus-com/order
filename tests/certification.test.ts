@@ -2776,10 +2776,13 @@ describe("0.6.0 Wave 3 source and queue ownership certification", () => {
     expect(documents).toContain("api.getWorkItemDocumentationGitStatus");
     expect(documents).toContain("api.commitWorkItemDocumentation");
     expect(documents).toContain(
-      "Only the exact governed paths reviewed in WorkItemDocumentationGitStatus will be committed.",
+      "Only the reviewed WorkItem documentation changes listed below will be committed.",
     );
     expect(documents).toContain("path.repositoryPath");
     expect(documents).toContain("path.state");
+    expect(documents).toContain("setReviewedStatus(status)");
+    expect(documents).toContain("projection.commit.mutate(reviewed)");
+    expect(documents).toContain("expectedHeadCommit: status.headCommit");
   });
 });
 

@@ -6,6 +6,9 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Bind documentation-Git confirmation and commit to the exact reviewed canonical status rather than a refreshed query; present branch, repository-local author and changed governed paths in human-facing consent, retaining exact reviewed identity after conflict.
+- Correct mislabeled archive light-theme captures and require runtime theme identity at rendered capture. Replace generic derived Settings and confirmation reference content with their DESIGN-specific fields, consequences and admitted actions without changing production Workbench chrome.
+
 - Share exact current Acceptance identity admission between candidate-proof observation and explicit stale-source reconciliation, preserving proof-specific task coherence and source recovery without candidate proof. Verify stale identity rejection and immutable historical review evidence.
 
 - Keep the historical-observation fault fixture consistent for the full browser-test context lifetime, including cached Approval polling and mutation invalidation; preserve strict unexpected-runtime-error checks.
