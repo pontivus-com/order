@@ -114,6 +114,7 @@ const verifyCampaignReviewedInputs = (
   campaignPlanPath: string,
   inputBlob: string,
   allGatesPass: boolean,
+  remediation?: Readonly<{ historicalCandidate: string; allowedPaths: ReadonlySet<string> }>,
 ): void => {
   const hashBlob = (bytes: Buffer): string =>
     createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex");
@@ -137,23 +138,23 @@ const verifyCampaignReviewedInputs = (
     execFileSync("git", [...args], {
       cwd: root, encoding: "utf8", maxBuffer: 8 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
     });
-  const readCommitInputs = (commit: string): ReadonlyMap<string, string> => {
+  const readCommitInputs = (commit: string, includeExcluded = false): ReadonlyMap<string, string> => {
     const entries = new Map<string, string>();
     for (const entry of git(["ls-tree", "-r", "-z", commit]).split("\0").filter(Boolean)) {
       const match = entry.match(/^(100644|100755|120000) blob ([0-9a-f]{40})\t([^\t\r\n]+)$/);
       if (!match?.[1] || !match[2] || !match[3]) throw new Error("unsupported tracked baseline entry");
       const [, mode, sha, path] = match;
-      if (!excluded.has(path)) entries.set(path, mode + "\t" + sha);
+      if (includeExcluded || !excluded.has(path)) entries.set(path, mode + "\t" + sha);
     }
     return entries;
   };
-  const readLiveInputs = (): ReadonlyMap<string, string> => {
+  const readLiveInputs = (includeExcluded = false): ReadonlyMap<string, string> => {
     const entries = new Map<string, string>();
     for (const entry of git(["ls-files", "--stage", "-z"]).split("\0").filter(Boolean)) {
       const match = entry.match(/^(100644|100755|120000) [0-9a-f]{40} 0\t([^\t\r\n]+)$/);
       if (!match?.[1] || !match[2]) throw new Error("unmerged or unsupported tracked input");
       const [, mode, path] = match;
-      if (excluded.has(path)) continue;
+      if (!includeExcluded && excluded.has(path)) continue;
       const bytes = mode === "120000"
         ? Buffer.from(readlinkSync(join(root, path)), "utf8")
         : readFileSync(join(root, path));
@@ -178,6 +179,23 @@ const verifyCampaignReviewedInputs = (
   const normal = normalLine === "T1 only";
   const bounded = boundedLine === "IA27/IA28 only";
   if (normal && bounded) throw new Error("normal and bounded authorization cannot coexist");
+  if (remediation !== undefined) {
+    if (!normal || bounded || !/^[0-9a-f]{40}$/.test(remediation.historicalCandidate)) {
+      throw new Error("remediation requires an exact historical T1 candidate");
+    }
+    git(["merge-base", "--is-ancestor", remediation.historicalCandidate, "HEAD"]);
+    const historical = readCommitInputs(remediation.historicalCandidate, true);
+    const live = readLiveInputs(true);
+    const drift = campaignInputDifferences(historical, live, remediation.allowedPaths);
+    if (drift.length !== 0) throw new Error("remediation changed out-of-scope inputs: " + drift.join(", "));
+    if ([campaignPlanPath, readinessPath, join(campaignDirectory, "implementation-plan.md")].some(path =>
+        remediation.allowedPaths.has(path) || historical.get(path) === undefined || historical.get(path) !== live.get(path))) {
+      throw new Error("remediation must preserve original campaign control and signed artifacts");
+    }
+    if (git(["ls-files", "--others", "--exclude-standard"]).trim() !== "") {
+      throw new Error("remediation candidate contains untracked inputs");
+    }
+  }
   const normalDetails = /^\*\*Authorized (?:baseline commit|R3 blob|operator decision):/gm;
   const boundedDetails = /^\*\*Authorized (?:baseline commit|R3 blob|operator decision|bounded paths):/gm;
   if ((!normal && normalDetails.test(gateSection)) || (!bounded && boundedDetails.test(boundedSection))) {
@@ -267,7 +285,7 @@ const verifyCampaignReviewedInputs = (
           if (!/^[0-9a-f]{40}$/.test(commit)) continue;
           const subject = git(["show", "-s", "--format=%s", commit]).trim();
           if (!/(?:^|[^0-9])#83(?:[^0-9]|$)/.test(subject)) continue;
-          git(["merge-base", "--is-ancestor", commit, "HEAD"]);
+          git(["merge-base", "--is-ancestor", commit, remediation?.historicalCandidate ?? "HEAD"]);
           if (git(["show", commit + ":" + campaignPlanPath]) !== source ||
               git(["rev-parse", commit + ":" + readinessPath]).trim() !== r3Blob) continue;
           integratedCommit = commit;
@@ -281,7 +299,7 @@ const verifyCampaignReviewedInputs = (
     if (integratedCommit !== undefined) {
       proveCandidate(readCommitInputs(integratedCommit), integratedCommit);
     } else {
-      git(["merge-base", "--is-ancestor", baselineCommit, "HEAD"]);
+      git(["merge-base", "--is-ancestor", baselineCommit, remediation?.historicalCandidate ?? "HEAD"]);
       if (hashBlob(Buffer.from(campaignSnapshotBytes(readCommitInputs(baselineCommit)), "utf8")) !== inputBlob) {
         throw new Error("authorized baseline tree does not match frozen review inputs");
       }
@@ -292,7 +310,8 @@ const verifyCampaignReviewedInputs = (
       if (baselineCampaign !== stripAuthorization(source)) {
         throw new Error("candidate changed frozen campaign control or authorization baseline");
       }
-      proveCandidate(readLiveInputs());
+      if (remediation === undefined) proveCandidate(readLiveInputs());
+      else proveCandidate(readCommitInputs(remediation.historicalCandidate), remediation.historicalCandidate);
     }
   }
 };
@@ -441,6 +460,22 @@ describe("architecture fitness", () => {
       write(campaignPath, signed);
       git("add", ".");
       git("commit", "-m", "synthetic authorized candidate");
+      const historicalCandidate = git("rev-parse", "HEAD");
+      const remediation = { historicalCandidate, allowedPaths: new Set(["a.ts", "CHANGELOG.md", "uat.md"]) };
+      const checkRemediation = (): void => verifyCampaignReviewedInputs(root, campaignPath, digest, true, remediation);
+      write("a.ts", "separately authorized UAT correction\n");
+      write("uat.md", "UAT evidence\n");
+      git("add", "a.ts", "uat.md");
+      expect(() => check()).toThrow("out-of-scope inputs: uat.md");
+      expect(() => checkRemediation()).not.toThrow();
+      write("protected.md", "unauthorized UAT correction\n");
+      expect(() => checkRemediation()).toThrow("remediation changed out-of-scope inputs: protected.md");
+      write("protected.md", "protected\n");
+      write(readinessPath, "changed historical R3\n");
+      expect(() => checkRemediation()).toThrow();
+      write(readinessPath, ready);
+      expect(() => verifyCampaignReviewedInputs(root, campaignPath, digest, true, { ...remediation, historicalCandidate: baseline })).toThrow();
+      git("reset", "--hard", historicalCandidate);
 
       // Bounded authorization is distinct and does not permit changelog or
       // another T1 path unless that exact path is granted within its maximum.
@@ -2340,8 +2375,22 @@ describe("architecture fitness", () => {
       if (actualEvidence !== evidenceBlob) bindingErrors.push("retained original audit evidence changed: expected " + actualEvidence);
       try {
         if (!inputBlob) throw new Error("missing exact reviewed input digest");
+        const remediationPath = join(campaignDirectory, "uat-remediation-specification.md");
+        const remediation = existsSync(join(repositoryRoot, remediationPath)) ? (() => {
+          const sections = [...sourceText(remediationPath).matchAll(/^~~~uat-remediation-paths\r?\n([\s\S]*?)^~~~$/gm)];
+          const bytes = sections[0]?.[1];
+          if (sections.length !== 1 || bytes === undefined ||
+              hashBlob(Buffer.from(bytes, "utf8")) !== "eea250cf0c5a8652acabf36abafed5469d339498") {
+            throw new Error("missing or changed exact UAT remediation path admission");
+          }
+          const paths = bytes.trimEnd().split("\n");
+          if (paths.some((path, index) => !path || (index > 0 && paths[index - 1]! >= path))) {
+            throw new Error("remediation scope must contain sorted unique exact paths");
+          }
+          return { historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231", allowedPaths: new Set(paths) };
+        })() : undefined;
         verifyCampaignReviewedInputs(repositoryRoot, campaignPlanPath, inputBlob,
-          campaignGateOrder.every((id) => gates.get(id)?.status === "PASS"));
+          campaignGateOrder.every((id) => gates.get(id)?.status === "PASS"), remediation);
       } catch (error) {
         bindingErrors.push("cannot establish exact reviewed baseline/candidate fitness: " + String(error));
       }
