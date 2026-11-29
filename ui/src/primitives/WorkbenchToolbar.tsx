@@ -82,7 +82,7 @@ export const WorkbenchToolbar = ({
               <Icon icon="chevronRight" size="sm" color="secondary" />
               <Link href={projectContext.href} onClick={navigate(projectContext.onNavigate)}
                 color="secondary" isStandalone size="sm" maxLines={1}
-                title={projectContext.value} data-testid="project-queue-link">
+                data-testid="project-queue-link">
                 {projectContext.value}
               </Link>
               {projectContext.options.length <= 1 ? null : (
