@@ -535,3 +535,7 @@ Project manifest structural observation now remains independent of productive au
 ### T07 containment completion
 
 The structural catalog uses the existing source filesystem owner for non-mutating WorkItem-root containment, including every directory ancestor. Missing directories remain valid; existing/dangling symbolic links and non-directory components are rejected before discovery/creation. The exact manifest-to-source assertion edge and one necessary implementation path are admitted, with architecture enforcement. The daemon regression now invokes the actual stage command and checks zero Runs/unchanged IDEA on unavailable authority, and verifies that an escaping WorkItem root cannot be admitted. Execution remains to be proven.
+
+### T04/T08 actual HTTP coverage extension
+
+The packaged application harness now includes complete browser/bearer authentication and connect-token expiry/reuse checks, actual prospective/signed Approval closure and criterion inspection with stale/foreign/query negatives, plus additional Settings Add/repair/document-root/model/reference/disconnect effects, all eight schema pin intakes, source Save/stale/foreign/title/archive/restore, identity-loss independent Save and denied commit, and missing-authority no-Run proof. PV-AUTH and PV-APPROVAL have dedicated assertion names; the additional Settings/intake/source/Git assertions are retained as constituent evidence, not mislabeled as complete PV group coverage. Clock advance is test-only and confined to actual connect-token expiry observation. No executed PASS asserted.

@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 import {
   ArtifactRefSchema, ApprovalSchema, InstallationReadinessSchema, RunSchema, RunEventSchema,
   WorkItemSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema, ProviderDiagnosticRecordSchema,
+  ConnectedRepositoryStateSchema, OrderConfigStateSchema, OpenCodeModelRefSchema, WorkItemSourceSnapshotSchema,
+  ExpectedHashWriteResultSchema, WorkItemSchemaCatalogEntrySchema, WorkItemSchemaIdSchema,
   SignoffPackageSchema, ExecutionTaskSchema, CandidateReviewEventSchema, StageCompletionSchema, OpenCodeAccountStateSchema, type WorkItem, type Run, type RunEvent, type StageCompletion,
 } from "../src/core/contracts.ts";
 import { command, packageCandidate } from "./packaged-candidate.ts";
@@ -179,7 +181,27 @@ try{
   const health=await request("GET","/api/health");
   assert(health.status===200,"health unavailable");
   const token=runtime.loadDaemonToken(state);
-  const readiness=InstallationReadinessSchema.parse(await (await request("GET","/api/settings/readiness",undefined,{Authorization:"Bearer "+token})).json());
+  const invalidBearer={Authorization:"Bearer "+"0".repeat(64)};
+  const unauthorizedToken=await request("POST","/api/auth/connect-token",{});
+  const invalidToken=await request("POST","/api/auth/connect-token",{},invalidBearer);
+  const invalidReadiness=await request("GET","/api/settings/readiness",undefined,invalidBearer);
+  const bearerWork=await request("GET","/api/work-items",undefined,{Authorization:"Bearer "+token});
+  assert([unauthorizedToken,invalidToken,invalidReadiness,bearerWork].every(response=>response.status===401),"browser/CLI authorization boundaries leaked");
+  const mintedExpiry=await request("POST","/api/auth/connect-token",{},{Authorization:"Bearer "+token});
+  if(mintedExpiry.status!==200)throw Error("connect token mint failed");
+  const expiring=await mintedExpiry.json() as {token:string;expiresAt:string};
+  // Scope the deterministic clock advance to the real in-process HTTP token
+  // consumer. Do not change production expiry or provider timeout constants.
+  const realNow=Date.now;
+  let expiredStatus=0;
+  try{
+    Date.now=()=>Date.parse(expiring.expiresAt)+1;
+    expiredStatus=(await fetch(base+"/connect?token="+encodeURIComponent(expiring.token),{redirect:"manual"})).status;
+  }finally{Date.now=realNow;}
+  assert(expiredStatus===401,"expired connect token accepted");
+  const bearerReadiness=await request("GET","/api/settings/readiness",undefined,{Authorization:"Bearer "+token});
+  assert(bearerReadiness.status===200,"authorized readiness not available");
+  const readiness=InstallationReadinessSchema.parse(await bearerReadiness.json());
   assert(readiness.ready,"packaged application is not productively ready: "+JSON.stringify(readiness));
   let openOutput="";
   assert(await cli.runCli(["open"],env,text=>{openOutput+=text;})===0,"CLI open failed");
@@ -192,6 +214,136 @@ try{
   assert(reused.status===401,"connect token was reusable");
   const rejectedOrigin=await request("POST","/api/work-items",{}, {Origin:"http://127.0.0.1:1"});
   assert(rejectedOrigin.status===403,"incorrect Origin accepted");
+  const browserReadiness=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
+  const browserOnlyToken=await request("POST","/api/auth/connect-token",{});
+  assert(browserOnlyToken.status===401&&JSON.stringify(browserReadiness)===JSON.stringify(readiness),"browser session crossed bearer boundary");
+  const configState=async()=>OrderConfigStateSchema.parse(await json("GET","/api/settings/config"));
+  const repositoryStates=async()=>ConnectedRepositoryStateSchema.array().parse(await json("GET","/api/settings/repositories"));
+  const inspectCandidate=async(path:string)=>ConnectedRepositoryStateSchema.array().length(1)
+    .parse(await json("GET","/api/settings/repositories?candidateRoot="+encodeURIComponent(path)))[0]!;
+  const beforeAdd=await configState();
+  const models=OpenCodeModelRefSchema.array().parse(await json("GET","/api/settings/models"));
+  assert(models.some(value=>value.providerID===model.providerID&&value.id===model.id),"configured exact model absent");
+  const addition=join(root,"adopter-add");
+  mkdirSync(addition);command(addition,["git","init","-q"]);
+  writeFileSync(join(addition,"AGENTS.md"),"# Explicit secondary project instructions\n");
+  command(addition,["git","add","."]);
+  command(addition,["git","-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-qm","secondary baseline"]);
+  const headBeforeAdd=command(addition,["git","rev-parse","HEAD"]);
+  const absent=await inspectCandidate(addition);
+  assert(absent.manifestSha256===null&&absent.bootstrapManifestSha256!==null&&absent.gitIdentity!==null&&
+    !existsSync(join(addition,"pontivus-order.toml")),"candidate inspection created or misrepresented a manifest");
+  const addCommand={repositoryRoot:addition,expectedConfigSha256:beforeAdd.sha256,expectedManifestSha256:null,
+    createManifestSha256:absent.bootstrapManifestSha256,expectedGitIdentity:absent.gitIdentity,
+    authorName:"Secondary Author",authorEmail:"secondary@example.invalid"};
+  const staleConsent=await request("POST","/api/settings/repositories/connect",{...addCommand,createManifestSha256:hash("wrong")});
+  const noConsent=await request("POST","/api/settings/repositories/connect",{...addCommand,createManifestSha256:null});
+  const invalidAuthor=await request("POST","/api/settings/repositories/connect",{...addCommand,authorName:""});
+  assert([staleConsent,noConsent,invalidAuthor].every(value=>value.status>=400)&&
+    !existsSync(join(addition,"pontivus-order.toml"))&&(await configState()).sha256===beforeAdd.sha256,"invalid Add mutated repository/config");
+  writeFileSync(join(addition,"gateweft.toml"),"legacy\n");
+  const legacy=await inspectCandidate(addition);
+  assert(legacy.bootstrapManifestSha256===null&&legacy.attention.includes("PROJECT_MANIFEST_INVALID"),"legacy manifest was bootstrappable");
+  rmSync(join(addition,"gateweft.toml"));
+  writeFileSync(join(addition,"pontivus-order.toml"),"invalid toml");
+  const invalidManifest=await inspectCandidate(addition);
+  assert(invalidManifest.bootstrapManifestSha256===null&&invalidManifest.status==="ATTENTION","invalid existing manifest was bootstrappable");
+  rmSync(join(addition,"pontivus-order.toml"));
+  const linkedManifest=join(root,"foreign-manifest.toml");writeFileSync(linkedManifest,"foreign bytes");
+  symlinkSync(linkedManifest,join(addition,"pontivus-order.toml"));
+  const linked=await inspectCandidate(addition);
+  assert(linked.bootstrapManifestSha256===null&&linked.status==="ATTENTION","symlink manifest was bootstrappable");
+  rmSync(join(addition,"pontivus-order.toml"));
+  await json("POST","/api/settings/repositories/connect",addCommand);
+  const afterAdd=await configState();
+  const added=(await repositoryStates()).find(value=>value.repositoryRoot===addition)!;
+  assert(added?.status==="READY"&&added.projectId==="adopter-add"&&added.manifestSha256===absent.bootstrapManifestSha256&&
+    JSON.stringify(added.gitIdentity)===JSON.stringify({authorNameValues:["Secondary Author"],authorEmailValues:["secondary@example.invalid"]})&&
+    command(addition,["git","rev-parse","HEAD"])===headBeforeAdd&&readFileSync(linkedManifest,"utf8")==="foreign bytes",
+    "consented Add did not prove exact setup effects or changed Git history");
+  const staleDisconnect=await request("POST","/api/settings/repositories/disconnect",{repositoryRoot:addition,expectedConfigSha256:beforeAdd.sha256});
+  assert(staleDisconnect.status>=400&&(await configState()).sha256===afterAdd.sha256,"stale Settings command changed config");
+  const repairInput={repositoryRoot:addition,expectedConfigSha256:afterAdd.sha256,expectedGitIdentity:added.gitIdentity,
+    authorName:"Repaired Author",authorEmail:"repaired@example.invalid"};
+  const repaired=ConnectedRepositoryStateSchema.parse(await json("PUT","/api/settings/repositories/git-identity",repairInput));
+  const staleIdentity=await request("PUT","/api/settings/repositories/git-identity",repairInput);
+  assert(staleIdentity.status>=400&&JSON.stringify(repaired.gitIdentity)===JSON.stringify({authorNameValues:["Repaired Author"],authorEmailValues:["repaired@example.invalid"]})&&
+    command(addition,["git","config","--local","--get","user.name"])==="Repaired Author","direct identity repair/readback failed");
+  const secondary=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:"adopter-add",schemaId:"change-v2",title:"Secondary source",concernIds:[]},201));
+  const secondarySource=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(secondary.id)+"/source"));
+  await json("PUT","/api/settings/repositories/document-root",{repositoryRoot:addition,expectedManifestSha256:added.manifestSha256,targetWorkItemsRoot:"docs/moved-work"});
+  const moved=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(secondary.id)+"/source"));
+  assert(moved.path.startsWith("docs/moved-work/")&&moved.sha256===secondarySource.sha256&&!existsSync(join(addition,secondarySource.path)),"document-root activation lost source identity");
+  const refs=join(root,"explicit-reference");mkdirSync(refs);writeFileSync(join(refs,"reference.md"),"Independent reference\n");
+  await json("PUT","/api/settings/reference-roots",{expectedConfigSha256:(await configState()).sha256,referenceRoots:[refs]});
+  assert((await configState()).config.referenceRoots.includes(refs),"reference roots did not activate");
+  await json("PUT","/api/settings/reference-roots",{expectedConfigSha256:(await configState()).sha256,referenceRoots:[]});
+  await json("PUT","/api/settings/model",{expectedConfigSha256:(await configState()).sha256,model});
+  assert(JSON.stringify((await configState()).config.model)===JSON.stringify(model),"model did not activate");
+  await json("POST","/api/settings/repositories/disconnect",{repositoryRoot:addition,expectedConfigSha256:(await configState()).sha256});
+  assert(!(await configState()).config.repositoryRoots.includes(addition)&&existsSync(join(addition,moved.path)),"disconnect removed historical source or retained active membership");
+  const settingsProof={absent,legacy,invalidManifest,linked,added,repaired,moved,secondarySource,staleConsent:staleConsent.status,noConsent:noConsent.status,
+    invalidAuthor:invalidAuthor.status,staleDisconnect:staleDisconnect.status,staleIdentity:staleIdentity.status};
+  const schemaCatalog=WorkItemSchemaCatalogEntrySchema.array().parse(await json("GET","/api/work-item-schemas"));
+  assert(JSON.stringify(schemaCatalog.map(row=>row.schemaId).sort())===JSON.stringify([...WorkItemSchemaIdSchema.options].sort()),"schema catalog is incomplete");
+  const pinnedIntake=[];
+  for(const schemaId of WorkItemSchemaIdSchema.options){
+    const item=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:project,schemaId,title:"Intake "+schemaId,concernIds:["shell"]},201));
+    const source=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(item.id)+"/source"));
+    assert(source.metadata.id===item.id&&source.metadata.schemaId===schemaId&&source.sha256===hash(readFileSync(join(target,source.path),"utf8")),"intake pin/source identity mismatch");
+    pinnedIntake.push({item,source});
+  }
+  const authoring=pinnedIntake.find(row=>row.item.schemaId==="change-v2")!;
+  const sourcePath=workPath(authoring.item.id)+"/source",originalSource=authoring.source;
+  command(target,["git","config","--local","--unset","user.email"]);
+  const absentIdentity=(await repositoryStates()).find(row=>row.repositoryRoot===target)!;
+  const beforeSave=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
+  const body=beforeSave.bodyMarkdown+"\nIndependent local Save proof.\n";
+  const bodySaved=ExpectedHashWriteResultSchema.parse(await json("PUT",sourcePath+"/body",{expectedSha256:beforeSave.sha256,bodyMarkdown:body}));
+  assert(bodySaved.tag==="UPDATED","local Save was blocked by missing Git identity");
+  const afterBody=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
+  assert(afterBody.bodyMarkdown===body&&afterBody.sha256===bodySaved.sha256,"body Save readback differs");
+  const staleSource=ExpectedHashWriteResultSchema.parse(await json("PUT",sourcePath,{expectedSha256:beforeSave.sha256,markdown:beforeSave.markdown}));
+  assert(staleSource.tag==="STALE"&&staleSource.currentSha256===afterBody.sha256,"stale source overwrite admitted");
+  const foreignSource=await request("PUT",sourcePath,{expectedSha256:afterBody.sha256,markdown:afterBody.markdown.replace(authoring.item.id,pinnedIntake.find(row=>row.item.id!==authoring.item.id)!.item.id)});
+  assert(foreignSource.status>=400&&readFileSync(join(target,afterBody.path),"utf8")===afterBody.markdown,"foreign source identity mutated");
+  const fullSaved=ExpectedHashWriteResultSchema.parse(await json("PUT",sourcePath,{expectedSha256:afterBody.sha256,markdown:afterBody.markdown+"\nFull source Save.\n"}));
+  assert(fullSaved.tag==="UPDATED","full source Save failed");
+  const fullSource=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
+  const titled=await json("PATCH",workPath(authoring.item.id)+"/title",{expectedSourceSha256:fullSource.sha256,title:"Renamed source"});
+  const currentSource=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
+  assert(currentSource.markdown.includes("Renamed source"),"title mutation not reflected in canonical source");
+  await json("PATCH",workPath(authoring.item.id)+"/archive",{expectedArchived:false,archived:true});
+  const visible=WorkItemSchema.array().parse(await json("GET","/api/work-items"));
+  const inclusive=WorkItemSchema.array().parse(await json("GET","/api/work-items?includeArchived=true"));
+  assert(!visible.some(row=>row.id===authoring.item.id)&&inclusive.some(row=>row.id===authoring.item.id&&row.archived),"archived source was not retained correctly");
+  await json("PATCH",workPath(authoring.item.id)+"/archive",{expectedArchived:true,archived:false});
+  const noIdentityGit=WorkItemDocumentationGitStatusSchema.parse(await json("GET",workPath(authoring.item.id)+"/documentation-git-status"));
+  assert(noIdentityGit.authorEmail===null&&noIdentityGit.blockers.length>0,"missing identity did not block Git recording");
+  const headBeforeDenied=command(target,["git","rev-parse","HEAD"]);
+  const deniedCommit=await request("POST",workPath(authoring.item.id)+"/documentation-commit",{expectedHeadCommit:noIdentityGit.headCommit,
+    expectedPaths:noIdentityGit.paths.map(path=>({repositoryPath:path.repositoryPath,sha256:path.workingTreeSha256}))});
+  assert(deniedCommit.status>=400&&command(target,["git","rev-parse","HEAD"])===headBeforeDenied,"missing identity admitted commit");
+  const repairedTarget=ConnectedRepositoryStateSchema.parse(await json("PUT","/api/settings/repositories/git-identity",{repositoryRoot:target,
+    expectedConfigSha256:(await configState()).sha256,expectedGitIdentity:absentIdentity.gitIdentity,
+    authorName:"Order certification",authorEmail:"certification@example.invalid"}));
+  const gitReady=WorkItemDocumentationGitStatusSchema.parse(await json("GET",workPath(authoring.item.id)+"/documentation-git-status"));
+  assert(gitReady.blockers.length===0,"Git recording did not recover after direct repair");
+  const sourceProof={pinnedIntake: pinnedIntake.map(row=>({id:row.item.id,schemaId:row.item.schemaId,source:row.source})),originalSource,afterBody,fullSource,currentSource,
+    foreignSourceStatus:foreignSource.status,staleSource,archiveRetained:true,deniedCommitStatus:deniedCommit.status,repairedTarget,gitReady};
+  // Actual stage admission, not a fabricated success from a fixture. Remove
+  // declared authority and prove no Run/IDEA transition, then restore exact bytes.
+  const blocked=await create("Unavailable declared authority");
+  const authorityPath=join(target,"docs/product.md");
+  const authorityBytes=readFileSync(authorityPath);
+  rmSync(authorityPath);
+  let missingAuthorityStatus=0;
+  try{
+    missingAuthorityStatus=(await request("POST",workPath(blocked.id)+"/runs",{mode:"INTERACTIVE"})).status;
+    assert(missingAuthorityStatus>=400&&(await runs(blocked)).length===0&&WorkItemSchema.parse(await json("GET",workPath(blocked.id))).stage==="IDEA",
+      "missing declared authority admitted lifecycle transition");
+    assert((await repositoryStates()).some(row=>row.repositoryRoot===target&&row.status==="READY"),"productive authority failure hid structural project");
+  }finally{writeFileSync(authorityPath,authorityBytes);}
   let work=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:project,schemaId:"change-v2",title:"Exact export remediation",concernIds:["shell"]},201));
   assert(work.stage==="IDEA"&&existsSync(join(target,work.sourcePath)),"intake did not create canonical source");
   // Run isolated failure-origin probes before the happy chain: a failed
@@ -320,10 +472,30 @@ try{
   }));
   const signoff=SignoffPackageSchema.parse(await json("GET",workPath(work.id)+"/signoff-package"));
   assert(signoff.baselineCommit===recorded.gitCommit,"signoff did not bind actual documentation Git commit");
+  const prospectivePath=workPath(work.id)+"/signoff-package/artifacts?expectedPackageHash=";
+  const prospective=ArtifactRefSchema.array().parse(await json("GET",prospectivePath+encodeURIComponent(signoff.packageHash)));
+  const wrongProspective=await request("GET",prospectivePath+encodeURIComponent(hash("wrong")));
+  const wrongSignoff=await request("POST",workPath(work.id)+"/signoff",{expectedPackageHash:hash("wrong"),approvedBy:"certification operator"});
+  assert(wrongProspective.status>=400&&wrongSignoff.status>=400&&ApprovalSchema.array().parse(await json("GET",workPath(work.id)+"/approvals")).length===0,
+    "stale signoff package produced an Approval");
   const approval=ApprovalSchema.parse(await json("POST",workPath(work.id)+"/signoff",{expectedPackageHash:signoff.packageHash,approvedBy:"certification operator"}));
   const tasks=ExecutionTaskSchema.array().parse(await json("GET",workPath(work.id)+"/tasks"));
   assert(approval.packageHash===signoff.packageHash&&tasks.length===1&&tasks[0]!.planTaskId==="T1","actual signed execution-task materialization differs");
   const task=tasks[0]!;
+  const approvalPath=workPath(work.id)+"/approvals/"+approval.id+"/artifacts";
+  const currentApproval=ApprovalSchema.parse(await json("GET",workPath(work.id)+"/current-approval"));
+  const approvalHistory=ApprovalSchema.array().parse(await json("GET",workPath(work.id)+"/approvals"));
+  const closure=ArtifactRefSchema.array().parse(await json("GET",approvalPath));
+  const criteria=ArtifactRefSchema.array().parse(await json("GET",approvalPath+"?taskId="+task.id+"&acceptanceRef=GW-FR-CERTIFICATION"));
+  const invalidCriterion=await request("GET",approvalPath+"?taskId="+task.id+"&acceptanceRef=FOREIGN-CRITERION");
+  const foreignApproval=await request("GET",workPath(blocked.id)+"/approvals/"+approval.id+"/artifacts");
+  const incompleteQuery=await request("GET",approvalPath+"?taskId="+task.id);
+  const identity=(rows:readonly {id:string}[])=>rows.map(row=>row.id).sort().join("\n");
+  assert(currentApproval.id===approval.id&&approvalHistory.length===1&&approvalHistory[0]!.id===approval.id&&
+    identity(closure)===identity(prospective)&&criteria.length===1&&criteria[0]!.repositoryPath==="docs/product.md"&&closure.some(row=>row.id===criteria[0]!.id)&&
+    [invalidCriterion,foreignApproval,incompleteQuery].every(response=>response.status>=400),"signed closure/criterion identity or denial failed");
+  const approvalProof={currentApproval,approvalHistory,prospective,closure,criteria,wrongProspective:wrongProspective.status,wrongSignoff:wrongSignoff.status,
+    invalidCriterion:invalidCriterion.status,foreignApproval:foreignApproval.status,incompleteQuery:incompleteQuery.status};
   const edit=(from:number,to:number)=>({tool:"edit",input:{path:"src/value.ts",oldString:"export const value = "+from+";",newString:"export const value = "+to+";"},required:["Edited"],forbidden:[]});
   const readValue=(value:number)=>({tool:"read",input:{path:"src/value.ts"},required:["export const value = "+value+";"],forbidden:[]});
   const message=(text:string)=>({tag:"AGENT_MESSAGE_FINAL",text,evidence:[]});
@@ -401,6 +573,10 @@ try{
   const finalWork=WorkItemSchema.parse(await json("GET",workPath(work.id)));
   assert(finalWork.stage==="COMPLETE"&&accepted.event.tag==="ACCEPT","actual acceptance did not finalize WorkItem");
   const finalQaHistory=await qaHistory();
+  const finalQaSequence=finalQaHistory.at(-1)!.sequence;
+  const exactQaHistory=CandidateReviewEventSchema.array().parse(await json("GET",qaBase+"/qa-events?expectedReviewSequence="+finalQaSequence));
+  const staleQaObservation=await request("GET",qaBase+"/qa-events?expectedReviewSequence="+(finalQaSequence-1));
+  assert(JSON.stringify(exactQaHistory)===JSON.stringify(finalQaHistory)&&staleQaObservation.status>=400,"QA observation identity not enforced");
   const duplicateAccept=await request("POST",qaBase+"/qa/accept",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:resolved.sequence,actor});
   assert(duplicateAccept.status>=400&&JSON.stringify(await qaHistory())===JSON.stringify(finalQaHistory),"duplicate acceptance changed history");
   const allExecutionHistory=await Promise.all((await runs(work)).filter(run=>run.executionTaskId===task.id).map(async run=>({run,events:await events(run)})));
@@ -486,7 +662,10 @@ try{
   const missingAccountResponse=await request("POST",workPath(missingAccount.id)+"/runs",{mode:"INTERACTIVE"});
   assert(missingAccountResponse.status>=400&&(await runs(missingAccount)).length===0,"missing account admitted productive Run");
   observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,failureCases,providerFailures,
-    auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status},
+    auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status,
+      unauthorizedToken:unauthorizedToken.status,invalidToken:invalidToken.status,invalidReadiness:invalidReadiness.status,bearerWork:bearerWork.status,
+      expired:expiredStatus,bearerReadiness:bearerReadiness.status,browserOnlyToken:browserOnlyToken.status,browserReady:browserReadiness.ready},
+    settingsProof,sourceProof,approvalProof,missingAuthorityStatus,staleQaObservation:staleQaObservation.status,
     accountWorkspacePaths,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
   console.log(JSON.stringify(observations[0]));
 }finally{

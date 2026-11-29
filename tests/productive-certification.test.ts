@@ -232,7 +232,14 @@ const stageCertification=()=>{
     failureCases:z.record(z.string(),z.object({run:RunSchema,events:z.array(RunEventSchema),responseStatus:z.number().optional()})),
     providerFailures:z.record(z.string(),z.object({run:RunSchema,events:z.array(RunEventSchema),
       diagnostics:z.array(ProviderDiagnosticRecordSchema),trace:z.array(z.record(z.string(),z.unknown()))})),
-    auth:z.object({anonymous:z.literal(401),health:z.literal(200),connected:z.literal(303),reused:z.literal(401),rejectedOrigin:z.literal(403)}),
+    auth:z.object({anonymous:z.literal(401),health:z.literal(200),connected:z.literal(303),reused:z.literal(401),rejectedOrigin:z.literal(403),
+      unauthorizedToken:z.literal(401),invalidToken:z.literal(401),invalidReadiness:z.literal(401),bearerWork:z.literal(401),
+      expired:z.literal(401),bearerReadiness:z.literal(200),browserOnlyToken:z.literal(401),browserReady:z.literal(true)}),
+    approvalProof:z.object({currentApproval:ApprovalSchema,approvalHistory:z.array(ApprovalSchema),prospective:z.array(ArtifactRefSchema),
+      closure:z.array(ArtifactRefSchema),criteria:z.array(ArtifactRefSchema),wrongProspective:z.number(),wrongSignoff:z.number(),
+      invalidCriterion:z.number(),foreignApproval:z.number(),incompleteQuery:z.number()}),
+    staleQaObservation:z.number(),
+    missingAuthorityStatus:z.number(),
     accountWorkspacePaths:z.array(z.string()),
     restart:z.object({interrupted:RunSchema,interruptedEvents:z.array(RunEventSchema),retry:RunSchema}),
     account:z.object({blockedAccounts:OpenCodeAccountStateSchema,activeRejections:z.array(z.number()),renamed:OpenCodeAccountStateSchema,removed:OpenCodeAccountStateSchema,unready:InstallationReadinessSchema,missingAccountStatus:z.number()}),
@@ -698,6 +705,23 @@ describe(mandatoryTitle, () => {
     expect(proof.blockedAccounts.activeAccountId).not.toBeNull();
     expect(proof.blockedAccounts.mutationBlockers).toContain("ACTIVE_RUN");
     expect(proof.activeRejections.every(status=>status>=400)).toBe(true);
+  },920_000);
+  it("PV-AUTH",()=>{
+    expect(stageEvidence().auth).toEqual({anonymous:401,health:200,connected:303,reused:401,rejectedOrigin:403,
+      unauthorizedToken:401,invalidToken:401,invalidReadiness:401,bearerWork:401,expired:401,
+      bearerReadiness:200,browserOnlyToken:401,browserReady:true});
+  },920_000);
+  it("PV-APPROVAL",()=>{
+    const result=stageEvidence(),proof=result.approvalProof;
+    expect(proof.currentApproval).toEqual(result.approval);
+    expect(proof.approvalHistory).toEqual([result.approval]);
+    expect(proof.closure.map(row=>row.id).sort()).toEqual(proof.prospective.map(row=>row.id).sort());
+    expect(proof.closure.map(row=>row.id)).toEqual(expect.arrayContaining([result.approval.planArtifactRefId,result.approval.r3ArtifactRefId]));
+    expect(proof.criteria).toHaveLength(1);
+    expect(proof.criteria[0]).toMatchObject({repositoryPath:"docs/product.md",role:"GOVERNANCE",authorityLayer:"P3"});
+    expect(proof.closure).toContainEqual(proof.criteria[0]);
+    for(const status of [proof.wrongProspective,proof.wrongSignoff,proof.invalidCriterion,proof.foreignApproval,proof.incompleteQuery,result.staleQaObservation])
+      expect(status).toBeGreaterThanOrEqual(400);
   },920_000);
   it("PV-V3",()=>{
     const proof=stageEvidence().execution;
