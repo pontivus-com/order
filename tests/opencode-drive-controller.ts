@@ -47,7 +47,7 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
       );
     }
     return LlmController.response(
-      Llm.text('[{"tag":"AGENT_MESSAGE_FINAL","text":"drive-production-admission","evidence":[]}]'),
+      Llm.text(JSON.stringify(scenario.finalEvents)),
       Llm.finish("stop"),
     );
   }catch(error){

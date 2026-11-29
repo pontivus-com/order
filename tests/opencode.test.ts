@@ -1002,6 +1002,8 @@ describe("OpenCode shell", () => {
         label: "productive@example.com",
         method: "oauth",
       }],
+      skills: [{ id: "repair-skill", name: "Repair skill", path: "/trusted/repair", content: "repair" }],
+      mcps: [{ name: "repair/server", status: { status: "connected" } }],
       outputs: [
         '[{"tag":"ARTIFACT_PROPOSAL_CREATED","targetPath":"docs/r1.md","baseSha256":null,"role":"R1","authorityLayer":"P1","unifiedDiff":"--- /dev/null\\n+++ b/docs/r1.md\\n@@ -0,0 +1 @@\\n+# R1","rationale":"Create R1"}]',
         '[{"tag":"ARTIFACT_PROPOSAL_CREATED","targetPath":"docs/r1.md","baseSha256":null,"role":"R1","authorityLayer":"P1","unifiedDiff":"--- /dev/null\\n+++ b/docs/r1.md\\n@@ -0,0 +1 @@\\n+# R1\\n","rationale":"Create R1"}]',
@@ -1097,6 +1099,8 @@ describe("OpenCode shell", () => {
       { action: "grep", resource: "*", effect: "allow" },
       { action: "read", resource: ".git", effect: "deny" },
       { action: "read", resource: ".git/*", effect: "deny" },
+      { action: "skill", resource: "repair-skill", effect: "allow" },
+      { action: "repair_server_*", resource: "*", effect: "allow" },
     ]);
     expect(output.userPrompts).toBe(2);
   });

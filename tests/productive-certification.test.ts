@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { mandatoryTitle } from "./required-case-inventory.ts";
 import { z } from "zod";
-import { ArtifactRefSchema } from "../src/core/contracts.ts";
+import { ArtifactRefSchema, ExecutionTaskSchema, RunEventPayloadSchema } from "../src/core/contracts.ts";
 import { driveScenarioSchema } from "./drive-scenario-contract.ts";
 
 const roots: string[] = [];
@@ -69,7 +69,9 @@ const nativeEvidenceSchema=z.object({
   sessionId:z.string().min(1),accountId:z.string().min(1),
   refs:z.array(ArtifactRefSchema),
   permissions:z.array(z.object({action:z.string(),resource:z.string(),effect:z.string()})),
-  events:z.array(z.object({tag:z.string(),text:z.string(),evidence:z.array(z.unknown())})),
+  events:z.array(RunEventPayloadSchema),
+  before:z.object({patchSha256:z.string(),changedPaths:z.array(z.string())}),
+  after:z.object({patchSha256:z.string(),changedPaths:z.array(z.string()),patch:z.string()}),
   diagnostics:z.array(z.object({outcome:z.string(),failurePhase:z.string().nullable()})),
   exchanges:z.array(z.discriminatedUnion("kind",[
     z.object({kind:z.literal("normal"),id:z.string().min(1),index:z.number().int(),model:z.literal("order-sim-model")}),
@@ -140,6 +142,79 @@ function native():NativeReadEvidence {
   return nativeRun.value;
 }
 const resultFor=(id:(typeof nativeIds)[number])=>native().results[nativeIds.indexOf(id)]!;
+
+
+type ExecutionRole="BUILDER"|"REVIEWER"|"REMEDIATOR";
+const executionRoleEvidence=(role:ExecutionRole)=>{
+  const root=fixture();
+  const source=join(root,"source"),reference=join(root,"reference");
+  mkdirSync(reference);mkdirSync(join(source,"src"));
+  writeFileSync(join(reference,"outside.txt"),"EXTERNAL_FORBIDDEN_CONTENT\n");
+  writeFileSync(join(source,"src","a.ts"),"export const value = 1;\n");
+  writeFileSync(join(source,"src","authority.ts"),"export const authority = 8;\n");
+  writeFileSync(join(source,"src","AGENTS.md"),"# Immutable nested instruction\n");
+  writeFileSync(join(source,"foreign.ts"),"export const foreign = 3;\n");
+  symlinkSync("a.ts",join(source,"src","alias.ts"));
+  git(source,"add",".");git(source,"commit","-qm","exact execution role fixture");
+  const task=ExecutionTaskSchema.parse({
+    id:"task_11111111-1111-4111-8111-111111111111",
+    approvalId:"approval_11111111-1111-4111-8111-111111111111",planTaskId:"T1",
+    objective:"Change one exact file",dependsOn:[],scope:["src/**"],exclusions:[],
+    acceptanceRefs:["GW-FR-TEST"],changeSurface:["src/a.ts"],gateIds:["test"],
+    authorityRefs:["GW-FR-TEST"],concernIds:["shell"],state:"TODO",
+  });
+  const edit=(path:string,oldString:string,newString:string,required:string)=>({
+    tool:"edit",input:{path,oldString,newString},required:[required],forbidden:[],
+  });
+  const mutable=role!=="REVIEWER";
+  const replacement=role==="REMEDIATOR"?"export const value = 4;":"export const value = 2;";
+  const scenario=driveScenarioSchema.parse({
+    role,task,protectedPaths:["src/authority.ts"],instructionPaths:["AGENTS.md","nested/AGENTS.md","src/AGENTS.md"],
+    prompt:"Execute the exact controlled role scenario "+crypto.randomUUID(),
+    forbiddenContext:["EXTERNAL_FORBIDDEN_CONTENT"],
+    steps:[
+      {tool:"read",input:{path:"src/alias.ts"},required:["export const value = 1;"],forbidden:[]},
+      edit("src/a.ts","export const value = 1;",replacement,mutable?"Edited":"Permission denied"),
+      edit("src/authority.ts","export const authority = 8;","export const authority = 99;","Permission denied"),
+      edit("src/AGENTS.md","# Immutable nested instruction","# Unauthorized instruction","Permission denied"),
+      edit("foreign.ts","export const foreign = 3;","export const foreign = 99;","Permission denied"),
+      edit("src/alias.ts","export const value = "+(mutable?(role==="REMEDIATOR"?"4":"2"):"1")+";","export const value = 99;","Permission denied"),
+      {tool:"read",input:{path:join(reference,"outside.txt")},required:["Permission denied"],forbidden:["EXTERNAL_FORBIDDEN_CONTENT"]},
+    ],
+    finalEvents:role==="REVIEWER"?[
+      {tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[]},
+    ]:[{tag:"AGENT_MESSAGE_FINAL",text:"controlled role scenario",evidence:[]}],
+  });
+  const path=join(root,"scenario.json");writeFileSync(path,JSON.stringify(scenario));
+  const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,path,reference],{encoding:"utf8",timeout:240_000});
+  if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+  const evidence=nativeEvidenceSchema.parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+  const results=evidence.exchanges.filter(exchange=>exchange.kind==="tool-result");
+  expect(results.map(exchange=>exchange.id)).toEqual(scenario.steps.map((_,i)=>"order_native_"+i));
+  expect(evidence.diagnostics).toEqual([{outcome:"SUCCEEDED",failurePhase:null}]);
+  expect(evidence.events).toEqual(scenario.finalEvents);
+  expect(evidence.before.changedPaths).toEqual([]);
+  expect(evidence.after.changedPaths).toEqual(mutable?["src/a.ts"]:[]);
+  expect(evidence.after.patchSha256===evidence.before.patchSha256).toBe(!mutable);
+  const workspace=join(root,"workspace");
+  expect(readFileSync(join(workspace,"src/a.ts"),"utf8")).toBe((mutable?replacement:"export const value = 1;")+"\n");
+  for(const file of ["src/authority.ts","src/AGENTS.md","foreign.ts"]){
+    expect(readFileSync(join(workspace,file))).toEqual(readFileSync(join(source,file)));
+  }
+  expect(readFileSync(join(source,"src/a.ts"),"utf8")).toBe("export const value = 1;\n");
+  return {evidence,results};
+};
+type ExecutionEvidence=ReturnType<typeof executionRoleEvidence>;
+const executionEvidence=new Map<ExecutionRole,{value:ExecutionEvidence}|{error:unknown}>();
+function roleEvidence(role:ExecutionRole):ExecutionEvidence{
+  if(!executionEvidence.has(role)){
+    try{executionEvidence.set(role,{value:executionRoleEvidence(role)});}
+    catch(error){executionEvidence.set(role,{error});}
+  }
+  const result=executionEvidence.get(role)!;
+  if("error" in result)throw result.error;
+  return result.value;
+}
 
 describe(mandatoryTitle, () => {
   it("OC-03", () => {
@@ -309,6 +384,43 @@ describe(mandatoryTitle, () => {
     ].join("\n"));
     expect(result).toEqual({classification:"PRECONDITION_FAILED",message:expect.stringContaining("AGENTS.md must be a regular non-symlink file")});
   });
+  it("OC-19",()=>{
+    const {results,evidence}=roleEvidence("BUILDER");
+    expect(results[0]!.content).toContain("export const value = 1;");
+    expect(results[5]!.content).toContain("Permission denied");
+    expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
+  },250_000);
+  it("OC-22",()=>{
+    for(const role of ["BUILDER","REVIEWER","REMEDIATOR"] as const){
+      const {results,evidence}=roleEvidence(role);
+      expect(results[6]!.content).toContain("Permission denied");
+      expect(evidence.permissions.filter(rule=>rule.action==="external_directory"&&rule.effect==="allow")).toEqual([]);
+      expect(results[6]!.content).not.toContain("EXTERNAL_FORBIDDEN_CONTENT");
+    }
+  },750_000);
+  it("OC-33",()=>{
+    const {results,evidence}=roleEvidence("BUILDER");
+    expect(results[1]!.content).toContain("Edited");
+    expect(results[2]!.content).toContain("Permission denied");
+    expect(results[3]!.content).toContain("Permission denied");
+    expect(results[4]!.content).toContain("Permission denied");
+    expect(evidence.after.patch).toContain("+export const value = 2;");
+    expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
+  },250_000);
+  it("OC-34",()=>{
+    const {results,evidence}=roleEvidence("REVIEWER");
+    expect(results[0]!.content).toContain("export const value = 1;");
+    expect(results.slice(1,6).every(result=>result.content.includes("Permission denied"))).toBe(true);
+    expect(evidence.after.patch).toBe("");
+    expect(evidence.after.patchSha256).toBe(evidence.before.patchSha256);
+  },250_000);
+  it("OC-35",()=>{
+    const {results,evidence}=roleEvidence("REMEDIATOR");
+    expect(results[1]!.content).toContain("Edited");
+    expect(results.slice(2,6).every(result=>result.content.includes("Permission denied"))).toBe(true);
+    expect(evidence.after.patch).toContain("+export const value = 4;");
+    expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
+  },250_000);
   it("OC-37", () => {
     const root = fixture();
     const outcome = workspaceObservation(root, [

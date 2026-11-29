@@ -1596,7 +1596,7 @@ export const runOpenCodeTurn = async (
   ) => void | Promise<void>,
   onActivity: AgentActivitySink = () => undefined,
 ): Promise<readonly RunEventPayload[]> => {
-  const productivePermissions = openCodePermissionRules(role, task, referenceRoots);
+  const requiredPermissions = openCodePermissionRules(role, task, referenceRoots);
   const promptId = openCodePromptId(run, triggeringRunEventId);
   const startedAt = nowIsoDateTime();
   server.diagnosticStderr.reset();
@@ -1607,6 +1607,15 @@ export const runOpenCodeTurn = async (
   let formatRepairSucceeded: boolean | null = null;
 
   try {
+    // Read the full bound envelope, not a recomputation omitting immutable
+    // paths, symlink denials and admitted integration permissions.
+    const bound = await server.client.session.get({ sessionID });
+    const productivePermissions = bound.permissions;
+    if (productivePermissions === undefined || requiredPermissions.some(rule =>
+      !productivePermissions.some(actual => canonicalJson(actual) === canonicalJson(rule)))) {
+      throw providerTurnFailure("FAILED", "ADMISSION", new TypeError("OpenCode session lost admitted permissions"));
+    }
+    requireSessionBinding(bound, server.model, productivePermissions);
     const text = await runPromptToText(
       server.client,
       sessionID,
@@ -1626,6 +1635,7 @@ export const runOpenCodeTurn = async (
           sessionID,
           permissions: [denyAllRule()],
         });
+        requireSessionBinding(await server.client.session.get({sessionID}), server.model, [denyAllRule()]);
       } catch (error) {
         throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
       }

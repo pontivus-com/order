@@ -3,7 +3,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ArtifactRefSchema } from "../src/core/contracts.ts";
-import { materializeStageInspectionWorkspace, resolveHeadCommit, readWorkingTreeFile } from "../src/shell/repository.ts";
+import { captureCandidate, materializeStageInspectionWorkspace, resolveHeadCommit, readWorkingTreeFile } from "../src/shell/repository.ts";
 import { sha256 } from "../src/shell/runtime.ts";
 import { admitProductiveOpenCode, startOpenCodeAccountControl, listOpenCodeAccounts,
   stopOpenCodeAccountControl, stopOpenCodeServer, runOpenCodeTurn } from "../src/shell/opencode.ts";
@@ -19,7 +19,8 @@ const workspace=join(root,"workspace"),state=join(root,"state"),harness=join(roo
 mkdirSync(state);mkdirSync(harness);
 const baseline=await resolveHeadCommit(source);
 await materializeStageInspectionWorkspace(source,workspace,baseline);
-const paths=["AGENTS.md","nested/AGENTS.md"];
+const before=await captureCandidate(workspace);
+const paths=scenario.instructionPaths;
 const refs=paths.map(path=>ArtifactRefSchema.parse({
   id:"artifact_"+crypto.randomUUID(),workItemId:"work_11111111-1111-4111-8111-111111111111",
   repositoryPath:path,role:"GOVERNANCE",authorityLayer:"P1",sha256:sha256(readWorkingTreeFile(workspace,path)),gitCommit:baseline,
@@ -57,21 +58,27 @@ try{
   }finally{await stopOpenCodeAccountControl(control);}
   const roots=referenceRoot?[referenceRoot]:[];
   const admission=await admitProductiveOpenCode(state,workspace,{providerID:"simulation",id:"order-sim-model"},
-    env,"STAGE",null,refs,roots);
+    env,scenario.role,scenario.task,refs,roots,scenario.protectedPaths);
   try{
     const version=(await admission.server.client.server.info()).version;
     const session=await admission.server.client.session.get({sessionID:admission.sessionId});
     const diagnostics:unknown[]=[];
     const events=await runOpenCodeTurn(admission.server,admission.sessionId,
       {id:"run_33333333-3333-4333-8333-333333333333",contextHash:"sha256:"+"b".repeat(64)},
-      "event_44444444-4444-4444-8444-444444444444","STAGE",null,roots,scenario.prompt,
+      "event_44444444-4444-4444-8444-444444444444",scenario.role,scenario.task,roots,scenario.prompt,
       record=>{diagnostics.push(record);});
     writeFileSync(join(harness,"settle"),"settle\n",{flag:"wx"});
-    const exit=await Promise.race([controller.exited,Bun.sleep(65_000).then(()=>-1)]);
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const exit=await Promise.race([controller.exited,new Promise<number>(resolve=>{
+      timer=setTimeout(()=>resolve(-1),65_000);
+    })]).finally(()=>{if(timer!==undefined)clearTimeout(timer);});
     if(exit!==0||readFileSync(join(harness,"settled"),"utf8")!=="settled\n")throw new Error("Drive scenario did not settle");
     settled=true;
     const exchanges=readFileSync(join(harness,"requests.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line));
+    const after=await captureCandidate(workspace);
     console.log(JSON.stringify({version,model:session.model,permissions:session.permissions,
+      before:{patchSha256:before.patchSha256,changedPaths:before.changedPaths},
+      after:{patchSha256:after.patchSha256,changedPaths:after.changedPaths,patch:new TextDecoder().decode(after.patch)},
       sessionId:admission.sessionId,accountId:admission.trustedAccountId,refs,events,diagnostics,exchanges}));
   }finally{await stopOpenCodeServer(admission.server);}
 }finally{

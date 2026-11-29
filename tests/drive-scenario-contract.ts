@@ -1,6 +1,14 @@
 import { z } from "zod";
+import { RunRoleSchema, ExecutionTaskSchema, RepositoryPathSchema, RunEventPayloadSchema } from "../src/core/contracts.ts";
 export const driveScenarioSchema = z.strictObject({
   prompt: z.string().min(1),
+  role: RunRoleSchema.default("STAGE"),
+  task: ExecutionTaskSchema.nullable().default(null),
+  protectedPaths: z.array(RepositoryPathSchema).default([]),
+  instructionPaths: z.array(RepositoryPathSchema).default(["AGENTS.md","nested/AGENTS.md"]),
+  finalEvents: z.array(RunEventPayloadSchema).min(1).default([
+    {tag:"AGENT_MESSAGE_FINAL",text:"drive-production-admission",evidence:[]},
+  ]),
   forbiddenContext: z.array(z.string().min(1)),
   steps: z.array(z.strictObject({
     tool: z.enum(["read","glob","grep","edit"]),
@@ -8,7 +16,7 @@ export const driveScenarioSchema = z.strictObject({
     required: z.array(z.string().min(1)).min(1),
     forbidden: z.array(z.string().min(1)),
   })),
-});
+}).refine(scenario=>(scenario.role==="STAGE")===(scenario.task===null),"Scenario role/task mismatch");
 export type DriveScenario = z.infer<typeof driveScenarioSchema>;
 const messageSchema=z.object({
   role:z.string(),
