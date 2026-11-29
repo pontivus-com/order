@@ -181,9 +181,10 @@ export const resolveAcceptanceSelection = (
   material: Extract<WorkflowMaterial,{kind:"ACCEPTANCE_REVIEW"}>,
   approvals: readonly Approval[], histories: readonly CandidateReviewEvent[],
   currentApproval: Approval | null,
+  requireCurrent = false,
 ) => {
   const approval = material.approvalId === undefined
-    ? (currentApproval !== null && histories.some(entry=>entry.approvalId===currentApproval.id) ? currentApproval :
+    ? (requireCurrent ? currentApproval : currentApproval !== null && histories.some(entry=>entry.approvalId===currentApproval.id) ? currentApproval :
       approvals.findLast(value=>histories.some(entry=>entry.approvalId===value.id)) ?? null)
     : approvals.find(value=>value.id===material.approvalId) ?? null;
   const history=histories.filter(entry=>entry.approvalId===approval?.id);

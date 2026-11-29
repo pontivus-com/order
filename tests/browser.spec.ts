@@ -5259,6 +5259,18 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
           await expect(review.getByTestId("review-verdict")).toContainText("Correction in progress");
           await expect(review.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
           await captureAcceptance("historical-correction","wide-light",light,"Light",title);
+        }else{
+          await selectWorkflowStep(page,"Acceptance");
+          const findings=review.locator('[data-review-section="findings"]');
+          await findings.getByRole("button",{name:"Inspect finding",exact:true}).click();
+          await expect(findings).toContainText("Repair required");
+          await expect(findings).toContainText("Independent reproduction confirms the submitted defect.");
+          const failedProof=findings.getByText("Independent assessment evidence",{exact:true}).locator("xpath=ancestor::*[@role='listitem' or self::li][1]").getByRole("button",{name:"View evidence",exact:true});
+          await failedProof.click();
+          await expect(page.getByTestId("raw-content-view")).toContainText("Independent failed assessment of the submitted finding.");
+          await page.getByRole("button",{name:"Back to workflow context",exact:true}).click();
+          await expect(failedProof).toBeFocused();
+          await expect(review.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
         }
         await backToQueue(page);
       }
@@ -5292,6 +5304,28 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       };
       await inspectFinding("Previously assessed finding");
       await expect(retest).toContainText("Historical assessment");
+      const findingChoice=retest.getByRole("combobox",{name:/^Finding\b/});
+      await retest.getByText("Correction confirmed",{exact:true}).click();
+      await retest.getByLabel("Rationale").fill("Disposition for the original finding only.");
+      await retest.getByLabel("Your name").fill("Fixture reviewer");
+      const changeFinding=async()=>{
+        await findingChoice.click();
+        await page.getByRole("option",{name:"Previously withdrawn finding",exact:true}).click();
+      };
+      await changeFinding();
+      const discardFinding=page.getByRole("alertdialog",{name:"Discard unsaved review form?"});
+      await expect(discardFinding).toContainText("Changing the selected finding");
+      await discardFinding.getByRole("button",{name:"Cancel",exact:true}).click();
+      await expect(findingChoice).toContainText("Previously assessed finding");
+      await expect(retest.getByLabel("Rationale")).toHaveValue("Disposition for the original finding only.");
+      await changeFinding();
+      await discardFinding.getByRole("button",{name:"Discard unsaved changes",exact:true}).click();
+      await expect(findingChoice).toContainText("Previously withdrawn finding");
+      await expect(retest.getByLabel("Rationale")).toHaveValue("");
+      await expect(retest.getByLabel("Your name")).toHaveValue("");
+      await expect(retest.getByRole("button",{name:"Record retest",exact:true})).toBeDisabled();
+      await findingChoice.click();
+      await page.getByRole("option",{name:"Previously assessed finding",exact:true}).click();
       await captureAcceptance("retest-historical-assessment-form","wide-light",light,"Light","Native Acceptance retest history");
       await retest.getByRole("button",{name:"Cancel",exact:true}).click();
       await review.getByRole("button",{name:"Back to findings",exact:true}).click();
@@ -5328,6 +5362,10 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       await review.getByText("Review round 1",{exact:true}).locator("xpath=ancestor::*[@role='listitem' or self::li][1]").getByRole("button",{name:"Inspect round",exact:true}).click();
       await expect(review.getByTestId("review-verdict")).toContainText("Historical review");
       await expect(review.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
+      const originalFinding=review.locator('[data-review-section="findings"]');
+      await originalFinding.getByRole("button",{name:"Inspect finding",exact:true}).click();
+      await expect(originalFinding).toContainText("Historical assessment");
+      await expect(originalFinding).toContainText("Not reproduced");
       await backToQueue(page);
 
       // Mixed candidate: challenge the no-op member, rather than treating
@@ -5370,7 +5408,37 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       await captureAcceptance("historical-return","wide-light",light,"Light","Native Acceptance mixed candidate returned to planning");
       await backToQueue(page);
 
+      // Inject an unrelated history-list member and its failed observation
+      // at the HTTP boundary. The current Approval, proof and tasks remain
+      // those of the real persisted fixture. No synthetic history is admitted.
+      const copyItem=await workItemForTitle(page,"Native Acceptance test copy");
+      const approvalListPath="/api/work-items/"+copyItem.id+"/approvals";
+      const historicalId="approval_99999999-9999-4999-8999-999999999998";
+      const historyFault=(url:URL)=>url.pathname===approvalListPath+"/"+historicalId+"/qa-events";
+      const approvalList=(url:URL)=>url.pathname===approvalListPath&&url.search==="";
+      let historicalFailure=false;
+      await page.route(approvalList,async route=>{
+        const response=await route.fetch();
+        const approvals=ApprovalSchema.array().parse(await response.json());
+        const current=approvals.at(-1);
+        if(current===undefined)throw new TypeError("fixture current Approval required");
+        const historical=ApprovalSchema.parse({...current,id:historicalId,approvedAt:"2000-01-01T00:00:00.000Z"});
+        await route.fulfill({response,json:[historical,...approvals]});
+      });
+      await page.route(historyFault,async route=>{
+        historicalFailure=true;
+        expectedTransportFaultUrls.add(route.request().url());
+        await route.fulfill({status:500,contentType:"application/json",body:JSON.stringify({code:"INTERNAL_ERROR",message:"Unrelated historical observation failed",sourceDiagnostic:null,staleAuthorityOwner:null})});
+      });
       await openWorkItem(page,"Native Acceptance test copy");
+      try{
+        await expect.poll(()=>historicalFailure).toBe(true);
+        await expect(review.getByTestId("review-verdict")).toContainText("Verified candidate");
+        await expect(review.getByRole("button",{name:"Accept candidate",exact:true})).toBeEnabled();
+      }finally{
+        await page.unroute(approvalList);
+        await page.unroute(historyFault);
+      }
       await expect(review.getByTestId("review-verdict")).toContainText("Verified candidate");
       await review.getByRole("button",{name:"Prepare test copy",exact:true}).click();
       await copy.getByRole("button",{name:"Prepare test copy",exact:true}).click();
@@ -5426,6 +5494,19 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
         await expect(review.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
         await captureAcceptance("loading","wide-light",light,"Light","Native Acceptance pending exact observation");
       }finally{releaseObservation();await page.unroute(pendingPattern);}
+      await expect(review.getByTestId("review-verdict")).toContainText("Verified candidate");
+      // A failure of the selected/current history itself suppresses actions,
+      // including when the previous exact proof remains in the query cache.
+      const currentHistoryFault=(url:URL)=>url.pathname.startsWith("/api/work-items/"+pendingItem.id+"/approvals/")&&url.pathname.endsWith("/qa-events")&&url.search==="";
+      await page.route(currentHistoryFault,async route=>{
+        expectedTransportFaultUrls.add(route.request().url());
+        await route.fulfill({status:500,contentType:"application/json",body:JSON.stringify({code:"INTERNAL_ERROR",message:"Current history observation failed",sourceDiagnostic:null,staleAuthorityOwner:null})});
+      });
+      try{
+        await expect(review.getByTestId("review-verdict")).toContainText("Review could not be updated");
+        await expect(review.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
+        await expect(review.getByRole("button",{name:"Report finding for task",exact:true})).toHaveCount(0);
+      }finally{await page.unroute(currentHistoryFault);}
       await expect(review.getByTestId("review-verdict")).toContainText("Verified candidate");
       await backToQueue(page);
 

@@ -1806,10 +1806,12 @@ for(const [kind,item] of nativeHistoryItems){
       for(const [index,stage] of (["V0","V1","V2","V3"] as const).entries()){
         persistEvent(run.id,index+1,{tag:"VALIDATION_PASSED",stage,evidence:[]});
       }
+      const proof={relativePath:"failed-review.txt",sha256:writeRunEvidenceBytes(stateRoot,run.id,"failed-review.txt",encoder.encode("Independent failed assessment of the submitted finding.\n")),mediaType:"text/plain"};
       persistEvent(run.id,5,{tag:"REVIEW_FAILED",classification:"REVIEW_FAILURE",
-        summary:"The submitted observation still requires repair.",evidence:[]});
+        summary:"The submitted observation still requires repair.",evidence:[proof],
+        qaAssessments:[{findingId,verdict:"FAIL_REPAIRABLE",rationale:"Independent reproduction confirms the submitted defect.",evidence:[proof]}]});
       persistEvent(run.id,6,{tag:"VALIDATION_FAILED",stage:"V4",classification:"REVIEW_FAILURE",
-        summary:"The submitted observation still requires repair.",evidence:[]});
+        summary:"The submitted observation still requires repair.",evidence:[proof]});
       setExecutionTaskState(database,fixture.task.id,mode);
       updateWorkItemLifecycle(database,item.id,{stage:"EXECUTION",status:mode==="BLOCKED"?"BLOCKED":"ACTIVE",outcome:null});
       return;

@@ -107,15 +107,17 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
   const reviewEvents=useQueries({queries:reviewRuns.map(run=>({
     queryKey:workbenchQueryKeys.runEvents(run.id),queryFn:()=>api.listRunEvents(run.id,0),
   }))});
-  const reviewPending=acceptanceSelected&&(approvalsQuery.isPending||runsQuery.isPending||tasksQuery.isPending||
-    histories.some(query=>query.isPending)||reviewEvents.some(query=>query.isPending));
-  const reviewError=acceptanceSelected&&(approvalsQuery.isError||runsQuery.isError||tasksQuery.isError||
-    histories.some(query=>query.isError)||reviewEvents.some(query=>query.isError));
-  const reviewSelection=material.kind==="ACCEPTANCE_REVIEW"&&!reviewPending&&!reviewError
+  const reviewSelection=material.kind==="ACCEPTANCE_REVIEW"
     ?resolveAcceptanceSelection(material,reviewApprovals,histories.flatMap(query=>query.data??[]),
-      finalApprovalQuery.data??null):null;
+      finalApprovalQuery.data??null,workItem.stage==="AWAITING_ACCEPTANCE"):null;
+  const selectedHistory=histories[reviewApprovals.findIndex(approval=>approval.id===reviewSelection?.approval?.id)];
+  const unresolvedReview=acceptanceSelected&&reviewSelection?.approval==null;
+  const reviewPending=acceptanceSelected&&(approvalsQuery.isPending||runsQuery.isPending||tasksQuery.isPending||
+    selectedHistory?.isPending===true||(unresolvedReview&&(workItem.stage==="AWAITING_ACCEPTANCE"?finalApprovalQuery.isPending:histories.some(query=>query.isPending)))||reviewEvents.some(query=>query.isPending));
+  const reviewError=acceptanceSelected&&(approvalsQuery.isError||runsQuery.isError||tasksQuery.isError||
+    selectedHistory?.isError===true||(unresolvedReview&&(workItem.stage==="AWAITING_ACCEPTANCE"?finalApprovalQuery.isError:histories.some(query=>query.isError)))||reviewEvents.some(query=>query.isError));
   const selectedReviewFacts=(()=>{
-    if(material.kind!=="ACCEPTANCE_REVIEW"||reviewSelection?.approval==null||reviewSelection.round===undefined)return null;
+    if(material.kind!=="ACCEPTANCE_REVIEW"||reviewPending||reviewError||reviewSelection?.approval==null||reviewSelection.round===undefined)return null;
     const {approval,round,history,visibleHistory}=reviewSelection;
     const events=reviewEvents.flatMap(query=>query.data??[]);
     try{

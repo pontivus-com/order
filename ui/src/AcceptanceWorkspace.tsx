@@ -6,7 +6,7 @@ import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import type { Approval, ArtifactRef, AuthorityRef, ExecutionTask, CandidateReviewEvent, RunEvent, WorkItem } from "../../src/core/contracts.ts";
 import { candidateFindingActionIsAdmitted, candidateFindingReviewStates, candidateMemberActionIsAdmitted, candidateEvidenceLineage,
-  candidateSubmitIsAdmitted, candidateReviewProofMatchesHistory, deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/lifecycle.ts";
+  candidateSubmitIsAdmitted, candidateReviewProofMatchesHistory, deriveAcceptanceDecision, reconstructCandidateRounds, linkedSubmission } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import { acceptanceRoundEntries as roundEntries, resolveAcceptanceSelection, eventEvidence, lifecycleArtifactLabel, type EvidenceSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
@@ -38,7 +38,7 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   onOpenDocument:(artifactId:ArtifactRef["id"],focusId?:string)=>void; onOpenAttempt:(taskId:string,runId:string,focusId?:string)=>void; onMutationError:(error:unknown)=>void;
 }>) => {
   const queryClient=useQueryClient();
-  const {approval,history,round,latest,visibleHistory}=resolveAcceptanceSelection(material,approvals,histories,input.approval);
+  const {approval,history,round,latest,visibleHistory}=resolveAcceptanceSelection(material,approvals,histories,input.approval,input.current);
   const current=input.current && approval!==null && approval.id===input.approval?.id && round!==undefined && round.id===latest?.id && material.roundId===undefined;
   const selectedFinding=material.findingId??null;
   const setSelectedFinding=(id:string|null)=>onSelectMaterial({...material,findingId:id??undefined},id===null&&selectedFinding!==null?"qa-finding:"+selectedFinding:undefined);
@@ -61,9 +61,9 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   const [pending,setPending]=useState(false);
   const [criterionPending,setCriterionPending]=useState<string|null>(null);
   const [criterionFeedback,setCriterionFeedback]=useState<string|null>(null);
-  const [discard,setDiscard]=useState<"CLOSE"|Readonly<{taskId:string}>|null>(null);
+  const [discard,setDiscard]=useState<"CLOSE"|Readonly<{taskId:string}>|Readonly<{findingId:string}>|null>(null);
   const requestSerial=useRef(0);
-  const originIdentity=JSON.stringify([active,workItem.id,approval?.id,round?.id,material.findingId,form?.action,taskId,form?.sequence]);
+  const originIdentity=JSON.stringify([active,workItem.id,approval?.id,round?.id,material.findingId,form?.action,taskId,findingIds,form?.sequence]);
   const currentOrigin=useRef(originIdentity);
   currentOrigin.current=originIdentity;
   useEffect(()=>()=>{requestSerial.current+=1;},[]);
@@ -123,7 +123,7 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   // ordinary background refresh. Current verification and mutation admission
   // still require fresh coherent proof; an actual error or mismatched history
   // removes current proof access rather than substituting historical bytes.
-  const observedMemberProof=!current||input.diagnostic===null&&candidateReviewProofMatchesHistory(history,input.currentProof);
+  const observedMemberProof=!historyPending&&historyError==null&&(!current||input.diagnostic===null&&candidateReviewProofMatchesHistory(history,input.currentProof));
   const proofAvailable=(id:string)=>observedMemberProof&&memberProof(id)!==undefined;
   const proofConfirmed=(id:string)=>proofAvailable(id)&&(!current||decision.tag!=="NONE");
   const memberMeaning=(id:string)=>{
@@ -156,10 +156,10 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   };
   const actionAllowed=(action:"REPORT"|"PREPARE_TEST_COPY",id:string)=> {
     const member=memberFor(id);
-    try{return member!==undefined&&candidateMemberActionIsAdmitted(input,current,action,id,member.id);}catch{return false;}
+    try{return member!==undefined&&candidateMemberActionIsAdmitted(input,current&&!historyPending&&historyError==null,action,id,member.id);}catch{return false;}
   };
   const findingAllowed=(action:"WITHDRAW"|"RETEST",id:string)=>{
-    try{return candidateFindingActionIsAdmitted(input,current,action,id);}catch{return false;}
+    try{return candidateFindingActionIsAdmitted(input,current&&!historyPending&&historyError==null,action,id);}catch{return false;}
   };
   const reports=reportEntries(visibleHistory);
   const report=reports.find(entry=>entry.id===selectedFinding);
@@ -176,12 +176,12 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   };
   const sequence=history.at(-1)?.sequence??0;
   const open=(action:FormAction,memberTask="",finding="")=>{
-    if(!current||approval===null||round===undefined)return;
+    if(!current||historyPending||historyError!=null||approval===null||round===undefined)return;
     setForm({action,approvalId:approval.id,roundId:round.id,sequence,hash:round.event.candidateHash,decision});
     setTaskId(memberTask);setFindingIds(finding?[finding]:[]);setCriteria([]);setEvidenceIds([]);setFollowup("");setActor("");setExpected("");setObserved("");
     setReproduction("");setImpact("");setRationale("");setOutcome("");setConfirmed("");setFeedback(null);setCopyPath(null);
   };
-  const stable=form!==null&&current&&form.approvalId===approval?.id&&form.roundId===round?.id&&form.sequence===sequence&&form.decision.tag===decision.tag&&input.coherent&&!pending;
+  const stable=form!==null&&current&&!historyPending&&historyError==null&&form.approvalId===approval?.id&&form.roundId===round?.id&&form.sequence===sequence&&form.decision.tag===decision.tag&&input.coherent&&!pending;
   const eligibleReports=reports.filter(entry=>decision.tag==="SUBMIT_FINDINGS"&&decision.findingIds.includes(entry.id));
   let submitEligible=false;
   try {submitEligible=candidateSubmitIsAdmitted(input,current,findingIds);} catch {/* fail closed */}
@@ -215,7 +215,7 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
     finally {setPending(false);}
   };
   const recover=async()=>{
-    if(confirmRecovery===null||pending||!current||approval===null||confirmRecovery.approvalId!==approval.id||confirmRecovery.sequence!==sequence||confirmRecovery.decision.tag!==decision.tag)return;
+    if(confirmRecovery===null||pending||!current||historyPending||historyError!=null||approval===null||confirmRecovery.approvalId!==approval.id||confirmRecovery.sequence!==sequence||confirmRecovery.decision.tag!==decision.tag)return;
     setPending(true);
     try{
       if(confirmRecovery.decision.tag==="RECONCILE_SOURCE")await api.reconcileAcceptanceSource(workItem.id,approval.id,sequence);
@@ -277,14 +277,32 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   const findingDetails=(entry:ReturnType<typeof reportEntries>[number],inspect=true)=>{
     const retest=visibleHistory.findLast(value=>value.event.tag==="RETEST_FAILED"&&value.event.findingId===entry.id);
     const disposition=visibleHistory.findLast(value=>value.event.tag==="DISPOSITION"&&value.event.findingId===entry.id);
-    const completed=visibleHistory.findLast(value=>{
-      const event=value.event;
-      return event.tag==="REVIEW_COMPLETED"&&visibleHistory.some(sub=>sub.id===event.submissionId&&sub.event.tag==="SUBMIT"&&sub.event.findingIds.includes(entry.id));
-    });
-    const completedId=completed?.event.tag==="REVIEW_COMPLETED"?completed.event.candidateEventId:null;
-    const completedMember=input.runEvents.find(value=>value.id===completedId);
-    const review=completedMember===undefined?undefined:input.runEvents.find(value=>value.runId===completedMember.runId&&value.event.tag==="REVIEW_PASSED");
-    const assessment=review?.event.tag==="REVIEW_PASSED"?review.event.qaAssessments?.find(value=>value.findingId===entry.id):undefined;
+    // Use full admitted lineage to avoid attributing a later submission's
+    // reviewer to an earlier round. Only submissions in the selected history
+    // can supply an assessment; within them the latest actual reviewer wins.
+    const submissions=visibleHistory.filter(value=>value.event.tag==="SUBMIT"&&value.event.findingIds.includes(entry.id));
+    const assessed=input.runs.filter(run=>run.role==="REVIEWER"&&run.executionTaskId===entry.event.taskId&&run.workItemId===workItem.id)
+      .flatMap(run=>{
+        try{
+          const submissionId=linkedSubmission(run,input.runs,input.runEvents,history);
+          const submission=submissions.find(value=>value.id===submissionId);
+          if(submission===undefined||submission.event.tag!=="SUBMIT")return [];
+          return input.runEvents.flatMap(review=>{
+            if(review.runId!==run.id||(review.event.tag!=="REVIEW_PASSED"&&review.event.tag!=="REVIEW_FAILED"))return [];
+            const assessment=review.event.qaAssessments?.find(value=>value.findingId===entry.id);
+            return assessment===undefined?[]:[{run,submission,review,assessment}];
+          });
+        }catch{return [];}
+      }).sort((left,right)=>left.submission.sequence-right.submission.sequence||left.run.attempt-right.run.attempt||left.review.sequence-right.review.sequence).at(-1);
+    const review=assessed?.review;
+    const assessment=assessed?.assessment;
+    // A completion outside the selected round establishes that its assessment
+    // belongs to the successor, not to the original selected membership.
+    const completed=assessed===undefined?undefined:history.findLast(value=>value.event.tag==="REVIEW_COMPLETED"&&value.event.submissionId===assessed.submission.id);
+    const completedCandidateId=completed?.event.tag==="REVIEW_COMPLETED"?completed.event.candidateEventId:null;
+    const currentAssessment=assessed!==undefined&&(completedCandidateId!==null
+      ?completedCandidateId===memberFor(entry.event.taskId)?.id&&input.runEvents.some(value=>value.id===completedCandidateId&&value.runId===assessed.run.id)
+      :assessed.submission.event.tag==="SUBMIT"&&assessed.submission.event.candidateHash===round?.event.candidateHash);
     return <>
       <WorkbenchFacts items={[
         {id:"expected",label:"Expected behavior",value:entry.event.expected},
@@ -292,7 +310,7 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
         {id:"reproduction",label:"Reproduction",value:entry.event.reproduction},
         {id:"impact",label:"Impact",value:entry.event.impact},
         {id:"criteria",label:"Linked criteria",value:entry.event.acceptanceRefs.join(", ")||"Not classified"},
-        {id:"assessment",label:assessment===undefined||completedMember?.id===memberFor(entry.event.taskId)?.id?"Independent assessment":"Historical assessment",
+        {id:"assessment",label:assessment===undefined||currentAssessment?"Independent assessment":"Historical assessment",
           value:assessment===undefined?"No finding-specific assessment recorded.":assessment.verdict==="SATISFIED"?"Satisfied":assessment.verdict==="NOT_REPRODUCED"?"Not reproduced":assessment.verdict==="UPSTREAM"?"Upstream authority":"Repair required"},
         ...(assessment===undefined?[]:[{id:"assessment-rationale",label:"Assessment rationale",value:assessment.rationale}]),
         ...(retest?.event.tag==="RETEST_FAILED"?[{id:"retest-observed",label:"Retest observation",value:retest.event.observed},{id:"retest-rationale",label:"Retest rationale",value:retest.event.rationale}]:[]),
@@ -337,7 +355,9 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
     }
   };
   const primaryAction=()=>{
+    if((historyPending||historyError!=null)&&input.current&&material.approvalId===undefined)return null;
     if(!current)return <WorkbenchAction label={workItem.stage==="COMPLETE"?"View final result":workItem.stage==="AWAITING_ACCEPTANCE"?"Return to current review":"Return to current step"} tone="primary" onClick={onReturnCurrent}/>;
+    if(historyPending||historyError!=null)return null;
     switch(decision.tag){
       case "ACCEPT":return <WorkbenchAction label="Accept candidate" tone="primary" onClick={()=>open("ACCEPT")}/>;
       case "SUBMIT_FINDINGS":return <WorkbenchAction label="Submit findings" tone="primary" onClick={()=>open("SUBMIT")}/>;
@@ -361,14 +381,19 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   ).map(task=>({value:task.id,label:task.objective+" · "+memberMeaning(task.id)}));
   const formReports=reports.filter(entry=>eligibleReports.some(eligible=>eligible.id===entry.id)||
     (sameFormSelection&&entry.event.taskId===taskId&&findingIds.includes(entry.id)));
-  const resetTaskDraft=(value:string)=>{
-    setTaskId(value);setFindingIds([]);setCriteria([]);setEvidenceIds([]);
+  const resetSelectionDraft=(task:string,findings:string[])=>{
+    requestSerial.current+=1;setCriterionPending(null);
+    setTaskId(task);setFindingIds(findings);setCriteria([]);setEvidenceIds([]);
     setActor("");setExpected("");setObserved("");setReproduction("");setImpact("");setRationale("");
     setOutcome("");setConfirmed("");setFollowup("");setFeedback(null);setCriterionFeedback(null);
   };
   const changeTask=(value:string)=>{
-    if(value===taskId)return;
-    if(formDirty)setDiscard({taskId:value});else resetTaskDraft(value);
+    if(pending||value===taskId)return;
+    if(formDirty)setDiscard({taskId:value});else resetSelectionDraft(value,[]);
+  };
+  const changeFinding=(value:string)=>{
+    if(pending||value===findingIds[0])return;
+    if(formDirty)setDiscard({findingId:value});else resetSelectionDraft("",[value]);
   };
   const closeForm=()=>{if(!pending&&discard===null){if(formDirty)setDiscard("CLOSE");else setForm(null);}};
   const formBody=form===null?null:copyPath!==null?<WorkbenchFacts items={[{id:"copy",label:"Local checkout path",value:copyPath}]}/>:<>
@@ -387,7 +412,7 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
       <p>Independent review and any required correction will be queued against this exact member. Other findings remain open.</p>
     </>:null}
     {form.action==="RETEST"?<>
-      {choice("Finding",findingIds[0]??"",id=>{setFindingIds([id]);setEvidenceIds([]);},reports.filter(entry=>findingAllowed("RETEST",entry.id)||(sameFormSelection&&findingIds.includes(entry.id))).map(entry=>({value:entry.id,label:entry.event.observed})))}
+      {choice("Finding",findingIds[0]??"",changeFinding,reports.filter(entry=>findingAllowed("RETEST",entry.id)||(sameFormSelection&&findingIds.includes(entry.id))).map(entry=>({value:entry.id,label:entry.event.observed})))}
       {chosenReport?<>{findingDetails(chosenReport,false)}
         <WorkbenchFacts items={[
           {id:"current-member",label:"Current member proof",value:memberMeaning(chosenReport.event.taskId)},
@@ -469,9 +494,9 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
       footer={<><WorkbenchAction label={copyPath!==null?"Close":"Cancel"} disabled={pending} onClick={closeForm}/>{copyPath===null&&form!==null?<WorkbenchAction label={formTitles[form.action]} tone="primary" type="submit" disabled={!valid} loading={pending}/>:null}</>}
       onSubmit={event=>{event.preventDefault();void submit();}}/>
     <WorkbenchConfirmation kind="destructive" open={discard!==null} title="Discard unsaved review form?"
-      description="Changing the selected task or closing the form will discard its unsaved entries."
+      description={discard!==null&&discard!=="CLOSE"&&"findingId" in discard?"Changing the selected finding will discard its unsaved retest entries.":"Changing the selected task or closing the form will discard its unsaved entries."}
       confirmLabel="Discard unsaved changes" pending={false} onOpenChange={next=>{if(!next)setDiscard(null);}}
-      onConfirm={()=>{if(discard==="CLOSE")setForm(null);else if(discard!==null)resetTaskDraft(discard.taskId);setDiscard(null);}}/>
+      onConfirm={()=>{if(discard==="CLOSE")setForm(null);else if(discard!==null){if("findingId" in discard)resetSelectionDraft("",[discard.findingId]);else resetSelectionDraft(discard.taskId,[]);}setDiscard(null);}}/>
     <WorkbenchConfirmation kind="safety" open={confirmRecovery!==null} title="Reconcile authority"
       description={confirmRecovery?.decision.tag==="RECONCILE_AUTHORITY"?"Return to the exact stale authority owner.":"Return to Research to reconcile source authority."}
       confirmLabel="Reconcile authority" pending={pending} onConfirm={recover} onOpenChange={next=>{if(!next&&!pending)setConfirmRecovery(null);}}/>

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   ArtifactRefSchema,
   ApprovalSchema,
+  CandidateReviewEventSchema,
   ExecutionTaskSchema,
   RunEventSchema,
   RunSchema,
@@ -22,6 +23,7 @@ import {
   conversationRunEvents,
   pendingProposalForEvents,
   resolveWorkflowMaterial,
+  resolveAcceptanceSelection,
   resolveContextArtifact,
   selectedContextArtifactId,
   runEventPlane,
@@ -1068,5 +1070,26 @@ describe("verified candidate evidence projection", () => {
     const noOpProof=event(noOpRun,1,13,{tag:"TASK_ALREADY_SATISFIED",summary:"exact no-op"});
     expect(verifiedCandidateProofEvents(approval,[current,noOp],[builder,reviewer,noOpRun],[...all,noOpProof],[])).toEqual([state,...validations]);
     expect(verifiedCandidateProofEvents(approval,[current,noOp],[builder,reviewer,noOpRun],all,[])).toBeNull();
+  });
+});
+
+describe("exact Acceptance history selection", () => {
+  it("does not substitute historical history when the required current Approval is loading or unavailable", () => {
+    const approval = ApprovalSchema.parse({
+      id: "approval_"+uuidA, workItemId: "work_"+uuidA, baselineCommit: commit,
+      packageHash: hash, planArtifactRefId: "artifact_"+uuidA, r3ArtifactRefId: "artifact_"+uuidB,
+      sourceSha256: hash, approvedBy: "operator", approvedAt: stamp,
+    });
+    const old = ApprovalSchema.parse({...approval,id:"approval_"+uuidB});
+    const opened = CandidateReviewEventSchema.parse({
+      id:"review_"+uuidA,approvalId:old.id,sequence:1,occurredAt:stamp,actor:null,
+      event:{tag:"OPENED",candidateHash:hash},
+    });
+    const current = {kind:"ACCEPTANCE_REVIEW"} as const;
+    expect(resolveAcceptanceSelection(current,[old,approval],[opened],approval,true).approval?.id).toBe(approval.id);
+    expect(resolveAcceptanceSelection(current,[old,approval],[opened],approval,true).round).toBeUndefined();
+    expect(resolveAcceptanceSelection(current,[old,approval],[opened],null,true).approval).toBeNull();
+    expect(resolveAcceptanceSelection({...current,approvalId:old.id},[old,approval],[opened],approval,true).round?.id).toBe(opened.id);
+    expect(resolveAcceptanceSelection(current,[old,approval],[opened],null).approval?.id).toBe(old.id);
   });
 });

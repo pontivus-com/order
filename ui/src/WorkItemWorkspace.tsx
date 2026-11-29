@@ -28,6 +28,7 @@ import {
   bindProspectiveApprovalSelection,
   prospectiveApprovalIsSuperseded,
   resolveWorkflowMaterial,
+  resolveAcceptanceSelection,
   runIsActive,
   workflowStepState,
   workflowMaterialIdentity,
@@ -609,7 +610,7 @@ export const WorkItemWorkspace = ({
   });
   const acceptanceDiagnostic = api.isOrderHttpRequestFailure(qaProofQuery.error) ? qaProofQuery.error.orderError : null;
   let currentRounds: ReturnType<typeof reconstructCandidateRounds> = new Map();
-  let acceptanceCoherent = !transportConverging && semanticCoherence === "COHERENT" && !mutationConflict && !qaProofQuery.isFetching;
+  let acceptanceCoherent = executionHistoryQuery?.isSuccess === true && !transportConverging && semanticCoherence === "COHERENT" && !mutationConflict && !qaProofQuery.isFetching;
   if (currentApproval != null && currentReviewHistory.length > 0) {
     try { currentRounds = reconstructCandidateRounds(currentApproval,tasks,runs,allRunEvents,currentReviewHistory); }
     catch { if (acceptanceDiagnostic === null) acceptanceCoherent = false; }
@@ -1445,6 +1446,14 @@ export const WorkItemWorkspace = ({
       returnSelection?.step==="AWAITING_ACCEPTANCE"&&returnSelection.material?.kind==="ACCEPTANCE_REVIEW"
         ?returnSelection.material:null
     :null;
+  const acceptanceSelection=acceptanceMaterial===null?null:resolveAcceptanceSelection(
+    acceptanceMaterial,qaApprovals,allReviewEvents,currentApproval??null,workItem.stage==="AWAITING_ACCEPTANCE");
+  const selectedHistoryQuery=qaHistories[qaApprovals.findIndex(approval=>approval.id===acceptanceSelection?.approval?.id)];
+  const unresolvedAcceptanceSelection=acceptanceMaterial!==null&&acceptanceSelection?.approval==null;
+  const selectedHistoryPending=approvalsQuery.isPending||selectedHistoryQuery?.isPending===true||
+    (unresolvedAcceptanceSelection&&(workItem.stage==="AWAITING_ACCEPTANCE"?currentApprovalQuery.isPending:qaHistories.some(query=>query.isPending)));
+  const selectedHistoryError=approvalsQuery.error??selectedHistoryQuery?.error??
+    (unresolvedAcceptanceSelection?(workItem.stage==="AWAITING_ACCEPTANCE"?currentApprovalQuery.error:qaHistories.find(query=>query.isError)?.error):null)??null;
   const acceptanceInspection=(nextMaterial:WorkflowMaterial,focusId?:string):void=>{
     if(material.kind!=="ACCEPTANCE_REVIEW")return;
     setReturnFocusName(focusId??null);
@@ -1464,8 +1473,8 @@ export const WorkItemWorkspace = ({
       {acceptanceMaterial!==null?<Suspense fallback={<WorkbenchState kind="loading" title="Loading Acceptance…" />}>
           <AcceptanceWorkspace key={acceptanceDiscardVersion} workItem={workItem} material={acceptanceMaterial}
             active={material.kind==="ACCEPTANCE_REVIEW"} onDirtyChange={setDirtyState} approvals={qaApprovals}
-            histories={allReviewEvents} historyPending={approvalsQuery.isPending || qaHistories.some(query=>query.isPending)}
-            historyError={approvalsQuery.error ?? qaHistories.find(query=>query.isError)?.error ?? null}
+            histories={allReviewEvents} historyPending={selectedHistoryPending}
+            historyError={selectedHistoryError}
             input={acceptanceInput} decision={acceptanceDecision} signedArtifacts={signedArtifacts}
             onSelectMaterial={(next,focusId)=>{
               requestSelection({step:"AWAITING_ACCEPTANCE",material:next});
