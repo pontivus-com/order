@@ -4,12 +4,6 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")" && pwd)"
 real="$(cat "${root}/real-path")"
 
-if [[ "${PWD}" == */opencode/account-control ]]; then
-  export OPENCODE_SIMULATE=1
-  unset OPENCODE_DRIVE
-  exec "${real}" "$@"
-fi
-
 if [[ "${1:-}" == "serve" ]]; then
   merged="$(bun -e '
     const base = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
@@ -34,6 +28,12 @@ if [[ "${1:-}" == "serve" ]]; then
   ')"
   export OPENCODE_CONFIG_CONTENT="${merged}"
   export OPENCODE_SIMULATE=1
+  # Account and model-catalog control processes must never attach to the
+  # productive scenario or consume its exchanges.
+  if [[ -z "${OPENCODE_CONFIG_DIR:-}" ]]; then
+    unset OPENCODE_DRIVE
+    exec "${real}" "$@"
+  fi
   export OPENCODE_DRIVE=certification
   export DRIVE_REGISTRY_DIR="${root}"
 

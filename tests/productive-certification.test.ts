@@ -578,6 +578,36 @@ describe(mandatoryTitle, () => {
     expect(callers).toEqual(["src/shell/opencode.ts"]);
   });
 
+
+  it("OC-36",()=>{
+    const root=fixture();
+    const scenario=driveScenarioSchema.parse({
+      prompt:"Test bounded format repair "+crypto.randomUUID(),steps:[],forbiddenContext:[],
+      rawOutput:"not a canonical event array",
+      continuations:[{
+        prompt:"Re-encode the immediately preceding answer without changing its meaning.",
+        forbiddenContext:[],steps:[{tool:"read",input:{path:"AGENTS.md"},required:["Permission denied"],forbidden:["# Root authority"]}],
+        finalEvents:[{tag:"AGENT_MESSAGE_FINAL",text:"format repaired",evidence:[]}],
+      }],
+    });
+    const path=join(root,"scenario.json");writeFileSync(path,JSON.stringify(scenario));
+    const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,join(root,"source"),path],{encoding:"utf8",timeout:240_000});
+    if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+    const raw=JSON.parse(child.stdout.trim().split("\n").at(-1)!);
+    const evidence=nativeEvidenceSchema.parse(raw);
+    expect(evidence.events).toEqual(scenario.continuations[0]!.finalEvents);
+    expect(raw.diagnostics).toEqual([expect.objectContaining({outcome:"SUCCEEDED",formatRepairAttempted:true,formatRepairSucceeded:true,failurePhase:null})]);
+    expect(evidence.exchanges.filter(exchange=>exchange.kind==="normal")).toHaveLength(3);
+    expect(evidence.exchanges.find(exchange=>exchange.kind==="tool-result")).toMatchObject({tool:"read",content:expect.stringContaining("Permission denied")});
+    expect(evidence.before.patchSha256).toBe(evidence.after.patchSha256);
+  },250_000);
+  it("OC-66",()=>{
+    const {evidence,reference}=native();
+    expect(evidence.permissions.filter(rule=>rule.action==="external_directory"&&rule.effect==="allow"))
+      .toEqual([{action:"external_directory",resource:reference+"/*",effect:"allow"}]);
+    expect(resultFor("external").content).toContain(referenceMarker);
+    expect(evidence.refs.every(ref=>!ref.repositoryPath.includes("reference.txt"))).toBe(true);
+  },250_000);
   it("OC-37", () => {
     const root = fixture();
     const outcome = workspaceObservation(root, [

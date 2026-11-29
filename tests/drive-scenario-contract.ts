@@ -1,23 +1,51 @@
 import { z } from "zod";
-import { RunRoleSchema, ExecutionTaskSchema, RepositoryPathSchema, RunEventPayloadSchema } from "../src/core/contracts.ts";
-export const driveScenarioSchema = z.strictObject({
+import { RunRoleSchema, ExecutionTaskSchema, RepositoryPathSchema, RunEventPayloadSchema, StageCompletionSchema, Sha256Schema, ArtifactRefIdSchema } from "../src/core/contracts.ts";
+const stepSchema = z.strictObject({
+  tool: z.enum(["read","glob","grep","edit"]),
+  input: z.record(z.string(),z.unknown()),
+  required: z.array(z.string().min(1)).min(1),
+  forbidden: z.array(z.string().min(1)),
+});
+const defaultEvents = [{tag:"AGENT_MESSAGE_FINAL",text:"drive-production-admission",evidence:[]}] as const;
+const turnShape = {
   prompt: z.string().min(1),
+  requiredContext: z.array(z.string().min(1)).default([]),
+  forbiddenContext: z.array(z.string().min(1)),
+  steps: z.array(stepSchema),
+  finalEvents: z.array(RunEventPayloadSchema).min(1).default(defaultEvents),
+  rawOutput: z.string().optional(),
+  completion: z.strictObject({
+    completion: StageCompletionSchema,
+    path: RepositoryPathSchema,
+    sha256: Sha256Schema,
+  }).optional(),
+};
+const turnSchema=z.strictObject(turnShape).refine(turn=>!(turn.rawOutput!==undefined&&turn.completion!==undefined),
+  "raw output and completion binding are mutually exclusive");
+export const driveScenarioSchema = z.strictObject({
+  ...turnShape,
+  continuations:z.array(turnSchema).default([]),
   role: RunRoleSchema.default("STAGE"),
   task: ExecutionTaskSchema.nullable().default(null),
   protectedPaths: z.array(RepositoryPathSchema).default([]),
   instructionPaths: z.array(RepositoryPathSchema).default(["AGENTS.md","nested/AGENTS.md"]),
-  finalEvents: z.array(RunEventPayloadSchema).min(1).default([
-    {tag:"AGENT_MESSAGE_FINAL",text:"drive-production-admission",evidence:[]},
-  ]),
-  forbiddenContext: z.array(z.string().min(1)),
-  steps: z.array(z.strictObject({
-    tool: z.enum(["read","glob","grep","edit"]),
-    input: z.record(z.string(),z.unknown()),
-    required: z.array(z.string().min(1)).min(1),
-    forbidden: z.array(z.string().min(1)),
-  })),
 }).refine(scenario=>(scenario.role==="STAGE")===(scenario.task===null),"Scenario role/task mismatch");
 export type DriveScenario = z.infer<typeof driveScenarioSchema>;
+export type DriveTurn = z.infer<typeof turnSchema>;
+export const completionOutput = (turn:DriveTurn,userText:string):string => {
+  if(turn.rawOutput!==undefined)return turn.rawOutput;
+  if(turn.completion===undefined)return JSON.stringify(turn.finalEvents);
+  const matches=[...userText.matchAll(/^Coordinator-owned completion bindings: (.+)$/gm)];
+  if(matches.length!==1)throw new Error("Missing or ambiguous coordinator completion binding");
+  const bindings=z.array(z.object({id:ArtifactRefIdSchema,repositoryPath:RepositoryPathSchema,role:z.string(),sha256:Sha256Schema}))
+    .parse(JSON.parse(matches[0]![1]!));
+  const selection=turn.completion;
+  const admitted=bindings.filter(binding=>binding.repositoryPath===selection.path&&
+    binding.sha256===selection.sha256&&binding.role===selection.completion.stage);
+  if(admitted.length!==1)throw new Error("Expected exact current output ArtifactRef in actual model request");
+  return JSON.stringify([RunEventPayloadSchema.parse({tag:"STAGE_COMPLETED",completion:selection.completion,
+    artifactRefIds:[admitted[0]!.id]})]);
+};
 const messageSchema=z.object({
   role:z.string(),
   content:z.unknown().optional(),
