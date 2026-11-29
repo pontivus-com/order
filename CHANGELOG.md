@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Record the consolidated 0.6.0 UAT remediation proposal covering header/breadcrumb reconstruction, integrated document diff, framework authority and Git identity onboarding, and actual productive-path simulation certification; no implementation or sign-off implied.
+
 - Keep native keyboard focus within the visible workflow-rail scrollport at constrained widths using the existing rail stylesheet; preserve cell geometry, manual scrolling and historical/current selection semantics.
 - Keep Dialogue supporting material actions compact with the existing named icon-action primitive; preserve readable identity and exact inspection/return behavior.
 - Distinguish read, split, dirty and canonical-conflict document reference states and actual Dialogue transcript/action roles, including the Research return after source drift and viewport-contained composer.
