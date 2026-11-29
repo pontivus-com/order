@@ -347,7 +347,7 @@ argv = ["bun", "tests/run-required-verification.ts"]
 cwd = "."
 timeoutSeconds = 1800
 inheritEnv = ["PATH", "HOME", "TMPDIR", "PONTIVUS_ORDER_TEST_STATE_ROOT", "PONTIVUS_ORDER_OPENCODE_BIN", "PONTIVUS_ORDER_OPENCODE_MODEL", "PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT"]
-materialRefs = ["tests/run-required-verification.ts","tests/required-report.ts","tests/required-case-inventory.ts","docs/architecture/opencode-integration.md","tests/productive-certification.test.ts","tests/opencode-drive-controller.ts","tests/fixtures/opencode-drive-wrapper.sh"]
+materialRefs = ["tests/run-required-verification.ts","tests/required-report.ts","tests/required-case-inventory.ts","docs/architecture/opencode-integration.md","tests/productive-certification.test.ts","tests/opencode-drive-controller.ts", "tests/drive-scenario-contract.ts", "tests/run-drive-scenario.ts","tests/fixtures/opencode-drive-wrapper.sh"]
 
 [verification.build]
 argv = ["node", "node_modules/vite/bin/vite.js", "build"]

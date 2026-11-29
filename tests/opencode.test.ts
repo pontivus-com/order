@@ -653,212 +653,30 @@ describe("OpenCode shell", () => {
   pinnedOpenCodeDriveTest(
     "runs exact OpenCode 2.2.6 through Order production admission with Drive deterministic simulation",
     () => {
-      const workspace = tempDir("order-opencode-drive-production-workspace-");
-      const state = tempDir("order-opencode-drive-production-state-");
-      const harness = tempDir("order-opencode-drive-production-harness-");
-      writeFileSync(join(workspace, "README.md"), "# SD20 production admission\n");
-
-      const wrapper = join(harness, "opencode");
-      writeFileSync(
-        wrapper,
-        readFileSync("tests/fixtures/opencode-drive-wrapper.sh"),
-        { mode: 0o755 },
-      );
-      chmodSync(wrapper, 0o755);
-      writeFileSync(join(harness, "real-path"), pinnedOpenCodeBinary! + "\n");
-
-      const controllerPath = join(
-        process.cwd(),
-        "tests",
-        "opencode-drive-controller.ts",
-      );
-      const compatibleMarker = join(harness, "drive-compatible");
-      const output = bunDriveEval(`
-        import { existsSync, readFileSync, writeFileSync } from "node:fs";
-        const order = await import("./src/shell/opencode.ts");
-
-        const stateRoot = ${JSON.stringify(state)};
-        const workspace = ${JSON.stringify(workspace)};
-        const harness = ${JSON.stringify(harness)};
-        const transcript = harness + "/requests.jsonl";
-        const prompt = "Return the canonical event array. Certification " + crypto.randomUUID();
-        const reservation = () => Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-        const uiPort = reservation();
-        const backendPort = reservation();
-        const endpoints = { ui: "ws://127.0.0.1:" + uiPort.port, backend: "ws://127.0.0.1:" + backendPort.port };
-        writeFileSync(harness + "/certification.json", JSON.stringify({ endpoints }));
-        uiPort.stop(true); backendPort.stop(true);
-        const controller = Bun.spawn(
-          ["bun", ${JSON.stringify(controllerPath)}],
-          {
-            cwd: process.cwd(),
-            env: {
-              ...process.env,
-              PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT:
-                ${JSON.stringify(pinnedOpenCodeDriveRoot!)},
-              ORDER_SD20_COMPATIBLE: ${JSON.stringify(compatibleMarker)},
-              ORDER_SD20_BACKEND_ENDPOINT: endpoints.backend,
-              ORDER_SD20_EXPECTED_PROMPT: prompt,
-              ORDER_SD20_TRANSCRIPT: transcript,
-            },
-            stdout: "ignore",
-            stderr: "inherit",
-          },
-        );
-
-        const sourceEnvironment = {
-          ...process.env,
-          PONTIVUS_ORDER_OPENCODE_BIN: ${JSON.stringify(wrapper)},
-        };
-
-        const retryProjection = async (operation) => {
-          let lastError = null;
-          for (let attempt = 0; attempt < 120; attempt += 1) {
-            try {
-              return await operation();
-            } catch (error) {
-              lastError = error;
-              await Bun.sleep(250);
-            }
-          }
-          throw lastError;
-        };
-
-        try {
-          const control = await order.startOpenCodeAccountControl(
-            stateRoot,
-            sourceEnvironment,
-          );
-          try {
-            let accounts = await retryProjection(
-              () => order.listOpenCodeAccounts(control),
-            );
-            if (!accounts.some(
-              (account) => account.active && account.status.status === "READY",
-            )) {
-              await control.client.credential.create({
-                integrationID: "opencode",
-                label: "sd20-simulation",
-                value: {
-                  type: "oauth",
-                  methodID: "device",
-                  refresh: "order-sd20-simulation-refresh",
-                  access: "order-sd20-simulation-access",
-                  expires: Date.now() + 86_400_000,
-                  metadata: { orgName: "Order SD20 Simulation" },
-                },
-                activate: true,
-              });
-              accounts = await retryProjection(
-                () => order.listOpenCodeAccounts(control),
-              );
-            }
-            if (!accounts.some(
-              (account) => account.active && account.status.status === "READY",
-            )) {
-              throw new TypeError("simulation account did not become READY");
-            }
-          } finally {
-            await order.stopOpenCodeAccountControl(control);
-          }
-
-          const admission = await order.admitProductiveOpenCode(
-            stateRoot,
-            workspace,
-            { providerID: "simulation", id: "order-sim-model" },
-            sourceEnvironment,
-            "STAGE",
-            null,
-            [],
-            [],
-          );
-          try {
-            const serverInfo = await admission.server.client.server.info();
-            const session = await admission.server.client.session.get({
-              sessionID: admission.sessionId,
-            });
-            let diagnostic = null;
-            const events = await order.runOpenCodeTurn(
-              admission.server,
-              admission.sessionId,
-              {
-                id: "run_33333333-3333-4333-8333-333333333333",
-                contextHash: "sha256:" + "b".repeat(64),
-              },
-              "event_44444444-4444-4444-8444-444444444444",
-              "STAGE",
-              null,
-              [],
-              prompt,
-              (record) => {
-                diagnostic = record;
-              },
-            );
-            console.log(JSON.stringify({
-              version: serverInfo.version,
-              model: session.model,
-              permissions: session.permissions,
-              trustedAccountId: admission.trustedAccountId,
-              compatible: existsSync(${JSON.stringify(compatibleMarker)}) && readFileSync(${JSON.stringify(compatibleMarker)}, "utf8").trim() === "attached",
-              exchanges: readFileSync(transcript, "utf8").trim().split("\\n").map(line => JSON.parse(line)),
-              events,
-              diagnostic,
-            }));
-          } finally {
-            await order.stopOpenCodeServer(admission.server);
-          }
-        } finally {
-          controller.kill();
-          await controller.exited;
-        }
-      `, {
-        PONTIVUS_ORDER_OPENCODE_BIN: wrapper,
-        PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: pinnedOpenCodeDriveRoot!,
-      }) as {
-        version: string;
-        model: { providerID: string; id: string; variant?: string };
-        permissions: unknown[];
-        trustedAccountId: string;
-        compatible: boolean;
-        exchanges: unknown[];
-        events: unknown[];
-        diagnostic: {
-          outcome: string;
-          providerId: string;
-          modelId: string;
-          failurePhase: string | null;
-        };
-      };
-
+      const root=tempDir("order-opencode-drive-production-");
+      const source=join(root,"source");
+      mkdirSync(source);mkdirSync(join(source,"nested"));
+      writeFileSync(join(source,"AGENTS.md"),"# Root authority\n");
+      writeFileSync(join(source,"nested","AGENTS.md"),"# Nested authority\n");
+      for(const argv of [["init","-q"],["add","."],["-c","user.name=Order test","-c","user.email=test@example.invalid","commit","-qm","baseline"]]){
+        const result=spawnSync("git",argv,{cwd:source,encoding:"utf8"});
+        if(result.status!==0)throw new Error(result.stderr||String(result.error));
+      }
+      const scenario=join(root,"scenario.json");
+      writeFileSync(scenario,JSON.stringify({prompt:"Return canonical events "+crypto.randomUUID(),steps:[],forbiddenContext:[]}));
+      const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,scenario],{encoding:"utf8",timeout:180_000});
+      if(child.status!==0)throw new Error(child.stderr||String(child.error));
+      const output=JSON.parse(child.stdout.trim().split("\n").at(-1)!);
       expect(output.version).toBe("2.2.6");
-      expect(output.compatible).toBe(true);
-      expect(output.exchanges).toEqual([{ kind: "normal", id: expect.any(String), index: 0, model: "order-sim-model" }]);
-      expect(output.model).toMatchObject({
-        providerID: "simulation",
-        id: "order-sim-model",
-      });
-      expect(output.permissions).toEqual(
-        expect.arrayContaining([
-          { action: "*", resource: "*", effect: "deny" },
-          { action: "read", resource: "*", effect: "allow" },
-        ]),
-      );
-      expect(output.trustedAccountId.length).toBeGreaterThan(0);
-      expect(output.events).toEqual([
-        {
-          tag: "AGENT_MESSAGE_FINAL",
-          text: "drive-production-admission",
-          evidence: [],
-        },
-      ]);
-      expect(output.diagnostic).toMatchObject({
-        outcome: "SUCCEEDED",
-        providerId: "simulation",
-        modelId: "order-sim-model",
-        failurePhase: null,
-      });
-    },
-    60_000,
+      expect(output.model).toMatchObject({providerID:"simulation",id:"order-sim-model"});
+      expect(output.permissions).toEqual(expect.arrayContaining([
+        {action:"*",resource:"*",effect:"deny"},{action:"read",resource:"*",effect:"allow"},
+      ]));
+      expect(output.accountId.length).toBeGreaterThan(0);
+      expect(output.exchanges).toEqual([{kind:"normal",id:expect.any(String),index:0,model:"order-sim-model"}]);
+      expect(output.events).toEqual([{tag:"AGENT_MESSAGE_FINAL",text:"drive-production-admission",evidence:[]}]);
+      expect(output.diagnostics).toEqual([expect.objectContaining({outcome:"SUCCEEDED",providerId:"simulation",modelId:"order-sim-model",failurePhase:null})]);
+    }, 190_000,
   );
 
   it("projects and mutates saved accounts only through safe integration state", () => {
