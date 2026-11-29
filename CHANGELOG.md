@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Place formal remediation QA exclusively at T11.2 after canonical reconciliation and exact final technical verification/install; define final-only findings/retest/acceptance and AC-14 while preserving all intermediate architecture and implementation checks; record conditional staged implementation readiness.
+
 - Make full functional-pyramid and Order-adopted functional/data-oriented architecture conformance non-negotiable at every UAT task/milestone entry and exit; bind canonical rule/effect ownership, unconditional fitness, independent minimum-sufficient review and exact T03 shared-parser dependency disposition. No implementation or verification implied.
 
 - Correct UAT review F-01–F-07: ordered internal milestones, current/retained authority and migration continuity, proposed exact local identity/Add contracts, additional required productive identities, expanded canonical reconciliation and current design disposition; material decisions and actual runtime proof remain open.
