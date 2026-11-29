@@ -469,8 +469,24 @@ OC-01–OC-73 from H3 remain mandatory unchanged. Each PV-* identity below is a 
 | PV-V2 | scope and immutable authority | H4 validation 157–184; candidate and denial |
 | PV-V3 | mechanical signed gates | H4 execution 901–906; exit/evidence and failure |
 | PV-V4 | independent semantic review | H4 execution 908–1006; read-only actual Reviewer |
-| PV-V5 | architecture/governance fitness | H4 execution 1008–1032; actual signed sensor |
-| PV-V6 | minimum change | H4 execution 1038–1068; actual independent variance review |
+| PV-V5 | Architecture/governance fitness and SD-08 / plan §8.1 functional-pyramid conformance | H4 execution 1008–1032; actual signed sensor, exact module/import/schema/pure-effect and test-isolation proofs plus independent semantic ownership/cohesion review; green behavior cannot override failure |
+| PV-V6 | Minimum sufficient change and full lifecycle/consumer coverage, required cohesive decomposition | H4 execution 1038–1068; actual independent variance/deletion review, no omitted required behavior or speculative abstractions |
 | PV-V7 | final exact candidate gates | H4 execution 1069–1093; no stale pass reuse |
 
 T04.1 still must inspect exact rendered handlers and assertion bodies, specify each material negative and bind concrete test file/fullName. Grouped proofs may share setup but all constituent obligations must be asserted. No passing group from unrelated assertion. T04.2 isolated mechanism does not require installed positive case PASS; T04.3 fail-closed runner; T08/T09 actual mandatory case proof; T10/T11 exact candidate. This correction did not execute tests or change production source.
+
+## K. Mandatory functional-pyramid conformance verification (operator direction 2026-11-29)
+
+Inspected exact head `403ec129c986793f1e556c279cee519a38aa0007`. The following are source-grounded planning/fitness findings, not executed conformance or an architecture pass.
+
+| Exact authority / source | Local consequence |
+|---|---|
+| GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1 §§2–4 and 17–18 | Proposition-level top-down authority and bottom-up proof, Order's own functional/data-oriented constitution adopted without exception. Cohesion explicitly reviewed even when mechanical sensors pass. All ten P1 rules apply; project override does not change Order's own architecture. |
+| GW-TR-001-FCIS-CANONICAL-OWNERSHIP; GW-DOC-TECHNICAL-ARCHITECTURE §§5–8 | Pure core, functional effect owners, no OOP/DTO/mapper, exact closed dependencies, required minimal same-layer decomposition. |
+| GW-DOC-CANONICAL-CONTRACTS §§1–2 | Strict canonical schema once in contracts.ts with inferred type, validate actual external values, no hand-written parallel domain/transport/persistence model. |
+| pontivus-order.toml:283–289 and concerns.foundation/core/shell/daemon/ui/verification | Existing governance.fitness explicitly binds six P1 rules to architecture/typecheck. Remaining four rules still binding; independently prove DOD, explicit semantic flow, minimum change and authority-before-inference. Use full applicable concern gate union, not only these six sensor bindings. |
+| tests/architecture.test.ts:623–657,661ff,718ff,729–879 | Existing mechanical prohibitions (classes, forbidden architecture directories, unsafe assertions), shared provider admission, canonical Zod owner and registered exact core/daemon DAG. Retain all existing enforcement; extend for actual admitted owner/edge, no conditionalizing. |
+| GW-DOC-TECHNICAL-ARCHITECTURE §7 (line 487); ui/src/ProposalReview.tsx:1–15; DocumentChangeView.tsx:1ff; GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2 Proposal Review specialist | Concrete T03 dependency gap: earlier design requires sharing pure interpreter but current browser-core import permission is closed; cannot simply import arbitrary new core module. SD-08 now specifies exact proposed dedicated parser owner, named consumer/function and type-only presentation edge, independent shell use, and same-change permanent fitness. Material edge admitted before code, no broad exception or parser duplication. |
+| GW-DOC-MINIMUM-CHANGE-V1 §§1–6; GW-DOC-SPECIFICATION-STANDARD S6–S12; GW-DOC-VALIDATION-STANDARD-V1 V4–V7 | No incomplete implementation termed minimal, no design delegation, no green behavior test overriding governance, mandatory independent cohesion and actual minimum-sufficient diff proof. |
+
+Plan §8.1 binds T00–T11 to explicit top-down entry and bottom-up milestone/final exit, applicable gates, complete semantic topology and independent review. Existing PV-V5/PV-V6 and other required IDs cover actual architecture and minimum-change evidence; no extra product proof registry. Current design dispositions remain explicit: source-aware carrier and exact selector/version, narrow Settings/Git P6, T03 exact P4 edge, and T04 assertion bindings require admission/proof at their existing preparation owners. No production, sensor, signed artifact or permanent owner changed by this documentation amendment. No runtime test executed; unsupported execution environment cannot establish conformance. No prior campaign status inferred.

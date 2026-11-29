@@ -8,6 +8,8 @@
 
 These are the functional requirements governing the dedicated remediation delta. Apply substantive GW-DOC-SPECIFICATION-STANDARD-V2 requirements without native lifecycle re-entry; T11 reconciles permanent canonical owners after verified remediation. Existing unrelated requirements remain controlled by their canonical owners, not the previous UI.
 
+**Mandatory cross-cutting acceptance (operator direction 2026-11-29):** GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1 P0–P8, the complete Order-adopted P1 constitution, GW-TR-001-FCIS-CANONICAL-OWNERSHIP, GW-DOC-TECHNICAL-ARCHITECTURE and GW-DOC-MINIMUM-CHANGE-V1 remain binding on every FR-UAT requirement and its implementation. The expedited path changes only the external remediation administration, never the substantive functional/data-oriented paradigm, architectural dependencies, canonical contracts or validation obligations. No exception is granted to Order-owned code by an adopter's P1 override, current implementation, schedule pressure, task scope or green functional tests. No partial solution, unresolved material decision, unsupported semantic use or violated architecture may be accepted. Apply the task-level conformance and exact evidence requirements in the plan §8.1 and SD-08; T11 reconciles verified deltas, not deferred architectural violations.
+
 | ID | Owner / disposition | Required outcome |
 |---|---|---|
 | FR-UAT-01 | DELTA GW-DOC-WORKBENCH-UX-V2 | One compact integrated application navigation trail with persistent selected Project identity, direct Project Work queue return and immediate project switching from Queue, WorkItem and Settings. |

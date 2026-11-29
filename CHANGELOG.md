@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Make full functional-pyramid and Order-adopted functional/data-oriented architecture conformance non-negotiable at every UAT task/milestone entry and exit; bind canonical rule/effect ownership, unconditional fitness, independent minimum-sufficient review and exact T03 shared-parser dependency disposition. No implementation or verification implied.
+
 - Correct UAT review F-01–F-07: ordered internal milestones, current/retained authority and migration continuity, proposed exact local identity/Add contracts, additional required productive identities, expanded canonical reconciliation and current design disposition; material decisions and actual runtime proof remain open.
 
 - Specify the proposed source-aware ArtifactRef and v4→v5 migration, signed/currentness and custody law, exact readiness boundaries and one mandatory runner/retry policy; retain isolated SQL/hash proof and fixed-sleep/attach-marker finding, with actual runtime and material decision outstanding.
