@@ -5430,16 +5430,16 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
         expectedTransportFaultUrls.add(route.request().url());
         await route.fulfill({status:500,contentType:"application/json",body:JSON.stringify({code:"INTERNAL_ERROR",message:"Unrelated historical observation failed",sourceDiagnostic:null,staleAuthorityOwner:null})});
       });
+      // Keep both exact WorkItem-scoped routes for the lifetime of this test's
+      // browser context. Cached Approval lists remain observable during polling,
+      // mutation invalidation and Context navigation. Removing either route
+      // while those observers are live would send a synthetic id to the daemon.
+      // Playwright disposes both handlers with the per-test context; no other
+      // WorkItem or proof endpoint is intercepted.
       await openWorkItem(page,"Native Acceptance test copy");
-      try{
-        await expect.poll(()=>historicalFailure).toBe(true);
-        await expect(review.getByTestId("review-verdict")).toContainText("Verified candidate");
-        await expect(review.getByRole("button",{name:"Accept candidate",exact:true})).toBeEnabled();
-      }finally{
-        await page.unroute(approvalList);
-        await page.unroute(historyFault);
-      }
+      await expect.poll(()=>historicalFailure).toBe(true);
       await expect(review.getByTestId("review-verdict")).toContainText("Verified candidate");
+      await expect(review.getByRole("button",{name:"Accept candidate",exact:true})).toBeEnabled();
       await review.getByRole("button",{name:"Prepare test copy",exact:true}).click();
       await copy.getByRole("button",{name:"Prepare test copy",exact:true}).click();
       await expect(copy.getByText("Local checkout path",{exact:true})).toBeVisible();

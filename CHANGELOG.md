@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Keep the historical-observation fault fixture consistent for the full browser-test context lifetime, including cached Approval polling and mutation invalidation; preserve strict unexpected-runtime-error checks.
+
 - Guard retest finding changes against transferring unsaved dispositions, project exact failed and successful QA assessments from admitted submission lineage, and isolate selected Approval history failures from current Acceptance.
 
 - Preserve exact historical Acceptance verdict and finding-state meaning, expose admitted follow-up WorkItems and exact inspection return focus, identify pending dirty-navigation targets, and align the derived Approval task-detail reference with signed task semantics.
