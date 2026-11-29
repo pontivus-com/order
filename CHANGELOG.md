@@ -6,6 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Record the governed UAT pre-implementation investigation, exact template reference/authority-protection findings, active T1 scope and integration blocker, and explicit final certification obligations; proposal evidence only, no production change or grant.
 - Record the 0.6.0 UAT remediation functional/design/plan package and workflow-wide productive coverage audit, including real command/role certification, release and governed-gate simulation gaps, header/breadcrumb reconstruction, lossless document review, and framework/Git identity onboarding; no implementation or sign-off implied.
 
 - Keep native keyboard focus within the visible workflow-rail scrollport at constrained widths using the existing rail stylesheet; preserve cell geometry, manual scrolling and historical/current selection semantics.

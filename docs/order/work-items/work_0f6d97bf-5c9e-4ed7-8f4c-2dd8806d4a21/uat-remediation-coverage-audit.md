@@ -77,3 +77,54 @@ Evidence classifications: ACTUAL = production path actually traversed for the ci
 ## D. Audit boundaries
 
 This audit is a static source review, not an executed full integration suite. TG-01–12 are demonstrated evidence gaps or specific source defects; other matrix entries are investigation/verification obligations, not claims that each workflow fails. Local target manifest/configuration, actual remote account availability and runtime behavior remain to be observed. The exact 73-case and full route-level test mapping is a mandatory T04 deliverable, not asserted complete here.
+
+## E. Investigation batch 2026-11-29 — exact source findings (INV-01/02/05/08)
+
+Reviewed PR #92 head `4147e90116a29b412c20005dcfce7ae4a6321e3c`, production baseline `7c686470756d35a52ea5f13ffaeaef872f63b231`. The following are static evidence, not executed integration results or a full audit. See governing plan §9 for investigation and admission boundaries.
+
+### E1. Direct template authority inventory
+
+Source extraction from src/core/work-item-source.ts:31–38,96–358 and exact root manifest [refs] produced eight schema IDs (four current v2, four retained v1) and fourteen distinct literal GW-DOC/GW-FR references across intake/stage definitions. This is the direct seed inventory only; runtime-declared refs, P1 defaults, concerns, explicit dependencies, signed refs and other sources still require closure. Paths below are exact baseline mappings, not the proposed adopter authority map.
+
+| Direct reference identity | Baseline path | Initial applicability question |
+|---|---|---|
+| GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V1 | docs/requirements/work-item-documents.v1.md | Retained authoring framework; historical product detail must not become adopter P3 |
+| GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V2 | docs/requirements/work-item-documents.md | Current authoring framework; same concern boundary |
+| GW-DOC-WORK-LIFECYCLE-V1 | docs/requirements/work-lifecycle.md | Lifecycle framework and Order product requirements; classify atomic concerns |
+| GW-DOC-LIFECYCLE-CONTEXT-V1 | docs/requirements/lifecycle-context.v1.md | Retained framework context semantics |
+| GW-DOC-LIFECYCLE-CONTEXT-V2 | docs/requirements/lifecycle-context.md | Current framework context semantics |
+| GW-DOC-SPECIFICATION-STANDARD-V1 | docs/requirements/specification-standard.v1.md | Retained specification framework |
+| GW-DOC-SPECIFICATION-STANDARD-V2 | docs/requirements/specification-standard.md | Current specification framework |
+| GW-DOC-TECHNICAL-ARCHITECTURE-V1 | docs/architecture/technical-architecture.v1.md | Retained Order-specific technical architecture mixed with workflow constraints |
+| GW-DOC-TECHNICAL-ARCHITECTURE-V2 | docs/architecture/technical-architecture.md | Current Order-specific technical architecture mixed with workflow constraints |
+| GW-DOC-CANONICAL-CONTRACTS-V1 | docs/contracts/canonical-contracts.v1.md | Retained Order-specific runtime contract mixed with framework requirements |
+| GW-DOC-CANONICAL-CONTRACTS-V2 | docs/contracts/canonical-contracts.md | Current Order-specific runtime contract mixed with framework requirements |
+| GW-DOC-VALIDATION-STANDARD-V1 | docs/requirements/validation-standard.md | Validation framework and Order realization requirements; classify atomic concerns |
+| GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION | docs/requirements/work-item-documents.md | Exact concern within shared document |
+| GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW | docs/requirements/specification-standard.md | Exact concern within shared document |
+
+All fourteen map in Order's own manifest. That does not establish authentic adopter provisioning, correct semantic classification or transitive completeness. The root manifest places technical-architecture in P4 and canonical-contracts in P6; these are Order product authorities when self-hosted. GW-DOC-PROJECT-GOVERNANCE-INTEGRATION §§1–3 explicitly separates framework kernel/defaults and project-specific content. Mandatory template pin validation (work-item-source.ts:590–605) forbids simply omitting required references. A concern-level classification and versioned template decision are necessary, not just successful lookup.
+
+### E2. Authority protection and applicability traces
+
+| Producer / consumer | Verified source behavior | Design consequence |
+|---|---|---|
+| core/governance.ts:97–164,166–267 | One transient ResolvedProjectAuthority; ref tuples, selected layers, precedence, defaults/overrides/extensions and fitness; exact ref closure | Extend this owner; no second executable registry |
+| daemon/authority.ts:650–726 | v2 applicable refs derive from template, stage refs, explicit upstream/output, overrides/extensions, inherited defaults and concern paths; ref closure then ordered path/layer projection | Origin alone cannot distinguish multiple concerns in same artifact; preserve historical v1 behavior |
+| daemon/stage.ts:390–412 | R2 disposition owner checks P3 manifest pattern membership | Framework-only ref must not qualify as adopter P3 owner |
+| core/governance.ts:349–380; daemon/stage.ts:600–655,1240–1275,1330–1370 | Shared permanentAuthorityProposalIsAdmitted checks role, layer and selected target path; called at turn admission, adoption and post-application recheck | Shared policy must reject managed framework mutation even when path belongs to permitted layer |
+| daemon/execution.ts:475–480,560–598,882–895; daemon/validation.ts:160–184 | Execution protection collects plan/R3/material closure paths and applies scope checks at checkpoint and final validation | Investigate nonmaterial managed snapshots: protection must not depend solely on whether this Approval references a framework file |
+| daemon/authority.ts:240–264,1582ff | Signed criterion and historical closure resolve exact committed material | Preserve historical exact bytes and source identity |
+| daemon/work-item-documentation.ts:35–72 | Documentation recording restricts scope to source/lifecycle artifacts and archive marker | Separate explicit setup recording; do not widen WorkItem documentation commit |
+
+These are proven source predicates and foreseeable design gaps, not reproduced exploits. Further trace actual direct authoring, permission projection, signed scope and upgrade path; derive shared classification before code.
+
+### E3. Governance and verification blocker
+
+Campaign plan exact blob `b2378c38cc3f08ef5cb0b63b40f6a8dcdbe049eb`, §§7/18, root implementation-plan order-tasks block and tests/architecture.test.ts:114–310 were read. Existing exact T1 scope has 62 paths and does not authorize the remediation proposal files; protected manifest explicitly excluded. PR #83 and PR #91 are both open and unmerged at observation; PR #92 is not a historical post-squash work context. The sensor freezes exact reviewed inputs; adding out-of-scope tracked inputs under active T1 or modifying frozen control cannot be treated as legal continuation. This is a control-plane blocking finding for integration, not a reason to weaken fitness. Read-only investigation and draft evidence are not signed implementation. No control-state changes or sensor execution performed here.
+
+The manifest [verification.test]/[verification.browser] lacks both Drive env names. Release retry checks out requested target (release.yml:37–63), then runs that tree's tests (133ff); if the selected target lacks the mandatory scenario contract, green test status is insufficient. INV-05 must establish admitted target eligibility and fail-closed required-case identity proof. Exact existing Drive controller and canonical external facts establish deterministic model simulation, not all multi-turn/tool/trusted-integration behavior. INV-04 experiments remain required.
+
+### E4. Remaining evidence boundaries
+
+No local target repository/config, exact installer execution, pinned simulation probe, rendered header comparison, full 73-case mapping, full command inventory or post-reconciliation candidate verification was executed in this batch. These are unresolved investigation obligations, not passed gates. Further results belong in this audit and corresponding existing design section; no parallel status registry.
