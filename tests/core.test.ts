@@ -57,6 +57,7 @@ import {
   resolveConcernIds,
   resolveProjectAuthority,
   resolveAuthorityRefClosure,
+  resolveSourceAwareAuthorityRefs,
 } from "../src/core/governance.ts";
 import {
   admittedTerminalR1Artifact,
@@ -3717,5 +3718,16 @@ describe("native Acceptance preparation", () => {
     expect(qaReviewAssessmentsAreAdmitted(result.review.event,[submitted.id])).toBe(true);
     expect(qaReviewAssessmentsAreAdmitted(result.review.event,[other.id])).toBe(false);
     expect(qaReviewAssessmentsAreAdmitted(result.review.event,null)).toBe(false);
+  });
+});
+
+describe("source-aware material purpose and legacy identity", () => {
+  it("does not collapse mandatory Order and explicit project bindings of the same logical reference", () => {
+    const shared="GW-DOC-LIFECYCLE-CONTEXT-V3";
+    const authority={authorityRefs:[[shared,"docs/project.md"],["PROJECT-ONLY","docs/only.md"]] as const};
+    expect(resolveSourceAwareAuthorityRefs(authority,[shared,"ORDER-ONLY"],{},[shared],[shared,"ORDER-ONLY"],["PROJECT-ONLY"]))
+      .toEqual({projectRefs:[shared,"PROJECT-ONLY"].sort(),orderRefs:[shared,"ORDER-ONLY"].sort()});
+    expect(()=>resolveSourceAwareAuthorityRefs(authority,[],{},[shared],[],[])).toThrow("mandatory Order authority is unavailable");
+    expect(()=>resolveSourceAwareAuthorityRefs(authority,[shared],{},[],[],["MISSING-PROJECT"])).toThrow("project-owned AuthorityRef is unavailable");
   });
 });

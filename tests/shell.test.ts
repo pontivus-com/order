@@ -112,6 +112,58 @@ describe("direct repository-local Git identity", () => {
   });
 });
 
+describe("source-aware framework authority", () => {
+  it("T05 selects every actual pinned owner and retains exact source bytes without adopter copying", () => {
+    const stateRoot=tempDir("order-source-custody-");
+    const adopter=tempDir("order-source-adopter-");
+    const result=JSON.parse(bunEval(`
+      const fs=await import("node:fs");
+      const path=await import("node:path");
+      const project=await import("./src/shell/project.ts");
+      const core=await import("./src/core/authority-selection.ts");
+      const custody=await import("./src/shell/authority-bytes.ts");
+      const rt=await import("./src/shell/runtime.ts");
+      const manifest=project.parseProjectManifestText(fs.readFileSync("pontivus-order.toml","utf8"));
+      const root=${JSON.stringify(stateRoot)},adopter=${JSON.stringify(adopter)};
+      const selected=[];
+      const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
+      for(const [ref,selection] of Object.entries(core.orderAuthoritySelectors)){
+        const source=manifest.refs[ref];
+        if(!source||source!==manifest.refs[selection.ownerVersion])throw Error("owner mismatch "+ref);
+        const bytes=new Uint8Array(fs.readFileSync(source));
+        const projected=core.selectOrderAuthorityRanges(ref,bytes);
+        const full=projected.ranges.map(([a,b])=>decoder.decode(bytes.subarray(a,b))).join("");
+        if(!full.trim())throw Error("empty "+ref);
+        const entry={repositoryPath:source,authorityLayer:selection.authorityLayer,sha256:rt.sha256(bytes),
+          orderSource:{ref,ownerVersion:selection.ownerVersion,ranges:projected.ranges},conditional:projected.conditional};
+        const artifact={id:"artifact_"+crypto.randomUUID(),workItemId:"work_11111111-1111-4111-8111-111111111111",
+          repositoryPath:source,role:"GOVERNANCE",authorityLayer:selection.authorityLayer,sha256:entry.sha256,gitCommit:"a".repeat(40),
+          orderSource:core.applicableOrderSource(entry,[])};
+        custody.retainOrderAuthority(root,[adopter],artifact,bytes);
+        if(!rt.byteEqual(await custody.readArtifactBytes(root,adopter,artifact),bytes))throw Error("wrong custody bytes "+ref);
+        selected.push({ref,source,owner:selection.ownerVersion,sha256:entry.sha256,full,artifact});
+      }
+      const legacy=selected.find(value=>value.ref==="GW-DOC-CANONICAL-CONTRACTS-V2");
+      if(!legacy||legacy.full.includes("Every \\x60acceptanceRefs\\x60 and \\x60authorityRefs\\x60 value must resolve through the same manifest's"))
+        throw Error("superseded same-manifest lookup leaked");
+      const current=selected.find(value=>value.ref==="GW-DOC-CANONICAL-CONTRACTS-V3");
+      if(!current||!current.full.includes("Order-source material custody"))throw Error("current replacement missing");
+      const item=selected[0],blob=path.join(root,"authority","sha256",item.sha256.slice(7));
+      fs.writeFileSync(blob,"tampered");
+      let tamperRejected=false;try{await custody.readArtifactBytes(root,adopter,item.artifact)}catch{tamperRejected=true}
+      fs.rmSync(blob);
+      let missingRejected=false;try{await custody.readArtifactBytes(root,adopter,item.artifact)}catch{missingRejected=true}
+      console.log(JSON.stringify({refs:selected.map(value=>value.ref),tamperRejected,missingRejected,
+        adopterEmpty:fs.readdirSync(adopter).length===0}));
+    `,process.cwd()));
+    expect(result.refs).toContain("GW-DOC-LIFECYCLE-CONTEXT-V1");
+    expect(result.refs).toContain("GW-DOC-CANONICAL-CONTRACTS-V3");
+    expect(result.refs).toContain("GW-P1-DOC-CANONICALITY");
+    expect(new Set(result.refs).size).toBe(result.refs.length);
+    expect(result).toMatchObject({tamperRejected:true,missingRejected:true,adopterEmpty:true});
+  });
+});
+
 describe("runtime shell", () => {
   it("retains current incomplete v4 exactly during installer update without prompting", () => {
     const home = tempDir("order-update-home-");
