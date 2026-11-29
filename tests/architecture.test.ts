@@ -751,6 +751,7 @@ describe("architecture fitness", () => {
       "src/core/work-item-source.ts": ["src/core/contracts.ts"],
       "src/core/execution.ts": ["src/core/contracts.ts"],
       "src/core/markdown-proposal.ts": ["src/core/contracts.ts"],
+      "src/core/authority-selection.ts": ["src/core/contracts.ts"],
     };
 
     const daemonAllowed: Readonly<Record<string, readonly string[]>> = {
@@ -961,6 +962,7 @@ describe("architecture fitness", () => {
     const requiredShellOwners: Readonly<Record<string, readonly string[]>> = {
       "src/shell/file-write.ts": ["src/shell/runtime.ts"],
       "src/shell/authority-bytes.ts": ["src/shell/file-write.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],
+      "src/shell/authority-catalog.ts": ["src/shell/file-write.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],
       "src/shell/work-item-source.ts": [
         "src/shell/file-write.ts",
         "src/shell/runtime.ts",

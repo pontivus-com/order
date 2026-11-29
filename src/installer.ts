@@ -473,6 +473,10 @@ const buildApplication = (
       (process.env.PATH ?? ""),
   };
   runCommand([bun, "ci"], app, environment, true);
+  if (sourceKind === "GIT_CHECKOUT") {
+    runCommand([bun,"scripts/generate-authority-catalog.ts","generate",sourceRoot,app,sourceCommit],app,environment,true);
+  }
+  runCommand([bun,"scripts/generate-authority-catalog.ts","verify",app,sourceCommit],app,environment,true);
 
   if (sourceKind === "GIT_CHECKOUT") {
     runCommand([node, "node_modules/vite/bin/vite.js", "build"], app, environment, true);

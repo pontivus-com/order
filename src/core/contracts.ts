@@ -721,6 +721,24 @@ export const OrderAuthoritySourceSchema = z.strictObject({
       "Order authority ranges must be sorted, nonempty and coalesced"),
 });
 
+// Derived distribution catalog; the semantic carrier remains ArtifactRef.
+export const OrderAuthorityCatalogSchema = z.strictObject({
+  version: z.literal(1),
+  gitCommit: GitCommitSchema,
+  entries: z.array(z.strictObject({
+    repositoryPath: RepositoryPathSchema,
+    authorityLayer: z.enum(["P1","P3","P4","P6"]),
+    sha256: Sha256Schema,
+    orderSource: OrderAuthoritySourceSchema,
+    conditional: z.array(z.strictObject({
+      requiresDefaults: z.array(z.enum(defaultRuleIds)).min(1).readonly(),
+      ranges: OrderAuthoritySourceSchema.shape.ranges,
+    })).readonly(),
+  })).min(1).readonly(),
+}).refine(catalog => unique(catalog.entries.map(entry=>entry.orderSource.ref)),
+  "duplicate Order catalog reference");
+export type OrderAuthorityCatalog = Readonly<z.infer<typeof OrderAuthorityCatalogSchema>>;
+
 export const ArtifactRefSchema = z.strictObject({
   id: ArtifactRefIdSchema,
   workItemId: WorkItemIdSchema,
