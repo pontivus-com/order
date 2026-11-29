@@ -215,6 +215,23 @@ function roleEvidence(role:ExecutionRole):ExecutionEvidence{
   return result.value;
 }
 
+describe("focused STAGE workspace ownership",()=>{
+  it("does not overwrite occupied STAGE checkout",()=>{
+    const root=fixture();
+    const actual=bun([
+      "const r=await import('./src/shell/repository.ts');",
+      "const o=await import('./src/shell/opencode.ts');",
+      "const fs=await import('node:fs');const root="+JSON.stringify(root)+";",
+      "const source=root+'/source',workspace=root+'/occupied';",
+      "fs.mkdirSync(workspace);fs.writeFileSync(workspace+'/sentinel','untouched');",
+      "let failure=null;try{await r.materializeStageInspectionWorkspace(source,workspace,await r.resolveHeadCommit(source));}",
+      "catch(e){failure={detail:String(e),classification:o.productiveInvocationFailureClassification(o.productiveInvocationFailure('PRECONDITION_FAILED',e))};}",
+      "console.log(JSON.stringify({failure,sentinel:fs.readFileSync(workspace+'/sentinel','utf8')}));",
+    ].join("\n"));
+    expect(actual).toEqual({failure:{detail:expect.stringContaining("workspace must not already exist"),classification:"PRECONDITION_FAILED"},sentinel:"untouched"});
+  });
+});
+
 describe(mandatoryTitle, () => {
   it("OC-03", () => {
     const root = fixture();
@@ -536,6 +553,29 @@ describe(mandatoryTitle, () => {
       "console.log(JSON.stringify({same:firstHash===secondHash&&secondHash===thirdHash,absent:!existsSync(join(third,'ignored-tree/ambient'))}));",
     ].join("\n"));
     expect(actual).toEqual({same:true,absent:true});
+  });
+
+
+  it("OC-52",()=>{
+    const root=fixture();
+    const actual=workspaceObservation(root,[
+      "const fs=await import('node:fs');",
+      "const before=ref(first,'nested/AGENTS.md');",
+      "fs.writeFileSync(join(source,'nested/AGENTS.md'),'# Updated canonical authority\\n');",
+      "const second=join(root,'retry');const secondHash=await materializeStageInspectionWorkspace(source,second,baseline);",
+      "let refused=false;try{await assertAgentInstructionsResolved(second,[ref(second,'AGENTS.md'),before],null);}catch{refused=true;}",
+      "const after=ref(second,'nested/AGENTS.md');await assertAgentInstructionsResolved(second,[ref(second,'AGENTS.md'),after],null);",
+      "console.log(JSON.stringify({refused,old:fs.readFileSync(join(first,'nested/AGENTS.md'),'utf8'),current:fs.readFileSync(join(second,'nested/AGENTS.md'),'utf8'),changed:secondHash!==firstHash}));",
+    ].join("\n"));
+    expect(actual).toEqual({refused:true,old:"# Nested authority\n",current:"# Updated canonical authority\n",changed:true});
+  });
+  it("OC-57",()=>{
+    const production=sourceFiles("src");
+    const scanners=production.filter(path=>/\*\*\/AGENTS\.md/.test(read(path))&&
+      /\b(?:Glob|scan|globSync|readdirSync)\b/.test(read(path)));
+    expect(scanners).toEqual(["src/shell/repository.ts"]);
+    const callers=production.filter(path=>/\benumerateAgentInstructions\s*\(/.test(read(path)));
+    expect(callers).toEqual(["src/shell/opencode.ts"]);
   });
 
   it("OC-37", () => {

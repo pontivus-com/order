@@ -45,6 +45,9 @@ const defaultRules = Object.fromEntries(defaultRuleIds.map((ref,index)=>[ref,
 defaultRules["GW-P1-DOC-CANONICALITY"]=definition(defaultOwner,"P1",
   [p("10. **GW-P1-DOC-CANONICALITY —"),h("### Canonical documentation ownership and reference law")]);
 const workLifecycle=definition("GW-DOC-WORK-LIFECYCLE-V1","P3",sections(1,2,3,4,5,6));
+const workLifecycleCurrent=definition("GW-DOC-WORK-LIFECYCLE-V2","P3",[
+  h("### GW-FR-002-REPRODUCIBLE-AUTHORITY"),
+]);
 const validation=definition("GW-DOC-VALIDATION-STANDARD-V1","P3",sections(1,2,3,4,5,6,7,8,9,10,11,12));
 const lifecycleV1=definition(lifecycle+"-V1","P3",sections(1,2,3,4,5,6,7,8,9,10,11,12,13),[oldLifecycle]);
 const lifecycleV2=definition(lifecycle+"-V2","P3",sections(1,2,3,4,5,6,7,8,9,10,11,12,13),[oldLifecycle]);
@@ -57,7 +60,7 @@ const technicalV2=definition(technical+"-V2","P4",[...sections(9,10,11),sub("35.
 const technicalV3=definition(technical+"-V3","P4",[...sections(12),sub("35.1")]);
 const contractsV1=definition(contracts+"-V1","P6",sections(7,13,14),[oldTaskLookup,oldRefLookup]);
 const contractsV2=definition(contracts+"-V2","P6",sections(7,13,14),[oldTaskLookup,oldRefLookup,oldStageRefs,oldDependencies]);
-const contractsV3=definition(contracts+"-V3","P6",[...sections(5,6,13,14,39),...Array.from({length:8},(_,i)=>sub("37."+(i+1))),sub("38.1")]);
+const contractsV3=definition(contracts+"-V3","P6",[...sections(5,6,7,13,14,36,37,38,39)]);
 const documentsV1=definition(documents+"-V1","P3",sections(3,4,5,6,7,9));
 const disposition=h("### GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION");
 const documentsV2=definition(documents+"-V2","P3",[...sections(3,4,5,6,7,9),disposition]);
@@ -68,7 +71,9 @@ const specificationV2=definition(specification+"-V2","P3",sections(1,2,3,4,5));
 export const orderAuthoritySelectors:Readonly<Record<string,Selection>>={
   ...defaultRules,
   [defaultOwner]:kernel,"GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID":kernel,
-  "GW-DOC-WORK-LIFECYCLE":workLifecycle,"GW-DOC-WORK-LIFECYCLE-V1":workLifecycle,
+  "GW-DOC-WORK-LIFECYCLE":workLifecycleCurrent,"GW-DOC-WORK-LIFECYCLE-V1":workLifecycle,
+  "GW-DOC-WORK-LIFECYCLE-V2":workLifecycleCurrent,
+  "GW-FR-002-REPRODUCIBLE-AUTHORITY":workLifecycleCurrent,
   "GW-DOC-VALIDATION-STANDARD":validation,"GW-DOC-VALIDATION-STANDARD-V1":validation,
   [lifecycle]:lifecycleV3,[lifecycle+"-V1"]:lifecycleV1,[lifecycle+"-V2"]:lifecycleV2,[lifecycle+"-V3"]:lifecycleV3,
   [technical]:technicalV3,[technical+"-V1"]:technicalV1,[technical+"-V2"]:technicalV2,[technical+"-V3"]:technicalV3,
@@ -81,6 +86,7 @@ export const orderAuthoritySelectors:Readonly<Record<string,Selection>>={
 
 export const mandatoryOrderRuntimeRefs = [
   defaultOwner,lifecycle+"-V3",technical+"-V3",contracts+"-V3",
+  "GW-DOC-WORK-LIFECYCLE-V2","GW-DOC-VALIDATION-STANDARD-V1",
 ] as const;
 
 export const coalesceAuthorityRanges = (ranges:readonly Range[]):readonly Range[]=>{

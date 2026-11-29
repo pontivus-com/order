@@ -598,7 +598,8 @@ const stageArtifactAuthorityRefs = (
   if(role!=="R1"&&role!=="R2"&&role!=="DESIGN"&&role!=="PLAN"&&role!=="R3")
     throw new TypeError("authority declarations require a lifecycle output");
   if(artifact.orderSource!==undefined||artifact.workItemId!==workItem.id||
-    artifact.repositoryPath!==workItemDocumentPath(manifest.workItems.root,workItem.id,role))
+    (workItem.schemaId.endsWith("-v2") &&
+      artifact.repositoryPath!==workItemDocumentPath(manifest.workItems.root,workItem.id,role)))
     throw new TypeError("authority declarations require the exact canonical WorkItem output");
   const bytes=readWorkingTreeFile(workItem.repositoryRoot,artifact.repositoryPath);
   if(sha256(bytes)!==artifact.sha256)throw new TypeError("authority declaration output bytes are stale");
@@ -1435,6 +1436,7 @@ const currentApprovalMaterialSet = async (
     false,
     currentArtifactBytesMatch(workItem, closure.r3) ? closure.r3 : null,
   );
+  if(currentState.staleStage!==null)return {material:[],staleStage:currentState.staleStage};
   const current: ArtifactRef[] = [
     ...expandLifecycleMaterialDependencies(
       runtime,
@@ -1461,7 +1463,9 @@ const currentApprovalMaterialSet = async (
     }
   }
 
-  return {material:deduplicateArtifacts(current),staleStage:currentState.staleStage};
+  // Do not combine stale historical dependency rows with the replacement
+  // projection. Earliest failed conformance is already the owning return.
+  return {material:deduplicateArtifacts(current),staleStage:null};
 };
 
 const changedMaterialOwners = (

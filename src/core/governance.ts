@@ -184,7 +184,8 @@ export const resolveSourceAwareAuthorityRefs = (
     if(!project.has(ref))throw new TypeError("project-owned AuthorityRef is unavailable: "+ref);
     projectRefs.add(ref);
   }
-  const closure=resolveAuthorityRefClosure(authority,dependencies,[...explicit,...projectOnly],catalogRefs);
+  const mandatoryDependencies=mandatoryOrder.flatMap(ref=>dependencies[ref]??[]);
+  const closure=resolveAuthorityRefClosure(authority,dependencies,[...explicit,...projectOnly,...mandatoryDependencies],catalogRefs);
   for(const ref of closure){
     if(project.has(ref))projectRefs.add(ref);
     else if(order.has(ref))orderRefs.add(ref);

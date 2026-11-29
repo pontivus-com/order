@@ -8,6 +8,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   statfsSync,
@@ -278,6 +279,17 @@ export const workspacePathForRun = (
   const root = statePaths(stateRoot).workspaces;
   mkdirSync(root, { recursive: true, mode: 0o700 });
   return join(root, RunIdSchema.parse(runId));
+};
+
+export const freshStageWorkspacePath = (stateRoot: string, runId: RunId): string => {
+  const root = workspacePathForRun(stateRoot,runId);
+  const previous = lstatSync(root,{throwIfNoEntry:false});
+  if(previous===undefined)return root;
+  if(!previous.isDirectory()||previous.isSymbolicLink())
+    throw new TypeError("prior STAGE workspace is not an owned directory");
+  // The old session's checkout is never changed or reused. This allocation
+  // is outside that checkout, so it cannot affect its captured Git delta.
+  return join(mkdtempSync(root+"-stage-"),"checkout");
 };
 
 const validateTokenFileDescriptor = (descriptor: number): string => {

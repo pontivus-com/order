@@ -71,7 +71,7 @@ import {
   nowIsoDateTime,
   sha256,
   sha256Text,
-  workspacePathForRun,
+  freshStageWorkspacePath,
 } from "../shell/runtime.ts";
 import {
   loadWorkItems,
@@ -752,9 +752,10 @@ export const runStageTurn = async (
           new TypeError("a configured OpenCode model is required for productive stage work"),
         );
       }
-      const workspace = workspacePathForRun(runtime.stateRoot, run.id);
+      let workspace: string;
       let currentProjectDeltaSha256: Sha256;
       try {
+        workspace = freshStageWorkspacePath(runtime.stateRoot,run.id);
         currentProjectDeltaSha256 = await materializeStageInspectionWorkspace(
           workItem.repositoryRoot,
           workspace,
@@ -789,7 +790,14 @@ export const runStageTurn = async (
       };
       runtime.activeProviders.set(run.id, active);
     } else {
-      const sourceHead = await resolveHeadCommit(workItem.repositoryRoot);
+      let sourceHead: Run["baselineCommit"];
+      let currentProjectDeltaSha256: Sha256;
+      try {
+        sourceHead=await resolveHeadCommit(workItem.repositoryRoot);
+        currentProjectDeltaSha256=(await captureCandidate(workItem.repositoryRoot)).patchSha256;
+      } catch(error) {
+        throw productiveInvocationFailure("PRECONDITION_FAILED",error);
+      }
       if (sourceHead !== run.baselineCommit) {
         await stopActiveProvider(runtime, run.id);
         return failRunForProductiveInvocation(
@@ -801,7 +809,6 @@ export const runStageTurn = async (
           ),
         );
       }
-      const currentProjectDeltaSha256 = (await captureCandidate(workItem.repositoryRoot)).patchSha256;
       const currentIdentity = stageMaterialIdentity(run, currentProjectDeltaSha256);
       if (active.stageMaterialIdentity !== currentIdentity) {
         await stopActiveProvider(runtime, run.id);
@@ -816,6 +823,12 @@ export const runStageTurn = async (
       }
     }
 
+    const latestContext=await resolveStageContextState(runtime,workItem,runStage,false);
+    if(latestContext.staleStage!==null||latestContext.context.contextHash!==run.contextHash){
+      await stopActiveProvider(runtime,run.id);
+      return failRunForProductiveInvocation(runtime,run.id,"PRECONDITION_FAILED",
+        new TypeError("STAGE context changed before the productive prompt; retry after re-resolution"));
+    }
     const decisionEvidence = stageDecisionEvidence(runtime, workItem, run.stage);
     const adoptedDecisionArtifacts = decisionEvidence.flatMap((event) => {
       const payload = event.event;
