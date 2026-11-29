@@ -1542,6 +1542,7 @@ test("UAT T01 pinned header rendered feasibility", async ({ page, request }, tes
     else {
       await expect(project).toBeVisible();
       await expect(project).toHaveAttribute("href", /[?&]project=/);
+      await expect(project).toHaveAccessibleName(id.startsWith("long-project-degraded") ? second : "order-e2e");
       await project.focus();
       await expect(project).toBeFocused();
     }

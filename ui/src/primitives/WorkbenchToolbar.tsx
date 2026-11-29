@@ -81,8 +81,9 @@ export const WorkbenchToolbar = ({
             <li className="order-workbench-toolbar-project">
               <Icon icon="chevronRight" size="sm" color="secondary" />
               <Link href={projectContext.href} onClick={navigate(projectContext.onNavigate)}
-                color="secondary" isStandalone data-testid="project-queue-link">
-                <span className="order-workbench-project-label" title={projectContext.value}>{projectContext.value}</span>
+                color="secondary" isStandalone size="sm" maxLines={1}
+                title={projectContext.value} data-testid="project-queue-link">
+                {projectContext.value}
               </Link>
               {projectContext.options.length <= 1 ? null : (
                 <DropdownMenu presentation="adaptive" menuWidth="max-content"

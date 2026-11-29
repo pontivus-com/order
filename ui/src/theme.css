@@ -124,7 +124,6 @@
 .order-workbench-toolbar-project > a {
   min-width: 0;
 }
-.order-workbench-project-label,
 .order-workbench-destination-label {
   display: block;
   min-width: 0;

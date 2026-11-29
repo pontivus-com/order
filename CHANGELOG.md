@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Fix the rendered long-Project breadcrumb overflow using the pinned Astryx Link's own one-line text truncation, retaining full identity, direct queue navigation and accessible focus.
+
 - Extend productive certification with isolated account-control failure and later-Run selected-integration identity proof.
 
 - Extend the actual packaged HTTP certification path for authentication, signed Approval observations, consented Settings Add/identity/readback, schema-pin intake and local authoring recovery.
