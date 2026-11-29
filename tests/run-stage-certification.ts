@@ -282,7 +282,9 @@ try{
   assert(JSON.stringify((await configState()).config.model)===JSON.stringify(model),"model did not activate");
   await json("POST","/api/settings/repositories/disconnect",{repositoryRoot:addition,expectedConfigSha256:(await configState()).sha256});
   assert(!(await configState()).config.repositoryRoots.includes(addition)&&existsSync(join(addition,moved.path)),"disconnect removed historical source or retained active membership");
-  const settingsProof={absent,legacy,invalidManifest,linked,added,repaired,moved,secondarySource,staleConsent:staleConsent.status,noConsent:noConsent.status,
+  const afterDisconnect=await configState();
+  const settingsProof={absent,legacy,invalidManifest,linked,added,repaired,moved,secondarySource,beforeAdd,afterAdd,afterDisconnect,models,model,
+    staleConsent:staleConsent.status,noConsent:noConsent.status,
     invalidAuthor:invalidAuthor.status,staleDisconnect:staleDisconnect.status,staleIdentity:staleIdentity.status};
   const schemaCatalog=WorkItemSchemaCatalogEntrySchema.array().parse(await json("GET","/api/work-item-schemas"));
   assert(JSON.stringify(schemaCatalog.map(row=>row.schemaId).sort())===JSON.stringify([...WorkItemSchemaIdSchema.options].sort()),"schema catalog is incomplete");
@@ -466,10 +468,26 @@ try{
   assert(work.stage==="AWAITING_SIGNOFF","productive chain did not reach signoff");
   const documentation=WorkItemDocumentationGitStatusSchema.parse(await json("GET",workPath(work.id)+"/documentation-git-status"));
   assert(documentation.blockers.length===0,"canonical documentation Git admission blocked");
-  const recorded=WorkItemDocumentationCommitSchema.parse(await json("POST",workPath(work.id)+"/documentation-commit",{
-    expectedHeadCommit:documentation.headCommit,
-    expectedPaths:documentation.paths.map(path=>({repositoryPath:path.repositoryPath,sha256:path.workingTreeSha256})),
-  }));
+  const commitPath=workPath(work.id)+"/documentation-commit";
+  const commitInput={expectedHeadCommit:documentation.headCommit,
+    expectedPaths:documentation.paths.map(path=>({repositoryPath:path.repositoryPath,sha256:path.workingTreeSha256}))};
+  const unrelatedPath="docs/unrelated-staged.md";
+  writeFileSync(join(target,unrelatedPath),"Independent staged content\n");
+  command(target,["git","add","--",unrelatedPath]);
+  const unrelatedIndexBefore=command(target,["git","ls-files","--stage","--",unrelatedPath]);
+  const deniedStaleHead=await request("POST",commitPath,{...commitInput,expectedHeadCommit:"0".repeat(40)});
+  assert(deniedStaleHead.status>=400&&command(target,["git","rev-parse","HEAD"])===documentation.headCommit,
+    "stale Git HEAD command admitted");
+  const recorded=WorkItemDocumentationCommitSchema.parse(await json("POST",commitPath,commitInput));
+  const gitAuthor=command(target,["git","show","-s","--format=%an%n%ae",recorded.gitCommit]).split("\n");
+  const committedPaths=command(target,["git","show","--format=","--name-only",recorded.gitCommit]).split("\n").filter(Boolean).sort();
+  const unrelatedIndexAfter=command(target,["git","ls-files","--stage","--",unrelatedPath]);
+  assert(gitAuthor[0]==="Order certification"&&gitAuthor[1]==="certification@example.invalid"&&
+    JSON.stringify(committedPaths)===JSON.stringify([...recorded.repositoryPaths].sort())&&
+    unrelatedIndexBefore!==""&&unrelatedIndexAfter===unrelatedIndexBefore&&!committedPaths.includes(unrelatedPath),
+    "documentation commit attribution or independent staged custody differs");
+  const gitProof={documentation,recorded,gitAuthor,committedPaths,unrelatedIndexBefore,unrelatedIndexAfter,deniedStaleHead:deniedStaleHead.status};
+  command(target,["git","reset","--",unrelatedPath]);rmSync(join(target,unrelatedPath));
   const signoff=SignoffPackageSchema.parse(await json("GET",workPath(work.id)+"/signoff-package"));
   assert(signoff.baselineCommit===recorded.gitCommit,"signoff did not bind actual documentation Git commit");
   const prospectivePath=workPath(work.id)+"/signoff-package/artifacts?expectedPackageHash=";
@@ -494,6 +512,14 @@ try{
   assert(currentApproval.id===approval.id&&approvalHistory.length===1&&approvalHistory[0]!.id===approval.id&&
     identity(closure)===identity(prospective)&&criteria.length===1&&criteria[0]!.repositoryPath==="docs/product.md"&&closure.some(row=>row.id===criteria[0]!.id)&&
     [invalidCriterion,foreignApproval,incompleteQuery].every(response=>response.status>=400),"signed closure/criterion identity or denial failed");
+  const currentDocuments=ArtifactRefSchema.array().parse(await json("GET",workPath(work.id)+"/lifecycle-artifacts"));
+  const allDocuments=ArtifactRefSchema.array().parse(await json("GET",workPath(work.id)+"/artifacts"));
+  for(const {adopted} of stageResults){
+    assert(currentDocuments.some(row=>row.id===adopted.id)&&allDocuments.some(row=>row.id===adopted.id),
+      "adopted lifecycle document missing from canonical observations");
+    const content=await request("GET","/api/artifacts/"+adopted.id+"/content");
+    assert(content.status===200&&hash(await content.text())===adopted.sha256,"exact artifact content differs");
+  }
   const approvalProof={currentApproval,approvalHistory,prospective,closure,criteria,wrongProspective:wrongProspective.status,wrongSignoff:wrongSignoff.status,
     invalidCriterion:invalidCriterion.status,foreignApproval:foreignApproval.status,incompleteQuery:incompleteQuery.status};
   const edit=(from:number,to:number)=>({tool:"edit",input:{path:"src/value.ts",oldString:"export const value = "+from+";",newString:"export const value = "+to+";"},required:["Edited"],forbidden:[]});
@@ -635,6 +661,26 @@ try{
     });
   }finally{await op.stopOpenCodeAccountControl(secondaryControl);}
   const restart=await waiting("Research interrupted by daemon restart");
+  const sourceBeforeActive=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(restart.item.id)+"/source"));
+  const configBeforeActive=await configState();
+  const activeSourceDenials=await Promise.all([
+    request("PUT",workPath(restart.item.id)+"/source",{expectedSha256:sourceBeforeActive.sha256,markdown:sourceBeforeActive.markdown+"\nDenied edit.\n"}),
+    request("PUT",workPath(restart.item.id)+"/source/body",{expectedSha256:sourceBeforeActive.sha256,bodyMarkdown:sourceBeforeActive.bodyMarkdown+"\nDenied edit.\n"}),
+    request("PATCH",workPath(restart.item.id)+"/title",{expectedSourceSha256:sourceBeforeActive.sha256,title:"Denied title"}),
+    request("PATCH",workPath(restart.item.id)+"/archive",{expectedArchived:false,archived:true}),
+  ]).then(rows=>rows.map(response=>response.status));
+  const activeSettingsDenials=await Promise.all([
+    request("PUT","/api/settings/model",{expectedConfigSha256:configBeforeActive.sha256,model:{providerID:"simulation",id:"different-model"}}),
+    request("PUT","/api/settings/reference-roots",{expectedConfigSha256:configBeforeActive.sha256,referenceRoots:[refs]}),
+    request("POST","/api/settings/repositories/disconnect",{repositoryRoot:target,expectedConfigSha256:configBeforeActive.sha256}),
+  ]).then(rows=>rows.map(response=>response.status));
+  const sourceAfterActive=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(restart.item.id)+"/source"));
+  const configAfterActive=await configState();
+  assert(activeSourceDenials.every(status=>status>=400)&&sourceAfterActive.sha256===sourceBeforeActive.sha256&&
+    readFileSync(join(target,sourceBeforeActive.path),"utf8")===sourceBeforeActive.markdown,"active Run admitted source mutation");
+  assert(activeSettingsDenials.every(status=>status>=400)&&configAfterActive.sha256===configBeforeActive.sha256,
+    "active Run admitted configuration mutation");
+  const activeMutationProof={sourceBeforeActive,sourceAfterActive,configBeforeActive,configAfterActive,activeSourceDenials,activeSettingsDenials};
   const accountState=async()=>OpenCodeAccountStateSchema.parse(await json("GET","/api/opencode/accounts"));
   const blockedAccounts=await accountState();
   assert(blockedAccounts.activeAccountId!==null&&blockedAccounts.mutationBlockers.includes("ACTIVE_RUN"),"account mutation guard missing");
@@ -710,7 +756,7 @@ try{
     auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status,
       unauthorizedToken:unauthorizedToken.status,invalidToken:invalidToken.status,invalidReadiness:invalidReadiness.status,bearerWork:bearerWork.status,
       expired:expiredStatus,bearerReadiness:bearerReadiness.status,browserOnlyToken:browserOnlyToken.status,browserReady:browserReadiness.ready},
-    settingsProof,sourceProof,approvalProof,missingAuthorityStatus,staleQaObservation:staleQaObservation.status,
+    settingsProof,sourceProof,gitProof,activeMutationProof,currentDocuments,allDocuments,approvalProof,missingAuthorityStatus,staleQaObservation:staleQaObservation.status,
     accountWorkspacePaths,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status,
       switched,switchedRun:switchedRun.run,boundBefore,boundAfter,controlFailureStatus,controlFailureBody,accountControlWorkspaces},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
   console.log(JSON.stringify(observations[0]));

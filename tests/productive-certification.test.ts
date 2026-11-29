@@ -1,4 +1,7 @@
-import { CandidateReviewEventSchema, WorkItemSchema, OpenCodeAccountStateSchema, InstallationReadinessSchema, ProviderDiagnosticRecordSchema } from "../src/core/contracts.ts";
+import { CandidateReviewEventSchema, WorkItemSchema, OpenCodeAccountStateSchema, InstallationReadinessSchema, ProviderDiagnosticRecordSchema,
+  ConnectedRepositoryStateSchema, OrderConfigStateSchema, OpenCodeModelRefSchema, WorkItemSourceSnapshotSchema,
+  WorkItemSchemaIdSchema, ExpectedHashWriteResultSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema,
+} from "../src/core/contracts.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -239,6 +242,28 @@ const stageCertification=()=>{
       closure:z.array(ArtifactRefSchema),criteria:z.array(ArtifactRefSchema),wrongProspective:z.number(),wrongSignoff:z.number(),
       invalidCriterion:z.number(),foreignApproval:z.number(),incompleteQuery:z.number()}),
     staleQaObservation:z.number(),
+    settingsProof:z.object({
+      absent:ConnectedRepositoryStateSchema,legacy:ConnectedRepositoryStateSchema,invalidManifest:ConnectedRepositoryStateSchema,
+      linked:ConnectedRepositoryStateSchema,added:ConnectedRepositoryStateSchema,repaired:ConnectedRepositoryStateSchema,
+      moved:WorkItemSourceSnapshotSchema,secondarySource:WorkItemSourceSnapshotSchema,
+      beforeAdd:OrderConfigStateSchema,afterAdd:OrderConfigStateSchema,afterDisconnect:OrderConfigStateSchema,
+      models:z.array(OpenCodeModelRefSchema),model:OpenCodeModelRefSchema,
+      staleConsent:z.number(),noConsent:z.number(),invalidAuthor:z.number(),staleDisconnect:z.number(),staleIdentity:z.number(),
+    }),
+    sourceProof:z.object({
+      pinnedIntake:z.array(z.object({id:z.string(),schemaId:WorkItemSchemaIdSchema,source:WorkItemSourceSnapshotSchema})),
+      originalSource:WorkItemSourceSnapshotSchema,afterBody:WorkItemSourceSnapshotSchema,
+      fullSource:WorkItemSourceSnapshotSchema,currentSource:WorkItemSourceSnapshotSchema,
+      foreignSourceStatus:z.number(),staleSource:ExpectedHashWriteResultSchema,archiveRetained:z.literal(true),
+      deniedCommitStatus:z.number(),repairedTarget:ConnectedRepositoryStateSchema,gitReady:WorkItemDocumentationGitStatusSchema,
+    }),
+    gitProof:z.object({documentation:WorkItemDocumentationGitStatusSchema,recorded:WorkItemDocumentationCommitSchema,
+      gitAuthor:z.array(z.string()).length(2),committedPaths:z.array(z.string()),unrelatedIndexBefore:z.string().min(1),
+      unrelatedIndexAfter:z.string().min(1),deniedStaleHead:z.number()}),
+    activeMutationProof:z.object({sourceBeforeActive:WorkItemSourceSnapshotSchema,sourceAfterActive:WorkItemSourceSnapshotSchema,
+      configBeforeActive:OrderConfigStateSchema,configAfterActive:OrderConfigStateSchema,
+      activeSourceDenials:z.array(z.number()).length(4),activeSettingsDenials:z.array(z.number()).length(3)}),
+    currentDocuments:z.array(ArtifactRefSchema),allDocuments:z.array(ArtifactRefSchema),
     missingAuthorityStatus:z.number(),
     accountWorkspacePaths:z.array(z.string()),
     restart:z.object({interrupted:RunSchema,interruptedEvents:z.array(RunEventSchema),retry:RunSchema}),
@@ -730,6 +755,55 @@ describe(mandatoryTitle, () => {
     expect(stageEvidence().auth).toEqual({anonymous:401,health:200,connected:303,reused:401,rejectedOrigin:403,
       unauthorizedToken:401,invalidToken:401,invalidReadiness:401,bearerWork:401,expired:401,
       bearerReadiness:200,browserOnlyToken:401,browserReady:true});
+  },920_000);
+  it("PV-SETTINGS",()=>{
+    const result=stageEvidence(),proof=result.settingsProof;
+    expect(proof.models).toContainEqual(proof.model);
+    expect(proof.absent.manifestSha256).toBeNull();
+    expect(proof.absent.bootstrapManifestSha256).not.toBeNull();
+    for(const state of [proof.legacy,proof.invalidManifest,proof.linked])expect(state.bootstrapManifestSha256).toBeNull();
+    expect(proof.added.manifestSha256).toBe(proof.absent.bootstrapManifestSha256);
+    expect(proof.afterAdd.config.repositoryRoots).toContain(proof.added.repositoryRoot);
+    expect(proof.beforeAdd.config.repositoryRoots).not.toContain(proof.added.repositoryRoot);
+    expect(proof.afterDisconnect.config.repositoryRoots).toEqual(proof.beforeAdd.config.repositoryRoots);
+    expect(proof.afterDisconnect.config.referenceRoots).toEqual([]);
+    expect(proof.afterDisconnect.config.model).toEqual(proof.model);
+    expect(proof.repaired.gitIdentity).toEqual({authorNameValues:["Repaired Author"],authorEmailValues:["repaired@example.invalid"]});
+    expect(proof.moved.sha256).toBe(proof.secondarySource.sha256);
+    expect(proof.moved.path).not.toBe(proof.secondarySource.path);
+    for(const status of [proof.staleConsent,proof.noConsent,proof.invalidAuthor,proof.staleDisconnect,proof.staleIdentity,...result.activeMutationProof.activeSettingsDenials])
+      expect(status).toBeGreaterThanOrEqual(400);
+    expect(result.activeMutationProof.configAfterActive).toEqual(result.activeMutationProof.configBeforeActive);
+  },920_000);
+  it("PV-SOURCE",()=>{
+    const result=stageEvidence(),proof=result.sourceProof;
+    expect(proof.afterBody.sha256).not.toBe(proof.originalSource.sha256);
+    expect(proof.afterBody.bodyMarkdown).toContain("Independent local Save proof.");
+    expect(proof.staleSource).toEqual({tag:"STALE",currentSha256:proof.afterBody.sha256});
+    expect(proof.foreignSourceStatus).toBeGreaterThanOrEqual(400);
+    expect(proof.fullSource.markdown).toContain("Full source Save.");
+    expect(proof.currentSource.markdown).toContain("Renamed source");
+    expect(proof.currentSource.metadata.id).toBe(proof.originalSource.metadata.id);
+    expect(proof.archiveRetained).toBe(true);
+    expect(result.activeMutationProof.activeSourceDenials.every(status=>status>=400)).toBe(true);
+    expect(result.activeMutationProof.sourceAfterActive).toEqual(result.activeMutationProof.sourceBeforeActive);
+    for(const {adopted} of result.stageResults){
+      expect(result.currentDocuments).toContainEqual(adopted);
+      expect(result.allDocuments).toContainEqual(adopted);
+    }
+  },920_000);
+  it("PV-GIT",()=>{
+    const result=stageEvidence(),source=result.sourceProof,proof=result.gitProof;
+    expect(source.deniedCommitStatus).toBeGreaterThanOrEqual(400);
+    expect(source.gitReady.blockers).toEqual([]);
+    expect(source.gitReady.authorEmail).toBe("certification@example.invalid");
+    expect(proof.deniedStaleHead).toBeGreaterThanOrEqual(400);
+    expect(proof.gitAuthor).toEqual(["Order certification","certification@example.invalid"]);
+    expect(proof.recorded.gitCommit).not.toBe(proof.documentation.headCommit);
+    expect(proof.recorded.gitCommit).toBe(result.signoff.baselineCommit);
+    expect(proof.committedPaths).toEqual([...proof.recorded.repositoryPaths].sort());
+    expect(proof.unrelatedIndexBefore).toBe(proof.unrelatedIndexAfter);
+    expect(proof.committedPaths).not.toContain("docs/unrelated-staged.md");
   },920_000);
   it("PV-APPROVAL",()=>{
     const result=stageEvidence(),proof=result.approvalProof;
