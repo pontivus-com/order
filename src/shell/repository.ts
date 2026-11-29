@@ -849,7 +849,7 @@ export const restoreRepositoryLocalIdentity = async (
       if (prior.length === 0)
         await runGit(repositoryRoot,["config","--local","--no-includes","--fixed-value","--unset",key,written[field][0]!]);
       else
-        await runGit(repositoryRoot,["config","--local","--no-includes",key,prior[0]!]);
+        await runGit(repositoryRoot,["config","--local","--no-includes","--fixed-value",key,prior[0]!,written[field][0]!]);
       if (!sameIdentityValues((await repositoryLocalIdentity(repositoryRoot))[field],prior))
         unresolved = true;
     } catch { unresolved = true; }
@@ -883,7 +883,12 @@ export const repairRepositoryLocalIdentity = async (
     for (const [field, key, desired] of changes) {
       await requireExpected();
       if (admittedGitIdentityValue(before[field]) === desired) continue;
-      await runGit(repositoryRoot, ["config", "--local", "--no-includes", key, desired]);
+      // A missing direct value must be appended, never replace a concurrent value.
+      // For a singleton, constrain the write to the exact observed value. Git's
+      // fixed-value operation is not compare-and-swap; readback remains mandatory.
+      await runGit(repositoryRoot, before[field].length === 0
+        ? ["config", "--local", "--no-includes", "--add", key, desired]
+        : ["config", "--local", "--no-includes", "--fixed-value", key, desired, before[field][0]!]);
       anticipated = { ...anticipated, [field]: [desired] };
       await requireExpected();
     }

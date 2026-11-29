@@ -223,8 +223,9 @@ export const GitIdentityValueSchema = z.string().min(1).refine(
 );
 export const gitIdentityValueStatus = (values: readonly string[]): "MISSING" | "VALID" | "INVALID" | "AMBIGUOUS" =>
   values.length > 1 ? "AMBIGUOUS" :
-  values.length === 0 || values[0]!.trim().length === 0 ? "MISSING" :
-  /[\u0000-\u001f\u007f-\u009f]/.test(values[0]!) ||
+  values.length === 0 ? "MISSING" :
+  /[\u0000-\u001f\u007f-\u009f]/.test(values[0]!) ? "INVALID" :
+  values[0]!.trim().length === 0 ? "MISSING" :
   !GitIdentityValueSchema.safeParse(values[0]!.trim()).success ? "INVALID" : "VALID";
 export const admittedGitIdentityValue = (values: readonly string[]): string | null =>
   gitIdentityValueStatus(values) === "VALID" ? values[0]!.trim() : null;

@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Harden direct-local Git identity writes and compensation against concurrent key replacement; distinguish control-only invalid values and cover real Git partial failure, include-only values and external drift.
+
 - Correct SQLite verification for productive v5 and add genuine predecessor-v4 migration, historical closure/hash/row preservation and rollback fixtures plus actual framework owner selection, retained-byte custody and source-purpose tests.
 
 - Extend the actual packaged provider certification harness with isolated startup and exhausted-format-repair failure cases, persisted diagnostic hash checks, account-control workspace isolation and adversarial ambient host configuration/skill fixtures. No mandatory identity or gate relaxed.

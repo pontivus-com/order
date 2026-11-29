@@ -110,6 +110,63 @@ describe("direct repository-local Git identity", () => {
     expect(duplicate.rejected).toBe(true);
     expect(duplicate.after).toEqual(duplicate.before);
   });
+  it("does not mistake included identity for direct values and preserves included bytes", () => {
+    const root=tempDir("order-git-include-");
+    initGitRepo(root);
+    const included=join(root,"identity.inc");
+    const original="[user]\n\tname = Included Name\n\temail = included@example.invalid\n";
+    writeFileSync(included,original);
+    run(["git","config","--local","--unset","user.name"],root);
+    run(["git","config","--local","--unset","user.email"],root);
+    run(["git","config","--local","include.path",included],root);
+    expect(run(["git","config","--includes","--get","user.name"],root).stdout.trim()).toBe("Included Name");
+    const result=JSON.parse(bunEval(`
+      const r=await import("./src/shell/repository.ts");
+      const root=${JSON.stringify(root)},before=await r.repositoryLocalIdentity(root);
+      const written=await r.repairRepositoryLocalIdentity(root,before,"Direct Name","direct@example.invalid");
+      await r.restoreRepositoryLocalIdentity(root,before,written);
+      console.log(JSON.stringify({before,written,restored:await r.repositoryLocalIdentity(root)}));
+    `,process.cwd()));
+    expect(result.before).toEqual({authorNameValues:[],authorEmailValues:[]});
+    expect(result.written).toEqual({authorNameValues:["Direct Name"],authorEmailValues:["direct@example.invalid"]});
+    expect(result.restored).toEqual(result.before);
+    expect(readFileSync(included,"utf8")).toBe(original);
+  });
+
+  it("compensates a partial real Git failure and refuses to overwrite external identity drift", () => {
+    const root=tempDir("order-git-partial-");
+    initGitRepo(root);
+    const wrapper=tempDir("order-git-wrapper-");
+    const git=run(["which","git"],root).stdout.trim();
+    const writeWrapper=(drift:boolean)=>writeFileSync(join(wrapper,"git"),[
+      "#!/bin/sh",
+      'case "$*" in',
+      '  *"user.email repaired@example.invalid"*) exit 91;;',
+      '  *"user.name Repaired Name"*)',
+      '    '+JSON.stringify(git)+' "$@" || exit $?',
+      ...(drift?['    '+JSON.stringify(git)+' config --local user.name "External Writer"']:[]),
+      '    exit $?;;',
+      'esac',
+      'exec '+JSON.stringify(git)+' "$@"',
+      "",
+    ].join("\n"),{mode:0o755});
+    const exercise=()=>JSON.parse(bunEval(`
+      process.env.PATH=${JSON.stringify(wrapper)}+":"+process.env.PATH;
+      const r=await import("./src/shell/repository.ts");
+      const root=${JSON.stringify(root)},before=await r.repositoryLocalIdentity(root);
+      let failure="";
+      try{await r.repairRepositoryLocalIdentity(root,before,"Repaired Name","repaired@example.invalid")}catch(error){failure=String(error)}
+      console.log(JSON.stringify({before,failure,after:await r.repositoryLocalIdentity(root)}));
+    `,process.cwd()));
+    writeWrapper(false);
+    const partial=exercise();
+    expect(partial.failure).toMatch(/91|failed/i);
+    expect(partial.after).toEqual(partial.before);
+    writeWrapper(true);
+    const drift=exercise();
+    expect(drift.failure).toContain("recovery incomplete");
+    expect(drift.after).toEqual({authorNameValues:["External Writer"],authorEmailValues:["order@example.invalid"]});
+  });
 });
 
 describe("source-aware framework authority", () => {
