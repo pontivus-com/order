@@ -124,6 +124,11 @@ const server = Bun.serve({
     if (request.method === "GET" && url.pathname === "/api/info") {
       return json({ version: "2.2.6" });
     }
+    if (request.method === "GET" && url.pathname === "/api/integration") {
+      return json({ location: { directory: process.cwd() }, data: [{
+        id: "opencode", name: "OpenCode", methods: [{ id: "device", type: "oauth", name: "Device" }], connections: [],
+      }] });
+    }
     if (request.method === "GET" && url.pathname === "/api/model") {
       return json({
         location: { directory: process.cwd() },
@@ -333,7 +338,7 @@ describe("guided productive installer setup", () => {
     ]);
     const calls = readFileSync(recordPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
     expect(calls.some(call => call.kind === "login")).toBe(true);
-    expect(calls.every(call => call.cwd === project)).toBe(true);
+    expect(calls.every(call => call.cwd === (call.kind === "serve" ? join(stateRoot, "opencode", "account-control") : project))).toBe(true);
   });
 
   it("fresh success completes provider, model and repository choices before returning zero", () => {
@@ -1422,7 +1427,7 @@ describe("actual IA25 installer transaction", () => {
       const calls = readFileSync(providerRecordPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
       expect(calls.some(call => call.kind === "login")).toBe(true);
       expect(calls.filter(call => call.kind === "serve").length).toBeGreaterThanOrEqual(2);
-      expect(calls.every(call => call.cwd === fixture.project)).toBe(true);
+      expect(calls.every(call => call.cwd === (call.kind === "serve" ? join(fixture.stateRoot, "opencode", "account-control") : fixture.project))).toBe(true);
       expect(outcome.marker).toBe(outcome.sourceCommit + "\n");
       expect(outcome.stdout).toContain("Order installed successfully.");
     }, 120_000);
@@ -1448,7 +1453,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.config).toEqual({ version: 4, model, repositoryRoots: [replacement], referenceRoots: [] });
     const calls = readFileSync(providerRecordPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
     expect(calls.length).toBeGreaterThan(0);
-    expect(calls.every(call => call.cwd === replacement)).toBe(true);
+    expect(calls.every(call => call.cwd === (call.kind === "serve" ? join(fixture.stateRoot, "opencode", "account-control") : replacement))).toBe(true);
     expect(outcome.marker).toBe(outcome.sourceCommit + "\n");
   }, 120_000);
 
@@ -1472,7 +1477,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.failure).toContain("configured root identity changed after model selection");
       const calls = readFileSync(providerRecordPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
       expect(calls.some(call => call.kind === "serve")).toBe(true);
-      expect(calls.every(call => call.cwd === fixture.project)).toBe(true);
+      expect(calls.every(call => call.cwd === (call.kind === "serve" ? join(fixture.stateRoot, "opencode", "account-control") : fixture.project))).toBe(true);
       expect(readFileSync(configPath, "utf8")).toBe(original);
       expect(outcome.marker).toBeNull();
       expect(outcome.stdout).not.toContain("Order installed successfully.");
