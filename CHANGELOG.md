@@ -6,6 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Specify the proposed source-aware ArtifactRef and v4→v5 migration, signed/currentness and custody law, exact readiness boundaries and one mandatory runner/retry policy; retain isolated SQL/hash proof and fixed-sleep/attach-marker finding, with actual runtime and material decision outstanding.
 - Record all 73 provider case identities and source evidence/gaps, actual ingress and V0–V7 inventory, two weak instruction-guard tests, exact pinned Drive source feasibility, source-aware authority carrier recommendation and singular mandatory certification/retry design; actual pinned execution and material decision remain open.
 - Govern loose coupling of authority/context, AI/OpenCode, configuration, UI and certification through existing FCIS owners, record actual source seams and local Git ambiguity evidence, and separate settled UAT design from remaining carrier and certification investigations.
 - Retain the actual bootstrap/readiness/Research source trace and narrow test evidence, prove single-baseline authority carrier constraints, refine operation-specific readiness/Git identity and shared exact proposal interpretation from isolated Git/decoder probes; implementation and installed verification remain outstanding.
