@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Correct the UAT remediation governing design for pinned Console HTTPS origin and isolated TLS protocol testing, actual production timeout proof budgets, real installed browser and governed-gate evidence, manifest-bound release retry policy and noncircular final verification dependencies. Documentation only; no intermediate CI or verification claim.
+- Correct the UAT remediation governing design for pinned Console HTTPS origin and isolated TLS protocol testing, actual production timeout proof budgets, real installed browser and governed-gate evidence, manifest-bound release retry policy, single actual manifest-gate invocation, stage-specific source applicability with invariant signed identity, and noncircular final verification dependencies. Documentation only; no intermediate CI or verification claim.
 
 - Refine the 0.6.0 UAT remediation design and existing task set against the exact change-set audit: source-purpose authority, provider readiness and failure origin, retained guided Git identity, structured diff, certification completeness and canonical reconciliation; retain final-only CI.
 
