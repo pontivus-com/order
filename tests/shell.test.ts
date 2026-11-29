@@ -818,6 +818,26 @@ describe("repository shell", () => {
     );
   });
 
+  it("rejects Git fuzzy offset relocation before adoption and preserves exact bytes", () => {
+    const root = tempDir("order-proposal-offset-");
+    initGitRepo(root);
+    const original = "one\nold\nthree\n";
+    writeFileSync(join(root, "proposal.md"), original);
+    const patch = "--- a/proposal.md\n+++ b/proposal.md\n@@ -1 +1 @@\n-old\n+new\n";
+    const result = bunEval(`
+      const r = await import("./src/shell/repository.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const fs = await import("node:fs");
+      const root = ${JSON.stringify(root)};
+      const before = ${JSON.stringify(original)};
+      let rejected = false;
+      try { await r.adoptProposalPatch(root, "proposal.md", rt.sha256Text(before), ${JSON.stringify(patch)}); }
+      catch { rejected = true; }
+      console.log(JSON.stringify({ rejected, preserved: fs.readFileSync(root + "/proposal.md", "utf8") === before }));
+    `, process.cwd());
+    expect(JSON.parse(result)).toMatchObject({ rejected: true, preserved: true });
+  });
+
   it("adopts exactly one proposal target and rejects symlink targets", () => {
     const root = tempDir("order-adopt-");
     initGitRepo(root);

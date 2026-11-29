@@ -269,7 +269,7 @@ export const readProposalBase = (
   }
   const bytes = new Uint8Array(readFileSync(target));
   if (sha256(bytes) !== Sha256Schema.parse(baseSha256))
-    throw new TypeError("proposal base hash does not match current target bytes");
+    throw new TypeError("artifact proposal baseSha256 is stale");
   return bytes;
 };
 

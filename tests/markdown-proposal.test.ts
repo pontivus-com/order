@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { interpretMarkdownProposal } from "../src/core/markdown-proposal.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
-const hash = "0".repeat(64);
+const hash = "sha256:" + "0".repeat(64);
 const header = "--- a/doc.md\n+++ b/doc.md\n";
 describe("exact Markdown proposal interpretation", () => {
   it("preserves deleted and added text, BOM, CRLF and EOF without LF", () => {
