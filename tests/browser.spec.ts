@@ -1647,7 +1647,7 @@ test("UAT T02 project navigation preserves destination, dirty edits and history"
   page.on("request", req => {
     if (new URL(req.url()).pathname.startsWith("/api/") && req.method() !== "GET") mutations.push(req.method() + " " + new URL(req.url()).pathname);
   });
-  const editor = await openMarkdownEditor(page, "Work request Markdown source");
+  const editor = await openMarkdownEditor(page, "WorkItem source Markdown source");
   const initial = await markdownSourceValue(editor);
   await replaceMarkdownSource(page, editor, initial + "\nT02 unsaved navigation fixture\n");
   await selectProject(other);
