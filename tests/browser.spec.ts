@@ -8,6 +8,7 @@ import {
   InstallationReadinessSchema,
   OpenCodeAccountLoginAttemptSchema,
   OpenCodeAccountStateSchema,
+  ProjectManifestSchema,
   RunEventSchema,
   RunSchema,
   WorkItemSchema,
@@ -1467,6 +1468,126 @@ test("VR-01 constrained workflow rail keyboard reach and historical selection", 
     await expect(current).toHaveAttribute("aria-pressed","true");
     await expect(current).toHaveAttribute("aria-current","step");
     await expect(page.getByRole("heading",{name:"Acceptance",exact:true})).toBeVisible();
+  }
+});
+
+// SD-01 T01: presentation-only fixture projections, not productive project
+// provisioning, account authentication, workflow certification or acceptance.
+test("UAT T01 pinned header rendered feasibility", async ({ page, request }, testInfo) => {
+  test.setTimeout(240_000);
+  const second = "other-e2e-project-with-a-deliberately-long-identifier";
+  const longAccount = "Long fixture OpenCode account name for constrained header";
+  let projectsMode: "single" | "multiple" | "missing" = "single";
+  let accountMode: "ready" | "degraded" = "ready";
+  await page.route("**/api/projects", async (route) => {
+    const upstream = await route.fetch();
+    const projects = ProjectManifestSchema.array().parse(await upstream.json());
+    const first = projects[0];
+    if (!first) throw new Error("T01 requires an actual project fixture");
+    const projected = projectsMode === "missing" ? [] : projectsMode === "multiple"
+      ? [first, ProjectManifestSchema.parse({ ...first, projectId: second })] : [first];
+    await route.fulfill({ status: upstream.status(), json: projected });
+  });
+  await page.route("**/api/opencode/accounts", async (route) => {
+    if (route.request().method() !== "GET") { await route.fallback(); return; }
+    const state = OpenCodeAccountStateSchema.parse({
+      accounts: [{ id: "cred_header_feasibility", label: longAccount, active: true,
+        status: accountMode === "ready" ? { status: "READY" } :
+          { status: "NEEDS_AUTH", message: "Fixture sign-in required", url: null } }],
+      activeAccountId: "cred_header_feasibility", mutationBlockers: [],
+    });
+    await route.fulfill({ status: 200, json: state });
+  });
+  await authenticate(page, request);
+  const toolbar = page.getByTestId("workbench-toolbar");
+  const project = toolbar.getByTestId("project-queue-link");
+  const switcher = toolbar.getByRole("button", { name: "Switch project", exact: true });
+  const account = toolbar.getByTestId("opencode-account-trigger");
+  const settings = toolbar.getByRole("link", { name: "Settings", exact: true });
+  const current = toolbar.locator('[aria-current="page"]');
+  const observations: unknown[] = [];
+  const capture = async (id: string, width: number, title: string, theme: "Light" | "Dark" | "System") => {
+    await expect(toolbar).toHaveCount(1);
+    await expect(current).toHaveText(title);
+    await expect(account).toContainText(accountMode === "ready" ? "Ready" : "Needs sign-in");
+    await expect(account).toContainText(longAccount);
+    await chooseToolbarTheme(page, theme);
+    if (theme === "System") await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+    else await expect(page.locator("html")).toHaveAttribute("data-theme", theme.toLowerCase());
+    const geometry = await toolbar.evaluate((node) => {
+      const rect = node.getBoundingClientRect();
+      const controls = Array.from(node.querySelectorAll<HTMLElement>('a,button,[role="radio"]'))
+        .filter(control => control.getClientRects().length > 0)
+        .map(control => {
+          const box = control.getBoundingClientRect();
+          return { label: control.getAttribute("aria-label") ?? control.textContent,
+            left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width };
+        });
+      return { height: rect.height, left: rect.left, right: rect.right, top: rect.top,
+        bottom: rect.bottom, clientWidth: node.clientWidth, scrollWidth: node.scrollWidth, controls };
+    });
+    observations.push({ id, width, title, theme, projectsMode, accountMode, geometry });
+    expect.soft(geometry.scrollWidth, id + " no horizontal header overflow").toBeLessThanOrEqual(geometry.clientWidth + 1);
+    expect.soft(geometry.height, id + " compact one-row height").toBeLessThanOrEqual(64);
+    for (const control of geometry.controls) {
+      expect.soft(control.left, id + " control left " + control.label).toBeGreaterThanOrEqual(geometry.left - 1);
+      expect.soft(control.right, id + " control right " + control.label).toBeLessThanOrEqual(geometry.right + 1);
+      expect.soft(control.top, id + " control top " + control.label).toBeGreaterThanOrEqual(geometry.top - 1);
+      expect.soft(control.bottom, id + " control bottom " + control.label).toBeLessThanOrEqual(geometry.bottom + 1);
+      expect.soft(control.width, id + " reachable control " + control.label).toBeGreaterThan(0);
+    }
+    if (projectsMode === "missing") await expect(project).toHaveCount(0);
+    else {
+      await expect(project).toBeVisible();
+      await expect(project).toHaveAttribute("href", /[?&]project=/);
+      await project.focus();
+      await expect(project).toBeFocused();
+    }
+    if (projectsMode === "multiple") {
+      await expect(switcher).toBeVisible();
+      await switcher.focus();
+      await expect(switcher).toBeFocused();
+    } else await expect(switcher).toHaveCount(0);
+    await expect(settings).toBeVisible();
+    await testInfo.attach(id, { body: await toolbar.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  };
+  try {
+    for (const width of [375, 700, 1000, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      projectsMode = "single";
+      accountMode = "ready";
+      await page.goto("/");
+      await expect(project).toHaveText("order-e2e");
+      for (const theme of ["Light", "Dark", "System"] as const)
+        await capture("single-queue-" + width + "-" + theme, width, "Work queue", theme);
+      projectsMode = "multiple";
+      await page.goto("/");
+      await expect(switcher).toBeVisible();
+      await capture("multi-queue-" + width, width, "Work queue", "Light");
+      await switcher.click();
+      await expect(page.getByRole("menuitem", { name: second, exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await openWorkItem(page, "Awaiting sign-off");
+      for (const theme of ["Light", "Dark", "System"] as const)
+        await capture("multi-workitem-" + width + "-" + theme, width, "Awaiting sign-off", theme);
+      await page.goto("/settings/repositories?project=order-e2e");
+      await expect(switcher).toBeVisible();
+      for (const theme of ["Light", "Dark", "System"] as const)
+        await capture("multi-settings-" + width + "-" + theme, width, "Settings", theme);
+      accountMode = "degraded";
+      await page.goto("/?project=" + second);
+      await expect(project).toHaveText(second);
+      await capture("long-project-degraded-" + width, width, "Work queue", "Dark");
+      projectsMode = "missing";
+      await page.goto("/");
+      await expect(project).toHaveCount(0);
+      await capture("missing-project-" + width, width, "Work queue", "System");
+    }
+  } finally {
+    await testInfo.attach("T01-header-geometry", {
+      body: JSON.stringify(observations, null, 2), contentType: "application/json",
+    });
+    console.log("T01_HEADER_GEOMETRY", JSON.stringify(observations));
   }
 });
 

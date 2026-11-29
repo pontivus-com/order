@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Add focused pinned header rendering and geometry diagnostics for SD-01 across destinations, viewport classes, theme and Project/account states; separate design feasibility from productive certification. No visual acceptance or task closure implied.
+
 - Harden UAT historical scope fitness against concealed staged changes, file-kind/mode substitution and any grant of protected campaign and signed evidence paths; prove the negative cases using real Git fixtures.
 
 - Record strict serial UAT closure and reconcile derived Workbench authority blob bindings after current reference-only corrections; rendered proof remains a separate milestone.
