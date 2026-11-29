@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Record strict serial UAT closure and reconcile derived Workbench authority blob bindings after current reference-only corrections; rendered proof remains a separate milestone.
+
 - Correct the first exact UAT integration feedback: canonical manifest parser and pattern owner, exclusive-only authority file creation edges, current lifecycle reference closure and historical ALIGN/R3 identities. Correct source/artifact presentation scope and unsupported compact-header icon names. Preserve exact historical campaign and separate remediation proof.
 
 - Bind expedited UAT integration to the exact historical T1 candidate and separately admitted path envelope; preserve original signed artifacts and frozen-input verification. Add focused Git drift negatives and admit the designated release integration PR to the existing verification workflow. Execution evidence remains required.
