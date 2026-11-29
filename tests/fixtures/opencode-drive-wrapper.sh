@@ -34,7 +34,19 @@ if [[ "${1:-}" == "serve" ]]; then
     unset OPENCODE_DRIVE
     exec "${real}" "$@"
   fi
-  if [[ -f "${root}/active-case" ]]; then
+  if [[ -f "${root}/case-queue" ]]; then
+    exec 9>"${root}/case-queue.lock"
+    flock -x 9
+    IFS= read -r selected < "${root}/case-queue" || { echo "Unexpected productive provider invocation" >&2; exit 92; }
+    tail -n +2 "${root}/case-queue" > "${root}/case-queue.next"
+    mv "${root}/case-queue.next" "${root}/case-queue"
+    flock -u 9
+    exec 9>&-
+    [[ "${selected}" =~ ^case-[a-f0-9-]+$ ]]
+    root="${root}/${selected}"
+    test -d "${root}"
+    touch "${root}/provider-started"
+  elif [[ -f "${root}/active-case" ]]; then
     selected="$(cat "${root}/active-case")"
     [[ "${selected}" =~ ^case-[a-f0-9-]+$ ]]
     root="${root}/${selected}"

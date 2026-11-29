@@ -6,7 +6,7 @@ const stepSchema = z.strictObject({
   required: z.array(z.string().min(1)).min(1),
   forbidden: z.array(z.string().min(1)),
 });
-const defaultEvents = [{tag:"AGENT_MESSAGE_FINAL",text:"drive-production-admission",evidence:[]}] as const;
+const defaultEvents = () => [RunEventPayloadSchema.parse({tag:"AGENT_MESSAGE_FINAL",text:"drive-production-admission",evidence:[]})];
 const turnShape = {
   prompt: z.string().min(1),
   requiredContext: z.array(z.string().min(1)).default([]),
@@ -30,7 +30,8 @@ export const driveScenarioSchema = z.strictObject({
   task: ExecutionTaskSchema.nullable().default(null),
   protectedPaths: z.array(RepositoryPathSchema).default([]),
   instructionPaths: z.array(RepositoryPathSchema).default(["AGENTS.md","nested/AGENTS.md"]),
-}).refine(scenario=>(scenario.role==="STAGE")===(scenario.task===null),"Scenario role/task mismatch");
+}).refine(scenario=>(scenario.role==="STAGE")===(scenario.task===null),"Scenario role/task mismatch")
+  .refine(turn=>!(turn.rawOutput!==undefined&&turn.completion!==undefined),"raw output and completion binding are mutually exclusive");
 export type DriveScenario = z.infer<typeof driveScenarioSchema>;
 export type DriveTurn = z.infer<typeof turnSchema>;
 export const completionOutput = (turn:DriveTurn,userText:string):string => {

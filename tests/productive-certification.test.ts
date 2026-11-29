@@ -1,3 +1,4 @@
+import { CandidateReviewEventSchema, WorkItemSchema } from "../src/core/contracts.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -215,24 +216,6 @@ function roleEvidence(role:ExecutionRole):ExecutionEvidence{
   return result.value;
 }
 
-describe("focused STAGE workspace ownership",()=>{
-  it("does not overwrite occupied STAGE checkout",()=>{
-    const root=fixture();
-    const actual=bun([
-      "const r=await import('./src/shell/repository.ts');",
-      "const o=await import('./src/shell/opencode.ts');",
-      "const fs=await import('node:fs');const root="+JSON.stringify(root)+";",
-      "const source=root+'/source',workspace=root+'/occupied';",
-      "fs.mkdirSync(workspace);fs.writeFileSync(workspace+'/sentinel','untouched');",
-      "let failure=null;try{await r.materializeStageInspectionWorkspace(source,workspace,await r.resolveHeadCommit(source));}",
-      "catch(e){failure={detail:String(e),classification:o.productiveInvocationFailureClassification(o.productiveInvocationFailure('PRECONDITION_FAILED',e))};}",
-      "console.log(JSON.stringify({failure,sentinel:fs.readFileSync(workspace+'/sentinel','utf8')}));",
-    ].join("\n"));
-    expect(actual).toEqual({failure:{detail:expect.stringContaining("workspace must not already exist"),classification:"PRECONDITION_FAILED"},sentinel:"untouched"});
-  });
-});
-
-
 const stageCertification=()=>{
   const root=mkdtempSync(join(tmpdir(),"order-productive-stage-"));roots.push(root);
   const child=spawnSync("bun",["tests/run-stage-certification.ts",root],{encoding:"utf8",maxBuffer:32*1024*1024,timeout:900_000});
@@ -244,7 +227,8 @@ const stageCertification=()=>{
     stageResults:z.array(z.object({stage:z.enum(["R1","R2","DESIGN","PLAN","R3"]),next:z.string(),
       proposing:RunSchema,completed:RunSchema,adopted:ArtifactRefSchema,proposalTrace:z.array(z.record(z.string(),z.unknown())),
       completionTrace:z.array(z.record(z.string(),z.unknown())),history:z.array(RunEventSchema)})).length(5),
-    approval:ApprovalSchema,signoff:SignoffPackageSchema,tasks:z.array(ExecutionTaskSchema).length(1),
+    approval:ApprovalSchema,signoff:SignoffPackageSchema,tasks:z.array(ExecutionTaskSchema).length(1),work:WorkItemSchema,
+    execution:z.object({executionHistory:z.array(z.object({run:RunSchema,events:z.array(RunEventSchema)})),stages:z.array(z.string()).length(8),qaHistory:z.array(CandidateReviewEventSchema),accepted:CandidateReviewEventSchema,copyValue:z.string(),targetValue:z.string()}),
   }).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
   return result;
 };

@@ -20,6 +20,12 @@ let turnIndex=0;
 let stepIndex=0;
 let attached=false;
 const ids=new Set<string>();
+// Queued execution cases may wait for earlier roles and their real gates.
+if(process.env.ORDER_DRIVE_QUEUED==="1"){
+  const deadline=Date.now()+240_000;
+  while(!existsSync(join(harness,"provider-started"))&&Date.now()<deadline)await Bun.sleep(50);
+  if(!existsSync(join(harness,"provider-started")))throw new Error("Queued provider never started");
+}
 const deadline=Date.now()+45_000;
 const record=(value:unknown):void=>appendFileSync(join(harness,"requests.jsonl"),JSON.stringify(value)+"\n");
 const callId=(index:number)=>"order_native_"+String(index);

@@ -1,13 +1,13 @@
 // Actual packaged daemon, actual HTTP handlers, actual pinned OpenCode and
 // controlled model exchanges. No seeded WorkItems, conformance or Approval.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import {
   ArtifactRefSchema, ApprovalSchema, InstallationReadinessSchema, RunSchema, RunEventSchema,
   WorkItemSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema,
-  SignoffPackageSchema, ExecutionTaskSchema, type WorkItem, type Run, type RunEvent, type StageCompletion,
+  SignoffPackageSchema, ExecutionTaskSchema, CandidateReviewEventSchema, StageCompletionSchema, type WorkItem, type Run, type RunEvent, type StageCompletion,
 } from "../src/core/contracts.ts";
 import { command, packageCandidate } from "./packaged-candidate.ts";
 import { driveScenarioSchema, type DriveScenario } from "./drive-scenario-contract.ts";
@@ -126,7 +126,7 @@ const waitEvent=async(work:WorkItem,run:Run,tag:RunEvent["event"]["tag"])=>
       throw new Error("Run ended before "+tag+": "+JSON.stringify(await events(run)));
     return null;
   });
-const launch=(value:unknown)=>{
+const launch=(value:unknown,queued=false)=>{
   const scenario=driveScenarioSchema.parse(value);
   const name="case-"+crypto.randomUUID(),dir=join(harness,name);mkdirSync(dir);
   const ui=reserve(),backend=reserve();
@@ -134,9 +134,10 @@ const launch=(value:unknown)=>{
   writeFileSync(join(dir,"certification.json"),JSON.stringify({endpoints}));
   ui.stop(true);backend.stop(true);
   writeFileSync(join(dir,"scenario.json"),JSON.stringify({...scenario,autoSettle:true}));
-  writeFileSync(join(harness,"active-case"),name+"\n");
+  if(queued)appendFileSync(join(harness,"case-queue"),name+"\n");
+  else writeFileSync(join(harness,"active-case"),name+"\n");
   const child=Bun.spawn(["bun",resolve("tests/opencode-drive-controller.ts")],{
-    env:{...process.env,PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT:driveRoot,ORDER_SD20_BACKEND_ENDPOINT:endpoints.backend,ORDER_DRIVE_SCENARIO_ROOT:dir},
+    env:{...process.env,PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT:driveRoot,ORDER_SD20_BACKEND_ENDPOINT:endpoints.backend,ORDER_DRIVE_SCENARIO_ROOT:dir,ORDER_DRIVE_QUEUED:queued?"1":"0"},
     stdout:"ignore",stderr:"inherit",
   });
   children.add(child);
@@ -239,8 +240,7 @@ try{
       assert(cancelled.status==="CANCELLED","proposal session was not explicitly closed");
     }
     work=WorkItemSchema.parse(await json("GET",workPath(work.id)));
-    const completion:StageCompletion=stage==="R1"?{stage,outcome:"CONFIRMED"}:
-      stage==="R3"?{stage,outcome:"READY_FOR_SIGNOFF"}:{stage,outcome:"ACCEPTED"};
+    const completion=StageCompletionSchema.parse({stage,outcome:stage==="R1"?"CONFIRMED":stage==="R3"?"READY_FOR_SIGNOFF":"ACCEPTED"});
     const completeCase=launch({prompt:"Order lifecycle stage: "+stage,requiredContext,forbiddenContext:[dependencyMarker],steps:[],
       completion:{completion,path,sha256:adopted.sha256}});
     const completing=await begin(work);
@@ -267,9 +267,69 @@ try{
   const approval=ApprovalSchema.parse(await json("POST",workPath(work.id)+"/signoff",{expectedPackageHash:signoff.packageHash,approvedBy:"certification operator"}));
   const tasks=ExecutionTaskSchema.array().parse(await json("GET",workPath(work.id)+"/tasks"));
   assert(approval.packageHash===signoff.packageHash&&tasks.length===1&&tasks[0]!.planTaskId==="T1","actual signed execution-task materialization differs");
-  observations.push({candidate,readiness,setupExit,stageResults,work,recorded,signoff,approval,tasks,ignoredStillExists:existsSync(join(target,ignored))});
+  const task=tasks[0]!;
+  const edit=(from:number,to:number)=>({tool:"edit",input:{path:"src/value.ts",oldString:"export const value = "+from+";",newString:"export const value = "+to+";"},required:["Edited"],forbidden:[]});
+  const readValue=(value:number)=>({tool:"read",input:{path:"src/value.ts"},required:["export const value = "+value+";"],forbidden:[]});
+  const message=(text:string)=>({tag:"AGENT_MESSAGE_FINAL",text,evidence:[]});
+  const pass={tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[]};
+  const executionCase=(role:"BUILDER"|"REMEDIATOR"|"REVIEWER",steps:unknown[],finalEvents:unknown[],continuations:unknown[]=[])=>launch({
+    role,task,prompt:"Order execution role: "+role,requiredContext:[productMarker],forbiddenContext:[dependencyMarker],steps,finalEvents,continuations,
+  },true);
+  const builder=executionCase("BUILDER",[readValue(1),edit(1,2)],[{tag:"GATE_CHECKPOINT_REQUESTED",gateId:"test"}],[
+    {prompt:"Coordinator checkpoint result:",requiredContext:["GATE_PASSED"],forbiddenContext:[dependencyMarker],steps:[edit(2,3)],finalEvents:[message("Candidate prepared for independent validation.")]},
+  ]);
+  const remediator=executionCase("REMEDIATOR",[readValue(3),edit(3,2)],[message("Corrected the proven test failure.")]);
+  const reviewer=executionCase("REVIEWER",[readValue(2),
+    {tool:"edit",input:{path:"src/value.ts",oldString:"export const value = 2;",newString:"export const value = 99;"},required:["Permission denied"],forbidden:[]}],[pass]);
+  const tick=async()=>{
+    const response=await request("POST","/api/tick",{},{Authorization:"Bearer "+token});
+    if(response.status!==200)throw new Error("Actual execution tick failed: "+await response.text());
+    return response.json();
+  };
+  const firstTick=await tick();
+  const executionTraces=await Promise.all([builder,remediator,reviewer].map(settle));
+  const executionRuns=(await runs(work)).filter(run=>run.executionTaskId===task.id);
+  const executionHistory=await Promise.all(executionRuns.map(async run=>({run,events:await events(run)})));
+  assert(executionHistory.some(row=>row.run.role==="BUILDER"&&row.events.some(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="test")),"real signed checkpoint missing");
+  assert(executionHistory.some(row=>row.run.role==="REVIEWER"&&row.events.some(event=>event.event.tag==="VALIDATION_FAILED"&&event.event.stage==="V3"&&event.event.classification==="TEST_FAILURE")),"actual V3 test failure missing");
+  const finalReviewer=executionHistory.findLast(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE");
+  if(!finalReviewer)throw new Error("Missing final independent review");
+  const member=finalReviewer.events.find(event=>event.event.tag==="CANDIDATE_RECORDED");
+  if(member?.event.tag!=="CANDIDATE_RECORDED")throw new Error("Missing final candidate proof");
+  const validationIds=member.event.validationEventIds;
+  const stages=validationIds.map(id=>{
+    const event=finalReviewer.events.find(value=>value.id===id)?.event;
+    if(event?.tag!=="VALIDATION_PASSED")throw new Error("Invalid candidate validation binding");
+    return event.stage;
+  });
+  assert(JSON.stringify(stages)===JSON.stringify(["V0","V1","V2","V3","V4","V5","V6","V7"]),"final V0-V7 proof incomplete");
+  const qaBase=workPath(work.id)+"/approvals/"+approval.id;
+  const qaHistory=async()=>CandidateReviewEventSchema.array().parse(await json("GET",qaBase+"/qa-events"));
+  const opened=(await qaHistory())[0];
+  if(opened?.event.tag!=="OPENED")throw new Error("Candidate acceptance round not opened");
+  const qaExpected={expectedCandidateHash:opened.event.candidateHash,expectedReviewSequence:opened.sequence};
+  const copy=await json("POST",qaBase+"/qa/prepare-test-copy",{...qaExpected,taskId:task.id,candidateEventId:member.id});
+  if(typeof copy!=="string")throw new Error("Invalid test copy result");
+  assert(copy!==target&&readFileSync(join(copy,"src/value.ts"),"utf8")==="export const value = 2;\n","actual candidate replay failed");
+  assert(readFileSync(join(target,"src/value.ts"),"utf8")==="export const value = 1;\n","canonical target was mutated");
+  const actor="certification operator";
+  const report=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/report",{...qaExpected,actor,taskId:task.id,candidateEventId:member.id,acceptanceRefs:["GW-FR-CERTIFICATION"],expected:"The export is 2",observed:"Operator requests independent reproduction of a suspected incorrect export",reproduction:"Read src/value.ts in the isolated candidate",impact:"Signed export criterion",evidence:[]}));
+  const premature=await request("POST",qaBase+"/qa/accept",{...qaExpected,expectedReviewSequence:report.sequence,actor});
+  assert(premature.status>=400,"unresolved finding did not block acceptance");
+  const submitted=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/submit",{...qaExpected,expectedReviewSequence:report.sequence,actor,findingIds:[report.id]}));
+  const qaReviewer=executionCase("REVIEWER",[readValue(2)],[{...pass,qaAssessments:[{findingId:report.id,verdict:"NOT_REPRODUCED",rationale:"Read exact replay: export is 2; signed test passes.",evidence:[]}]}]);
+  const qaTick=await tick();
+  const qaTrace=await settle(qaReviewer);
+  const round=(await qaHistory()).findLast(event=>event.event.tag==="REVIEW_COMPLETED");
+  if(round?.event.tag!=="REVIEW_COMPLETED"||round.event.submissionId!==submitted.id)throw new Error("Missing exact completed QA round");
+  const resolved=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/disposition",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:round.sequence,actor,findingId:report.id,outcome:"RESOLVED",rationale:"Independent reproduction confirmed the signed export",followupWorkItemId:null,withdrawalAttestation:null}));
+  const accepted=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/accept",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:resolved.sequence,actor}));
+  const finalWork=WorkItemSchema.parse(await json("GET",workPath(work.id)));
+  assert(finalWork.stage==="COMPLETE"&&accepted.event.tag==="ACCEPT","actual acceptance did not finalize WorkItem");
+  const finalQaHistory=await qaHistory();
+  const allExecutionHistory=await Promise.all((await runs(work)).filter(run=>run.executionTaskId===task.id).map(async run=>({run,events:await events(run)})));
+  observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
   console.log(JSON.stringify(observations[0]));
 }finally{
-  await daemon.stop();
-  for(const child of children){child.kill();await child.exited;}
+  try{await daemon.stop();}finally{for(const child of children){child.kill();await child.exited;}}
 }
