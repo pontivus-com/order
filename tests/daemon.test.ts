@@ -8916,6 +8916,45 @@ describe("native QA assessment evidence", () => {
 });
 
 describe("native QA immutable execution context", () => {
+  it("shares exact Acceptance identity admission without making source recovery depend on candidate proof", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-qa-source-return-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository,state)}
+      const task = (await coord.listExecutionTasks(runtime,work))[0];
+      sql.setExecutionTaskState(database,task.id,"CANDIDATE_DONE");
+      sql.updateWorkItemLifecycle(database,work,{stage:"AWAITING_ACCEPTANCE",status:"ACTIVE",outcome:null});
+      const opened={id:rt.newCandidateReviewEventId(),approvalId:approval.id,sequence:1,occurredAt:timestamp,actor:null,
+        event:{tag:"OPENED",candidateHash:"sha256:"+"a".repeat(64)}};
+      sql.storeCandidateReviewEvent(database,opened);
+      const classify=(await import("./src/daemon/server.ts")).classifyHttpFailure;
+      const rejected=async fn=>{try{await fn();return null;}catch(error){return classify(error).code;}};
+      const changes=()=>database.query("SELECT total_changes() AS n").get().n;
+      const before=changes();
+      const proofUnavailable=await rejected(()=>coord.observeCandidateReviewEvents(runtime,work,approval.id,1));
+      const unchanged=await rejected(()=>coord.reconcileAcceptanceSource(runtime,work,approval.id,1));
+      const fs=await import("node:fs");
+      const sourceFile=repositoryRoot+"/"+coord.getWorkItem(runtime,work).sourcePath;
+      fs.appendFileSync(sourceFile,"\\nChanged work request.\\n");
+      const proofConflict=await rejected(()=>coord.observeCandidateReviewEvents(runtime,work,approval.id,0));
+      const sourceConflict=await rejected(()=>coord.reconcileAcceptanceSource(runtime,work,approval.id,0));
+      const rejectedWithoutWrites=changes()===before;
+      const drift=await rejected(()=>coord.observeCandidateReviewEvents(runtime,work,approval.id,1));
+      const result=await coord.reconcileAcceptanceSource(runtime,work,approval.id,1);
+      const returned=coord.getWorkItem(runtime,work);
+      const history=await coord.observeCandidateReviewEvents(runtime,work,approval.id);
+      console.log(JSON.stringify({proofUnavailable,unchanged,proofConflict,sourceConflict,rejectedWithoutWrites,drift,
+        updated:result.updated.length===1&&result.updated[0]===work,stage:returned.stage,status:returned.status,
+        oldApprovalHistorical:await coord.observeCurrentApproval(runtime,work)===null,
+        retained:history.length===1&&history[0].id===opened.id,
+        taskState:sql.loadTaskStatesForApproval(database,approval.id)[0][1]}));
+      database.close();
+    `);
+    expect(output).toMatchObject({proofUnavailable:"CANDIDATE_PROOF_UNAVAILABLE",unchanged:"CURRENT_STATE_CONFLICT",
+      proofConflict:"CURRENT_STATE_CONFLICT",sourceConflict:"CURRENT_STATE_CONFLICT",rejectedWithoutWrites:true,
+      drift:"SOURCE_AUTHORITY_STALE",updated:true,stage:"R1",status:"ACTIVE",oldApprovalHistorical:true,
+      retained:true,taskState:"CANDIDATE_DONE"});
+  },30_000);
   it("binds exact submitted events and trigger without mutable task state or future Run identity", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-qa-context-");

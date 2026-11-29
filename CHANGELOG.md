@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Share exact current Acceptance identity admission between candidate-proof observation and explicit stale-source reconciliation, preserving proof-specific task coherence and source recovery without candidate proof. Verify stale identity rejection and immutable historical review evidence.
+
 - Keep the historical-observation fault fixture consistent for the full browser-test context lifetime, including cached Approval polling and mutation invalidation; preserve strict unexpected-runtime-error checks.
 
 - Guard retest finding changes against transferring unsaved dispositions, project exact failed and successful QA assessments from admitted submission lineage, and isolate selected Approval history failures from current Acceptance.

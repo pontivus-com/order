@@ -1511,6 +1511,26 @@ export const orderedCandidateReviewEvents = (
   });
 };
 
+// Shared current Acceptance admission, independent of candidate proof and source
+// freshness. The caller owns observation or recovery effects and their specific
+// preconditions; repeat admission on the current facts before committing.
+export const admitCurrentAcceptanceIdentity = (
+  workItem: WorkItem, approval: Approval | null, expectedApprovalId: Approval["id"],
+  expectedReviewSequence: number, history: readonly CandidateReviewEvent[], runs: readonly Run[],
+) => {
+  const ordered = orderedCandidateReviewEvents(expectedApprovalId, history);
+  if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE" ||
+      approval === null || approval.id !== expectedApprovalId || approval.workItemId !== workItem.id ||
+      ordered.length !== expectedReviewSequence || ordered[0]?.event.tag !== "OPENED" ||
+      ordered.some(value => value.event.tag === "ACCEPT" || value.event.tag === "REANALYSIS_REQUESTED")) {
+    throw new TypeError("current Acceptance identity or review sequence changed");
+  }
+  if (runs.some(value => value.status === "RUNNING" || value.status === "WAITING_FOR_INPUT")) {
+    throw new TypeError("current Acceptance has an active Run");
+  }
+  return { approval, history: ordered };
+};
+
 // The immutable provider input is selected by SUBMIT identity and sequence,
 // never by the newest report/retest or a mutable task projection.
 export const candidateSubmissionEvents = (

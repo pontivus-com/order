@@ -60,6 +60,7 @@ import {
 } from "../src/core/governance.ts";
 import {
   admittedTerminalR1Artifact,
+  admitCurrentAcceptanceIdentity,
   artifactReturnOwner,
   deriveCurrentAttention,
   candidateMembershipCanonicalJson,
@@ -3535,6 +3536,40 @@ describe("native Acceptance preparation", () => {
     const members = CandidateMembersSchema.parse([[tasks[0]!.id,prior.result.id],[tasks[1]!.id,noOp.id]]);
     expect(candidateMembershipCanonicalJson(approval.id,members)).toBe(JSON.stringify([approval.id,members]));
     expect(CandidateMembersSchema.safeParse([...members].reverse()).success).toBe(false);
+  });
+  it("admits only the shared exact current Acceptance identity", () => {
+    const workItem = WorkItemSchema.parse({...baseWorkItem(), id: approval.workItemId, stage: "AWAITING_ACCEPTANCE"});
+    const history = [opened];
+    const admit = (
+      item = workItem, current: typeof approval | null = approval, sequence = 1,
+      entries: readonly typeof opened[] = history, runs: readonly Run[] = baseRuns,
+      expected = approval.id,
+    ) => admitCurrentAcceptanceIdentity(item, current, expected, sequence, entries, runs);
+    expect(admit()).toEqual({approval, history});
+    expect(() => admit({...workItem, stage: "EXECUTION"})).toThrow(/identity/);
+    expect(() => admit({...workItem, status: "BLOCKED"})).toThrow(/identity/);
+    expect(() => admit(workItem, null)).toThrow(/identity/);
+    expect(() => admit(workItem, ApprovalSchema.parse({...approval, id: identity("approval", 2)}))).toThrow(/identity/);
+    expect(() => admit(workItem, ApprovalSchema.parse({...approval, workItemId: identity("work", 2)}))).toThrow(/identity/);
+    expect(() => admit(workItem, approval, 0)).toThrow(/sequence/);
+    expect(() => admit(workItem, approval, 0, [])).toThrow(/identity/);
+    expect(() => admit(workItem, approval, 1, [report(1, 0, prior.result.id)])).toThrow(/identity/);
+    expect(() => admit(workItem, approval, 1, [{...opened, sequence: 2}])).toThrow(/sequence/);
+    expect(() => admit(workItem, approval, 1, [CandidateReviewEventSchema.parse({...opened, approvalId: identity("approval", 2)})])).toThrow(/sequence/);
+    expect(() => admit(workItem, approval, 2, [opened, {...opened, sequence: 2}])).toThrow(/sequence/);
+    const terminal = reviewEvent(2, {tag: "REANALYSIS_REQUESTED", reason: "CANDIDATE_PROOF_UNAVAILABLE",
+      candidateHash: null, findingIds: [], owner: "PLAN", rationale: "missing proof"});
+    expect(() => admit(workItem, approval, 2, [opened, terminal])).toThrow(/identity/);
+    const accepted = reviewEvent(2, {tag: "ACCEPT", candidateHash: hashA,
+      candidateMembers: CandidateMembersSchema.parse([[tasks[0]!.id, prior.result.id], [tasks[1]!.id, noOp.id]])});
+    expect(() => admit(workItem, approval, 2, [opened, accepted])).toThrow(/identity/);
+    for (const status of ["RUNNING", "WAITING_FOR_INPUT"] as const) {
+      const active = RunSchema.parse({...reviewer, status, terminalClassification: null, endedAt: null});
+      expect(() => admit(workItem, approval, 1, history, [active])).toThrow(/active Run/);
+    }
+    const finding = report(2, 0, prior.result.id);
+    const queued = reviewEvent(3, {tag: "SUBMIT", candidateHash: hashA, findingIds: [finding.id]});
+    expect(admit(workItem, approval, 3, [opened, finding, queued]).history).toEqual([opened, finding, queued]);
   });
   it("derives a fresh validation boundary for exact admitted QA replay only", () => {
     const finding=report(2,0,prior.result.id);

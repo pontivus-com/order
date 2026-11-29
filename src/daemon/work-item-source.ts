@@ -37,7 +37,7 @@ import {
   unresolvedConcernIdsForProject,
   type WorkItemSourceDisposition,
 } from "../core/work-item-source.ts";
-import { transitionWorkItem } from "../core/lifecycle.ts";
+import { admitCurrentAcceptanceIdentity, transitionWorkItem } from "../core/lifecycle.ts";
 import {
   loadConfiguredProjects,
   resolveConfiguredProject,
@@ -641,11 +641,10 @@ export const reconcileAcceptanceSource = (
 ): Promise<WorkItemSourceReconciliation> => withWorkItemOperatorMutation(runtime,workItemId,async()=>{
   const requireIdentity=()=>{
     const workItem=loadWorkItem(runtime.database,workItemId);
-    const approval=loadCurrentApprovalForWorkItem(runtime.database,workItemId);
-    const history=loadCandidateReviewEvents(runtime.database,approvalId);
-    if(workItem.stage!=="AWAITING_ACCEPTANCE"||workItem.status!=="ACTIVE"||approval?.id!==approvalId||history.length!==sequence||
-      history[0]?.event.tag!=="OPENED"||history.some(value=>value.event.tag==="ACCEPT"||value.event.tag==="REANALYSIS_REQUESTED")||
-      loadRunsForWorkItem(runtime.database,workItemId).some(run=>run.status==="RUNNING"||run.status==="WAITING_FOR_INPUT")) throw new TypeError("Acceptance source return identity changed");
+    const { approval, history } = admitCurrentAcceptanceIdentity(
+      workItem, loadCurrentApprovalForWorkItem(runtime.database, workItemId), approvalId, sequence,
+      loadCandidateReviewEvents(runtime.database, approvalId), loadRunsForWorkItem(runtime.database, workItemId),
+    );
     return {workItem,approval,history};
   };
   const before=requireIdentity();

@@ -38,6 +38,7 @@ import {
   candidateMembershipCanonicalJson,
   verifyCandidateRoundHashes,
   orderedCandidateReviewEvents,
+  admitCurrentAcceptanceIdentity,
   candidateSubmissionEvents,
   linkedSubmission,
   reconstructCandidateRounds,
@@ -325,17 +326,11 @@ export const requireCurrentAcceptanceIdentity = (
   const workItem = getWorkItem(runtime, workItemId);
   const approval = getApproval(runtime, approvalId);
   if (approval.workItemId !== workItemId) throw new TypeError("Approval does not exist for WorkItem");
-  const history = observeCandidateReviewHistory(runtime, workItemId, approvalId);
-  if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE" ||
-      currentApprovalForWorkItem(runtime, workItemId)?.id !== approvalId || history.length !== sequence ||
-      history[0]?.event.tag !== "OPENED" ||
-      history.some(value => value.event.tag === "ACCEPT" || value.event.tag === "REANALYSIS_REQUESTED")) {
-    throw new TypeError("current Acceptance identity or review sequence changed");
-  }
   const runs = listRuns(runtime, workItemId);
-  if (runs.some(value => value.status === "RUNNING" || value.status === "WAITING_FOR_INPUT")) {
-    throw new TypeError("current Acceptance has an active Run");
-  }
+  const { history } = admitCurrentAcceptanceIdentity(
+    workItem, currentApprovalForWorkItem(runtime, workItemId), approvalId, sequence,
+    loadCandidateReviewEvents(runtime.database, approvalId), runs,
+  );
   const rows = taskRowsForApproval(runtime, approvalId);
   if (rows.length === 0 || rows.some(value => value.state !== "CANDIDATE_DONE" && value.state !== "ALREADY_SATISFIED")) {
     throw new TypeError("current Acceptance task state is incoherent");
