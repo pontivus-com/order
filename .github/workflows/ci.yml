@@ -99,6 +99,13 @@ jobs:
       - name: architecture
         run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
 
+      # TEMPORARY T00 exact-candidate focused checkpoint; required PR status remains failing.
+      - name: T00 focused checkpoint not integrated certification
+        if: ${{ github.event.pull_request.number == 92 && github.event.pull_request.draft && github.event.pull_request.head.ref == 'docs/0.6.0-uat-remediation' }}
+        run: |
+          echo "::notice::T00 dependency-lock, typecheck and architecture proof only; full required certification not executed."
+          exit 1
+
       - name: test
         id: required_verification
         env:
