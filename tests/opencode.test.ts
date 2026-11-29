@@ -402,11 +402,17 @@ describe("OpenCode shell", () => {
       let systemRejected = false;
       let unresolvedRejected = false;
       let mutationRejected = false;
+      const fs = await import("node:fs");
+      const rt = await import("./src/shell/runtime.ts");
+      const workspace = ${JSON.stringify(workspace)};
+      const refs = ["AGENTS.md","nested/AGENTS.md"].map(path=>({
+        repositoryPath:path,authorityLayer:"P1",sha256:rt.sha256(fs.readFileSync(workspace+"/"+path)),
+      }));
       try { o.assertNoOpenCodeSystemConfig(${JSON.stringify(marker)}); } catch { systemRejected = true; }
       try {
         await o.assertAgentInstructionsResolved(
           ${JSON.stringify(workspace)},
-          ["AGENTS.md"],
+          [refs[0]],
           null,
         );
       } catch { unresolvedRejected = true; }
@@ -417,10 +423,11 @@ describe("OpenCode shell", () => {
       try {
         await o.assertAgentInstructionsResolved(
           ${JSON.stringify(workspace)},
-          ["AGENTS.md", "nested/AGENTS.md"],
+          refs,
           task,
         );
-      } catch { mutationRejected = true; }
+      } catch(error) { mutationRejected = String(error).includes("changeSurface contains signed repository instruction"); }
+      await o.assertAgentInstructionsResolved(workspace,refs,null);
       console.log(JSON.stringify({ systemRejected, unresolvedRejected, mutationRejected }));
     `) as Record<string, boolean>;
 
@@ -961,6 +968,7 @@ describe("OpenCode shell", () => {
       { action: "safe-server_*", resource: "*", effect: "allow" },
     ]);
     expect(output.exposedKeys).toEqual([
+      "binding",
       "client",
       "diagnosticStderr",
       "model",

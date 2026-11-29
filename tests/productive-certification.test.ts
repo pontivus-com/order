@@ -420,6 +420,124 @@ describe(mandatoryTitle, () => {
     expect(evidence.after.patch).toContain("+export const value = 4;");
     expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
   },250_000);
+
+  it("OC-08",()=>{
+    const root=fixture();
+    const outcome=workspaceObservation(root,[
+      "const refs=[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
+      "let refusal=null;try{await assertAgentInstructionsResolved(first,[...refs,{...refs[1],sha256:'sha256:'+'0'.repeat(64)}],null);}",
+      "catch(e){refusal=String(e);}",
+      "await assertAgentInstructionsResolved(first,refs,null);",
+      "console.log(JSON.stringify({refusal}));",
+    ].join("\n"));
+    expect(outcome).toEqual({refusal:expect.stringContaining("ambiguous resolved P1 repository instruction: nested/AGENTS.md")});
+  });
+  it("OC-23",()=>{
+    const root=fixture();
+    const outcome=workspaceObservation(root,[
+      "const refs=[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
+      "await assertAgentInstructionsResolved(first,refs,null);",
+      "let refusal=null;try{await assertAgentInstructionsResolved(first,refs,{changeSurface:['nested/AGENTS.md']});}",
+      "catch(e){refusal=String(e);}",
+      "console.log(JSON.stringify({refusal}));",
+    ].join("\n"));
+    expect(outcome).toEqual({refusal:expect.stringContaining("changeSurface contains signed repository instruction: nested/AGENTS.md")});
+  });
+  it("OC-24",()=>{
+    const root=fixture();
+    const outcome=workspaceObservation(root,[
+      "const refs=[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
+      "await assertAgentInstructionsResolved(first,refs,null);",
+      "let refusal=null;try{await assertAgentInstructionsResolved(first,refs,{changeSurface:['future/AGENTS.md']});}",
+      "catch(e){refusal=String(e);}",
+      "console.log(JSON.stringify({refusal,absent:!existsSync(join(first,'future/AGENTS.md'))}));",
+    ].join("\n"));
+    expect(outcome).toEqual({refusal:expect.stringContaining("changeSurface contains signed repository instruction: future/AGENTS.md"),absent:true});
+  });
+  it("OC-25",()=>{
+    const root=fixture();
+    const outcome=workspaceObservation(root,[
+      "const {captureCandidate}=await import('./src/shell/repository.ts');",
+      "const {validateChangedPaths}=await import('./src/daemon/validation.ts');",
+      "writeFileSync(join(first,'new-AGENTS-placeholder.md'),'ordinary file');",
+      "const fs=await import('node:fs');fs.mkdirSync(join(first,'future'));",
+      "fs.renameSync(join(first,'new-AGENTS-placeholder.md'),join(first,'future/AGENTS.md'));",
+      "const capture=await captureCandidate(first);",
+      "console.log(JSON.stringify({paths:capture.changedPaths,refusal:validateChangedPaths({scope:['**'],exclusions:[]},capture.changedPaths)}));",
+    ].join("\n"));
+    expect(outcome).toEqual({paths:["future/AGENTS.md"],refusal:"candidate changed immutable repository instruction path: future/AGENTS.md"});
+  });
+  it("OC-26",()=>{
+    const root=fixture();
+    const outcome=workspaceObservation(root,[
+      "const {captureCandidate}=await import('./src/shell/repository.ts');",
+      "const {validateChangedPaths}=await import('./src/daemon/validation.ts');",
+      "writeFileSync(join(first,'AGENTS.md'),'changed root');",
+      "(await import('node:fs')).unlinkSync(join(first,'nested/AGENTS.md'));",
+      "const capture=await captureCandidate(first);const task={scope:['**'],exclusions:[]};",
+      "console.log(JSON.stringify({paths:capture.changedPaths,refusals:capture.changedPaths.map(path=>validateChangedPaths(task,[path])),patch:new TextDecoder().decode(capture.patch)}));",
+    ].join("\n"));
+    expect(outcome).toMatchObject({paths:["AGENTS.md","nested/AGENTS.md"],refusals:[
+      "candidate changed immutable repository instruction path: AGENTS.md",
+      "candidate changed immutable repository instruction path: nested/AGENTS.md",
+    ],patch:expect.stringContaining("deleted file mode")});
+  });
+  it("OC-27",()=>{
+    const {results,evidence}=roleEvidence("REMEDIATOR");
+    expect(results[3]!.content).toContain("Permission denied");
+    expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
+    expect(evidence.permissions).toContainEqual({action:"edit",resource:"*/AGENTS.md",effect:"deny"});
+  },250_000);
+  it("OC-59",()=>{
+    const authority=read("src/daemon/authority.ts");
+    const validation=read("src/daemon/validation.ts");
+    const execution=read("src/daemon/execution.ts");
+    const provider=read("src/shell/opencode.ts");
+    expect(authority).toContain("validateTaskDefinitions");
+    expect(validation).toContain("repositoryPathNamesAgentInstruction(path)");
+    expect(execution).toMatch(/\bvalidateChangedPaths\s*\(/);
+    expect(provider).toContain("ExecutionTask changeSurface contains signed repository instruction");
+    const guard=provider.slice(provider.indexOf("export const admitProductiveOpenCode"),provider.indexOf("export const openCodePromptId"));
+    expect(guard.indexOf("await assertAgentInstructionsResolved")).toBeLessThan(guard.indexOf("await startOpenCodeServer"));
+  });
+  it("OC-63",()=>{
+    const root=fixture();
+    const actual=bun([
+      "const o=await import('./src/shell/opencode.ts');",
+      "const root="+JSON.stringify(root)+";",
+      "const env=o.buildOpenCodeEnvironment(root+'/state',{PATH:process.env.PATH,HOME:root+'/ambient',XDG_CONFIG_HOME:root+'/ambient/config',OPENCODE_CONFIG_DIR:root+'/ambient',OPENCODE_CONFIG_CONTENT:'host',OPENAI_API_KEY:'host-secret'},undefined,root+'/private','{}');",
+      "console.log(JSON.stringify(env));",
+    ].join("\n"));
+    expect(actual).toMatchObject({HOME:join(root,"private","home"),XDG_CONFIG_HOME:join(root,"private","config"),
+      OPENCODE_CONFIG_DIR:join(root,"private","config"),OPENCODE_CONFIG_CONTENT:"{}",
+      OPENCODE_DISABLE_PROJECT_CONFIG:"1",OPENCODE_DISABLE_CLAUDE_CODE:"1",OPENCODE_DISABLE_CLAUDE_CODE_SKILLS:"1"});
+    expect(JSON.stringify(actual)).not.toContain("host-secret");
+    expect(JSON.stringify(actual)).not.toContain(join(root,"ambient"));
+  });
+  it("OC-64",()=>{
+    const root=fixture();
+    const actual=bun([
+      "const o=await import('./src/shell/opencode.ts');",
+      "const roots="+JSON.stringify([join(root,"b"),join(root,"a")])+";",
+      "console.log(JSON.stringify(['STAGE','BUILDER','REVIEWER','REMEDIATOR'].map(role=>JSON.parse(o.productiveOpenCodeConfig(role,roots)))));",
+    ].join("\n"));
+    expect(actual).toEqual([{references:{
+      "order-reference-001":{path:join(root,"a"),description:"Order STAGE external reference; non-authoritative read-only evidence."},
+      "order-reference-002":{path:join(root,"b"),description:"Order STAGE external reference; non-authoritative read-only evidence."},
+    }},{},{},{}]);
+  });
+  it("OC-47",()=>{
+    const root=fixture();
+    const actual=workspaceObservation(root,[
+      "writeFileSync(join(source,'ignored-tree/ambient'),'first');",
+      "const second=join(root,'second');const secondHash=await materializeStageInspectionWorkspace(source,second,baseline);",
+      "writeFileSync(join(source,'ignored-tree/ambient'),'second');",
+      "const third=join(root,'third');const thirdHash=await materializeStageInspectionWorkspace(source,third,baseline);",
+      "console.log(JSON.stringify({same:firstHash===secondHash&&secondHash===thirdHash,absent:!existsSync(join(third,'ignored-tree/ambient'))}));",
+    ].join("\n"));
+    expect(actual).toEqual({same:true,absent:true});
+  });
+
   it("OC-37", () => {
     const root = fixture();
     const outcome = workspaceObservation(root, [

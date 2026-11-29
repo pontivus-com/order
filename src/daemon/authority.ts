@@ -15,6 +15,7 @@ import {
   type GitCommit,
   type ProjectManifest,
   type RepositoryPath,
+  repositoryPathNamesAgentInstruction,
   type RunRole,
   type Sha256,
   type SignoffPackage,
@@ -656,6 +657,13 @@ const applicableAuthorityPaths = async (
     workItem.concernIds,
   );
   concernPaths.forEach((path) => applicablePaths.add(path));
+  // A declared project P1 instruction is mandatory provider material. An
+  // undeclared instruction remains inadmissible; never infer P1 from filename.
+  for (const layer of authority.layers) {
+    if (layer.layer === "p1") for (const path of layer.sources) {
+      if (repositoryPathNamesAgentInstruction(path)) applicablePaths.add(path);
+    }
+  }
   if (
     currentV2 &&
     applicablePaths.has(workItemDocumentPath(manifest.workItems.root, workItem.id, stage))

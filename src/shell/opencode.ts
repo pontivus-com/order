@@ -96,6 +96,8 @@ export type OpenCodeServer = Readonly<{
   model: OpenCodeModelRef;
   workspace: string;
   diagnosticStderr: DiagnosticStderrCapture;
+  // Exact permissions and session identity returned by shared admission.
+  binding: Readonly<{ sessionId: string; permissions: readonly PermissionRule[] }> | null;
 }>;
 
 const concatBytes = (
@@ -835,6 +837,7 @@ export const startOpenCodeServer = async (
       model: configuredModel,
       workspace,
       diagnosticStderr: provider.diagnosticStderr,
+      binding: null,
     };
   } catch (error) {
     await provider.process.terminate().catch(() => undefined);
@@ -957,15 +960,14 @@ export const assertAgentInstructionsResolved = async (
   proveWorkspaceEscapeConstraints(workspace, task?.changeSurface ?? []);
   const instructions = await enumerateAgentInstructions(workspace);
   const actual = new Set(instructions);
-  const resolved = new Map(
-    resolvedArtifacts
-      .filter((artifact) =>
-        artifact.orderSource === undefined &&
-        artifact.authorityLayer === "P1" &&
-        repositoryPathNamesAgentInstruction(artifact.repositoryPath)
-      )
-      .map((artifact) => [artifact.repositoryPath, artifact] as const),
-  );
+  const resolved = new Map<RepositoryPath, ArtifactRef>();
+  for (const artifact of resolvedArtifacts) {
+    if (artifact.orderSource !== undefined || artifact.authorityLayer !== "P1" ||
+        !repositoryPathNamesAgentInstruction(artifact.repositoryPath)) continue;
+    if (resolved.has(artifact.repositoryPath))
+      throw new TypeError("ambiguous resolved P1 repository instruction: " + artifact.repositoryPath);
+    resolved.set(artifact.repositoryPath, artifact);
+  }
   for (const path of instructions) {
     const artifact = resolved.get(path);
     if (artifact === undefined) {
@@ -1147,7 +1149,10 @@ export const admitProductiveOpenCode = async (
     ];
     const sessionId = await createBoundOpenCodeSession(server, permissions);
     return {
-      server,
+      server: {
+        ...server,
+        binding: {sessionId, permissions: Object.freeze(permissions.map(rule=>Object.freeze({...rule})))},
+      },
       sessionId,
       trustedAccountId: integration.trustedAccountId,
     };
@@ -1607,15 +1612,16 @@ export const runOpenCodeTurn = async (
   let formatRepairSucceeded: boolean | null = null;
 
   try {
-    // Read the full bound envelope, not a recomputation omitting immutable
-    // paths, symlink denials and admitted integration permissions.
-    const bound = await server.client.session.get({ sessionID });
-    const productivePermissions = bound.permissions;
-    if (productivePermissions === undefined || requiredPermissions.some(rule =>
-      !productivePermissions.some(actual => canonicalJson(actual) === canonicalJson(rule)))) {
-      throw providerTurnFailure("FAILED", "ADMISSION", new TypeError("OpenCode session lost admitted permissions"));
+    // Provider readback must equal the immutable envelope admitted for this
+    // session; an unexpectedly broadened live profile is not a restoration source.
+    const binding = server.binding;
+    if (binding === null || binding.sessionId !== sessionID ||
+        requiredPermissions.some(rule =>
+          !binding.permissions.some(actual => canonicalJson(actual) === canonicalJson(rule)))) {
+      throw providerTurnFailure("FAILED", "ADMISSION", new TypeError("OpenCode session has no matching admitted permissions"));
     }
-    requireSessionBinding(bound, server.model, productivePermissions);
+    const productivePermissions = binding.permissions;
+    requireSessionBinding(await server.client.session.get({sessionID}), server.model, productivePermissions);
     const text = await runPromptToText(
       server.client,
       sessionID,
