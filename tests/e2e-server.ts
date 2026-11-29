@@ -2474,6 +2474,11 @@ const liveProposal = appendRunEvent(daemon.coordinator, proposalRun.id, {
 });
 proposalEventId = liveProposal.id;
 
+// Existing-target deletion-only proposal: the browser must display the exact
+// removed text and preserved context, and Reject must leave these bytes intact.
+const rejectionPath = `${workItemsRoot}/${rejectionItem.id}/implementation-plan.md`;
+const rejectionBase = "Retained before\nremove this line\nRetained after\n";
+writeFileSync(join(repositoryRoot, rejectionPath), rejectionBase);
 insertRun(daemon.coordinator, rejectionRun);
 appendRunEvent(daemon.coordinator, rejectionRun.id, {
   tag: "STAGE_STARTED",
@@ -2483,14 +2488,13 @@ appendRunEvent(daemon.coordinator, rejectionRun.id, {
 });
 appendRunEvent(daemon.coordinator, rejectionRun.id, {
   tag: "ARTIFACT_PROPOSAL_CREATED",
-  targetPath: `${workItemsRoot}/${rejectionItem.id}/implementation-plan.md`,
-  baseSha256: null,
+  targetPath: rejectionPath,
+  baseSha256: sha256Text(rejectionBase),
   role: "PLAN",
   authorityLayer: "P7",
   unifiedDiff:
-    "--- /dev/null\n+++ b/" +
-    `${workItemsRoot}/${rejectionItem.id}/implementation-plan.md` +
-    "\n@@ -0,0 +1 @@\n+reject proposal\n",
+    "--- a/" + rejectionPath + "\n+++ b/" + rejectionPath +
+    "\n@@ -1,3 +1,2 @@\n Retained before\n-remove this line\n Retained after\n",
   rationale: "Exercise the canonical Reject mutation.",
 });
 

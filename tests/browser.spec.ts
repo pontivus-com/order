@@ -8133,7 +8133,7 @@ test("UAT T03 rejects unavailable or contradictory pending proposal base without
   expect(mutations).toEqual([]);
 });
 
-test("proposal decisions are primary, mutation-safe, and Approval keeps sign-off attached to selected material", async ({
+test("UAT T03 proposal decisions are primary and mutation-safe", async ({
   page,
   request,
 }) => {
@@ -8198,8 +8198,26 @@ test("proposal decisions are primary, mutation-safe, and Approval keeps sign-off
   await expect(page.getByRole("button", { name: "Reject" })).toHaveCount(0);
 
   await backToQueue(page);
+  const observedBase = page.waitForResponse(response =>
+    /\/api\/run-events\/[^/]+\/proposal-target$/.test(new URL(response.url()).pathname) &&
+    response.request().method() === "GET");
   await openWorkItem(page, "Proposal rejection review");
-  await expect(page.getByTestId("proposal-review-workspace")).toBeVisible();
+  const rejectionReview = page.getByTestId("proposal-review-workspace");
+  await expect(rejectionReview).toBeVisible();
+  const removed = rejectionReview.getByRole("region", {name:"Removed", exact:true});
+  await expect(removed).toBeVisible();
+  expect(await removed.locator(".order-document-change-text").textContent()).toBe("remove this line\n");
+  const context = rejectionReview.locator(".order-document-change-context .order-document-change-text");
+  expect(await context.allTextContents()).toEqual(["Retained before\n","Retained after\n"]);
+  await expect(rejectionReview.getByRole("region", {name:"Added", exact:true})).toHaveCount(0);
+  for (const theme of ["Dark", "Light", "System"] as const) {
+    await chooseToolbarTheme(page, theme);
+    await expect(removed).toBeVisible();
+  }
+  const baseResponse = await observedBase;
+  expect(baseResponse.status()).toBe(200);
+  const exactBase = await baseResponse.text();
+  expect(exactBase).toBe("Retained before\nremove this line\nRetained after\n");
   const rejectAction = page.getByRole("button", { name: "Reject" });
   const adoptAction = page.getByRole("button", { name: "Adopt" });
   let releaseReject = (): void => {};
@@ -8227,8 +8245,15 @@ test("proposal decisions are primary, mutation-safe, and Approval keeps sign-off
     page.getByText("Document change rejected", { exact: true }).last(),
   ).toBeVisible();
   await page.unroute("**/api/run-events/*/reject");
+  const afterReject = await page.context().request.get(baseResponse.url());
+  expect(afterReject.status()).toBe(200);
+  expect(await afterReject.text()).toBe(exactBase);
+});
 
-  await backToQueue(page);
+// Separate the Approval boundary from proposal disposition: both remain in
+// the full browser suite, and a later Approval failure cannot obscure T03.
+test("Approval keeps sign-off attached to selected material", async ({ page, request }) => {
+  await authenticate(page, request);
   await openWorkItem(page, "Awaiting sign-off");
   const approvalReview = page.getByTestId("review-workspace");
   await expect(approvalReview).toBeVisible();
