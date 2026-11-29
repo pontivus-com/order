@@ -21,7 +21,7 @@ import {
   type WorkStage,
 } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import { readArtifactBytes } from "../shell/authority-bytes.ts";
+import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 import {
   stopOpenCodeServer,
 } from "../shell/opencode.ts";
@@ -189,6 +189,7 @@ export const renderArtifacts = async (
   for (const group of orderGroups.values()) {
     const first = group[0]!;
     const bytes = await readArtifactBytes(stateRoot,workItem.repositoryRoot,first);
+    for (const artifact of group) verifyOrderAuthorityBytes(artifact, bytes);
     const bindings = group.map(artifact => artifact.orderSource!);
     const ranges = bindings.flatMap(source => source.ranges).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
     const merged: [number,number][] = [];

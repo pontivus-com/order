@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { mandatorySuite, mandatoryTitle } from "./required-case-inventory";
+import { mandatorySuite, mandatoryTitle } from "./required-case-inventory.ts";
 
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {

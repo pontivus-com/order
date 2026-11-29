@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { requiredCaseNames, mandatoryTitle } from "./required-case-inventory";
-import { verifyRequiredReport } from "./required-report";
+import { requiredCaseNames, mandatoryTitle } from "./required-case-inventory.ts";
+import { verifyRequiredReport } from "./required-report.ts";
 const root = "/candidate";
 const name = mandatoryTitle + " OC-01";
 const file = (assertions: unknown[], path = root + "/tests/productive-certification.test.ts") =>

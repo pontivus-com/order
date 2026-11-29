@@ -3,9 +3,9 @@ import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
-import { captureCandidate, proveRepositoryRoot, resolveHeadCommit } from "../src/shell/repository";
-import { requiredCaseNames } from "./required-case-inventory";
-import { verifyRequiredReport } from "./required-report";
+import { captureCandidate, proveRepositoryRoot, resolveHeadCommit } from "../src/shell/repository.ts";
+import { requiredCaseNames } from "./required-case-inventory.ts";
+import { verifyRequiredReport } from "./required-report.ts";
 
 function requiredEnv(key: string): string {
   const value = process.env[key];
