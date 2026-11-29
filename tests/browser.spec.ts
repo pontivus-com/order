@@ -1657,6 +1657,7 @@ test("UAT T02 project navigation preserves destination, dirty edits and history"
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page).toHaveURL(originalUrl);
   await expect(project).toHaveText("order-e2e");
+  await expect(switcher).toBeFocused();
   await expect.poll(() => markdownSourceValue(editor)).toContain("T02 unsaved navigation fixture");
   await page.goBack();
   await expect(dialog).toBeVisible();
@@ -1666,12 +1667,18 @@ test("UAT T02 project navigation preserves destination, dirty edits and history"
   await selectProject(other);
   await dialog.getByRole("button", { name: "Discard unsaved changes" }).click();
   await expectQueue(other);
+  await expect(page.getByTestId("workbench-search").locator("input")).toBeFocused();
   await page.goBack();
   await expect(page.getByTestId("work-item-heading")).toHaveText("Source editing workbench");
   await expect(page).toHaveURL(originalUrl);
   await expect(project).toHaveText("order-e2e");
   await page.goForward();
   await expectQueue(other);
+  await page.goBack();
+  await expect(page).toHaveURL(originalUrl);
+  await project.click();
+  await expectQueue("order-e2e");
+  await expect(page.getByTestId("work-item-row-" + originalId)).toBeFocused();
   expect(mutations).toEqual([]);
 });
 
