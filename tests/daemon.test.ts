@@ -5753,6 +5753,13 @@ describe("daemon control plane", () => {
         unifiedDiff: diff,
         rationale: "test proposal",
       });
+      const absent = coord.readArtifactProposalTarget(runtime, proposal.id);
+      if (absent.length !== 0) throw new Error("absent target returned bytes");
+      fs.writeFileSync(absoluteProposal, "unexpected existing target\\n");
+      let existingRejected = false;
+      try { coord.readArtifactProposalTarget(runtime, proposal.id); } catch { existingRejected = true; }
+      if (!existingRejected) throw new Error("pending new target existence concealed");
+      fs.rmSync(absoluteProposal);
       runStore.appendRunEvent(runtime, run.id, {
         tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
         proposalEventId: proposal.id,

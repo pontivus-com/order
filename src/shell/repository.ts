@@ -320,6 +320,7 @@ const requireProposalPatchTarget = async (
 // Check the exact proposed postimage away from the live repository. A
 // single-target patch can still delete its target or turn it into a symlink.
 const previewProposalPatch = async (
+  repositoryRoot: string,
   canonicalTarget: RepositoryPath,
   target: string,
   baseSha256: Sha256 | null,
@@ -328,9 +329,8 @@ const previewProposalPatch = async (
 ): Promise<Sha256> => {
   const scratch = mkdtempSync(join(tmpdir(), "order-proposal-preview-"));
   try {
-    const bytes = baseSha256 === null ? null : new Uint8Array(readFileSync(target));
-    if (bytes !== null && sha256(bytes) !== Sha256Schema.parse(baseSha256))
-      throw new TypeError("proposal base hash does not match current target bytes");
+    const bytes = readProposalBase(repositoryRoot, canonicalTarget, baseSha256);
+    const executable = bytes !== null && (lstatSync(target).mode & 0o111) !== 0;
     const interpreted = interpretMarkdownProposal(canonicalTarget, baseSha256, bytes, unifiedDiff);
     if (interpreted.kind === "failure") throw new TypeError(interpreted.reason);
     if (bytes !== null) {
@@ -340,8 +340,8 @@ const previewProposalPatch = async (
     await runGit(scratch, ["apply", "--check", "--binary", "-"], patch);
     await runGit(scratch, ["apply", "--binary", "-"], patch);
     const postimage = lstatSync(join(scratch, canonicalTarget), { throwIfNoEntry: false });
-    if (!postimage?.isFile()) {
-      throw new TypeError("proposal must produce a regular target file");
+    if (!postimage?.isFile() || ((postimage.mode & 0o111) !== 0) !== executable) {
+      throw new TypeError("proposal must produce a regular target file with the admitted Git mode");
     }
     const actual = readWorkingTreeFile(scratch, canonicalTarget);
     if (!byteEqual(actual, interpreted.postimage))
@@ -364,18 +364,11 @@ export const verifyProposalPatchAdoption = async (
     canonicalTarget,
     baseSha256 === null,
   );
-  if (baseSha256 === null) {
-    if (existsSync(target)) throw new TypeError("new proposal target already exists");
-  } else {
-    const currentBytes = readFileSync(target);
-    if (sha256(currentBytes) !== Sha256Schema.parse(baseSha256)) {
-      throw new TypeError("proposal base hash does not match current target bytes");
-    }
-  }
+  readProposalBase(repositoryRoot, canonicalTarget, baseSha256);
 
   const patch = new TextEncoder().encode(unifiedDiff);
   await requireProposalPatchTarget(repositoryRoot, patch, canonicalTarget);
-  await previewProposalPatch(canonicalTarget, target, baseSha256, patch, unifiedDiff);
+  await previewProposalPatch(repositoryRoot, canonicalTarget, target, baseSha256, patch, unifiedDiff);
   await runGit(repositoryRoot, ["apply", "--check", "--binary", "-"], patch);
 };
 
@@ -399,9 +392,11 @@ export const adoptProposalPatch = async (
       throw new TypeError("proposal base hash does not match current target bytes");
     }
     const observed = readWorkingTreeFile(repositoryRoot, canonicalTarget);
+    const observedMode = lstatSync(target).mode & 0o777;
     const scratch = mkdtempSync(join(tmpdir(), "order-proposal-reconcile-"));
     try {
       createWorkingTreeFileExclusive(scratch, canonicalTarget, observed);
+      chmodSync(join(scratch, canonicalTarget), observedMode);
       await runGit(scratch, ["apply", "--reverse", "--check", "--binary", "-"], patch);
       await runGit(scratch, ["apply", "--reverse", "--binary", "-"], patch);
       // Reverse application of a new-file patch can remove its empty parent
@@ -418,10 +413,13 @@ export const adoptProposalPatch = async (
         throw new TypeError("observed target differs from exact proposal interpretation");
       await runGit(scratch, ["apply", "--check", "--binary", "-"], patch);
       await runGit(scratch, ["apply", "--binary", "-"], patch);
-      if (!byteEqual(readWorkingTreeFile(scratch, canonicalTarget), observed)) {
-        throw new TypeError("proposal forward replay does not match observed target bytes");
+      const replayMode = lstatSync(join(scratch, canonicalTarget)).mode;
+      if (!byteEqual(readWorkingTreeFile(scratch, canonicalTarget), observed) ||
+          (replayMode & 0o111) !== (observedMode & 0o111)) {
+        throw new TypeError("proposal forward replay does not match observed target bytes and Git mode");
       }
-      if (!byteEqual(readWorkingTreeFile(repositoryRoot, canonicalTarget), observed)) {
+      if (!byteEqual(readWorkingTreeFile(repositoryRoot, canonicalTarget), observed) ||
+          (lstatSync(target).mode & 0o777) !== observedMode) {
         throw new TypeError("proposal target changed during adoption reconciliation");
       }
       return sha256(observed);
@@ -439,18 +437,18 @@ export const adoptProposalPatch = async (
     }
   }
 
-  const expectedPostimage = await previewProposalPatch(canonicalTarget, target, baseSha256, patch, unifiedDiff);
+  const expectedExecutable = baseSha256 !== null && (lstatSync(target).mode & 0o111) !== 0;
+  const expectedPostimage = await previewProposalPatch(repositoryRoot, canonicalTarget, target, baseSha256, patch, unifiedDiff);
   await runGit(repositoryRoot, ["apply", "--check", "--binary", "-"], patch);
-  if (baseSha256 === null
-    ? existsSync(ensureInsideRoot(repositoryRoot, canonicalTarget, true))
-    : sha256(readWorkingTreeFile(repositoryRoot, canonicalTarget)) !== Sha256Schema.parse(baseSha256)) {
-    throw new TypeError("proposal base hash does not match current target bytes");
+  readProposalBase(repositoryRoot, canonicalTarget, baseSha256);
+  if (baseSha256 !== null && ((lstatSync(target).mode & 0o111) !== 0) !== expectedExecutable) {
+    throw new TypeError("proposal target mode changed before adoption");
   }
   await runGit(repositoryRoot, ["apply", "--binary", "-"], patch);
 
   const adoptedTarget = ensureInsideRoot(repositoryRoot, canonicalTarget, false);
   const adoptedHash = sha256(readFileSync(adoptedTarget));
-  if (adoptedHash !== expectedPostimage) {
+  if (adoptedHash !== expectedPostimage || ((lstatSync(adoptedTarget).mode & 0o111) !== 0) !== expectedExecutable) {
     throw new TypeError("adopted proposal does not match the verified postimage");
   }
   return adoptedHash;

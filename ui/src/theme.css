@@ -1443,9 +1443,10 @@
   gap: var(--spacing-2);
   margin-bottom: var(--spacing-2);
 }
-.order-document-change-region-label span {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
+.order-document-change-whole {
+  display: grid;
+  min-width: 0;
+  gap: var(--spacing-2);
 }
 .order-markdown-document-view {
   flex: 1 1 0;

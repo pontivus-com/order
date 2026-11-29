@@ -8080,6 +8080,50 @@ test("Approval retains the inspected package when a different prospective hash i
   await page.getByRole("button",{name:"Close context",exact:true}).click();
 });
 
+test("UAT T03 rejects unavailable or contradictory pending proposal base without an Adopt request", async ({ page, request }) => {
+  await authenticate(page, request);
+  const path = "**/api/run-events/*/proposal-target";
+  let targetMode: "contradictory" | "unavailable" | "actual" = "contradictory";
+  await page.route(path, async route => {
+    if (targetMode === "actual") { await route.continue(); return; }
+    if (targetMode === "contradictory") {
+      await route.fulfill({status: 200, contentType: "application/octet-stream", body: "unexpected target bytes"});
+    } else {
+      // A failed read may not be treated as an absent target. A non-JSON
+      // response also fails the existing strict transport boundary.
+      await route.fulfill({status: 409, contentType: "text/plain", body: "stale base"});
+    }
+  });
+  const mutations: string[] = [];
+  page.on("request", req => {
+    if (/\/api\/run-events\/[^/]+\/(adopt|reject)$/.test(new URL(req.url()).pathname) && req.method() === "POST")
+      mutations.push(req.url());
+  });
+  await openWorkItem(page, "Proposal review");
+  const proposal = page.getByTestId("proposal-review-workspace");
+  const adopt = proposal.getByRole("button", {name:"Adopt", exact:true});
+  const reject = proposal.getByRole("button", {name:"Reject", exact:true});
+  await expect(proposal).toContainText("New proposal target observation did not establish absence");
+  await expect(adopt).toBeDisabled();
+  await expect(reject).toBeEnabled();
+  await expect(proposal.getByRole("button", {name:"View exact diff"})).toBeVisible();
+  targetMode = "unavailable";
+  await page.reload();
+  await expect(proposal).toContainText("Exact proposal base unavailable");
+  await expect(adopt).toBeDisabled();
+  await expect(reject).toBeEnabled();
+  targetMode = "actual";
+  await proposal.getByRole("button", {name:"Retry target inspection"}).click();
+  await expect(adopt).toBeEnabled();
+  const added = proposal.getByTestId("document-change-region").filter({hasText:"Added (+)"});
+  await expect(added).toContainText("proposal");
+  await chooseToolbarTheme(page, "Dark");
+  await expect(added).toBeVisible();
+  await chooseToolbarTheme(page, "Light");
+  await expect(added).toBeVisible();
+  expect(mutations).toEqual([]);
+});
+
 test("proposal decisions are primary, mutation-safe, and Approval keeps sign-off attached to selected material", async ({
   page,
   request,

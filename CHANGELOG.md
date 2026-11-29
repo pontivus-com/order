@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Complete additional SD-02 exact proposal source and proof surfaces: base observation/recovery, Git mode preservation during preview and interrupted reconciliation, complete-document Markdown display with exact source, real Git parity and negative tests, and integrated proposal reference fixture. Verification remains required.
+
 - Remove the redundant WorkItem queue return and obsolete identity navigation region, retain the sole Project breadcrumb and correct its related destination/focus behavior, derived header references and focused multi-Project navigation/dirty-history verification. Address the observed compact-header overflow; exact rendered and behavioral verification remain outstanding.
 
 - Correct the compact header feasibility candidate to preserve primary breadcrumb label room, compact the secondary account name without losing its accessible identity or visible readiness, and cover long WorkItem titles in the focused render matrix. Actual rendered proof remains required.

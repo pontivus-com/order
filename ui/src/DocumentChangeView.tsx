@@ -1,4 +1,5 @@
 import { CodeBlock } from "@astryxdesign/core/CodeBlock";
+import { Markdown } from "@astryxdesign/core/Markdown";
 import type { MarkdownProposalInterpretation } from "../../src/core/markdown-proposal.ts";
 
 import { WorkbenchDisclosure } from "./primitives/WorkbenchDisclosure.tsx";
@@ -30,7 +31,19 @@ export const DocumentChangeView = ({
               <div className="order-document-change-region-label">
                 <strong>{run.kind === "added" ? "Added (+)" : "Removed (−)"}</strong>
               </div>
-              <div className="order-document-change-text">{run.text}</div>
+              {/* An entire added/removed document is an independent Markdown
+                  unit. Mixed runs may cross fences, lists, tables or references:
+                  render exact text instead of reparsing fragments. */}
+              {interpretation.runs.length === 1 ? (
+                <div className="order-document-change-whole">
+                  <Markdown contentWidth="var(--order-prose-max-width)" contentAlign="start">{run.text}</Markdown>
+                  <WorkbenchDisclosure label="View exact changed source" content={
+                    <div className="order-document-change-text">{run.text}</div>
+                  } />
+                </div>
+              ) : (
+                <div className="order-document-change-text">{run.text}</div>
+              )}
               {!run.text.endsWith("\n") && <small>No newline at end of file</small>}
             </section>
           ))}

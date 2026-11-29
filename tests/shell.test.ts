@@ -871,6 +871,64 @@ describe("repository shell", () => {
     expect(JSON.parse(result)).toMatchObject({ rejected: true, preserved: true });
   });
 
+  it("T03 matches actual Git patches and interrupted replay for exact Markdown bytes and modes", () => {
+    const fixtures = [
+      { path: "café space.md", before: "\ufeff# H\r\nold\r\nlast", after: "\ufeff# H\r\nnew\r\nlast\n", mode: 0o644, quote: "true" },
+      { path: "quoted \"path\".md", before: "# Title\n\n| A | B |\n|---|---|\n| old | 2 |\n\n```ts\nlet x = 1;\n```\n", after: "# Title\n\n| A | B |\n|---|---|\n| new | 2 |\n\n```ts\nlet x = 2;\n```\n", mode: 0o755, quote: "false" },
+      { path: "empty-existing.md", before: "", after: "new\n", mode: 0o644, quote: "true" },
+      { path: "delete-content.md", before: "remove\n", after: "", mode: 0o644, quote: "true" },
+      { path: "new empty.md", before: null, after: "", mode: 0o644, quote: "true" },
+      { path: "new café.md", before: null, after: "new without LF", mode: 0o644, quote: "false" },
+    ] as const;
+    for (const fixture of fixtures) {
+      const root = tempDir("order-proposal-git-parity-");
+      initGitRepo(root);
+      run(["git", "config", "core.quotePath", fixture.quote], root);
+      const target = join(root, fixture.path);
+      if (fixture.before !== null) {
+        writeFileSync(target, fixture.before, {mode: fixture.mode});
+        run(["git", "add", "--", fixture.path], root);
+        run(["git", "commit", "-qm", "exact base"], root);
+      }
+      writeFileSync(target, fixture.after, {mode: fixture.mode});
+      const diff = fixture.before === null
+        ? run(["git", "diff", "--no-index", "--binary", "--", "/dev/null", fixture.path], root, {allowFailure: true})
+        : run(["git", "diff", "--binary", "--no-ext-diff", "--no-textconv", "--", fixture.path], root);
+      expect(diff.status).toBe(fixture.before === null ? 1 : 0);
+      expect(diff.stdout.length).toBeGreaterThan(0);
+      if (fixture.before === null) rmSync(target);
+      else writeFileSync(target, fixture.before);
+      const result = JSON.parse(bunEval(`
+        const r = await import("./src/shell/repository.ts");
+        const rt = await import("./src/shell/runtime.ts");
+        const core = await import("./src/core/markdown-proposal.ts");
+        const fs = await import("node:fs");
+        const root = ${JSON.stringify(root)}, path = ${JSON.stringify(fixture.path)};
+        const before = ${JSON.stringify(fixture.before)}, after = ${JSON.stringify(fixture.after)};
+        const patch = ${JSON.stringify(diff.stdout)};
+        const base = before === null ? null : rt.sha256Text(before);
+        const bytes = r.readProposalBase(root, path, base);
+        const exact = core.interpretMarkdownProposal(path, base, bytes, patch);
+        if (exact.kind !== "success") throw new Error(exact.reason);
+        const encoder = new TextEncoder();
+        const reconstruct = (excluded) => encoder.encode(exact.runs.filter(run => run.kind !== excluded).map(run => run.text).join(""));
+        const expected = encoder.encode(after);
+        if (!rt.byteEqual(exact.postimage, expected) ||
+            !rt.byteEqual(reconstruct("removed"), expected) ||
+            !rt.byteEqual(reconstruct("added"), bytes ?? encoder.encode(""))) throw new Error("roundtrip mismatch");
+        await r.verifyProposalPatchAdoption(root, path, base, patch);
+        if (before === null ? fs.existsSync(root + "/" + path) : fs.readFileSync(root + "/" + path, "utf8") !== before)
+          throw new Error("verification mutated live base");
+        const adopted = await r.adoptProposalPatch(root, path, base, patch);
+        const replayed = await r.adoptProposalPatch(root, path, base, patch, true);
+        console.log(JSON.stringify({adopted, replayed, bytes: fs.readFileSync(root + "/" + path, "utf8"), mode: fs.statSync(root + "/" + path).mode & 0o111}));
+      `, process.cwd()));
+      expect(result.adopted).toBe(result.replayed);
+      expect(result.bytes).toBe(fixture.after);
+      expect(result.mode).toBe(fixture.mode & 0o111);
+    }
+  });
+
   it("adopts exactly one proposal target and rejects symlink targets", () => {
     const root = tempDir("order-adopt-");
     initGitRepo(root);

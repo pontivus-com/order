@@ -74,7 +74,8 @@ export const interpretMarkdownProposal = (
       }
       if (patch[cursor]?.startsWith("index ")) {
         const index = /^index ([0-9a-f]{4,64})\.\.([0-9a-f]{4,64})(?: (100644|100755))?$/.exec(patch[cursor]!);
-        if (index === null || /^0+$/.test(index[1]!) !== newFile || /^0+$/.test(index[2]!))
+        if (index === null || /^0+$/.test(index[1]!) !== newFile || /^0+$/.test(index[2]!) ||
+            (newFile && index[3] !== undefined && index[3] !== "100644"))
           return invalid("unsupported index metadata");
         cursor++;
         // Git represents a newly created empty regular file without hunks.
@@ -111,6 +112,8 @@ export const interpretMarkdownProposal = (
       let newRemaining = Number(hunk[4] ?? "1");
       const start = lineIndex(Number(hunk[1]), oldRemaining);
       const newStart = lineIndex(Number(hunk[3]), newRemaining);
+      // Git line coordinates describe LF-delimited lines, not Unicode
+      // code points or normalized Markdown. Do not relocate either side.
       if (start < oldPosition || start > source.length || oldRemaining > source.length - start ||
           (oldRemaining === 0 && newRemaining === 0)) return invalid("invalid or overlapping old hunk range");
       while (oldPosition < start) append("context", source[oldPosition++]!);

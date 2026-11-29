@@ -37,6 +37,8 @@ export const ProposalReview = ({
     queryFn: () => api.readProposalTarget(selection.eventId),
     enabled: proposal !== null,
     retry: false,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
   });
   const disposition = proposal === null
     ? null : proposalDispositionFor(events, selection.eventId);
@@ -52,7 +54,10 @@ export const ProposalReview = ({
       else await api.rejectProposal(selection.eventId);
     },
     onSuccess: async () => { await invalidate(); onBack(); },
-    onError: async (error) => { onMutationError?.(error); await invalidate(); },
+    onError: async (error) => {
+      onMutationError?.(error);
+      await Promise.all([invalidate(), targetQuery.refetch()]);
+    },
   });
 
   if (eventsQuery.isPending) return <WorkbenchState kind="loading" title="Loading proposal review…" />;
@@ -61,8 +66,10 @@ export const ProposalReview = ({
   if (proposal === null) return <WorkbenchState kind="empty" title="Proposal is no longer available"
     description="Return to the owning workflow step to select a current proposal event." />;
   const interpretation = targetQuery.data !== undefined && !targetQuery.isError
-    ? interpretMarkdownProposal(proposal.targetPath, proposal.baseSha256,
-        proposal.baseSha256 === null ? null : targetQuery.data, proposal.unifiedDiff)
+    ? proposal.baseSha256 === null && targetQuery.data.length !== 0
+      ? { kind: "failure" as const, reason: "New proposal target observation did not establish absence." }
+      : interpretMarkdownProposal(proposal.targetPath, proposal.baseSha256,
+          proposal.baseSha256 === null ? null : targetQuery.data, proposal.unifiedDiff)
     : null;
 
   const ownsDecision = selection.runId === currentRunId && currentInteraction?.tag === "OPEN";
