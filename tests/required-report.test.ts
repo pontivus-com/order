@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { requiredCaseNames, mandatoryTitle } from "./required-case-inventory.ts";
+import { requiredCaseNames, mandatoryTitle, requiredOpenCodeCaseNames, openCodeIntegrationSuite } from "./required-case-inventory.ts";
 import { verifyRequiredReport } from "./required-report.ts";
 const root = "/candidate";
 const name = mandatoryTitle + " OC-01";
@@ -25,6 +25,18 @@ describe("required certification report rejection", () => {
     report([{ ...file([passed]), status: "failed" }]),
   ])("rejects incomplete, foreign, duplicate, skipped or unsuccessful reports %#", value => {
     expect(() => verifyRequiredReport(value, root, [name], 100)).toThrow();
+  });
+  it("requires every exact OpenCode integration assertion on the same report", () => {
+    const expected = [name, ...requiredOpenCodeCaseNames];
+    const entries = requiredOpenCodeCaseNames.map(fullName => ({fullName,status:"passed"}));
+    const integration = file(entries, root + "/" + openCodeIntegrationSuite);
+    expect(verifyRequiredReport(report([file([passed]), integration]), root, expected, 100)).toEqual([...expected].sort());
+    for (const invalid of [
+      file(entries.slice(1), root + "/" + openCodeIntegrationSuite),
+      file([{...entries[0],status:"skipped"}, ...entries.slice(1)], root + "/" + openCodeIntegrationSuite),
+      file(entries, root + "/tests/other.test.ts"),
+      file([...entries,entries[0]], root + "/" + openCodeIntegrationSuite),
+    ]) expect(() => verifyRequiredReport(report([file([passed]),invalid]),root,expected,100)).toThrow();
   });
   it("does not permit shrinking or duplicating the canonical matrix", () => {
     const matrix = "### 14.4 Required permanent test matrix\n" +

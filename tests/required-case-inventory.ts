@@ -1,6 +1,33 @@
 // Certification identities, not substitutes for their actual assertion bodies.
 export const mandatorySuite = "tests/productive-certification.test.ts";
 export const mandatoryTitle = "Order required certification";
+
+// OC-60 binds the entire independently maintained OpenCode integration suite.
+// Explicit names make removed, filtered, skipped and renamed tests fail closed.
+export const openCodeIntegrationSuite = "tests/opencode.test.ts";
+export const openCodeIntegrationTitle = "OpenCode shell";
+export const requiredOpenCodeCaseNames = [
+  "builds a private provider environment and preserves slash-bearing model ids",
+  "fails closed on system config, unresolved AGENTS authority, and signed instruction mutation",
+  "requires exact ArtifactRef bytes for every admitted AGENTS.md",
+  "creates a signed-scope edit envelope with immutable-path hard denies",
+  "derives exact pinned MCP namespaces and trusted integration permissions",
+  "lists only enabled exact models from the private V2 catalog",
+  "waits for account integration registration before reading saved accounts",
+  "projects an empty account set through the real pinned OpenCode account-control process",
+  "runs exact OpenCode 2.2.6 through Order production admission with Drive deterministic simulation",
+  "projects and mutates saved accounts only through safe integration state",
+  "grants external-directory access only to STAGE reference roots",
+  "exercises the productive-turn contract through the fake OpenCode fixture",
+  "uses exactly one deny-all format repair and restores productive permissions",
+  "redacts and bounds provider stderr while recording invalid-output diagnostics",
+  "executes guided login without preselecting a provider",
+  "completes guided setup and reuses a valid persisted configuration",
+  "deterministically migrates current v3 configuration to v4 without prompting",
+  "retains an exact v1 target and provisions its missing manifest without prompting",
+  "upgrades broad v1 target roots from persisted WorkItem repository evidence",
+  "executes provider login through exact standalone argv in the private namespace",
+].map(title => openCodeIntegrationTitle + " " + title);
 export const additionalCaseIds = [
   "PV-BOOT", "PV-AUTH", "PV-SETTINGS", "PV-ACCOUNT", "PV-INTAKE",
   "PV-SOURCE", "PV-GIT", "PV-APPROVAL", "PV-QA", "PV-TASK",

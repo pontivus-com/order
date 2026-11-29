@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { mandatoryTitle } from "./required-case-inventory.ts";
+import { mandatoryTitle, requiredOpenCodeCaseNames, openCodeIntegrationSuite } from "./required-case-inventory.ts";
+import { verifyRequiredReport } from "./required-report.ts";
 import { z } from "zod";
 import { ArtifactRefSchema, ExecutionTaskSchema, RunEventPayloadSchema, RunSchema, RunEventSchema, ApprovalSchema, SignoffPackageSchema } from "../src/core/contracts.ts";
 import { driveScenarioSchema } from "./drive-scenario-contract.ts";
@@ -862,6 +863,53 @@ describe(mandatoryTitle, () => {
     expect(callers).toEqual(["src/shell/opencode.ts"]);
     expect(read("src/shell/opencode.ts")).toMatch(/const createBoundOpenCodeSession\s*=/);
   });
+  it("OC-60", () => {
+    // This assertion alone cannot establish OC-60. The outer required runner
+    // validates the exact full integration suite in the same fresh report.
+    expect(process.env.PONTIVUS_ORDER_REQUIRE_OPENCODE_DRIVE).toBe("1");
+    expect(process.env.PONTIVUS_ORDER_OPENCODE_BIN).toBeTruthy();
+    expect(process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT).toBeTruthy();
+    expect(requiredOpenCodeCaseNames).not.toHaveLength(0);
+    const candidate=spawnSync("git",["rev-parse","HEAD"],{encoding:"utf8"});
+    expect(candidate.status).toBe(0);
+    if(process.env.ORDER_REQUIRED_CANDIDATE_SHA)expect(candidate.stdout.trim()).toBe(process.env.ORDER_REQUIRED_CANDIDATE_SHA);
+  });
+  it("PV-RUNNER",()=>{
+    const root=mkdtempSync(join(tmpdir(),"order-runner-negative-"));roots.push(root);
+    const env={...process.env,RUNNER_TEMP:root,GITHUB_ACTIONS:"false"};
+    delete (env as NodeJS.ProcessEnv).GITHUB_OUTPUT;
+    delete (env as NodeJS.ProcessEnv).ORDER_REQUIRED_CANDIDATE_SHA;
+    const invoke=(argv:string[],overrides:NodeJS.ProcessEnv,expected:string)=>{
+      const result=spawnSync("bun",["tests/run-required-verification.ts",...argv],{
+        env:{...env,...overrides},encoding:"utf8",timeout:30_000,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(expected);
+    };
+    invoke(["--filter"],{},"accepts no filters");
+    invoke([],{PONTIVUS_ORDER_OPENCODE_BIN:""},"Required environment missing: PONTIVUS_ORDER_OPENCODE_BIN");
+    invoke([],{PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT:""},"Required environment missing: PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT");
+    invoke([],{ORDER_REQUIRED_CANDIDATE_SHA:"0".repeat(40)},"exact clean CI candidate");
+    const wrongBinary=join(root,"wrong-opencode");
+    writeFileSync(wrongBinary,"#!/bin/sh\nprintf 'opencode v0.0.0\\n'\n",{mode:0o700});
+    invoke([],{PONTIVUS_ORDER_OPENCODE_BIN:wrongBinary},"OpenCode required");
+    const expected=[...requiredOpenCodeCaseNames];
+    const report={success:true,startTime:100,testResults:[{name:process.cwd()+"/"+openCodeIntegrationSuite,status:"passed",
+      assertionResults:expected.map(fullName=>({fullName,status:"passed"}))}]};
+    expect(verifyRequiredReport(report,process.cwd(),expected,100)).toEqual([...expected].sort());
+    expect(()=>verifyRequiredReport({...report,startTime:99},process.cwd(),expected,100)).toThrow();
+    expect(()=>verifyRequiredReport({...report,testResults:[]},process.cwd(),expected,100)).toThrow();
+    expect(()=>verifyRequiredReport({...report,success:false},process.cwd(),expected,100)).toThrow();
+    const [first,...rest]=report.testResults[0]!.assertionResults;
+    for(const assertionResults of [[{...first,status:"skipped"},...rest],[...rest],[first,first,...rest]])
+      expect(()=>verifyRequiredReport({...report,testResults:[{...report.testResults[0],assertionResults}]},process.cwd(),expected,100)).toThrow();
+    const release=read(".github/workflows/release.yml"),ci=read(".github/workflows/ci.yml");
+    for(const workflow of [release,ci])expect(workflow).toContain("run: bun tests/run-required-verification.ts");
+    expect(release).toContain("tests/opencode.test.ts");
+    expect(release).toContain("tests/required-report.test.ts");
+    expect(read("pontivus-order.toml")).toContain('argv = ["bun", "tests/run-required-verification.ts"]');
+  },180_000);
   it("OC-62", () => {
     const violations = [...sourceFiles("src"), ...sourceFiles("ui/src")].filter(path =>
       /(?:session\.instruction|instruction\.create)\s*(?:\.|\()/g.test(read(path)));

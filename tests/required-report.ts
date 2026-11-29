@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { mandatorySuite, mandatoryTitle } from "./required-case-inventory.ts";
+import { mandatorySuite, mandatoryTitle, openCodeIntegrationSuite, openCodeIntegrationTitle } from "./required-case-inventory.ts";
 
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -53,9 +53,13 @@ export function verifyRequiredReport(
       if (!["passed", "pending", "skipped", "todo", "disabled"].includes(assertion.status)) {
         throw new Error("Unsuccessful assertion: " + assertion.fullName);
       }
-      const mandatory = path === mandatorySuite || assertion.fullName.startsWith(mandatoryTitle + " ");
+      const integrationRequired = expectedNames.some(name => name.startsWith(openCodeIntegrationTitle + " "));
+      const integration = integrationRequired && (path === openCodeIntegrationSuite ||
+        assertion.fullName.startsWith(openCodeIntegrationTitle + " "));
+      const mandatory = integration || path === mandatorySuite || assertion.fullName.startsWith(mandatoryTitle + " ");
       if (!mandatory) continue;
-      if (path !== mandatorySuite || !expected.has(assertion.fullName)) {
+      const requiredSuite = integration ? openCodeIntegrationSuite : mandatorySuite;
+      if (path !== requiredSuite || !expected.has(assertion.fullName)) {
         throw new Error("Unexpected required assertion: " + path + ": " + assertion.fullName);
       }
       if (actual.has(assertion.fullName)) throw new Error("Duplicate required assertion: " + assertion.fullName);
