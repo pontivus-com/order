@@ -94,6 +94,7 @@
 }
 .order-application-orientation {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   gap: var(--spacing-1);
   min-width: 0;
@@ -110,18 +111,18 @@
 }
 .order-workbench-toolbar-project,
 .order-workbench-current-destination {
-  display: flex;
+  display: grid;
   align-items: center;
   gap: var(--spacing-1);
-  min-width: 0;
+  min-width: min-content;
 }
 .order-workbench-toolbar-project {
+  grid-template-columns: auto minmax(3ch, 1fr) auto;
   flex: 0 1 auto;
   max-width: 32ch;
 }
 .order-workbench-toolbar-project > a {
   min-width: 0;
-  flex: 1 1 auto;
 }
 .order-workbench-project-label,
 .order-workbench-destination-label {
@@ -133,6 +134,7 @@
   font-size: var(--font-size-sm);
 }
 .order-workbench-current-destination {
+  grid-template-columns: auto minmax(2ch, 1fr);
   flex: 1 1 auto;
 }
 .order-workbench-destination-label {
@@ -1627,7 +1629,18 @@
   .order-workbench-toolbar-project { max-width: 20ch; flex: 1 1 auto; }
   .order-workbench-current-destination { flex: 0 2 auto; }
   .order-workbench-toolbar-utilities { gap: var(--spacing-1); }
-  .order-workbench-account-label { max-width: 8ch; }
+  /* Compact secondary identity before the primary breadcrumb. Keep its
+     complete text in the link's accessible name and on the account title. */
+  .order-workbench-account-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .order-workbench-toolbar-theme { border: 0; }
   .order-queue-search {
     width: auto;

@@ -107,7 +107,7 @@ export const WorkbenchToolbar = ({
       <nav className="order-workbench-toolbar-utilities" data-testid="workbench-utilities"
         aria-label="Application utilities">
         {account === undefined ? null : (
-          <div className="order-workbench-toolbar-account">
+          <div className="order-workbench-toolbar-account" title={account.label}>
             <WorkbenchUtilityLink label="OpenCode"
               detail={
                 <span className="order-workbench-account-detail">

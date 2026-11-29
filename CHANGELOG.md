@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Correct the compact header feasibility candidate to preserve primary breadcrumb label room, compact the secondary account name without losing its accessible identity or visible readiness, and cover long WorkItem titles in the focused render matrix. Actual rendered proof remains required.
+
 - Add focused pinned header rendering and geometry diagnostics for SD-01 across destinations, viewport classes, theme and Project/account states; separate design feasibility from productive certification. No visual acceptance or task closure implied.
 
 - Harden UAT historical scope fitness against concealed staged changes, file-kind/mode substitution and any grant of protected campaign and signed evidence paths; prove the negative cases using real Git fixtures.

@@ -1511,6 +1511,8 @@ test("UAT T01 pinned header rendered feasibility", async ({ page, request }, tes
     await expect(current).toHaveText(title);
     await expect(account).toContainText(accountMode === "ready" ? "Ready" : "Needs sign-in");
     await expect(account).toContainText(longAccount);
+    await expect(account).toHaveAccessibleName(new RegExp(longAccount));
+    await expect(account.getByText(accountMode === "ready" ? "Ready" : "Needs sign-in", { exact: true })).toBeVisible();
     await chooseToolbarTheme(page, theme);
     if (theme === "System") await expect(page.locator("html")).not.toHaveAttribute("data-theme");
     else await expect(page.locator("html")).toHaveAttribute("data-theme", theme.toLowerCase());
@@ -1570,6 +1572,9 @@ test("UAT T01 pinned header rendered feasibility", async ({ page, request }, tes
       await openWorkItem(page, "Awaiting sign-off");
       for (const theme of ["Light", "Dark", "System"] as const)
         await capture("multi-workitem-" + width + "-" + theme, width, "Awaiting sign-off", theme);
+      await page.goto("/");
+      await openWorkItem(page, "Long lifecycle editing workbench narrow");
+      await capture("long-workitem-" + width, width, "Long lifecycle editing workbench narrow", "Light");
       await page.goto("/settings/repositories?project=order-e2e");
       await expect(switcher).toBeVisible();
       for (const theme of ["Light", "Dark", "System"] as const)
