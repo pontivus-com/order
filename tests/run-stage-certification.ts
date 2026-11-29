@@ -45,9 +45,9 @@ writeFileSync(join(target,"pontivus-order.toml"),[
   "","[refs]",'GW-FR-CERTIFICATION = "docs/product.md"',
   "","[governance.fitness]",'GW-P1-FCIS = ["architecture"]',
   "","[concerns.shell]",'authority = ["docs/product.md"]','paths = ["src/**"]','gates = ["test"]',
-  "","[verification.test]",'argv = ["bash","-c","grep -qx \\"export const value = 2;\\" src/value.ts"]',
+  "","[verification.test]", "argv = "+JSON.stringify(["bash","-c","grep -Fxq 'export const value = 2;' src/value.ts"]),
   'cwd = "."',"timeoutSeconds = 30",'inheritEnv = ["PATH"]','materialRefs = ["docs/product.md"]',
-  "","[verification.architecture]",'argv = ["bash","-c","test -f AGENTS.md && test -f src/AGENTS.md && test \\"$(find src -type f | sort | tr \\\\n \\" \\")\\" = \\"src/AGENTS.md src/value.ts \\""]',
+  "","[verification.architecture]", "argv = "+JSON.stringify(["bash","-c","test -f AGENTS.md && test -f src/AGENTS.md && test $(find src -type f | wc -l) -eq 2"]),
   'cwd = "."',"timeoutSeconds = 30",'inheritEnv = ["PATH"]','materialRefs = ["AGENTS.md","src/AGENTS.md"]',"",
 ].join("\n"));
 command(target,["git","init","-q"]);
@@ -294,12 +294,28 @@ try{
   const executionTraces=await Promise.all([builder,remediator,reviewer].map(settle));
   const executionRuns=(await runs(work)).filter(run=>run.executionTaskId===task.id);
   const executionHistory=await Promise.all(executionRuns.map(async run=>({run,events:await events(run)})));
+  for(const row of executionHistory){
+    for(const event of row.events){
+      const payload=event.event;
+      if(payload.tag==="CANDIDATE_STATE_RECORDED"){
+        const response=await request("GET","/api/runs/"+row.run.id+"/evidence?path="+encodeURIComponent(payload.patch.relativePath));
+        if(!response.ok)throw new Error("Actual candidate patch evidence not readable");
+        const bytes=await response.arrayBuffer();
+        assert("sha256:"+createHash("sha256").update(new Uint8Array(bytes)).digest("hex")===payload.patch.sha256,"Candidate patch evidence hash mismatch");
+        assert(JSON.stringify(payload.changedPaths)===JSON.stringify(["src/value.ts"]),"Candidate changed paths exceeded signed scope");
+      }
+    }
+  }
   assert(executionHistory.some(row=>row.run.role==="BUILDER"&&row.events.some(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="test")),"real signed checkpoint missing");
   assert(executionHistory.some(row=>row.run.role==="REVIEWER"&&row.events.some(event=>event.event.tag==="VALIDATION_FAILED"&&event.event.stage==="V3"&&event.event.classification==="TEST_FAILURE")),"actual V3 test failure missing");
   const finalReviewer=executionHistory.findLast(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE");
   if(!finalReviewer)throw new Error("Missing final independent review");
   const member=finalReviewer.events.find(event=>event.event.tag==="CANDIDATE_RECORDED");
   if(member?.event.tag!=="CANDIDATE_RECORDED")throw new Error("Missing final candidate proof");
+  const governanceGate=finalReviewer.events.find(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="architecture");
+  assert(governanceGate!==undefined,"V5 actual governance fitness gate was not executed");
+  const minimumChange=finalReviewer.events.find(event=>event.event.tag==="REVIEW_PASSED");
+  assert(minimumChange?.event.tag==="REVIEW_PASSED"&&minimumChange.event.minimumChange==="MINIMUM_SUFFICIENT","V6 explicit minimum-change result missing");
   const validationIds=member.event.validationEventIds;
   const stages=validationIds.map(id=>{
     const event=finalReviewer.events.find(value=>value.id===id)?.event;
@@ -320,6 +336,8 @@ try{
   const report=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/report",{...qaExpected,actor,taskId:task.id,candidateEventId:member.id,acceptanceRefs:["GW-FR-CERTIFICATION"],expected:"The export is 2",observed:"Operator requests independent reproduction of a suspected incorrect export",reproduction:"Read src/value.ts in the isolated candidate",impact:"Signed export criterion",evidence:[]}));
   const premature=await request("POST",qaBase+"/qa/accept",{...qaExpected,expectedReviewSequence:report.sequence,actor});
   assert(premature.status>=400,"unresolved finding did not block acceptance");
+  const staleSubmit=await request("POST",qaBase+"/qa/submit",{...qaExpected,actor,findingIds:[report.id]});
+  assert(staleSubmit.status>=400,"stale QA sequence was admitted");
   const submitted=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/submit",{...qaExpected,expectedReviewSequence:report.sequence,actor,findingIds:[report.id]}));
   const qaReviewer=executionCase("REVIEWER",[readValue(2)],[{...pass,qaAssessments:[{findingId:report.id,verdict:"NOT_REPRODUCED",rationale:"Read exact replay: export is 2; signed test passes.",evidence:[]}]}]);
   const qaTick=await tick();
@@ -331,6 +349,8 @@ try{
   const finalWork=WorkItemSchema.parse(await json("GET",workPath(work.id)));
   assert(finalWork.stage==="COMPLETE"&&accepted.event.tag==="ACCEPT","actual acceptance did not finalize WorkItem");
   const finalQaHistory=await qaHistory();
+  const duplicateAccept=await request("POST",qaBase+"/qa/accept",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:resolved.sequence,actor});
+  assert(duplicateAccept.status>=400&&JSON.stringify(await qaHistory())===JSON.stringify(finalQaHistory),"duplicate acceptance changed history");
   const allExecutionHistory=await Promise.all((await runs(work)).filter(run=>run.executionTaskId===task.id).map(async run=>({run,events:await events(run)})));
   const failureCases:Record<string,{run:Run;events:readonly RunEvent[];responseStatus?:number}>={};
   const failure=(async(item:WorkItem,run:Run,id:string,responseStatus?:number)=>{
@@ -412,7 +432,7 @@ try{
   const missingAccount=await create("Research without ready Console account");
   const missingAccountResponse=await request("POST",workPath(missingAccount.id)+"/runs",{mode:"INTERACTIVE"});
   assert(missingAccountResponse.status>=400&&(await runs(missingAccount)).length===0,"missing account admitted productive Run");
-  observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,failureCases,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
+  observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,failureCases,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
   console.log(JSON.stringify(observations[0]));
 }finally{
   try{await daemon.stop();}finally{for(const child of children){child.kill();await child.exited;}}

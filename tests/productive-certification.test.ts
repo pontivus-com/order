@@ -231,7 +231,7 @@ const stageCertification=()=>{
     failureCases:z.record(z.string(),z.object({run:RunSchema,events:z.array(RunEventSchema),responseStatus:z.number().optional()})),
     restart:z.object({interrupted:RunSchema,interruptedEvents:z.array(RunEventSchema),retry:RunSchema}),
     account:z.object({blockedAccounts:OpenCodeAccountStateSchema,activeRejections:z.array(z.number()),renamed:OpenCodeAccountStateSchema,removed:OpenCodeAccountStateSchema,unready:InstallationReadinessSchema,missingAccountStatus:z.number()}),
-    execution:z.object({executionHistory:z.array(z.object({run:RunSchema,events:z.array(RunEventSchema)})),stages:z.array(z.string()).length(8),qaHistory:z.array(CandidateReviewEventSchema),accepted:CandidateReviewEventSchema,copyValue:z.string(),targetValue:z.string()}),
+    execution:z.object({executionHistory:z.array(z.object({run:RunSchema,events:z.array(RunEventSchema)})),stages:z.array(z.string()).length(8),qaHistory:z.array(CandidateReviewEventSchema),accepted:CandidateReviewEventSchema,prematureStatus:z.number(),staleSubmitStatus:z.number(),duplicateAcceptStatus:z.number(),copyValue:z.string(),targetValue:z.string()}),
   }).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
   return result;
 };
@@ -662,6 +662,35 @@ describe(mandatoryTitle, () => {
     expect(proof.blockedAccounts.activeAccountId).not.toBeNull();
     expect(proof.blockedAccounts.mutationBlockers).toContain("ACTIVE_RUN");
     expect(proof.activeRejections.every(status=>status>=400)).toBe(true);
+  },920_000);
+  it("PV-V3",()=>{
+    const proof=stageEvidence().execution;
+    expect(proof.executionHistory.some(row=>row.events.some(event=>event.event.tag==="VALIDATION_FAILED"&&event.event.stage==="V3"&&event.event.classification==="TEST_FAILURE"))).toBe(true);
+    expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE"&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V3"))).toBe(true);
+  },920_000);
+  it("PV-V4",()=>{
+    const proof=stageEvidence().execution;
+    const final=proof.executionHistory.find(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE")!;
+    expect(final.events.some(event=>event.event.tag==="REVIEW_PASSED")).toBe(true);
+    expect(final.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V4")).toBe(true);
+    const role=roleEvidence("REVIEWER");
+    expect(role.evidence.after.patchSha256).toBe(role.evidence.before.patchSha256);
+    expect(role.results.slice(1,6).every(result=>result.content.includes("Permission denied"))).toBe(true);
+  },920_000);
+  it("PV-V5",()=>{
+    const proof=stageEvidence().execution;
+    expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.events.some(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="architecture")&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V5"))).toBe(true);
+    expect(proof.targetValue).toBe("export const value = 1;\n");
+  },920_000);
+  it("PV-V6",()=>{
+    const proof=stageEvidence().execution;
+    expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.events.some(event=>event.event.tag==="REVIEW_PASSED"&&event.event.minimumChange==="MINIMUM_SUFFICIENT"&&event.event.minimumChangeSummary===null)&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V6"))).toBe(true);
+  },920_000);
+  it("PV-V7",()=>{
+    const proof=stageEvidence().execution;
+    expect(proof.stages).toEqual(["V0","V1","V2","V3","V4","V5","V6","V7"]);
+    expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE"&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V7"))).toBe(true);
+    expect(proof.copyValue).toBe("export const value = 2;\n");
   },920_000);
   it("OC-56", () => {
     for (const path of ["src/daemon/stage.ts","src/daemon/execution.ts"]) {
