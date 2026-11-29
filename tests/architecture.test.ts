@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, matchesGlob, relative, resolve } from "node:path";
 
@@ -148,23 +148,25 @@ const verifyCampaignReviewedInputs = (
     }
     return entries;
   };
-  const readLiveInputs = (includeExcluded = false): ReadonlyMap<string, string> => {
+  const readLiveInputs = (includeExcluded = false, source: "working" | "index" = "working"): ReadonlyMap<string, string> => {
     const entries = new Map<string, string>();
     for (const entry of git(["ls-files", "--stage", "-z"]).split("\0").filter(Boolean)) {
-      const match = entry.match(/^(100644|100755|120000) [0-9a-f]{40} 0\t([^\t\r\n]+)$/);
-      if (!match?.[1] || !match[2]) throw new Error("unmerged or unsupported tracked input");
-      const [, mode, path] = match;
+      const match = entry.match(/^(100644|100755|120000) ([0-9a-f]{40}) 0\t([^\t\r\n]+)$/);
+      if (!match?.[1] || !match[2] || !match[3]) throw new Error("unmerged or unsupported tracked input");
+      const [, mode, sha, path] = match;
       if (!includeExcluded && excluded.has(path)) continue;
-      const bytes = mode === "120000"
-        ? Buffer.from(readlinkSync(join(root, path)), "utf8")
-        : readFileSync(join(root, path));
-      // Also reject unstaged executable-bit drift, not merely index modes.
-      if (mode !== "120000") {
-        const actualMode = (statSync(join(root, path)).mode & 0o111) !== 0 ? "100755" : "100644";
-        entries.set(path, actualMode + "\t" + hashBlob(bytes));
-      } else {
-        entries.set(path, mode + "\t" + hashBlob(bytes));
+      if (source === "index") {
+        entries.set(path, mode + "\t" + sha);
+        continue;
       }
+      // Compare the actual filesystem entry, not the index's file kind or
+      // stat() through a substituted symlink. Reject unsupported file types.
+      const target = join(root, path);
+      const actual = lstatSync(target);
+      if (!actual.isFile() && !actual.isSymbolicLink()) throw new Error("unsupported working input: " + path);
+      const actualMode = actual.isSymbolicLink() ? "120000" : (actual.mode & 0o111) !== 0 ? "100755" : "100644";
+      const bytes = actual.isSymbolicLink() ? Buffer.from(readlinkSync(target), "utf8") : readFileSync(target);
+      entries.set(path, actualMode + "\t" + hashBlob(bytes));
     }
     return entries;
   };
@@ -186,10 +188,19 @@ const verifyCampaignReviewedInputs = (
     git(["merge-base", "--is-ancestor", remediation.historicalCandidate, "HEAD"]);
     const historical = readCommitInputs(remediation.historicalCandidate, true);
     const live = readLiveInputs(true);
-    const drift = campaignInputDifferences(historical, live, remediation.allowedPaths);
+    const index = readLiveInputs(true, "index");
+    const drift = [...new Set([
+      ...campaignInputDifferences(historical, live, remediation.allowedPaths),
+      ...campaignInputDifferences(historical, index, remediation.allowedPaths),
+    ])].sort();
     if (drift.length !== 0) throw new Error("remediation changed out-of-scope inputs: " + drift.join(", "));
-    if ([campaignPlanPath, readinessPath, join(campaignDirectory, "implementation-plan.md")].some(path =>
-        remediation.allowedPaths.has(path) || historical.get(path) === undefined || historical.get(path) !== live.get(path))) {
+    const protectedPaths = [campaignPlanPath, readinessPath, ...[
+      "research.md", "requirements.md", "solution-design.md", "implementation-plan.md",
+      "0.6.0-concern-coverage-ledger.md",
+    ].map(path => join(campaignDirectory, path))];
+    if (protectedPaths.some(path =>
+        remediation.allowedPaths.has(path) || historical.get(path) === undefined ||
+        historical.get(path) !== live.get(path) || historical.get(path) !== index.get(path))) {
       throw new Error("remediation must preserve original campaign control and signed artifacts");
     }
     if (git(["ls-files", "--others", "--exclude-standard"]).trim() !== "") {
@@ -406,7 +417,10 @@ describe("architecture fitness", () => {
         scope: ["a.ts", "CHANGELOG.md", ...Array.from({ length: 60 }, (_, i) => "scope-" + i)],
         exclusions: ["protected.md", ...Array.from({ length: 57 }, (_, i) => "excluded-" + i)],
       }] }) + "\n\x60\x60\x60\n";
+      const retainedNames = ["research.md", "requirements.md", "solution-design.md", "0.6.0-concern-coverage-ledger.md"];
+      const retainedEntries = retainedNames.map(name => [ "item/" + name, "100644\t" + blob(name + "\n") ] as const);
       const baselineInputs = new Map([
+        ...retainedEntries,
         ["a.ts", "100644\t" + blob("old\n")],
         ["protected.md", "100644\t" + blob("protected\n")],
         [planPath, "100644\t" + blob(plan)],
@@ -424,6 +438,7 @@ describe("architecture fitness", () => {
       write("protected.md", "protected\n");
       write("CHANGELOG.md", "old changelog\n");
       write(planPath, plan);
+      for (const name of retainedNames) write("item/" + name, name + "\n");
       write(readinessPath, ready);
       write(campaignPath, campaign);
       git("add", ".");
@@ -471,6 +486,32 @@ describe("architecture fitness", () => {
       write("protected.md", "unauthorized UAT correction\n");
       expect(() => checkRemediation()).toThrow("remediation changed out-of-scope inputs: protected.md");
       write("protected.md", "protected\n");
+      // A restored working file must not conceal an unauthorized staged blob.
+      write("protected.md", "staged unauthorized\n");
+      git("add", "protected.md");
+      write("protected.md", "protected\n");
+      expect(() => checkRemediation()).toThrow("remediation changed out-of-scope inputs: protected.md");
+      git("reset", "HEAD", "--", "protected.md");
+      chmodSync(join(root, "protected.md"), 0o755);
+      expect(() => checkRemediation()).toThrow("remediation changed out-of-scope inputs: protected.md");
+      chmodSync(join(root, "protected.md"), 0o644);
+      // Identical dereferenced bytes are not identical Git entries.
+      write("uat.md", "protected\n");
+      rmSync(join(root, "protected.md"));
+      symlinkSync("uat.md", join(root, "protected.md"));
+      expect(() => checkRemediation()).toThrow("remediation changed out-of-scope inputs: protected.md");
+      rmSync(join(root, "protected.md"));
+      write("protected.md", "protected\n");
+      write("uat.md", "UAT evidence\n");
+      write("unexpected.md", "untracked\n");
+      expect(() => checkRemediation()).toThrow("remediation candidate contains untracked inputs");
+      rmSync(join(root, "unexpected.md"));
+      for (const path of [campaignPath, readinessPath, planPath, ...retainedNames.map(name => "item/" + name)]) {
+        expect(() => verifyCampaignReviewedInputs(root, campaignPath, digest, true, {
+          ...remediation, allowedPaths: new Set([...remediation.allowedPaths, path]),
+        })).toThrow("remediation must preserve original campaign control and signed artifacts");
+      }
+      expect(() => checkRemediation()).not.toThrow();
       write(readinessPath, "changed historical R3\n");
       expect(() => checkRemediation()).toThrow();
       write(readinessPath, ready);
