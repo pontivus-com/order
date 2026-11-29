@@ -99,6 +99,35 @@ jobs:
       - name: architecture
         run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
 
+      # TEMPORARY T01 focused checkpoint for PR #92; no integrated pass.
+      - name: T01 focused build
+        if: ${{ github.event.pull_request.number == 92 && github.event.pull_request.draft && github.event.pull_request.head.ref == 'docs/0.6.0-uat-remediation' }}
+        run: node node_modules/vite/bin/vite.js build
+
+      - name: T01 focused Chromium
+        if: ${{ github.event.pull_request.number == 92 && github.event.pull_request.draft && github.event.pull_request.head.ref == 'docs/0.6.0-uat-remediation' }}
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+
+      - name: T01 pinned header feasibility
+        id: t01_probe
+        if: ${{ github.event.pull_request.number == 92 && github.event.pull_request.draft && github.event.pull_request.head.ref == 'docs/0.6.0-uat-remediation' }}
+        run: node node_modules/@playwright/test/cli.js test --grep "UAT T01 pinned header rendered feasibility" --reporter=line,html
+
+      - name: Retain T01 diagnostic evidence
+        if: ${{ !cancelled() && steps.t01_probe.outcome != 'skipped' && github.event.pull_request.number == 92 && github.event.pull_request.draft && github.event.pull_request.head.ref == 'docs/0.6.0-uat-remediation' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: uat-t01-header-feasibility
+          path: playwright-report/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: T01 draft not integrated certification
+        if: ${{ github.event.pull_request.number == 92 && github.event.pull_request.draft && github.event.pull_request.head.ref == 'docs/0.6.0-uat-remediation' }}
+        run: |
+          echo "::notice::T01 diagnostic only; required integrated certification not executed."
+          exit 1
+
       - name: test
         id: required_verification
         env:
