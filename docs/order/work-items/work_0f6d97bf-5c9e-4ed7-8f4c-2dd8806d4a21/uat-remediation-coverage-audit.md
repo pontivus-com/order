@@ -1,8 +1,8 @@
 # Order 0.6.0 — Productive workflow coverage audit and regression obligations
 
-**Status:** proposed change-specific UAT remediation delta, not signed execution authority.
+**Status:** dedicated UAT factual investigation and verification evidence; not an execution or acceptance verdict.
 **Baseline:** release/v0.6.0, `7c686470756d35a52ea5f13ffaeaef872f63b231` (retained green PR #91 CI 46220469994).
-**Control:** [governing remediation plan](uat-remediation-specification.md). Original signed campaign artifacts remain immutable; affected upstream decisions must be admitted before dependent implementation. Permanent canonical reconciliation is T11.
+**Control:** [governing remediation plan](uat-remediation-specification.md). Operator-directed expedited UAT remediation is governed by this dedicated package, not the ordinary native WorkItem/campaign path. The original signed artifacts remain historical and unchanged. Resolve material remediation decisions in the dedicated requirements/design before dependent implementation; T11 integrates the verified delta into the permanent canonical functional and technical design owners after remediation.
 
 This is factual baseline evidence plus the required investigation/closure matrix. It does not claim all later workflows are broken or declare any gate closed. Baseline source was inspected on the PR #92 tree, unchanged from 7c686470 for production/test files. Actual local installation, exact-provider scenarios and remaining route-by-route inventory have not been executed in this documentation change.
 
@@ -119,9 +119,9 @@ All fourteen map in Order's own manifest. That does not establish authentic adop
 
 These are proven source predicates and foreseeable design gaps, not reproduced exploits. Further trace actual direct authoring, permission projection, signed scope and upgrade path; derive shared classification before code.
 
-### E3. Governance and verification blocker
+### E3. Historical authorization and integration verification evidence
 
-Campaign plan exact blob `b2378c38cc3f08ef5cb0b63b40f6a8dcdbe049eb`, §§7/18, root implementation-plan order-tasks block and tests/architecture.test.ts:114–310 were read. Existing exact T1 scope has 62 paths and does not authorize the remediation proposal files; protected manifest explicitly excluded. PR #83 and PR #91 are both open and unmerged at observation; PR #92 is not a historical post-squash work context. The sensor freezes exact reviewed inputs; adding out-of-scope tracked inputs under active T1 or modifying frozen control cannot be treated as legal continuation. This is a control-plane blocking finding for integration, not a reason to weaken fitness. Read-only investigation and draft evidence are not signed implementation. No control-state changes or sensor execution performed here.
+Campaign plan exact blob `b2378c38cc3f08ef5cb0b63b40f6a8dcdbe049eb`, §§7/18, root implementation-plan order-tasks block and tests/architecture.test.ts:114–310 were read. Existing exact T1 scope has 62 paths and does not authorize the remediation proposal files; protected manifest explicitly excluded. PR #83 and PR #91 are both open and unmerged at observation; PR #92 is not a historical post-squash work context. The sensor freezes exact reviewed inputs; adding out-of-scope tracked inputs under active T1 or modifying frozen control cannot be treated as legal continuation. This remains a concrete integration/verification compatibility finding, not an entry condition for the dedicated remediation. The operator subsequently directed the expedited path in governing plan §9.1; do not execute under T1, reopen the prior campaign or weaken fitness. Resolve actual candidate integration compatibility at INV-08/T10/T11 with required sensor proof; no control-state changes or sensor execution performed here.
 
 The manifest [verification.test]/[verification.browser] lacks both Drive env names. Release retry checks out requested target (release.yml:37–63), then runs that tree's tests (133ff); if the selected target lacks the mandatory scenario contract, green test status is insufficient. INV-05 must establish admitted target eligibility and fail-closed required-case identity proof. Exact existing Drive controller and canonical external facts establish deterministic model simulation, not all multi-turn/tool/trusted-integration behavior. INV-04 experiments remain required.
 

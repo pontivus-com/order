@@ -1,12 +1,12 @@
 # Order 0.6.0 — UAT functional remediation requirements
 
-**Status:** proposed change-specific UAT remediation delta, not signed execution authority.
+**Status:** dedicated UAT functional requirements; operator-directed expedited path, subject to resolution of outstanding design decisions.
 **Baseline:** release/v0.6.0, `7c686470756d35a52ea5f13ffaeaef872f63b231` (retained green PR #91 CI 46220469994).
-**Control:** [governing remediation plan](uat-remediation-specification.md). Original signed campaign artifacts remain immutable; affected upstream decisions must be admitted before dependent implementation. Permanent canonical reconciliation is T11.
+**Control:** [governing remediation plan](uat-remediation-specification.md). Operator-directed expedited UAT remediation is governed by this dedicated package, not the ordinary native WorkItem/campaign path. The original signed artifacts remain historical and unchanged. Resolve material remediation decisions in the dedicated requirements/design before dependent implementation; T11 integrates the verified delta into the permanent canonical functional and technical design owners after remediation.
 
 ## 2. Functional remediation requirements
 
-These are proposed package-specific deltas or local consequences, to be admitted under GW-DOC-SPECIFICATION-STANDARD-V2. Existing unrelated requirements remain controlled by their canonical owners, not the previous UI.
+These are the functional requirements governing the dedicated remediation delta. Apply substantive GW-DOC-SPECIFICATION-STANDARD-V2 requirements without native lifecycle re-entry; T11 reconciles permanent canonical owners after verified remediation. Existing unrelated requirements remain controlled by their canonical owners, not the previous UI.
 
 | ID | Owner / disposition | Required outcome |
 |---|---|---|
