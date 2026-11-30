@@ -204,7 +204,57 @@ describe("source-aware framework authority", () => {
       if(!legacy||legacy.full.includes("Every \\x60acceptanceRefs\\x60 and \\x60authorityRefs\\x60 value must resolve through the same manifest's"))
         throw Error("superseded same-manifest lookup leaked");
       const current=selected.find(value=>value.ref==="GW-DOC-CANONICAL-CONTRACTS-V3");
-      if(!current||!current.full.includes("Order-source material custody"))throw Error("current replacement missing");
+      if(!current||!current.full.includes("Absence of \\x60orderSource\\x60 preserves")||
+          current.full.includes("Order-source material custody")||current.full.includes("SQLite v4 acceptance-event foundation")||
+          current.full.includes("Acceptance transport and presentation realization")||
+          current.full.includes("Productive admission implementation realization"))
+        throw Error("current P6 semantic projection missing or contaminated");
+      const sourceBinding=selected.find(value=>value.ref==="GW-SPEC-ORDER-SOURCE-BINDING");
+      const admission=selected.find(value=>value.ref==="GW-SPEC-ORDER-PRODUCTIVE-ADMISSION");
+      const signed=selected.find(value=>value.ref==="GW-SPEC-ORDER-SIGNED-EXECUTION");
+      const acceptance=selected.find(value=>value.ref==="GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE");
+      if(!sourceBinding?.full.includes("explicit stage/task refs resolve")||
+          sourceBinding.full.includes("Approval freshness is computed")||
+          !admission?.full.includes("Durable-decision human input")||
+          admission.full.includes("Candidate instruction immutability")||
+          !signed?.full.includes("Approval freshness is computed")||
+          signed.full.includes("Provider-specific permission realization")||
+          !acceptance?.full.includes("Acceptance observation and admission law")||
+          acceptance.full.includes("Acceptance event storage realization"))
+        throw Error("stage-distinct current contract projection violated");
+      const authoring=await import("./src/core/work-item-source.ts");
+      for(const ref of [...core.mandatoryOrderInstallationRefs(),...authoring.pinnedOrderAuthoringRefs()]){
+        if(!selected.some(value=>value.ref===ref))throw Error("missing mandatory installed ref "+ref);
+      }
+      const r1=core.mandatoryOrderRuntimeRefs("R1"),r3=core.mandatoryOrderRuntimeRefs("R3");
+      if(r1.includes("GW-SPEC-ORDER-SIGNED-EXECUTION")||r1.includes("GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE")||
+          !r1.includes("GW-SPEC-ORDER-PRODUCTIVE-ADMISSION")||
+          !r3.includes("GW-SPEC-ORDER-SIGNED-EXECUTION")||!r3.includes("GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE"))
+        throw Error("wrong stage applicability");
+      const defaults=(await import("./src/core/contracts.ts")).defaultRuleIds;
+      const conditions=[
+        [["GW-P1-DOD","GW-P1-FCIS"],"domain behavior is functions over canonical typed data"],
+        [["GW-P1-DOD","GW-P1-STRICT-TYPING"],"tagged unions/enums plus explicit dispatch"],
+        [["GW-P1-DOD","GW-P1-FCIS","GW-P1-SOC"],"Order-style application code does not define"],
+        [["GW-P1-DOD","GW-P1-DRY","GW-P1-CANONICAL-OWNERSHIP"],"DTO families and parallel"],
+        [["GW-P1-DRY","GW-P1-CANONICAL-OWNERSHIP"],"transport and persistence encode"],
+        [["GW-P1-FCIS","GW-P1-SOC"],"vendor/framework objects stay"],
+        [["GW-P1-SOC"],"Module size, LOC and function count may be used"],
+      ];
+      for(const overridden of [[],...defaults.map(ref=>[ref]),["GW-P1-FCIS","GW-P1-STRICT-TYPING"],["GW-P1-DOD","GW-P1-DRY"]]){
+        const inherited=defaults.filter(ref=>!overridden.includes(ref));
+        const full=inherited.map(ref=>{
+          const selection=core.orderAuthoritySelectors[ref],bytes=new Uint8Array(fs.readFileSync(manifest.refs[ref]));
+          const projected=core.selectOrderAuthorityRanges(ref,bytes);
+          const entry={orderSource:{ref,ownerVersion:selection.ownerVersion,ranges:projected.ranges},conditional:projected.conditional};
+          return core.applicableOrderSource(entry,inherited).ranges.map(([a,b])=>decoder.decode(bytes.subarray(a,b))).join("");
+        }).join("");
+        for(const [requires,marker] of conditions){
+          if(full.includes(marker)!==requires.every(ref=>inherited.includes(ref)))throw Error("wrong default condition "+marker);
+        }
+        if(full.includes("Order itself adopts this default without exception"))throw Error("self-adoption leaked");
+        for(const ref of inherited)if(!full.includes("**"+ref+" —"))throw Error("independent inherited rule lost "+ref);
+      }
       const item=selected[0],blob=path.join(root,"authority","sha256",item.sha256.slice(7));
       fs.writeFileSync(blob,"tampered");
       let tamperRejected=false;try{await custody.readArtifactBytes(root,adopter,item.artifact)}catch{tamperRejected=true}

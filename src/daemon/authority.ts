@@ -634,7 +634,7 @@ const applicableAuthorityPaths = async (
     throw new TypeError("producing output does not belong to the current stage");
   const declarations=[...upstreamArtifacts,...(currentV2&&producingOutput!==null?[producingOutput]:[])]
     .map(artifact=>stageArtifactAuthorityRefs(workItem,manifest,authority,artifact));
-  const mandatory=[...mandatoryOrderRuntimeRefs,...authority.inheritedDefaultRuleIds,
+  const mandatory=[...mandatoryOrderRuntimeRefs(stage),...authority.inheritedDefaultRuleIds,
     ...stageTemplateAuthorityRefs(workItem,stage),...declarations.flatMap(value=>value.mandatory)];
   const explicit=[...(currentV2?manifest.stageAuthorityRefs[stage]??[]:[]),
     ...declarations.flatMap(value=>value.explicit)];

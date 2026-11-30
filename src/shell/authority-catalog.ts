@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 import { GitCommitSchema, OrderAuthorityCatalogSchema,
   type GitCommit, type OrderAuthorityCatalog, type RepositoryPath } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import { orderAuthoritySelectors, selectOrderAuthorityRanges } from "../core/authority-selection.ts";
+import { mandatoryOrderInstallationRefs, orderAuthoritySelectors, selectOrderAuthorityRanges } from "../core/authority-selection.ts";
+import { pinnedOrderAuthoringRefs } from "../core/work-item-source.ts";
 import { createRegularFileExclusive } from "./file-write.ts";
 import { proveRepositoryRoot, readCommittedFile, readWorkingTreeFile, resolveHeadCommit } from "./repository.ts";
 import { parseProjectManifestText, repositoryPatternMatches } from "./project.ts";
@@ -15,6 +16,10 @@ const appRoot=resolve(import.meta.dir,"../..");
 
 const deriveCatalog=async(commit:GitCommit,read:(path:RepositoryPath)=>Promise<Uint8Array>):Promise<OrderAuthorityCatalog>=>{
   const manifest=parseProjectManifestText(decoder.decode(await read("pontivus-order.toml")));
+  for(const ref of [...mandatoryOrderInstallationRefs(),...pinnedOrderAuthoringRefs()]){
+    if(!Object.hasOwn(orderAuthoritySelectors,ref))
+      throw new TypeError("Missing mandatory Order authority selector: "+ref);
+  }
   const bytesByPath=new Map<RepositoryPath,Uint8Array>();
   const entries:OrderAuthorityCatalog["entries"][number][]=[];
   for(const ref of Object.keys(orderAuthoritySelectors).sort()){

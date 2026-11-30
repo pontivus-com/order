@@ -1,4 +1,4 @@
-import { defaultRuleIds, type AuthorityRef, type ArtifactRef, type OrderAuthorityCatalog } from "./contracts.ts";
+import { defaultRuleIds, type AuthorityRef, type ArtifactRef, type OrderAuthorityCatalog, type WorkStage } from "./contracts.ts";
 
 type Range = readonly [number,number];
 type Selector = Readonly<{ kind:"heading"|"paragraph"; exact:string }>;
@@ -34,16 +34,30 @@ const documents = "GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM";
 const specification = "GW-DOC-SPECIFICATION-STANDARD";
 const kernel = definition(defaultOwner,"P1",sections(2,3,12,13,14,15,17,18,19));
 const semanticClosure = h("### Semantic lifecycle closure and noninterference");
-const defaultPosture = h("### Default object-model posture");
+const defaultConditions: Readonly<Partial<Record<(typeof defaultRuleIds)[number],Selection["conditional"]>>> = {
+  "GW-P1-DOD": [
+    {requiresDefaults:["GW-P1-DOD","GW-P1-FCIS"],include:[p("- domain behavior is functions over canonical typed data")]},
+    {requiresDefaults:["GW-P1-DOD","GW-P1-STRICT-TYPING"],include:[p("- tagged unions/enums plus explicit dispatch")]},
+    {requiresDefaults:["GW-P1-DOD","GW-P1-FCIS","GW-P1-SOC"],include:[p("- Order-style application code does not define")]},
+    {requiresDefaults:["GW-P1-DOD","GW-P1-DRY","GW-P1-CANONICAL-OWNERSHIP"],include:[p("- DTO families and parallel")]},
+  ],
+  "GW-P1-DRY": [
+    {requiresDefaults:["GW-P1-DRY","GW-P1-CANONICAL-OWNERSHIP"],include:[p("- transport and persistence encode")]},
+  ],
+  "GW-P1-FCIS": [
+    {requiresDefaults:["GW-P1-FCIS","GW-P1-SOC"],include:[p("- vendor/framework objects stay")]},
+  ],
+  "GW-P1-SOC": [
+    {requiresDefaults:["GW-P1-SOC"],include:[p("Module size, LOC and function count may be used")]},
+  ],
+  "GW-P1-CANONICAL-OWNERSHIP": [
+    {requiresDefaults:["GW-P1-CANONICAL-OWNERSHIP","GW-P1-EXPLICIT-FLOW"],include:[semanticClosure]},
+  ],
+};
 const defaultRules = Object.fromEntries(defaultRuleIds.map((ref,index)=>[ref,
-  definition(defaultOwner,"P1",[p(String(index+1)+". **"+ref+" —")],
-    [],ref==="GW-P1-CANONICAL-OWNERSHIP"?[
-      {requiresDefaults:["GW-P1-CANONICAL-OWNERSHIP","GW-P1-EXPLICIT-FLOW"],include:[semanticClosure]},
-    ]:ref==="GW-P1-DOD"?[
-      {requiresDefaults:defaultRuleIds.slice(0,7),include:[defaultPosture]},
-    ]:ref==="GW-P1-DOC-CANONICALITY"?[]:[])]));
-defaultRules["GW-P1-DOC-CANONICALITY"]=definition(defaultOwner,"P1",
-  [p("10. **GW-P1-DOC-CANONICALITY —"),h("### Canonical documentation ownership and reference law")]);
+  definition(defaultOwner,"P1",[p(String(index+1)+". **"+ref+" —"),
+    ...(ref==="GW-P1-DOC-CANONICALITY"?[h("### Canonical documentation ownership and reference law")]:[])],
+    [],defaultConditions[ref]??[])]));
 const workLifecycle=definition("GW-DOC-WORK-LIFECYCLE-V1","P3",sections(1,2,3,4,5,6));
 const workLifecycleCurrent=definition("GW-DOC-WORK-LIFECYCLE-V2","P3",[
   h("### GW-FR-002-REPRODUCIBLE-AUTHORITY"),
@@ -57,10 +71,58 @@ const lifecycleV3=definition(lifecycle+"-V3","P3",[
 ]);
 const technicalV1=definition(technical+"-V1","P4",sections(9,10,11));
 const technicalV2=definition(technical+"-V2","P4",[...sections(9,10,11),sub("35.2"),sub("35.3")]);
-const technicalV3=definition(technical+"-V3","P4",[...sections(12),sub("35.1")]);
-const contractsV1=definition(contracts+"-V1","P6",sections(7,13,14),[oldTaskLookup,oldRefLookup]);
-const contractsV2=definition(contracts+"-V2","P6",sections(7,13,14),[oldTaskLookup,oldRefLookup,oldStageRefs,oldDependencies]);
-const contractsV3=definition(contracts+"-V3","P6",[...sections(5,6,7,13,14,36,37,38,39)]);
+const technicalV3=definition(technical+"-V3","P4",[...sections(12),
+  p("Authority-array order and filesystem order"),
+  p("The selected \x60authority.p1\x60–\x60authority.p6\x60 sources"),
+  p("The pure resolved projection must preserve enough ref/source identity"),
+]);
+const contractsV1=definition(contracts+"-V1","P6",sections(7,13,14),[
+  oldTaskLookup,oldRefLookup,p("\x60changeSurface\x60 contains exact literal"),
+  p("Aggregate completion rules:"),p("- a dependency is satisfied only"),
+  p("- when every task under the current Approval"),p("- if every task is"),
+  p("- otherwise WorkItem outcome is"),p("- a \x60BLOCKED\x60 task"),
+]);
+const contractsV2=definition(contracts+"-V2","P6",sections(7,13,14),[
+  oldTaskLookup,oldRefLookup,oldStageRefs,oldDependencies,
+  p("Every \x60changeSurface\x60 value must be admitted"),
+  p("- it is not signed authority, project-manifest"),
+]);
+const sourceBindingRef="GW-SPEC-ORDER-SOURCE-BINDING";
+const authorityDecisionsRef="GW-SPEC-ORDER-AUTHORITY-DECISIONS";
+const productiveAdmissionRef="GW-SPEC-ORDER-PRODUCTIVE-ADMISSION";
+const signedExecutionRef="GW-SPEC-ORDER-SIGNED-EXECUTION";
+const candidateAcceptanceRef="GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE";
+const currentContracts= (include:readonly Selector[],exclude:readonly Selector[]=[]) =>
+  definition(contracts+"-V3","P6",include,exclude);
+const sourceBinding=currentContracts([
+  p("Absence of \x60orderSource\x60 preserves"),
+  p("- optional \x60refs\x60:"),p("- each \x60refs.<AuthorityRef>\x60"),
+  p("- \x60refs\x60 is an identity-to-source index"),
+  oldStageRefs,oldDependencies,p("- canonical documentation concern references"),
+  p("- explicit stage/task refs resolve"),p("- current-v2 lifecycle Markdown uses"),
+  p("- a referenced source becomes material"),
+]);
+const authorityDecisions=currentContracts([sub("37.1"),sub("37.2")],
+  [p("The projection is a functional result")]);
+const productiveAdmission=currentContracts([
+  sub("36.1"),p("Before a resumed productive STAGE turn"),sub("36.3"),sub("36.5"),
+  sub("36.7"),sub("37.3"),
+],[h("#### Productive admission implementation realization")]);
+const signedExecution=currentContracts([
+  ...sections(6,7,13,14),sub("36.4"),sub("37.4"),sub("37.5"),
+  sub("37.6"),sub("37.7"),sub("37.8"),
+],[p("Approval query realization:"),p("The P4 Workbench \x60MaterialCurrentness\x60 projection"),
+  p("The browser may provide"),p("Provider-specific permission realization:")]);
+const candidateAcceptance=currentContracts([
+  sub("38.1"),sub("38.2"),p("Original REPORT identity"),
+  h("#### Acceptance observation and admission law"),
+  h("#### Acceptance reanalysis and source invalidation law"),
+  p("\x60QaFindingAssessment\x60 is"),
+],[h("#### Acceptance event storage realization")]);
+const currentConcerns=[sourceBinding,authorityDecisions,productiveAdmission,signedExecution,candidateAcceptance];
+const contractsV3=currentContracts(currentConcerns.flatMap(value=>value.include),
+  currentConcerns.flatMap(value=>value.exclude));
+
 const documentsV1=definition(documents+"-V1","P3",sections(3,4,5,6,7,9));
 const disposition=h("### GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION");
 const documentsV2=definition(documents+"-V2","P3",[...sections(3,4,5,6,7,9),disposition]);
@@ -78,16 +140,28 @@ export const orderAuthoritySelectors:Readonly<Record<string,Selection>>={
   [lifecycle]:lifecycleV3,[lifecycle+"-V1"]:lifecycleV1,[lifecycle+"-V2"]:lifecycleV2,[lifecycle+"-V3"]:lifecycleV3,
   [technical]:technicalV3,[technical+"-V1"]:technicalV1,[technical+"-V2"]:technicalV2,[technical+"-V3"]:technicalV3,
   [contracts]:contractsV3,[contracts+"-V1"]:contractsV1,[contracts+"-V2"]:contractsV2,[contracts+"-V3"]:contractsV3,
+  [sourceBindingRef]:sourceBinding,[authorityDecisionsRef]:authorityDecisions,
+  [productiveAdmissionRef]:productiveAdmission,[signedExecutionRef]:signedExecution,
+  [candidateAcceptanceRef]:candidateAcceptance,
   [documents]:documentsV2,[documents+"-V1"]:documentsV1,[documents+"-V2"]:documentsV2,
   "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION":definition(documents+"-V2","P3",[disposition]),
   [specification]:specificationV2,[specification+"-V1"]:specificationV1,[specification+"-V2"]:specificationV2,
   "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW":definition(specification+"-V2","P3",[topology]),
 };
 
-export const mandatoryOrderRuntimeRefs = [
-  defaultOwner,lifecycle+"-V3",technical+"-V3",contracts+"-V3",
-  "GW-DOC-WORK-LIFECYCLE-V2","GW-DOC-VALIDATION-STANDARD-V1",
-] as const;
+type AuthorityStage=Extract<WorkStage,"R1"|"R2"|"DESIGN"|"PLAN"|"R3">;
+const commonRuntimeRefs=[defaultOwner,lifecycle+"-V3",sourceBindingRef,productiveAdmissionRef] as const;
+const r2RuntimeRefs=[...commonRuntimeRefs,authorityDecisionsRef] as const;
+const designRuntimeRefs=[...r2RuntimeRefs,technical+"-V3"] as const;
+const planRuntimeRefs=[...designRuntimeRefs,signedExecutionRef,"GW-DOC-WORK-LIFECYCLE-V2"] as const;
+const runtimeRefsByStage:Readonly<Record<AuthorityStage,readonly AuthorityRef[]>>={
+  R1:commonRuntimeRefs,R2:r2RuntimeRefs,DESIGN:designRuntimeRefs,PLAN:planRuntimeRefs,
+  R3:[...planRuntimeRefs,candidateAcceptanceRef,"GW-DOC-VALIDATION-STANDARD-V1"],
+};
+export const mandatoryOrderRuntimeRefs = (stage:AuthorityStage):readonly AuthorityRef[] =>
+  runtimeRefsByStage[stage];
+export const mandatoryOrderInstallationRefs = ():readonly AuthorityRef[] =>
+  [...new Set([...defaultRuleIds,...Object.values(runtimeRefsByStage).flat()])].sort();
 
 export const coalesceAuthorityRanges = (ranges:readonly Range[]):readonly Range[]=>{
   const merged:[number,number][]=[];

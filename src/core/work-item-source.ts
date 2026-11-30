@@ -587,6 +587,16 @@ const readStageAuthorityHeader = (
   return refs;
 };
 
+// Installation must prove the complete authoring pin inventory even when
+// the current project/stage does not select one of these retained templates.
+export const pinnedOrderAuthoringRefs = ():readonly AuthorityRef[] =>
+  [...new Set([
+    ...Object.entries(authoringTemplates).flatMap(([schemaId,markdown])=>
+      readStageAuthorityHeader(markdown,schemaId.replace(/-(v[12])$/,"-intake-$1"))),
+    ...Object.entries(stageTemplates).flatMap(([templateId,markdown])=>
+      readStageAuthorityHeader(markdown,templateId)),
+  ])].sort();
+
 export const stageDocumentAuthorityRefs = (
   schemaId: WorkItemSchemaId,
   stage: Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">,
