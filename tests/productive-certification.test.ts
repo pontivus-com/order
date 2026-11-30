@@ -1288,8 +1288,8 @@ describe(mandatoryTitle, () => {
     expect(proof.foreignKeyViolations).toEqual([]);
     expect(proof.orderSourceColumns).toEqual(["orderSourceJson"]);
     expect(proof.orderSourceNonNull).toBe(0);
-    expect(proof.tables).toEqual(["approvals","artifactRefs","candidateReviewEvents","executionTasks",
-      "runEvents","runs","sentinel","workItemSources","workItems"]);
+    expect(proof.tables).toEqual(["approvals","artifactDependencies","artifactRefs","candidateReviewEvents",
+      "executionTasks","runEvents","runs","sentinel","workItemSources","workItems"]);
     // Every historical projection and archived original is byte-identical
     // after the migration.
     for(const table of proof.tables)expect(proof.afterMigration[table],"migration changed "+table).toBe(proof.beforeMigration[table]);
@@ -1391,8 +1391,8 @@ describe(mandatoryTitle, () => {
     // Explicit themes, narrow width and keyboard focus on the real controls.
     expect(observed.appearance.lightSurface).not.toBe(observed.appearance.darkSurface);
     expect(observed.appearance.narrowThemeControl).toBe("Theme: System");
-    expect(observed.settingsResponsive).toEqual(["medium","narrow"]);
-    expect(observed.workItemResponsive).toEqual(["medium","wide"]);
+    expect(observed.settingsResponsive).toEqual(["medium","narrow","medium"]);
+    expect(observed.workItemResponsive).toEqual(["medium","wide","medium"]);
     expect(observed.mutationsDuringNavigation).toEqual([]);
     // Exact structured review rendering and both real decision handlers.
     expect(observed.reviewRegionCount).toBeGreaterThan(0);

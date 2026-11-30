@@ -1307,7 +1307,7 @@ CREATE TABLE candidateReviewEvents (
   const migrationSnapshot=(stateRoot:string):Record<string,string>=>{
     const database=new Database(join(stateRoot,"order.sqlite3"),{create:false,strict:true,readonly:true});
     try{
-      const tables=["workItems","workItemSources","approvals","executionTasks","runs","runEvents","candidateReviewEvents","sentinel"];
+      const tables=["workItems","workItemSources","artifactDependencies","approvals","executionTasks","runs","runEvents","candidateReviewEvents","sentinel"];
       const snapshots=tables.map((table):[string,string]=>[table,migrationCanonical.canonicalJson(
         database.query("SELECT * FROM \""+table+"\"").all().map(row=>migrationCanonical.canonicalJson(migrationRow(row))).sort())]);
       snapshots.push(["artifactRefs",migrationCanonical.canonicalJson(
@@ -1570,21 +1570,21 @@ CREATE TABLE candidateReviewEvents (
     await page.getByTestId("settings-repositories").waitFor({state:"visible",timeout:30_000});
     const responsiveClass=async(testId:string):Promise<string|null>=>
       page.getByTestId(testId).first().getAttribute("data-responsive-class");
-    const waitResponsive=async(testId:string,expected:string):Promise<void>=>{
+    const waitResponsive=async(testId:string,expected:string):Promise<string>=>{
       const deadline=Date.now()+15_000;
       while(Date.now()<deadline){
-        if(await responsiveClass(testId)===expected)return;
+        if(await responsiveClass(testId)===expected)return expected;
         await page.waitForTimeout(100);
       }
       throw new Error("rendered responsive class did not settle: "+testId+" "+expected);
     };
-    await waitResponsive("workbench-settings-layout","medium");
+    const settingsResponsive=[await waitResponsive("workbench-settings-layout","medium")];
     await page.setViewportSize({width:700,height:800});
-    await waitResponsive("workbench-settings-layout","narrow");
+    settingsResponsive.push(await waitResponsive("workbench-settings-layout","narrow"));
     await page.setViewportSize({width:1000,height:800});
-    await waitResponsive("workbench-settings-layout","medium");
+    settingsResponsive.push(await waitResponsive("workbench-settings-layout","medium"));
     browserObservations.settingsUrl=new URL(page.url()).pathname;
-    browserObservations.settingsResponsive=["medium","narrow"];
+    browserObservations.settingsResponsive=settingsResponsive;
     // Settings recovery: the exact legacy-manifest diagnosis renders and no
     // repository connect can be admitted from it.
     const configuredRepositories=async()=>ConnectedRepositoryStateSchema.array().parse(await json("GET","/api/settings/repositories"));
@@ -1628,12 +1628,12 @@ CREATE TABLE candidateReviewEvents (
     }).first();
     await row.click();
     await page.getByTestId("work-item-workspace").waitFor({state:"visible",timeout:30_000});
-    await waitResponsive("workbench-workitem-shell","medium");
+    const workItemResponsive=[await waitResponsive("workbench-workitem-shell","medium")];
     await page.setViewportSize({width:1400,height:800});
-    await waitResponsive("workbench-workitem-shell","wide");
+    workItemResponsive.push(await waitResponsive("workbench-workitem-shell","wide"));
     await page.setViewportSize({width:1000,height:800});
-    await waitResponsive("workbench-workitem-shell","medium");
-    browserObservations.workItemResponsive=["medium","wide"];
+    workItemResponsive.push(await waitResponsive("workbench-workitem-shell","medium"));
+    browserObservations.workItemResponsive=workItemResponsive;
     await page.getByTestId("workflow-rail").getByRole("button",{name:"Work request",exact:true}).click();
     if(!(await page.getByRole("button",{name:"Edit",exact:true}).isVisible().catch(()=>false)))
       await page.getByRole("button",{name:"Edit",exact:true}).click();
