@@ -508,18 +508,53 @@ const requireConfiguredModel = async (
   model: OpenCodeModelRef,
   deadline: number,
 ): Promise<void> => {
-  const result = await client.model.list(
-    { location: { directory: workspace } },
-    { signal: withDeadlineSignal(deadline, Math.max(1, deadline - Date.now())) },
-  );
-  if (!result.data.some((candidate) =>
-    candidate.enabled &&
-    candidate.providerID === model.providerID &&
-    candidate.id === model.id
-  )) {
-    throw new TypeError(
-      `configured OpenCode model is unavailable: ${model.providerID}/${model.id}`,
+  // OpenCode 2.4 no longer blocks model/plugin discovery on plugin loading, so
+  // a freshly started server can briefly report an empty catalog. Poll the
+  // configured entry within the existing startup deadline instead of treating
+  // the first empty answer as a permanent unavailability.
+  for (;;) {
+    const result = await client.model.list(
+      { location: { directory: workspace } },
+      { signal: withDeadlineSignal(deadline, Math.max(1, deadline - Date.now())) },
     );
+    if (result.data.some((candidate) =>
+      candidate.enabled &&
+      candidate.providerID === model.providerID &&
+      candidate.id === model.id
+    )) {
+      return;
+    }
+    if (Date.now() >= deadline) {
+      throw new TypeError(
+        `configured OpenCode model is unavailable: ${model.providerID}/${model.id}`,
+      );
+    }
+    await sleep(100);
+  }
+};
+
+/** Wait briefly for plugin-provided capabilities to load. OpenCode 2.4 returns
+ * list catalogs without waiting for plugins; a bounded probe preserves the
+ * previous admission behavior without stalling installations that have none. */
+const awaitPluginReadiness = async (
+  client: OpenCodeClient,
+  workspace: string,
+  deadline: number,
+  windowMillis = 20_000,
+): Promise<void> => {
+  const until = Math.min(deadline, Date.now() + windowMillis);
+  for (;;) {
+    try {
+      const plugins = await client.plugin.list(
+        { location: { directory: workspace } },
+        { signal: withDeadlineSignal(deadline, Math.max(1, deadline - Date.now())) },
+      );
+      if (plugins.data.length > 0) return;
+    } catch {
+      // Transient startup errors are retried within the window.
+    }
+    if (Date.now() >= until) return;
+    await sleep(100);
   }
 };
 
@@ -1127,6 +1162,7 @@ const productiveIntegrationAdmission = async (
 }>> => {
   const deadline = server.startupDeadline;
   const signal = withDeadlineSignal(deadline, startupTimeoutMillis);
+  await awaitPluginReadiness(server.client, server.workspace, deadline);
   const accounts = await listOpenCodeAccounts({
     client: server.client,
     process: server.process,
