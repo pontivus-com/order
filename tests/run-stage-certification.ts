@@ -213,7 +213,9 @@ if(mode==="--console-child"){
         assert(fixture.observations.filter(row=>row.kind==="device-issued").length>=2,"actual device token exchange missing");
         assert(fixture.observations.some(row=>row.kind==="console-config")&&fixture.observations.some(row=>row.kind==="catalog"),"controlled external protocol not exercised");
         assert(!fixture.observations.some(row=>row.kind.startsWith("unexpected:")),"unexpected external protocol requests: "+JSON.stringify(fixture.observations));
-        console.log(JSON.stringify({scenario,initial,first,second,renamed,selected,readiness,waiting,bound,before,after,rejected,stopped,removed,observations:fixture.observations,productiveRequestCount:productiveRequests.length}));
+        const accountWorkspaces=readFileSync(join(harness,"account-control-workspaces"),"utf8").trim().split("\n");
+        assert(accountWorkspaces.length>0&&accountWorkspaces.every(workspace=>workspace===join(state,"opencode","account-control")),"account control escaped private workspace");
+        console.log(JSON.stringify({scenario,initial,first,second,renamed,selected,readiness,waiting,bound,before,after,rejected,stopped,removed,accountWorkspaces,observations:fixture.observations,productiveRequestCount:productiveRequests.length}));
       }
     }finally{await daemon.stop();}
   }finally{fixture.stop();}

@@ -1,5 +1,5 @@
 import { CandidateReviewEventSchema, WorkItemSchema, OpenCodeAccountStateSchema, InstallationReadinessSchema, ProviderDiagnosticRecordSchema,
-  ConnectedRepositoryStateSchema, OrderConfigStateSchema, OpenCodeModelRefSchema, WorkItemSourceSnapshotSchema,
+  ConnectedRepositoryStateSchema, OrderConfigStateSchema, OpenCodeModelRefSchema, WorkItemSourceSnapshotSchema, OpenCodeAccountSchema,
   WorkItemSchemaIdSchema, ExpectedHashWriteResultSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema,
 } from "../src/core/contracts.ts";
 import { spawnSync } from "node:child_process";
@@ -283,7 +283,45 @@ const stageEvidence=()=>{
   return stageResult!;
 };
 
+const controlledAccountEvidence=()=>{
+  const root=mkdtempSync(join(tmpdir(),"order-console-certification-"));roots.push(root);
+  const child=spawnSync("bun",["tests/run-stage-certification.ts",root,"--console-parent"],{encoding:"utf8",timeout:1_500_000,maxBuffer:16*1024*1024});
+  if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+  const observations=z.array(z.object({kind:z.string(),detail:z.string()}));
+  return z.object({candidate:z.object({sourceCommit:z.string(),baseline:z.string()}),outcomes:z.tuple([
+    z.object({scenario:z.literal("accounts"),initial:OpenCodeAccountStateSchema,first:OpenCodeAccountSchema,second:OpenCodeAccountSchema,
+      renamed:OpenCodeAccountStateSchema,selected:OpenCodeAccountStateSchema,readiness:InstallationReadinessSchema,waiting:RunSchema,
+      bound:z.string(),before:OpenCodeAccountStateSchema,after:OpenCodeAccountStateSchema,rejected:z.array(z.number()),
+      stopped:RunSchema,removed:OpenCodeAccountStateSchema,accountWorkspaces:z.array(z.string()).min(1),
+      observations,productiveRequestCount:z.number().int().positive()}),
+    z.object({scenario:z.literal("foreign-origin"),status:z.literal(409),code:z.literal("CURRENT_STATE_CONFLICT"),observations}),
+  ])}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+};
+let accountProtocolResult:ReturnType<typeof controlledAccountEvidence>|undefined;
+let accountProtocolFailure:unknown;
+const accountProtocol=()=>{
+  if(accountProtocolResult===undefined&&accountProtocolFailure===undefined){try{accountProtocolResult=controlledAccountEvidence();}catch(error){accountProtocolFailure=error;}}
+  if(accountProtocolFailure!==undefined)throw accountProtocolFailure;
+  return accountProtocolResult!;
+};
+
 describe(mandatoryTitle, () => {
+  it("PV-ACCOUNT",()=>{
+    const [proof,foreign]=accountProtocol().outcomes;
+    expect(proof.initial.accounts).toEqual([]);
+    expect(proof.first.id).not.toBe(proof.second.id);
+    expect(proof.renamed.accounts).toContainEqual(expect.objectContaining({id:proof.first.id,label:"Renamed first"}));
+    expect(proof.selected.activeAccountId).toBe(proof.first.id);
+    expect(proof.waiting.status).toBe("WAITING_FOR_INPUT");
+    expect(proof.bound).toBe(proof.first.id);
+    expect(proof.rejected).toEqual([409,409,409,409]);
+    expect(proof.after).toEqual(proof.before);
+    expect(proof.stopped.status).toBe("CANCELLED");
+    expect(proof.removed.accounts.map(row=>row.id)).toEqual([proof.first.id]);
+    expect(proof.observations.filter(row=>row.kind==="device-issued").map(row=>row.detail)).not.toContain("1");
+    expect(proof.observations.some(row=>row.kind==="device-code"&&row.detail==="1")).toBe(true);
+    expect(foreign.observations.some(row=>row.kind==="device-issued")).toBe(false);
+  },1_520_000);
   it("OC-03", () => {
     const root = fixture();
     const marker = join(root, "provider-started");
