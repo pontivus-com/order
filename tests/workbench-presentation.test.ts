@@ -1158,6 +1158,24 @@ describe("SD-02C structural change presentation", () => {
     ]);
   });
 
+  it("keeps HTML comments and footnote definitions exact instead of interpreting them", () => {
+    const runs: readonly ProposalChangeRun[] = [
+      { kind: "context", text: "# Plan\n\n" },
+      { kind: "added", text: "Body.\n\n<!-- hidden comment -->\n\n[^note]: hidden footnote\n" },
+    ];
+    const segments = classify(runs);
+    expect(segments.map(joined).join("")).toBe(runs.map((run) => run.text).join(""));
+    expect(joined(segments[1]!)).toBe(runs[1]!.text);
+    for (const segment of segments[1]!) {
+      expect(segment.kind).toBe("added");
+      if (segment.structural) expect(segment.text).not.toMatch(/<!--|\[\^/);
+    }
+    const fallback = segments[1]!.filter((segment) => !segment.structural)
+      .map((segment) => segment.text).join("");
+    expect(fallback).toContain("<!-- hidden comment -->");
+    expect(fallback).toContain("[^note]: hidden footnote");
+  });
+
   it("keeps a continuation dependency exact when a paragraph spans change runs", () => {
     const segments = classify([
       { kind: "context", text: "Retained before\n" },

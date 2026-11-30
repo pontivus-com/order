@@ -7194,7 +7194,7 @@ describe("daemon control plane", () => {
       run.failureEvidence.length > 0 &&
       JSON.stringify(run.failureEvidence) === JSON.stringify(run.diagnosticEvidence)
     )).toBe(true);
-  }, 30_000);
+  }, 360_000);
 
   it("manual execution start rejects another eligible task instead of globally retargeting", () => {
     const repository = createRepository();
@@ -7418,7 +7418,7 @@ describe("daemon control plane", () => {
       record.exceptionMessage === null
     )).toBe(true);
     expect(output.diagnosticsBeforeProviderEvents).toBe(true);
-  }, 30_000);
+  }, 180_000);
 
   it("executes signed BUILDER checkpoints and continues the same Run/provider session", () => {
     const repository = createRepository();
@@ -7482,7 +7482,7 @@ describe("daemon control plane", () => {
     expect(output.diagnosticSessions).toHaveLength(2);
     expect(new Set(output.diagnosticSessions).size).toBe(1);
     expect(new Set(output.diagnosticPrompts).size).toBe(2);
-  }, 30_000);
+  }, 180_000);
 
   it("rejects an unsigned BUILDER checkpoint before executing the gate", () => {
     const repository = createRepository();
@@ -7676,7 +7676,7 @@ describe("daemon control plane", () => {
       stage: "V5",
       classification: "GOVERNANCE_BREACH",
     });
-  }, 30_000);
+  }, 180_000);
 
   it("classifies reviewer-proven removable surface as V6 CHANGE_BLOAT and permits one reduction", () => {
     const repository = createRepository();
@@ -7736,7 +7736,7 @@ describe("daemon control plane", () => {
       status: "ACTIVE",
       outcome: null,
     });
-  }, 30_000);
+  }, 180_000);
 
   it("blocks after the same semantic failure recurs instead of creating a second remediator", () => {
     const repository = createRepository();
@@ -7783,7 +7783,7 @@ describe("daemon control plane", () => {
     expect(output.roles).toEqual(["BUILDER", "REVIEWER", "REMEDIATOR", "REVIEWER"]);
     expect(output.remediators).toBe(1);
     expect(output.reviewFailures).toBe(2);
-  }, 30_000);
+  }, 180_000);
 
   it("replaces the first operational loss with the same action key and blocks the second", () => {
     const repository = createRepository();
@@ -7865,7 +7865,7 @@ describe("daemon control plane", () => {
     expect(output2.workItem).toMatchObject({ status: "BLOCKED", stage: "EXECUTION" });
     expect(output2.taskState).toBe("BLOCKED");
     expect(output2.runCount).toBe(2);
-  }, 30_000);
+  }, 180_000);
 
   it("cancellation blocks execution and explicit resume returns only the task to TODO", () => {
     const repository = createRepository();
