@@ -229,9 +229,10 @@ function roleEvidence(role:ExecutionRole):ExecutionEvidence{
   return result.value;
 }
 
-const stageCertification=()=>{
+const stageCertification=(includeDisconnect=false)=>{
   const root=mkdtempSync(join(tmpdir(),"order-productive-stage-"));roots.push(root);
-  const child=spawnSync("bun",["tests/run-stage-certification.ts",root],{encoding:"utf8",maxBuffer:32*1024*1024,timeout:900_000});
+  const child=spawnSync("bun",["tests/run-stage-certification.ts",root],{encoding:"utf8",maxBuffer:32*1024*1024,timeout:900_000,
+    env:{...process.env,ORDER_SKIP_DISCONNECT:includeDisconnect?"0":"1"}});
   if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
   const result=z.object({
     terminalProof:z.record(z.string(),z.object({stage:z.string(),outcome:z.string().nullable(),artifacts:z.number(),runs:z.number()})),
@@ -337,6 +338,9 @@ const stageEvidence=()=>{
   if(stageFailure!==undefined)throw stageFailure;
   return stageResult!;
 };
+// The disconnect scenario is deliberately isolated: its real OpenCode retry
+// ladder is slow, so the 46 other stage cases must not inherit that runtime.
+const disconnectEvidence=()=>stageCertification(true);
 
 const controlledAccountEvidence=()=>{
   const root=mkdtempSync(join(tmpdir(),"order-console-certification-"));roots.push(root);
@@ -853,7 +857,7 @@ describe(mandatoryTitle, () => {
     expect(proof.trace).toEqual([]);
   },920_000);
   it("OC-43",()=>{
-    const proof=stageEvidence().providerFailures["OC-43"]!;
+    const proof=disconnectEvidence().providerFailures["OC-43"]!;
     expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE"});
     expect(proof.diagnostics).toHaveLength(1);
     expect(proof.trace.filter(row=>row.kind==="fault-request")).toEqual([expect.objectContaining({fault:"disconnect"})]);

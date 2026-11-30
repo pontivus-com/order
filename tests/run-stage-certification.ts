@@ -705,8 +705,10 @@ try{
     const stall=await exerciseTransportFault("stall");
     console.log(JSON.stringify({candidate,stall}));
   }else{
-  const disconnect=await exerciseTransportFault("disconnect");
-  providerFailures["OC-43"]=disconnect;
+  if(process.env.ORDER_SKIP_DISCONNECT!=="1"){
+    const disconnect=await exerciseTransportFault("disconnect");
+    providerFailures["OC-43"]=disconnect;
+  }
   {
     const item=await create("Productive process startup failure");
     const name="case-"+crypto.randomUUID(),dir=join(harness,name);mkdirSync(dir);
