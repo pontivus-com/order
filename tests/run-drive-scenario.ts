@@ -8,6 +8,7 @@ import { sha256 } from "../src/shell/runtime.ts";
 import { admitProductiveOpenCode, startOpenCodeAccountControl, listOpenCodeAccounts,
   stopOpenCodeAccountControl, stopOpenCodeServer, runOpenCodeTurn } from "../src/shell/opencode.ts";
 import { driveScenarioSchema } from "./drive-scenario-contract.ts";
+import { simulationConsoleServer } from "./console-protocol-fixture.ts";
 
 const [root,source,scenarioPath,referenceRoot]=process.argv.slice(2);
 if(!root||!source||!scenarioPath)throw new Error("Scenario root, source and specification required");
@@ -59,7 +60,7 @@ try{
     await control.client.credential.create({
       integrationID:"opencode",label:"order-certification",value:{
         type:"oauth",methodID:"device",refresh:"order-test-refresh",access:"order-test-access",
-        expires:Date.now()+86_400_000,metadata:{orgName:"Order certification"},
+        expires:Date.now()+86_400_000,metadata:{orgName:"Order certification",server:simulationConsoleServer},
       },activate:true,
     });
     const ready=await listOpenCodeAccounts(control);

@@ -12,17 +12,16 @@ export const consoleMcpResultMarker = "ORDER_CERTIFIED_MCP_NATIVE_RESULT";
 export const consoleModel = {providerID:"certification-local",id:"order-protocol-model"} as const;
 
 /**
- * Test-harness transport rule. Each certification probe owns its own HTTP
- * request; reusing a keep-alive socket after the daemon closes an idle
- * connection produced an unattributable ECONNRESET in the packaged scenario.
- * Closing per request keeps each observation independent without changing the
- * product or any assertion.
+ * Console server origin for OAuth credentials used with the pinned binary's
+ * drive simulation. Its in-process simulation transport registers only
+ * POST https://api.openai.com/v1/chat/completions and
+ * GET https://models.opencode.ai/experimental/v2.0/api.json; every other
+ * origin is denied before DNS or TLS. The fragment keeps the literal
+ * /api/v2/config suffix out of the matched URL, so the local transport
+ * supplies an empty controlled Console config instead of reaching the
+ * internet. Every simulation credential owner must use this origin.
  */
-export const certificationRequestHeaders = (original?: HeadersInit): Headers => {
-  const headers = new Headers(original);
-  headers.set("Connection", "close");
-  return headers;
-};
+export const simulationConsoleServer = "https://models.opencode.ai/experimental/v2.0/api.json#";
 
 const checked = (argv:readonly string[],cwd:string):string=>{
   const result=spawnSync(argv[0]!,argv.slice(1),{cwd,encoding:"utf8",timeout:30_000});
@@ -350,7 +349,11 @@ if(import.meta.main){
 // after observing the relevant prompt; device approval uses the protocol owner.
 export const runConsoleTerminal=async(app:string,env:NodeJS.ProcessEnv,operation:"setup"|"login",target:string,service:Pick<ReturnType<typeof startConsoleProtocolFixture>,"observations"|"approveLatestDevice">)=>{
   const command=operation==="setup"?"bun src/cli.ts setup":"bun src/cli.ts provider login opencode";
-  const child=Bun.spawn(["script","-qefc",command,"/dev/null"],{cwd:app,env:{...env,TERM:"xterm"},stdin:"pipe",stdout:"pipe",stderr:"inherit"});
+  // script allocates its PTY with a zero winsize when the parent has no TTY.
+  // OpenCode's TUI then wraps every glyph on its own line, so no prompt is
+  // ever a contiguous substring and the controlled terminal cannot answer it.
+  // Give the disposable PTY a real size before the product renders its prompts.
+  const child=Bun.spawn(["script","-qefc","stty cols 120 rows 40; exec "+command,"/dev/null"],{cwd:app,env:{...env,TERM:"xterm"},stdin:"pipe",stdout:"pipe",stderr:"inherit"});
   let transcript="",exited=false,exit=-1;
   const reader=child.stdout.getReader(),decoder=new TextDecoder();
   const read=async()=>{for(;;){const {done,value}=await reader.read();if(done)break;transcript+=decoder.decode(value,{stream:true});if(transcript.length>1_000_000)throw new Error("terminal transcript exceeded bound");}transcript+=decoder.decode();};
@@ -384,7 +387,10 @@ export const runConsoleTerminal=async(app:string,env:NodeJS.ProcessEnv,operation
       if(clean.includes("STAGE reference root (blank for none): "))send("reference","\r");
       await Bun.sleep(50);
     }
-    if(!exited){child.kill("SIGKILL");await completion;throw new Error("controlled terminal timed out: "+operation);}
+    if(!exited){
+      child.kill("SIGKILL");await completion;
+      throw new Error("controlled terminal timed out: "+operation+" transcript="+JSON.stringify(transcript.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,"").slice(-4000)));
+    }
     await reading;
     return {exit,deviceApproved:sent.has("approved"),modelSelected:sent.has("model"),configurationComplete:transcript.includes("Order configuration complete."),transcript:transcript.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,"")};
   }finally{if(!exited)child.kill("SIGKILL");child.stdin.end();await completion;await reading;}

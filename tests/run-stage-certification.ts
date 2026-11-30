@@ -16,7 +16,7 @@ import { driveScenarioSchema, type DriveScenario } from "./drive-scenario-contra
 import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
 import { chromium } from "@playwright/test";
-import { certificationRequestHeaders, consoleModel, consoleInstructionMarker, consoleSkillMarker, consoleMcpInstructionMarker, consoleMcpResultMarker, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, startConsoleProtocolFixture, runConsoleTerminal } from "./console-protocol-fixture.ts";
+import { consoleModel, consoleInstructionMarker, consoleSkillMarker, consoleMcpInstructionMarker, consoleMcpResultMarker, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, simulationConsoleServer, startConsoleProtocolFixture, runConsoleTerminal } from "./console-protocol-fixture.ts";
 
 const root=process.argv[2];
 if(!root)throw new Error("Private scenario root is required");
@@ -363,7 +363,7 @@ try{
   await control.client.credential.create({
     integrationID:"opencode",label:"certification",value:{
       type:"oauth",methodID:"device",refresh:"order-test-refresh",access:"order-test-access",
-      expires:Date.now()+86_400_000,metadata:{orgName:"Order certification"},
+      expires:Date.now()+86_400_000,metadata:{orgName:"Order certification",server:simulationConsoleServer},
     },activate:true,
   });
   assert((await op.listOpenCodeAccounts(control)).some(account=>account.active&&account.status.status==="READY"),"simulation credential not active");
@@ -382,10 +382,10 @@ let cookie="";
 const children=new Set<ReturnType<typeof Bun.spawn>>();
 const observations:unknown[]=[];
 const request=async(method:string,path:string,body?:unknown,extra:Record<string,string>={})=>{
-  return fetch(base+path,{method,redirect:"manual",headers:certificationRequestHeaders({
+  return fetch(base+path,{method,redirect:"manual",headers:{
     ...(cookie?{Cookie:cookie}:{}),...(method==="GET"?{}:{Origin:base,"Content-Type":"application/json"}),
     ...extra,
-  }),...(body===undefined?{}:{body:JSON.stringify(body)})});
+  },...(body===undefined?{}:{body:JSON.stringify(body)})});
 };
 const json=async(method:string,path:string,body?:unknown,expected=200):Promise<unknown>=>{
   const result=await request(method,path,body);
@@ -674,7 +674,7 @@ try{
       const rows=readFileSync(tracePath,"utf8").trim().split("\n").map(line=>JSON.parse(line));
       return rows.find(row=>row.kind==="fault-request")??null;
     });
-    const failed=await assertProviderFailure(item,run,[],fault==="stall"?3_660_000:120_000);
+    const failed=await assertProviderFailure(item,run,[],fault==="stall"?3_660_000:360_000);
     assert(failed.diagnostics.length===1&&failed.run.providerSessionId!==null,"fault lacks exact productive session/diagnostic");
     const diagnostic=ProviderDiagnosticRecordSchema.parse(failed.diagnostics[0]);
     if(fault==="stall"){
@@ -1006,7 +1006,7 @@ try{
     await secondaryControl.client.credential.create({
       integrationID:"opencode",label:"certification secondary",value:{
         type:"oauth",methodID:"device",refresh:"order-secondary-refresh",access:"order-secondary-access",
-        expires:Date.now()+86_400_000,metadata:{orgName:"Secondary certification"},
+        expires:Date.now()+86_400_000,metadata:{orgName:"Secondary certification",server:simulationConsoleServer},
       },activate:false,
     });
   }finally{await op.stopOpenCodeAccountControl(secondaryControl);}

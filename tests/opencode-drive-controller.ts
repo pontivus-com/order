@@ -40,13 +40,29 @@ const textContent=(content:unknown):string=>{
 const response=(request:{id:string;url:string;body:unknown},index:number)=>{
   try {
     const turn=turns[turnIndex];
+    // A fault request ends this turn. The pinned provider retires that
+    // session and may issue a bounded retry against the same controlled
+    // backend; it is part of the observed fault, not a new productive turn.
+    if(faultStarted!==null&&turn===undefined){
+      const fault=turns.at(-1)?.fault??"disconnect";
+      record({kind:"fault-retry",id:request.id,index,fault});
+      return fault==="stall"
+        ? LlmController.response(Llm.pause(faultBudget),Llm.disconnect())
+        : LlmController.response(Llm.disconnect());
+    }
     if(turn===undefined||index!==observed||index>=total||ids.has(request.id))
       throw new Error("Unexpected or duplicate model exchange");
     if(!request.url.endsWith("/chat/completions"))throw new Error("Unexpected model endpoint");
     const parsed=driveRequestSchema.parse(typeof request.body==="string"?JSON.parse(request.body):request.body);
-    const user=parsed.messages.findLast(message=>message.role==="user");
-    const userText=textContent(user?.content);
-    if(!userText.includes(turn.prompt))throw new Error("Latest model input does not match the independently selected turn");
+    // The pinned binary injects admitted repository instructions as real user
+    // messages ("Instructions from: ...") between native tool results. The
+    // independently selected turn prompt can therefore be earlier than the
+    // last user message. Select the most recent user message that actually
+    // carries this turn's prompt; the full message array is still checked for
+    // required and forbidden canonical material below.
+    const userText=parsed.messages.filter(message=>message.role==="user")
+      .map(message=>textContent(message.content)).filter(text=>text.includes(turn.prompt)).at(-1);
+    if(userText===undefined)throw new Error("Latest model input does not match the independently selected turn");
     const context=JSON.stringify(parsed.messages);
     for(const required of turn.requiredContext)if(!context.includes(required))
       throw new Error("Required canonical material omitted from model request: "+required);
@@ -97,19 +113,25 @@ const program=Effect.scoped(Effect.gen(function*(){
       const attachment=yield* controller.attach(backend);
       attached=true;
       yield* Effect.promise(()=>Bun.write(join(harness,"drive-compatible"),"attached\n"));
-      const startupSettlementDeadline=Date.now()+150_000;
-      const settlementRequested=()=>existsSync(join(harness,"settle"))||(scenario.autoSettle&&observed===total);
-      while(!settlementRequested()&&Date.now()<(faultStarted===null?startupSettlementDeadline:faultStarted+faultBudget))yield* Effect.sleep("10 millis");
-      if(!settlementRequested())return yield* Effect.die(new Error("Scenario settlement was not requested"));
-      if(scenario.fault===undefined){
-        yield* controller.settle();
-      }else{
-        // The real Order failure and provider retirement are observed by the
-        // parent before it requests settlement. No model completion is sent.
-        if(!existsSync(join(harness,"fault-observed")))return yield* Effect.die(new Error("fault not observed at product boundary"));
+      if(scenario.fault!==undefined){
+        // A fault scenario has no productive settlement: the single matched
+        // fault request is the whole controlled exchange. Retiring the backend
+        // at that point makes the real product classify the transport loss
+        // instead of letting the provider retry against a still-open fixture.
+        const faultDeadline=Date.now()+faultBudget;
+        while(faultStarted===null&&Date.now()<faultDeadline)yield* Effect.sleep("10 millis");
+        if(faultStarted===null)return yield* Effect.die(new Error("fault request was not observed"));
         yield* attachment.detach();
         yield* controller.shutdown();
+        yield* Effect.promise(()=>Bun.write(join(harness,"settled"),"settled\n"));
+        yield* Effect.promise(()=>Bun.write(join(harness,"settle"),"settle\n"));
+        return;
       }
+      const startupSettlementDeadline=Date.now()+150_000;
+      const settlementRequested=()=>existsSync(join(harness,"settle"))||(scenario.autoSettle&&observed===total);
+      while(!settlementRequested()&&Date.now()<startupSettlementDeadline)yield* Effect.sleep("10 millis");
+      if(!settlementRequested())return yield* Effect.die(new Error("Scenario settlement was not requested"));
+      yield* controller.settle();
       if(observed!==total||turnIndex!==turns.length)return yield* Effect.die(new Error("Incomplete native tool scenario"));
       yield* Effect.promise(()=>Bun.write(join(harness,"settled"),"settled\n"));
       yield* attachment.detach();
