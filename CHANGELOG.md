@@ -6,27 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Consolidate 0.6.0 parallel execution and governed instruction specification: close G01–G11 candidate design gaps, supply exact independently authored default content and assignment payload, and replace supplementary planning tables with singular A01–A05 implementation definitions. Preserve post-UAT, qualification, runtime proof and R3 blockers. No production change.
-
-- Tighten F05 functional and candidate solution design: separate discipline methods and per-category workflow assignments, deterministic existing concern selection, bounded editable configuration, retained causal method bindings and actual prompt evidence, two existing Settings extensions, explicit exclusions and qualification gates. No production change.
-
-- Screen external discipline skill prior art for F05 and record reuse/adapt/original/reject, licensing, exact provenance, governed capability and matched evaluation obligations. No skill installation or runtime change.
-
-- Clarify F05 loose coupling: independent discipline skill ownership and workflow-owned one-way references, separate Settings management surfaces and immutable invocation inspection. No runtime change.
-
-- Record the operator-directed fifth parallel-execution requirement for application-wide best-practice stage/role instructions and applicable discipline skills, governed editing and exact invocation inspection; investigate reuse of existing prompt, skill, evidence and Workbench owners before design admission. No production change.
-
-- Refine the narrow parallel-execution addendum's G01–G06 specification gaps: proposed bounded dispatch/tick and Resume semantics, existing PLAN/R3 enforcement, exact signed context selection, selected-task Workbench interactions, pinned OpenCode feasibility gate and task-level owner/test/gate forecasts. Preserve four requirements and five work packages; no runtime or readiness claim.
-
-- Audit the existing WorkItem/task/Run workflow state machine for the parallel-execution addendum, preserving stage order and exact sign-off/Acceptance while closing concurrent transition, invalidation, recovery and observation obligations. No new requirements or state model.
-
-- Audit the four-requirement parallel execution addendum end to end against existing coordinator, readiness/configuration, recovery, provider, gates, authority, Workbench and certification paths; clarify required minimal integration corrections and existing capabilities to reuse. No new functional scope or runtime change.
-
-- Narrow the separate 0.6.0 parallel execution addendum to four functional deltas grounded in existing task/Run, approval, workspace, context, lifecycle and Workbench owners; remove speculative dependency composition, scheduling/persistence and UI expansion. Retain conditional integration-impact assessment and post-UAT design admission.
-
-- Add substantive preparatory research, functional requirements, candidate solution design and implementation work-package/verification drafts for the separate 0.6.0 parallel implementation addendum, including explicit producer/carrier/consumer integration closure and complete Workbench scope. Final design admission and exact signed PLAN remain blocked on the accepted post-UAT baseline; no implementation or executable proof implied.
-
-- Establish a separately governed 0.6.0 parallel, context-efficient implementation addendum as a mandatory product acceptance prerequisite after verified UAT remediation; require independent functional design, solution design, implementation specification, complete Workbench integration and efficiency certification. Intake only; no runtime change or approval implied.
+- Define the mandatory post-UAT 0.6.0 parallel execution and governed instruction addendum: concurrent task admission/lifecycle, baseline-independent planning, minimum task context, existing Workbench controls, independently editable workflow prompts/discipline skills and exact invocation evidence. Document implementation and verification scope; no production change or sign-off claimed.
 
 - Keep native keyboard focus within the visible workflow-rail scrollport at constrained widths using the existing rail stylesheet; preserve cell geometry, manual scrolling and historical/current selection semantics.
 - Keep Dialogue supporting material actions compact with the existing named icon-action primitive; preserve readable identity and exact inspection/return behavior.

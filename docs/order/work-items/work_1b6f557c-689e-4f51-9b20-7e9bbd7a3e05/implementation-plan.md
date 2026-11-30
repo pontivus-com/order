@@ -2,7 +2,7 @@
 
 # 0.6.0 parallel execution and governed instructions — consolidated implementation specification
 
-**Status:** complete candidate work-package definitions against inspected UAT draft `cb7bf7cc957bc34b871ed269a0bd0bebf3d672fd`; not admitted PLAN/P7. PR #92 accepted successor, exact owner adoption, actual feasibility/qualification and R3 remain required. Do not implement against the draft baseline or fabricate signed scope. Supersedes all earlier A01–A05 forecasts; one definition per package below. Requirements F01–F05 and DESIGN D01–D05 own intent and design; this PLAN owns implementation allocation only.
+**Status:** complete candidate work-package definitions against inspected UAT draft `cb7bf7cc957bc34b871ed269a0bd0bebf3d672fd`; not admitted PLAN/P7. PR #92 accepted successor, exact owner adoption, actual feasibility/qualification and R3 remain required. Do not implement against the draft baseline or fabricate signed scope. A01–A05 are the sole implementation package definitions. Requirements F01–F05 and DESIGN D01–D05 own intent and design; this PLAN owns implementation allocation only.
 
 ## Exact task units/dependencies/objectives
 
@@ -70,7 +70,7 @@ I01–I18 remain integration disposition inventory, not blanket change mandate. 
 
 ## Module ownership/decomposition constraints and architecture-feedback checkpoints
 
-A01–A05 above own all exact forecast/checkpoint details. Reuse FCIS, SoC, DRY, strict typing, canonical ownership; no DTOs, parallel state model, generic adapters or speculative abstractions. Minimum same-layer split allowed only to preserve already admitted boundary and update architecture fitness; change in owner/contract/state/effect/dependency/behavior returns DESIGN. Run existing typecheck/architecture after A01, A02 pure and effect boundaries, A03 pure and effect boundaries, A04 before browser, then full final gates. No checkpoint substitutes final proof. No worker may resolve material architecture/authority decisions.
+Apply the existing P1 and technical architecture rules, including FCIS, SoC, DRY, strict typing, no DTOs and canonical ownership. A01–A05 own their exact forecasts and checkpoints. Minimum same-layer decomposition only to preserve admitted ownership and architecture fitness; material owner/contract/state/effect/dependency/behavior change returns DESIGN. No worker resolves architecture or authority decisions.
 
 ## Expected production and test/validation surface
 
@@ -78,7 +78,7 @@ The singular forecasts and exact tests are in A01–A05. Current manifest concer
 
 ## Required deletions/replacements
 
-Only the replacements enumerated in A01–A04: obsolete current serial law and singleton/global execution exclusion, singular observation/recovery assumptions, all-sibling-only authority injection, duplicated editable non-governing prose. Keep historical bytes, mandatory authority/controls, unaffected paths/tests and existing providers. No generalized composition, scheduler or agent framework, native skill registration/import, workflow designer, extra persistence/telemetry, new task/Approval state.
+Apply only the replacements in A01–A04 against D01–D05 after admission. Preserve historical bytes, mandatory controls and unrelated paths/tests; R2 owns scope exclusions.
 
 ## Completion evidence
 
@@ -86,11 +86,11 @@ Each package completion evidence above plus exact integrated candidate verificat
 
 ## Minimum-change forecast
 
-Existing task/Run/Approval/SQLite/Acceptance/provider schemas and lifecycle vocabulary retained. Necessary new scoped resource is D05.7 shipped JSON and one optional state-root method config; minimal canonical config/reference/evidence schemas, GET/PUT and existing Resume contract change; D02 versioned lifecycle pin and existing evidence carrier/callback extension, transient per-task drive tracking. No new database, dependency, generic selector/templating language, UI beyond queue/detail and two existing Settings destinations, or project override hierarchy. Actual additional semantic change stops for owner disposition; no arbitrary LOC cap.
+The forecast is limited to the actual owners in A01–A05 and necessary D01–D05 deltas: bounded instruction configuration/evidence, exact Resume and invocation callback, versioned context pin and transient task-drive ownership. Additional semantic changes return to the owner; no arbitrary LOC cap.
 
 ## Verification contract
 
-A05 owns integrated proof; each A01–A04 owns its specified unit/integration/negative tests and checkpoints. Use current manifest and existing required-case runner. D03.1 transition matrix, D02.2 separate comparisons, D04.1 exact UI/request bounds, D04.2 actual feasibility, D05.6/7 exact content and skill/transport/editor/legacy cases are required; preserve current UAT mandatory proof. Demonstrate changed behavior, unaffected behavior, architectural fitness, scope and minimum change. Exact report/commit and independent acceptance required.
+A01–A05 contain the sole task-level verification obligations; A05 performs integrated proof using the actual manifest gate union and required-case runner. Preserve UAT mandatory proof, unaffected behavior, architecture fitness, scope and independent acceptance.
 
 ### G01–G11 closure and readiness ledger
 
