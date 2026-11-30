@@ -305,6 +305,24 @@ const accountProtocol=()=>{
   return accountProtocolResult!;
 };
 
+describe("Order packaged bootstrap diagnostics",()=>{
+  it("historical packaged authority refusal and fresh guided setup",()=>{
+    const run=(mode:string)=>{
+      const root=mkdtempSync(join(tmpdir(),"order-bootstrap-probe-"));roots.push(root);
+      const child=spawnSync("bun",["tests/run-stage-certification.ts",root,mode],{encoding:"utf8",timeout:720_000,maxBuffer:16*1024*1024});
+      if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+      return z.object({outcomes:z.array(z.object({scenario:z.string(),sourceCommit:z.string(),terminal:z.object({exit:z.number(),deviceApproved:z.boolean(),modelSelected:z.boolean(),configurationComplete:z.boolean()}),ready:z.literal(true),status:z.number().optional(),failure:z.object({code:z.string(),message:z.string()}).optional(),runCount:z.number().optional()})).length(1)}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!)).outcomes[0]!;
+    };
+    const historical=run("--historical-parent");
+    expect(historical.sourceCommit).toBe("7c686470756d35a52ea5f13ffaeaef872f63b231");
+    expect(historical.status).toBe(409);
+    expect(historical.failure).toMatchObject({code:"CURRENT_STATE_CONFLICT",message:expect.stringContaining("stage template AuthorityRef is not reachable in R1 context: GW-DOC-WORK-LIFECYCLE-V1")});
+    expect(historical.runCount).toBe(0);
+    const fresh=run("--fresh-setup-parent");
+    expect(fresh.terminal).toEqual({exit:0,deviceApproved:true,modelSelected:true,configurationComplete:true});
+  },1_460_000);
+});
+
 describe(mandatoryTitle, () => {
   it("OC-61",()=>{
     const proof=accountProtocol().outcomes[0];

@@ -21,7 +21,7 @@ if [[ -f "${root}/console-protocol-root" ]]; then
     const provider=JSON.parse(await Bun.file(process.argv[1]).text());
     process.stdout.write(JSON.stringify({...base,update:"disable",providers:{...(base.providers??{}),"certification-local":provider}}));
   ' "${scratch}/protocol-provider.json")"
-  if [[ "${1:-}" == "serve" && -z "${OPENCODE_CONFIG_DIR:-}" ]] || [[ "${1:-}" == "auth" ]]; then
+  if [[ "${1:-}" == "serve" && -z "${OPENCODE_CONFIG_DIR:-}" ]] || [[ "${1:-}" == "--standalone" && "${2:-}" == "auth" && "${3:-}" == "login" ]]; then
     printf '%s\n' "$PWD" >> "${root}/account-control-workspaces"
   fi
   if [[ "${1:-}" == "serve" && -n "${OPENCODE_CONFIG_DIR:-}" && -f "${scratch}/schedule-source" ]]; then

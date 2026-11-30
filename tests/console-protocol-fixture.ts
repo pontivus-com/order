@@ -327,3 +327,47 @@ if(import.meta.main){
   if(mode!=="--schedule"||!scratch||!binary||argv[0]!=="serve")throw new Error("invalid controlled scheduling invocation");
   process.exitCode=await runConsoleSchedulingListener(scratch,binary,argv);
 }
+
+// The actual Order CLI runs in a disposable kernel PTY. Responses are sent only
+// after observing the relevant prompt; device approval uses the protocol owner.
+export const runConsoleTerminal=async(app:string,env:NodeJS.ProcessEnv,operation:"setup"|"login",target:string,service:Pick<ReturnType<typeof startConsoleProtocolFixture>,"observations"|"approveLatestDevice">)=>{
+  const command=operation==="setup"?"bun src/cli.ts setup":"bun src/cli.ts provider login opencode";
+  const child=Bun.spawn(["script","-qefc",command,"/dev/null"],{cwd:app,env:{...env,TERM:"xterm"},stdin:"pipe",stdout:"pipe",stderr:"inherit"});
+  let transcript="",exited=false,exit=-1;
+  const reader=child.stdout.getReader(),decoder=new TextDecoder();
+  const read=async()=>{for(;;){const {done,value}=await reader.read();if(done)break;transcript+=decoder.decode(value,{stream:true});if(transcript.length>1_000_000)throw new Error("terminal transcript exceeded bound");}transcript+=decoder.decode();};
+  const reading=read();const completion=child.exited.then(code=>{exit=code;exited=true;});
+  const initialDeviceCount=service.observations.filter(row=>row.kind==="device-code").length;
+  const sent=new Set<string>();
+  const send=(id:string,value:string)=>{if(sent.has(id))return;sent.add(id);child.stdin.write(value);child.stdin.flush();};
+  const deadline=Date.now()+150_000;
+  try{
+    while(!exited&&Date.now()<deadline){
+      const clean=transcript.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,"");
+      if(clean.includes("Select integration")){
+        send("integration-search","OpenCode Console");
+        if(clean.includes("Search: OpenCode Console"))send("integration-select","\r");
+      }
+      if(clean.includes("Select login method")){
+        const current=clean.slice(clean.lastIndexOf("Select login method"));
+        if(/[●◉]\s*OpenCode Console account/.test(current))send("oauth-select","\r");
+        else if(/[●◉]\s*API key \(service account\)/.test(current))send("oauth-move","\x1b[B");
+      }
+      if(service.observations.filter(row=>row.kind==="device-code").length>initialDeviceCount&&!sent.has("approved")){
+        service.approveLatestDevice();sent.add("approved");
+      }
+      if(clean.includes("Select model: ")){
+        const choice=clean.match(/^\s*(\d+)\. certification-local\/order-protocol-model\s*$/m);
+        if(!choice)throw new Error("actual controlled model missing from setup choices");
+        send("model",choice[1]+"\r");
+      }
+      if(clean.includes("Target repository root: "))send("target",target+"\r");
+      if(clean.includes("Add another target repository root"))send("additional","\r");
+      if(clean.includes("STAGE reference root (blank for none): "))send("reference","\r");
+      await Bun.sleep(50);
+    }
+    if(!exited){child.kill("SIGKILL");await completion;throw new Error("controlled terminal timed out: "+operation);}
+    await reading;
+    return {exit,deviceApproved:sent.has("approved"),modelSelected:sent.has("model"),configurationComplete:transcript.includes("Order configuration complete."),transcript:transcript.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,"")};
+  }finally{if(!exited)child.kill("SIGKILL");child.stdin.end();await completion;await reading;}
+};

@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Add a distinct immutable pre-correction package probe and genuine disposable-terminal guided setup scenario; preserve the original authority refusal separately from corrected-candidate evidence.
+
 - Align native MCP action names with the pinned hyphen-preserving namespace law; verify actual account conflict classification and non-promotion of provider contributions; reobserve repaired Git identity after asynchronous provider/root reproof and before publication.
 
 - Author the controlled positive-only native skill scheduling and first-prompt instruction observation, and correlate actual native skill/MCP tool results with the productive model exchange. Negative late-admission scenarios remain outstanding.

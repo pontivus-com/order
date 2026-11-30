@@ -11,11 +11,11 @@ import {
   ExpectedHashWriteResultSchema, WorkItemSchemaCatalogEntrySchema, WorkItemSchemaIdSchema,
   SignoffPackageSchema, ExecutionTaskSchema, CandidateReviewEventSchema, StageCompletionSchema, OpenCodeAccountStateSchema, type WorkItem, type Run, type RunEvent, type StageCompletion,
 } from "../src/core/contracts.ts";
-import { command, packageCandidate } from "./packaged-candidate.ts";
+import { command, packageCandidate, packageHistoricalCandidate, historicalSourceCommit } from "./packaged-candidate.ts";
 import { driveScenarioSchema, type DriveScenario } from "./drive-scenario-contract.ts";
 import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
-import { consoleModel, consoleInstructionMarker, consoleSkillMarker, consoleMcpInstructionMarker, consoleMcpResultMarker, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, startConsoleProtocolFixture } from "./console-protocol-fixture.ts";
+import { consoleModel, consoleInstructionMarker, consoleSkillMarker, consoleMcpInstructionMarker, consoleMcpResultMarker, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, startConsoleProtocolFixture, runConsoleTerminal } from "./console-protocol-fixture.ts";
 
 const root=process.argv[2];
 if(!root)throw new Error("Private scenario root is required");
@@ -23,12 +23,13 @@ const binary=process.env.PONTIVUS_ORDER_OPENCODE_BIN,driveRoot=process.env.PONTI
 if(!binary||!driveRoot)throw new Error("Exact OpenCode/Drive tooling is required");
 const mode=process.argv[3];
 const candidateSchema=z.strictObject({app:z.string().min(1),sourceCommit:z.string().regex(/^[0-9a-f]{40}$/),baseline:z.string().regex(/^[0-9a-f]{40}$/),patchSha256:z.string().min(1),changedPaths:z.array(z.string())});
-if(mode==="--console-parent"){
-  const packaged=await packageCandidate(root,resolve("."));
+if(mode==="--console-parent"||mode==="--historical-parent"||mode==="--fresh-setup-parent"){
+  const packaged=mode==="--historical-parent"?await packageHistoricalCandidate(root,resolve(".")):await packageCandidate(root,resolve("."));
   const descriptor=join(root,"console-candidate.json");
   writeFileSync(descriptor,JSON.stringify(packaged),{mode:0o600});
   const outcomes=[];
-  for(const scenario of ["accounts","foreign-origin"] as const){
+  const scenarios=mode==="--historical-parent"?["historical"]:mode==="--fresh-setup-parent"?["fresh-setup"]:["accounts","foreign-origin"];
+  for(const scenario of scenarios){
     const scratch=join(root,"console-"+scenario),caseRoot=join(root,"scenario-"+scenario);
     mkdirSync(caseRoot,{mode:0o700});prepareConsoleIsolation(scratch);
     const child=Bun.spawn([...isolatedConsoleCommand(scratch,["bun",resolve("tests/run-stage-certification.ts"),caseRoot,"--console-child",descriptor,scratch,scenario])],{stdout:"pipe",stderr:"inherit"});
@@ -107,7 +108,7 @@ const port=reserve();const bind="127.0.0.1:"+port.port;port.stop(true);
 const env={...process.env,HOME:home,PONTIVUS_ORDER_STATE_ROOT:state,PONTIVUS_ORDER_BIND:bind,PONTIVUS_ORDER_OPENCODE_BIN:wrapper};
 if(mode==="--console-child"){
   const scratch=process.argv[5],scenario=process.argv[6];
-  assert(scratch&&(scenario==="accounts"||scenario==="foreign-origin"),"exact Console scenario required");
+  assert(scratch&&(scenario==="accounts"||scenario==="foreign-origin"||scenario==="historical"||scenario==="fresh-setup"),"exact Console scenario required");
   const promptMarker="Order lifecycle stage: R1";
   const question="Confirm the controlled account admission.";
   const productiveRequests:string[]=[];
@@ -145,6 +146,55 @@ if(mode==="--console-child"){
   writeFileSync(join(harness,"console-protocol-root"),scratch+"\n");
   try{
     await fixture.preflight();
+    if(scenario==="historical"||scenario==="fresh-setup"){
+      const terminal=await runConsoleTerminal(candidate.app,env,"setup",target,fixture);
+      if(scenario==="historical"){
+        assert(candidate.sourceCommit===historicalSourceCommit,"historical package identity differs");
+        if(terminal.exit!==0){
+          // Preserve the first divergence, do not represent the diagnostic
+          // recovery as successful historical setup.
+          config.writeOrderConfig(state,{version:4,model:consoleModel,repositoryRoots:[target],referenceRoots:[]});
+        }
+      }else{
+        assert(terminal.exit===0&&terminal.deviceApproved&&terminal.modelSelected&&terminal.configurationComplete,"fresh actual guided setup failed");
+      }
+      const saved=config.readOrderConfig(state);
+      assert(saved.model?.id===consoleModel.id&&saved.model.providerID===consoleModel.providerID&&saved.repositoryRoots.length===1&&saved.repositoryRoots[0]===target,"setup did not persist exact selected model and root");
+      const daemon=await server.startOrderDaemon(env);
+      try{
+        const base="http://"+bind;let location="";
+        assert(await cli.runCli(["open"],env,text=>{location+=text;})===0,"actual setup browser bootstrap failed");
+        const connected=await fetch(location.trim(),{redirect:"manual"});
+        const cookie=connected.headers.get("set-cookie")?.split(";")[0];
+        assert(connected.status===303&&cookie,"actual setup browser session absent");
+        const request=(method:string,path:string,body?:unknown)=>fetch(base+path,{method,headers:{Cookie:cookie!,...(method==="GET"?{}:{Origin:base,"Content-Type":"application/json"})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+        const accountResponse=await request("GET","/api/opencode/accounts");
+        assert(accountResponse.status===200,"setup account observation failed");
+        const accounts=OpenCodeAccountStateSchema.parse(await accountResponse.json());
+        const ready=accounts.accounts.some(row=>row.id===accounts.activeAccountId&&row.status.status==="READY");
+        assert(ready,"no actual ready account after setup; historical diagnostic cannot establish root cause");
+        const modelsResponse=await request("GET","/api/settings/models");
+        assert(modelsResponse.status===200,"setup model observation failed");
+        const models=OpenCodeModelRefSchema.array().parse(await modelsResponse.json());
+        assert(models.some(row=>row.id===consoleModel.id&&row.providerID===consoleModel.providerID),"setup model absent");
+        if(scenario==="historical"){
+          const created=await request("POST","/api/work-items",{projectId:project,schemaId:"change-v2",title:"Historical root cause probe",concernIds:["shell"]});
+          assert(created.status===201,"historical WorkItem creation failed before authority probe");
+          const item=WorkItemSchema.parse(await created.json());
+          const before=fixture.observations.filter(row=>row.kind==="model-request").length;
+          const refused=await request("POST","/api/work-items/"+item.id+"/runs",{mode:"INTERACTIVE"});
+          const failure=z.object({code:z.string(),message:z.string()}).parse(await refused.json());
+          assert(refused.status===409&&failure.code==="CURRENT_STATE_CONFLICT"&&failure.message.includes("stage template AuthorityRef is not reachable in R1 context: GW-DOC-WORK-LIFECYCLE-V1"),"historical failure did not reach expected authority boundary: "+JSON.stringify(failure));
+          const observed=await request("GET","/api/work-items/"+item.id),runs=await request("GET","/api/work-items/"+item.id+"/runs");
+          assert(observed.status===200&&WorkItemSchema.parse(await observed.json()).stage==="IDEA"&&runs.status===200&&RunSchema.array().parse(await runs.json()).length===0&&fixture.observations.filter(row=>row.kind==="model-request").length===before,"historical refusal changed state or invoked provider");
+          console.log(JSON.stringify({scenario,sourceCommit:candidate.sourceCommit,terminal,diagnosticRecovery:terminal.exit!==0,status:refused.status,failure,ready,runCount:0}));
+        }else{
+          const readiness=await request("GET","/api/settings/readiness");
+          assert(readiness.status===200&&InstallationReadinessSchema.parse(await readiness.json()).ready,"fresh setup not ready");
+          console.log(JSON.stringify({scenario,sourceCommit:candidate.sourceCommit,terminal,ready,accountId:accounts.activeAccountId}));
+        }
+      }finally{await daemon.stop();}
+    }else{
     // This is an existing installation with no saved provider credential;
     // the only credential creation below is the actual daemon login protocol.
     config.writeOrderConfig(state,{version:4,model:consoleModel,repositoryRoots:[target],referenceRoots:[]});
@@ -270,6 +320,7 @@ if(mode==="--console-child"){
         console.log(JSON.stringify({scenario,initial,first,second,renamed,selected,readiness,waiting,bound,before,after,rejected,stopped,removed,accountWorkspaces,providerObservations,nativeResults,authorityContent,observations:fixture.observations,productiveRequestCount:productiveRequests.length}));
       }
     }finally{await daemon.stop();}
+    }
   }finally{fixture.stop();}
   process.exit(0);
 }
