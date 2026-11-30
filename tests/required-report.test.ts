@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { requiredCaseNames, mandatoryTitle, requiredOpenCodeCaseNames, openCodeIntegrationSuite, requiredInstallerCaseNames, installerSuite } from "./required-case-inventory.ts";
 import { verifyRequiredReport } from "./required-report.ts";
+import { certificationRequestHeaders } from "./console-protocol-fixture.ts";
 const root = "/candidate";
 const name = mandatoryTitle + " OC-01";
 const file = (assertions: unknown[], path = root + "/tests/productive-certification.test.ts") =>
@@ -50,6 +51,13 @@ describe("required certification report rejection", () => {
       file([...entries,entries[0]], root + "/" + installerSuite),
     ]) expect(() => verifyRequiredReport(report([file([passed]),invalid]),root,expected,100)).toThrow();
   });
+  it("keeps each certification HTTP probe on an independent connection", () => {
+    const headers = certificationRequestHeaders({ Cookie: "session=abc", Authorization: "Bearer xyz" });
+    expect(headers.get("connection")).toBe("close");
+    expect(headers.get("cookie")).toBe("session=abc");
+    expect(headers.get("authorization")).toBe("Bearer xyz");
+  });
+
   it("does not permit shrinking or duplicating the canonical matrix", () => {
     const matrix = "### 14.4 Required permanent test matrix\n" +
       Array.from({ length: 73 }, (_, i) => (i + 1) + ". proposition").join("\n");
