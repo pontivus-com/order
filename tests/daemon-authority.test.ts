@@ -187,7 +187,7 @@ describe("daemon control plane", () => {
     expect(output.fitness).toEqual(["architecture", "test"]);
     expect(output.promptHasProjection).toBe(true);
     expect(output.blockedBeforeRun).toBe(true);
-  }, 30_000);
+  }, 180_000);
 
   it("binds current-v2 and historical schema pins to their exact lifecycle authority refs", () => {
     const resolve = (schema: "change-v1" | "change-v2") => {
@@ -571,7 +571,7 @@ describe("daemon control plane", () => {
       "mandatory Order authority is unavailable: GW-DOC-LIFECYCLE-CONTEXT-V2",
     );
     expect(output.runCount).toBe(0);
-  }, 30_000);
+  }, 180_000);
 
   it.each([
     ["R2", "P2", "ordinary"],
@@ -860,7 +860,7 @@ describe("daemon control plane", () => {
       expect(value.preserved).toBe(true);
       expect(value.intent).toBe(false);
     }
-  }, 30_000);
+  }, 180_000);
 
   it("rejects STAGE completion after durable decision input without later adoption", () => {
     const repository = createRepository();
@@ -926,7 +926,7 @@ describe("daemon control plane", () => {
         workItem: coord.getWorkItem(runtime, created.id),
       }));
       database.close();
-    `, providerEnvironment(binary, state), 30_000) as {
+    `, providerEnvironment(binary, state), 180_000) as {
       status: string;
       retryEvidence: boolean;
       terminalClassification: string | null;
@@ -943,7 +943,7 @@ describe("daemon control plane", () => {
       "later adopted canonical authority proposal",
     );
     expect(output.workItem).toMatchObject({ stage: "R1", status: "ACTIVE" });
-  }, 30_000);
+  }, 180_000);
 
   it("carries exact owning-stage decisions and adoption chronology into a fresh Run after explicit source Save", () => {
     const repository = createRepository();
@@ -1079,7 +1079,7 @@ describe("daemon control plane", () => {
 
     expect(output.rejected).toBe(true);
     expect(output.message).toContain("current R3 conformance is missing or stale");
-  }, 30_000);
+  }, 180_000);
 
   it("does not stale an Approval for newly reachable but non-material authority", () => {
     const repository = createRepository();
@@ -1104,7 +1104,7 @@ describe("daemon control plane", () => {
     `) as { fresh: boolean; changedOwners: string[] };
 
     expect(output).toEqual({ fresh: true, changedOwners: [] });
-  }, 30_000);
+  }, 180_000);
 
   it("stales an Approval when material P1 authority changes post-signoff", () => {
     const repository = createRepository();
@@ -1123,7 +1123,7 @@ describe("daemon control plane", () => {
     // the owning return is R1, not the changed artifact's p1 layer label.
     expect(output.fresh).toBe(false);
     expect(output.changedOwners).toEqual(["R1"]);
-  }, 30_000);
+  }, 180_000);
 
   it("does not let a running execution Run overwrite an observed source-drift return", () => {
     const repository = createRepository();

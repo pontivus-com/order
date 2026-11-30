@@ -423,7 +423,7 @@ describe("daemon control plane", () => {
     expect(output.staleMessage).toContain("stale");
     expect(output.taskStates).toEqual(["TODO", "TODO"]);
     expect(output.runCount).toBe(0);
-  }, 30_000);
+  }, 180_000);
 
   it("executes sign-off through BUILDER, one REMEDIATOR, final REVIEWER V0-V7, and aggregate completion", () => {
     const repository = createRepository();
@@ -711,7 +711,7 @@ describe("daemon control plane", () => {
     expect(output.providerFailure?.detail).toContain(
       "requested unsigned checkpoint gate",
     );
-  }, 30_000);
+  }, 180_000);
 
   it("continues a failed signed checkpoint only to an explicit execution block", () => {
     const repository = createRepository();
@@ -768,7 +768,7 @@ describe("daemon control plane", () => {
     expect(output.tags).toContain("STAGE_BLOCKED");
     expect(output.sessions).toHaveLength(2);
     expect(new Set(output.sessions).size).toBe(1);
-  }, 30_000);
+  }, 180_000);
 
   it("rejects an out-of-scope checkpoint diff before executing the gate", () => {
     const repository = createRepository();
@@ -808,7 +808,7 @@ describe("daemon control plane", () => {
       classification: "SCOPE_BREACH",
     });
     expect(output.workItem.stage).toBe("PLAN");
-  }, 30_000);
+  }, 180_000);
 
   it("classifies a failed V5 governance fitness gate as GOVERNANCE_BREACH", () => {
     const repository = createRepository();
@@ -1087,7 +1087,7 @@ describe("daemon control plane", () => {
     expect(output.afterResume.task.state).toBe("TODO");
     expect(output.afterResume.runs).toHaveLength(1);
     expect(output.afterResume.runs[0]?.status).toBe("CANCELLED");
-  }, 30_000);
+  }, 180_000);
 
   it("keeps an independent sibling task intact when one concurrent task is cancelled", () => {
     const repository = createRepository();

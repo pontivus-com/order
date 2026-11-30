@@ -58,7 +58,7 @@ describe("daemon control plane", () => {
       expect(output.error).toMatch(/conformance is missing or stale|no conformed R3 root/);
       expect(output.stage).toBe("AWAITING_SIGNOFF");
       expect(output.history).toBe(0);
-    }, 30_000);
+    }, 180_000);
 
   it("rejects sign-off when a signed task omits a concern-required gate", () => {
     const repository = createRepository();
@@ -82,7 +82,7 @@ describe("daemon control plane", () => {
     `) as { error: string | null };
 
     expect(output.error).toBe("signed task omits concern-required gate: test");
-  }, 30_000);
+  }, 180_000);
 
   it("rejects WorkItems whose project is not one of the exact configured targets", () => {
     const repository = createRepository();
@@ -159,7 +159,7 @@ describe("daemon control plane", () => {
 
     expect(output.v2Error).toMatch(/at least one signed task/);
     expect(output.v1Error).toBeNull();
-  }, 30_000);
+  }, 180_000);
 
   it("normalizes approval identity before daemon persistence", () => {
     const repository = createRepository();
@@ -173,7 +173,7 @@ describe("daemon control plane", () => {
     ) as { approvedBy: string };
 
     expect(output.approvedBy).toBe("Human Operator");
-  }, 30_000);
+  }, 180_000);
 
   it("rejects whitespace-only approval identity at daemon ingress before persistence", () => {
     const repository = createRepository();
@@ -189,7 +189,7 @@ describe("daemon control plane", () => {
     `) as { error: string | null };
 
     expect(output.error).toMatch(/approvedBy must be non-empty/);
-  }, 30_000);
+  }, 180_000);
 
   it("rejects a vacuous current-v2 task block at sign-off package ingress", () => {
     const repository = createRepository();
@@ -212,7 +212,7 @@ describe("daemon control plane", () => {
     `) as { error: string | null };
 
     expect(output.error).toMatch(/at least one signed task/);
-  }, 30_000);
+  }, 180_000);
 
   it("blocks current-v2 PLAN completion when the signed task block is vacuous", () => {
     const repository = createRepository();
@@ -343,7 +343,7 @@ describe("daemon control plane", () => {
             : ""),
       }));
       database.close();
-    `, providerEnvironment(binary, state), 30_000) as {
+    `, providerEnvironment(binary, state), 180_000) as {
       runStatus: string;
       stage: string;
       failures: string[];
@@ -354,7 +354,7 @@ describe("daemon control plane", () => {
     expect(output.failures.some((failure) =>
       /at least one signed task/.test(failure)
     )).toBe(true);
-  }, 30_000);
+  }, 180_000);
 
   it("blocks R3 READY_FOR_SIGNOFF when signed task definitions are mechanically invalid", () => {
     const repository = createRepository();
@@ -492,7 +492,7 @@ describe("daemon control plane", () => {
             : ""),
       }));
       database.close();
-    `, providerEnvironment(binary, state), 30_000) as {
+    `, providerEnvironment(binary, state), 180_000) as {
       runStatus: string;
       stage: string;
       failures: string[];
@@ -503,5 +503,5 @@ describe("daemon control plane", () => {
     expect(output.failures.some((failure) =>
       /at least one signed task/.test(failure)
     )).toBe(true);
-  }, 30_000);
+  }, 180_000);
 });

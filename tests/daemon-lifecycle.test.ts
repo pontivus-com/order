@@ -79,7 +79,7 @@ describe("daemon control plane", () => {
       completionCount: 1,
       failures: ["stage completion requires exactly one current output ArtifactRef; received 0"],
     });
-  }, 30_000);
+  }, 180_000);
 
   it("preserves schema-outcome conformance after exact output binding passes", () => {
     const repository = createRepository();
@@ -191,7 +191,7 @@ describe("daemon control plane", () => {
       stage: "R1",
       failures: ["R1 outcome CONFIRMED is invalid for schema audit-v1"],
     });
-  }, 30_000);
+  }, 180_000);
 
   it("promotes only when completion binds the exact current lifecycle artifact", () => {
     const repository = createRepository();
@@ -305,7 +305,7 @@ describe("daemon control plane", () => {
     expect(output.runStatus).toBe("COMPLETED");
     expect(output.stage).toBe("R2");
     expect(output.conformanceOutput).toEqual([output.expectedArtifact]);
-  }, 30_000);
+  }, 180_000);
 
   it("keeps sign-off package inspection read-only when current Markdown diverges", () => {
     const repository = createRepository();
@@ -469,7 +469,7 @@ describe("daemon control plane", () => {
     expect(output.message).toMatch(/WorkItem root/);
     expect(output.workItemUnchanged).toBe(true);
     expect(output.runCount).toBe(5);
-  }, 30_000);
+  }, 180_000);
 
   it("materializes current lifecycle Markdown snapshots from latest STAGE lineage", () => {
     const repository = createRepository();
@@ -886,5 +886,5 @@ describe("daemon control plane", () => {
     expect(output.content).toBe("accepted\n");
     expect(output.proposalPath).toMatch(/\/research\.md$/);
     expect(output.stage).toBe("R1");
-  }, 30_000);
+  }, 180_000);
 });

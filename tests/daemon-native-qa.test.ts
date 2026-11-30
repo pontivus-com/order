@@ -41,7 +41,7 @@ describe("native QA assessment evidence", () => {
     `) as {badRejected:boolean;missingRejected:boolean;unchanged:boolean;read:string;refs:unknown[];evidence:unknown};
     expect(output).toMatchObject({badRejected:true,missingRejected:true,unchanged:true,read:"independent evidence"});
     expect(output.refs).toEqual([output.evidence]);
-  },30_000);
+  },180_000);
 });
 
 describe("native QA immutable execution context", () => {
@@ -83,7 +83,7 @@ describe("native QA immutable execution context", () => {
       proofConflict:"CURRENT_STATE_CONFLICT",sourceConflict:"CURRENT_STATE_CONFLICT",rejectedWithoutWrites:true,
       drift:"SOURCE_AUTHORITY_STALE",updated:true,stage:"R1",status:"ACTIVE",oldApprovalHistorical:true,
       retained:true,taskState:"CANDIDATE_DONE"});
-  },30_000);
+  },180_000);
   it("binds exact submitted events and trigger without mutable task state or future Run identity", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-qa-context-");

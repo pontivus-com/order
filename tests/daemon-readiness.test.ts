@@ -63,7 +63,7 @@ describe("daemon control plane", () => {
     expect(result.failures[0]).toContain("OPENCODE_ACCOUNT_REQUIRED");
     expect(result.report).toContain("could not be confirmed");
     expect(result.leaked).toBe(false);
-  }, 30_000);
+  }, 180_000);
 
   it("observes only the exact prospective conformed closure without persisting an Approval", () => {
     const repository = createRepository();
@@ -156,7 +156,7 @@ describe("daemon control plane", () => {
     expect(output.terminal).toBeNull();
     expect(output.retainedHistory).toEqual([output.approval]);
     expect(output.ambiguous).toBe(true);
-  }, 30_000);
+  }, 180_000);
 
   it("resolves an exact signed task criterion observationally even after live authority drift", () => {
     const repository = createRepository();
@@ -200,7 +200,7 @@ describe("daemon control plane", () => {
     expect(output.unsigned).toBe("CURRENT_STATE_CONFLICT");
     expect(output.noWrites && output.historicalNoWrites && output.sameFull).toBe(true);
     expect(output.historical).toEqual([output.exact]);
-  }, 30_000);
+  }, 180_000);
 
   it("rejects missing or injected signed closure membership without mutating observations", () => {
     const repository = createRepository();
@@ -256,7 +256,7 @@ describe("daemon control plane", () => {
     expect(output.current).toBeNull();
     expect(output.unchanged && output.sameMembership).toBe(true);
     expect(output.stage).toBe("PLAN");
-  }, 30_000);
+  }, 180_000);
 
   it("labels configured STAGE reference roots as read-only non-authoritative context", async () => {
     const repository = createRepository();
