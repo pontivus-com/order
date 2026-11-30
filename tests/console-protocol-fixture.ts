@@ -289,7 +289,12 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
               if(request.method==="POST"&&prompt&&!firstPrompt){
                 const id=prompt[1]!;
                 const promptDeadline=Date.now()+10_000;
-                const session=sessionSchema.parse(await readNative("/api/session/"+id,promptDeadline));
+                // OpenCode 2.2.6 returns session reads inside the canonical
+                // { data: ... } envelope that the pinned SDK unwraps for its
+                // callers. Observe the exact native response, then apply the
+                // same unwrap before asserting the fresh session binding.
+                const sessionEnvelope=z.strictObject({data:sessionSchema}).parse(await readNative("/api/session/"+id,promptDeadline));
+                const session=sessionEnvelope.data;
                 const entries=z.object({data:z.array(z.unknown())}).parse(await readNative("/api/experimental/session/"+id+"/instructions/entries",promptDeadline));
                 if(session.id!==id||session.model.providerID!==consoleModel.providerID||session.model.id!==consoleModel.id||entries.data.length!==0)
                   throw new Error("fresh productive binding or instruction inventory differs");

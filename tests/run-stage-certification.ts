@@ -111,6 +111,10 @@ if(mode==="--console-child"){
   const scratch=process.argv[5],scenario=process.argv[6];
   assert(scratch&&(scenario==="accounts"||scenario==="foreign-origin"||scenario==="historical"||scenario==="fresh-setup"),"exact Console scenario required");
   const promptMarker="Order lifecycle stage: R1";
+  // OpenCode 2.2.6 names sessions through a background model exchange that
+  // embeds the first user message. It is not a productive turn: answer it as
+  // such before applying the productive-context assertions below.
+  const titleRequestMarker="You name conversations so the user can find them later";
   const question="Confirm the controlled account admission.";
   const productiveRequests:string[]=[];
   const nativeResults:{id:string;content:string}[]=[];
@@ -121,6 +125,8 @@ if(mode==="--console-child"){
     assert(message.model===consoleModel.id,"unexpected external model");
     const actual=JSON.stringify(message.messages);
     if(!actual.includes(promptMarker))return controlledModelSse(crypto.randomUUID(),{text:"Controlled account certification"});
+    if(message.messages.some(row=>row.role==="system"&&typeof row.content==="string"&&row.content.includes(titleRequestMarker)))
+      return controlledModelSse(crypto.randomUUID(),{text:"Controlled account certification"});
     assert(actual.includes(sourceMarker)&&actual.includes(productMarker),"actual productive authority not present");
     assert(actual.includes(consoleInstructionMarker)&&actual.includes(consoleMcpInstructionMarker),"actual trusted integration instructions missing");
     productiveRequests.push(actual);
