@@ -713,6 +713,22 @@ try{
     rmSync(join(harness,"active-case"));
   }
   {
+    // Model-binding fault: the real provider becomes ready but the model Order
+    // attempts to bind has been removed from the configured catalogue.
+    const item=await create("Productive model binding failure");
+    const name="case-"+crypto.randomUUID(),dir=join(harness,name);mkdirSync(dir);
+    writeFileSync(join(dir,"binding-failure"),"fault\n");
+    writeFileSync(join(harness,"active-case"),name+"\n");
+    const run=await begin(item);
+    const failed=await assertProviderFailure(item,run);
+    assert(failed.run.providerSessionId===null,"failed model binding bound a session");
+    assert(!existsSync(join(dir,"requests.jsonl")),"model binding fault reached the model");
+    assert(failed.events.some(event=>event.event.tag==="PROVIDER_FAILED"&&
+      /model is unavailable|model binding/i.test(event.event.detail)),"model binding origin not preserved");
+    providerFailures["OC-42"]=failed;
+    rmSync(join(harness,"active-case"));
+  }
+  {
     const item=await create("Exhausted provider format repair");
     const scenario=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],
       forbiddenContext:[dependencyMarker],steps:[],rawOutput:"not an event array",
@@ -1088,7 +1104,34 @@ try{
   const missingAccountResponse=await request("POST",workPath(missingAccount.id)+"/runs",{mode:"INTERACTIVE"});
   const missingAccountFailure=z.object({code:z.string(),message:z.string()}).parse(await missingAccountResponse.json());
   assert(missingAccountResponse.status===409&&missingAccountFailure.code==="CURRENT_STATE_CONFLICT"&&missingAccountFailure.message.includes("OPENCODE_ACCOUNT_REQUIRED")&&(await runs(missingAccount)).length===0&&WorkItemSchema.parse(await json("GET",workPath(missingAccount.id))).stage==="IDEA","missing account did not reject through exact readiness owner");
+  // Exact-ingress guards for the remaining PV propositions. Every probe uses
+  // valid authenticated ingress and a single deliberately wrong discriminant
+  // or stale identity, so a generic malformed request cannot stand in for the
+  // specific owner guard. None of these accepted commands changes state.
+  const failureBody=async(response:Response):Promise<{status:number;code:string|null;message:string|null}>=>{
+    const body=z.object({code:z.string(),message:z.string()}).safeParse(await response.json());
+    return {status:response.status,code:body.success?body.data.code:null,message:body.success?body.data.message:null};
+  };
+  const projects=await json("GET","/api/projects");
+  const diagnostics=await json("GET","/api/work-item-sources/diagnostics");
+  const reconcileAcceptanceGuard=await failureBody(await request("POST","/api/work-item-sources/reconcile",
+    {workItemId:work.id,expectedApprovalId:approval.id,expectedReviewSequence:finalQaSequence}));
+  const invalidCreate=await failureBody(await request("POST","/api/work-items",
+    {projectId:project,schemaId:"not-a-schema",title:"Invalid intake",concernIds:["shell"]}));
+  const retestGuard=await failureBody(await request("POST",qaBase+"/qa/retest-failed",
+    {...qaExpected,expectedReviewSequence:finalQaSequence,actor,findingId:report.id,observed:"Stale retest",rationale:"Stale sequence",evidence:[]}));
+  const reanalysisGuard=await failureBody(await request("POST",qaBase+"/qa/reanalysis",
+    {...qaExpected,expectedReviewSequence:finalQaSequence,actor,reason:"NO_OP_CHALLENGE",findingIds:[report.id],owner:"PLAN",rationale:"Stale sequence"}));
+  const manualStartGuard=await failureBody(await request("POST",workPath(work.id)+"/tasks/"+task.id+"/start",{}));
+  const resumeGuard=await failureBody(await request("POST",workPath(work.id)+"/resume",{}));
+  const reconcileAuthorityGuard=await failureBody(await request("POST",workPath(work.id)+"/reconcile-authority",{expectedOwner:"R3"}));
+  const proposalRejectGuard=await failureBody(await request("POST","/api/run-events/"+member.id+"/reject",{}));
+  const contentGuard=await failureBody(await request("PUT","/api/artifacts/"+stageResults.at(-1)!.adopted.id+"/content",
+    {expectedSha256:hash("wrong"),markdown:"Stale artifact body"}));
+  const ingressProof={projects,diagnostics,reconcileAcceptanceGuard,invalidCreate,retestGuard,reanalysisGuard,
+    manualStartGuard,resumeGuard,reconcileAuthorityGuard,proposalRejectGuard,contentGuard};
   observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,failureCases,providerFailures,
+    ingressProof,
     auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status,
       unauthorizedToken:unauthorizedToken.status,invalidToken:invalidToken.status,invalidReadiness:invalidReadiness.status,bearerWork:bearerWork.status,
       expired:expiredStatus,bearerReadiness:bearerReadiness.status,browserOnlyToken:browserOnlyToken.status,browserReady:browserReadiness.ready},

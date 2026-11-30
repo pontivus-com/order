@@ -95,6 +95,17 @@ if [[ "${1:-}" == "serve" ]]; then
     echo "Certification: productive provider startup fault" >&2
     exit 93
   fi
+  # Model-binding fault: the real provider becomes ready, but its configured
+  # model catalogue no longer contains the model Order tries to bind. Order
+  # must classify this as a provider-origin failure before any model turn.
+  if [[ -f "${root}/binding-failure" ]]; then
+    echo "Certification: productive model binding fault" >&2
+    export OPENCODE_CONFIG_CONTENT="$(bun -e '
+      const base = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
+      const simulation = { ...(base.providers?.simulation ?? {}), models: {} };
+      process.stdout.write(JSON.stringify({ ...base, providers: { ...(base.providers ?? {}), simulation } }));
+    ')"
+  fi
   export OPENCODE_DRIVE=certification
   export DRIVE_REGISTRY_DIR="${root}"
 
