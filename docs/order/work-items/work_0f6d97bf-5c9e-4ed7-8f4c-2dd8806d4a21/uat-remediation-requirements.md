@@ -55,12 +55,6 @@ Provider-facing positive/negative fixtures use real pinned OpenCode and controll
 
 PR verification, governed logical verification, exact-candidate release verification and retry publication must not report this required tier as passing when simulation prerequisites are absent or the tests were skipped/filtered. Provide one reusable pinned test provisioning/execution contract and a non-optional required-tier invocation for each certification surface; fail closed on absent tools, wrong versions, zero/partial expected scenario execution or wrong source identity. Optional local narrow test runs may remain optional but are never counted as integrated evidence.
 
-### FR-UAT-07B — Specific newly confirmed gaps
+### FR-UAT-07B — Certification surfaces and completion
 
-- Release workflow currently installs OpenCode but not Drive and does not require the exact-pin test: the test is declared skipped without Drive. Fix release and retry certification, not only PR CI.
-- Signed manifest test/browser gates currently do not inherit Drive-root/required-tier environment settings; proof from PR CI alone does not establish governed task validation. Correct the authoritative gate execution contract, verify exact runtime environment and positive execution, and never change immutable verification material from the task it governs.
-- Direct shell simulation currently supplies only a static AGENT_MESSAGE_FINAL with no actual model tool exercise. Extend controlled model behavior to actual role/session transitions and tool use.
-- Browser fixture start, input, retry, task start and seeded candidate/conformance paths are presentation evidence; prove corresponding actual commands through installed application and post-restart observations.
-
-Acceptance: T04 inventories every applicable obligation (OC-01–73 and audit J2 productive identities), implements baseline failure and independent pinned mechanism scenarios; T08/T09 finish scenario source after T05–T07 and execute/correct in final verification. T10 exact-candidate certification records no skipped required cases. Existing unaffected evidence may be reused with factual traceability. Future UAT findings outside this scope return through normal governed intake.
-
+FR-UAT-07A applies equally to PR, governed manifest gates, release/retry, actual native provider tool effects and installed browser command/restart observations. Baseline gaps are evidence in the coverage audit, not current implementation requirements. Require actual exact-pin provision and invocation, environment admission, no skipped required identities, and the complete constituent proof. PLAN T04/T08–T10 allocates implementation and final evidence; AC-10/10A govern exact-candidate certification. Unrelated future findings follow normal governed intake.
