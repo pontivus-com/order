@@ -503,6 +503,32 @@ export type OpenCodeProviderProcess = Readonly<{
   diagnosticStderr: DiagnosticStderrCapture;
 }>;
 
+/** Pure request rule for the pinned provider control API. */
+export const providerControlRequestHeaders = (
+  pathname: string,
+  original?: HeadersInit,
+): Headers => {
+  const headers = new Headers(original);
+  // The pinned provider advertises Brotli on JSON control endpoints that the
+  // pinned Bun client cannot reconstruct. Event streams are excluded because
+  // forcing identity on them breaks the provider's live event bus.
+  if (pathname !== "/api/event") headers.set("Accept-Encoding", "identity");
+  return headers;
+};
+
+export const providerControlFetch = (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> => {
+  const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input);
+  if (url.pathname === "/api/event") return globalThis.fetch(input, init);
+  const headers = providerControlRequestHeaders(
+    url.pathname,
+    init?.headers ?? (input instanceof Request ? input.headers : undefined),
+  );
+  return globalThis.fetch(input, { ...init, headers });
+};
+
 const startOpenCodeProviderProcess = async (
   stateRoot: string,
   workspace: string,
@@ -551,9 +577,16 @@ const startOpenCodeProviderProcess = async (
     ]).finally(() => {
       if (startupTimer !== undefined) clearTimeout(startupTimer);
     });
+    // The pinned OpenCode server may advertise Brotli on its control API; the
+    // pinned Bun fetch client cannot reconstruct that encoding on every
+    // response. Request identity encoding explicitly so canonical control
+    // responses are read as the exact bytes the server produced.
+    const controlFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      providerControlFetch(input, init)) as typeof globalThis.fetch;
     const client = OpenCode.make({
       baseUrl: endpoint,
       headers: { Authorization: basicAuthorization(password) },
+      fetch: controlFetch,
     });
     await waitForServerInfo(client, deadline);
     if (processRoot === undefined) {

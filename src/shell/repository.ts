@@ -526,9 +526,12 @@ export const captureCandidate = async (
   try {
     await runGit(workspace, ["read-tree", "HEAD"], undefined, { GIT_INDEX_FILE: index });
     const opaquePaths = await opaqueRepositoryPaths(workspace, index);
+    // Stage the full candidate in the private index before diffing against
+    // HEAD. Intent-to-add hides tracked deletions from a working-tree diff,
+    // which would silently drop removed material from the proposal patch.
     await runGit(
       workspace,
-      ["add", "--intent-to-add", "--all", "--", "."],
+      ["add", "--all", "--", "."],
       undefined,
       { GIT_INDEX_FILE: index },
     );
@@ -544,6 +547,7 @@ export const captureCandidate = async (
       workspace,
       [
         "diff",
+        "--cached",
         "--binary",
         "--full-index",
         "--no-renames",
@@ -551,6 +555,7 @@ export const captureCandidate = async (
         "--ignore-submodules=all",
         "--src-prefix=a/",
         "--dst-prefix=b/",
+        "HEAD",
         "--",
         ".",
       ],
