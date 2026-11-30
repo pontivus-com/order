@@ -215,7 +215,7 @@ An implementation edit is proven by the smallest test that owns the changed law.
 | L0 | pure law: no process, no filesystem, deterministic | seconds, whole level | every edit to the owning module |
 | L1 | bounded effect: one shell/SQLite/sensor owner with real local effects | under a minute per file | edits to that owner |
 | L2 | bounded component: one daemon subsystem in-process, scoped to that subsystem | under two minutes per file | edits to that subsystem |
-| L3 | integrated: installer transaction, pinned provider, rendered browser | minutes | completion only, or a batch that changes that exact boundary |
+| L3 | integrated: installer transaction, pinned provider, rendered browser | minutes | **completion only** |
 | L4 | acceptance: required certification, installed host, QA | hours | final candidate and independent QA only |
 
 Rules:
