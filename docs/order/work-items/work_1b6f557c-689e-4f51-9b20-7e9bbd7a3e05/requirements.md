@@ -36,7 +36,7 @@ Execute approved plans faster and with less model context overhead. Multiple app
 | F03 | Actual model request for Builder/Reviewer/Remediator omits irrelevant signed material while retaining required authority, scope protections, role evidence and exact closure integrity. Compare aggregate input tokens/context on matched workload; no loss of correctness. |
 | F04 | Existing queue and master/detail show concurrent activity and exact task/Run controls, including blocked/active siblings, stale/historical selection, navigation and responsive/keyboard/theme regression. No false candidate acceptance or unrelated action target. |
 
-Measure matched representative serial vs concurrent execution elapsed time and actual token expenditure where provider usage is available; otherwise distinguish measured prompt size from token/billing estimates. Prove positive overlap, less avoidable context and improved elapsed time without weakening verification. Establish a practical representative workload and agreed measurement method after UAT; no new telemetry product or arbitrary numeric target.
+Measure matched representative serial vs concurrent execution elapsed time and actual token expenditure where provider usage is available; otherwise distinguish measured prompt size from token/billing estimates. Prove positive overlap, less avoidable context and improved elapsed time without weakening verification. Use the matched-workload protocol in DESIGN D02.2: positive actual overlap, strictly less avoidable injected input on the materiality case and lower end-to-end elapsed time on the overlap case, with unchanged required correctness. Real token expenditure is measured only from available provider usage, not inferred from fixture payload length. No telemetry product or arbitrary percentage target. Confirm representative workload and feasibility after UAT.
 
 ## Scope/exclusions
 
@@ -52,4 +52,4 @@ REFERENCE existing GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-DOC-CANONICAL-CONTRACTS,
 
 ## Open product/authority questions
 
-Post-UAT exact baseline and authority resolution; actual pinned provider and gate isolation; bounded capacity value and minimal configuration need; exact aggregate active/blocked and recovery semantics consistent with existing lifecycle; practical matched workload. No production expansion absent proven necessity. R2 admission requires actual post-UAT research and current owner reconciliation.
+Post-UAT exact baseline and authority resolution; actual pinned provider and gate isolation; confirmation of the proposed fixed bounded capacity and existing aggregate/Resume semantics, practical matched workload and actual evidence. No new configurable capacity or public policy surface is required. No production expansion absent proven necessity. R2 admission requires actual post-UAT research and current owner reconciliation.

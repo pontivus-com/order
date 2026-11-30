@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Refine the narrow parallel-execution addendum's G01–G06 specification gaps: proposed bounded dispatch/tick and Resume semantics, existing PLAN/R3 enforcement, exact signed context selection, selected-task Workbench interactions, pinned OpenCode feasibility gate and task-level owner/test/gate forecasts. Preserve four requirements and five work packages; no runtime or readiness claim.
+
 - Audit the existing WorkItem/task/Run workflow state machine for the parallel-execution addendum, preserving stage order and exact sign-off/Acceptance while closing concurrent transition, invalidation, recovery and observation obligations. No new requirements or state model.
 
 - Audit the four-requirement parallel execution addendum end to end against existing coordinator, readiness/configuration, recovery, provider, gates, authority, Workbench and certification paths; clarify required minimal integration corrections and existing capabilities to reuse. No new functional scope or runtime change.
