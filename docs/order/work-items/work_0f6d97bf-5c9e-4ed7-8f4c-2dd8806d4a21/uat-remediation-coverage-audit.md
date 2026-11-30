@@ -797,3 +797,15 @@ Recorded cause: an area sweep of the daemon stage filter took 247 seconds becaus
 Per operator direction, every §4.2 batch is an implementation batch: it changes admitted source, tests, harness or documentation and proves that change with the permitted L0/L1 owners. No batch runs or requires integrated, installed or acceptance execution, and no batch exit is conditioned on one. The coordinator's verification gate now accepts permitted proof on the head and records integrated proof as deferred.
 
 The final QA phase is not a batch and owns no path: it exercises the required certification identities, the installer transaction, the pinned provider and the rendered application, then the independent remediation QA, only when the operator directs it. Its findings return to the owning batch as new implementation work.
+
+### V.4 Daemon-suite reconciliation is gated on an authorized L2 run
+
+The 20 `tests/daemon.test.ts` failures found on the current candidate are not one defect. Sampling the two Settings failures shows they encode the *pre-remediation* contract:
+
+- `restores the old config/runtime when activation fails after candidate reconciliation` expects `connectRepository` to fail and roll back when the provider binary is missing. SD-04D requires the opposite: "missing provider or future WorkItem-specific authority does not undo valid connected setup; report readiness independently". On the candidate the connect succeeds (`failure: null`) and the runtime/config are replaced, which is the admitted behavior. The test's expectations are stale, not the production code.
+- `binds current-v2 and historical schema pins to its exact lifecycle authority refs` expects project fixture paths for mandatory Order pins; the candidate resolves the exact Order catalog paths (SD-03H), which is the intended UAT-04 correction.
+- The Wave 1 certification failure is the same class.
+
+Consequence: closing the daemon-suite reconciliation is a B-TEST body rewrite across many tests, and each rewrite must be confirmed against the actual run. That run is L2 and is prohibited without operator instruction under §4.4. Until it is authorized, the daemon suite cannot be declared reconciled, and a completion claim is not possible. Inspection-only rewriting is possible but carries materially higher risk of encoding a wrong expectation, so it is not proposed as the default.
+
+Requested decision: name the point at which the daemon suite (and later the integrated tiers) may be executed, so the reconciliation can be completed and proven rather than inferred.
