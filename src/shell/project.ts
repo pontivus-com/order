@@ -34,10 +34,18 @@ const parseToml = (text: string): unknown => {
 export const parseProjectManifestText = (text: string): ProjectManifest =>
   ProjectManifestSchema.parse(parseToml(text));
 
+// The predecessor manifest filename and its presence law are owned here. Other
+// shells (Settings Add eligibility) consume this predicate instead of repeating
+// the predecessor filename as independent knowledge.
+const legacyProjectManifestFilename = "gateweft.toml";
+
+export const legacyProjectManifestPresent = (repositoryRoot: string): boolean =>
+  lstatSync(join(repositoryRoot, legacyProjectManifestFilename), { throwIfNoEntry: false }) !== undefined;
+
 export const readProjectManifestSnapshot = (
   repositoryRoot: string,
 ): Readonly<{ manifest: ProjectManifest; sha256: Sha256 }> => {
-  if (lstatSync(join(repositoryRoot,"gateweft.toml"),{throwIfNoEntry:false}) !== undefined)
+  if (legacyProjectManifestPresent(repositoryRoot))
     throw new TypeError("legacy or conflicting project manifest requires explicit repository recovery");
   const bytes = readWorkingTreeFile(repositoryRoot, "pontivus-order.toml");
   const manifest = parseProjectManifestText(new TextDecoder("utf-8", {fatal:true,ignoreBOM:true}).decode(bytes));
@@ -370,8 +378,7 @@ export const prepareProjectRootForInstall = async (
     return [repositoryRoot, null];
   }
 
-  const legacyManifestPath = join(repositoryRoot, "gateweft.toml");
-  if (lstatSync(legacyManifestPath, { throwIfNoEntry: false }) !== undefined) {
+  if (legacyProjectManifestPresent(repositoryRoot)) {
     throw new TypeError(
       "target repository uses legacy gateweft.toml; adopt pontivus-order.toml under the target repository's own authority before continuing",
     );
