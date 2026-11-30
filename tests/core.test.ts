@@ -997,14 +997,19 @@ describe("functional lifecycle and execution policy", () => {
       .toThrow("unresolved AuthorityRef");
     for (const invalid of [
       { stageAuthorityRefs: { EXECUTION: ["CURRENT"] } },
-      { stageAuthorityRefs: { R2: ["MISSING"] } },
       { stageAuthorityRefs: { R2: ["CURRENT", "CURRENT"] } },
-      { refDependencies: { MISSING: ["CURRENT"] } },
-      { refDependencies: { CURRENT: ["MISSING"] } },
       { refDependencies: { CURRENT: ["B", "B"] } },
     ]) {
       expect(ProjectManifestSchema.safeParse({ ...input, ...invalid }).success).toBe(false);
     }
+    // Stage/dependency refs that are absent from the project refs index are
+    // structurally admissible: they may resolve to an exact Order catalog
+    // concern. Reachability is owned by the combined admitted resolution and
+    // the exact closure below, never by project-only lookup.
+    expect(ProjectManifestSchema.safeParse({ ...input, stageAuthorityRefs: { R2: ["MISSING"] } }).success)
+      .toBe(true);
+    expect(ProjectManifestSchema.safeParse({ ...input, refDependencies: { CURRENT: ["MISSING"] } }).success)
+      .toBe(true);
     expect(() => resolveProjectAuthority(manifest, { ...sources, p3: ["docs/b.md", "docs/c.md"] }))
       .toThrow("source is not selected");
     expect(() => resolveProjectAuthority({

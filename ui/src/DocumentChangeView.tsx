@@ -91,8 +91,8 @@ export const DocumentChangeView = ({
                     <strong>{run.kind === "added" ? "Added (+)" : "Removed (−)"}</strong>
                   </div>
                   {/* Every changed literal remains visible: complete safe structures
-                      render as Markdown, incomplete or unsafe constructs keep their
-                      exact pre-wrapped source text. */}
+                      render structurally, incomplete or unsafe constructs keep
+                      their exact pre-wrapped source text. */}
                   {renderSegments}
                   {!run.text.endsWith("\n") && <small>No newline at end of file</small>}
                 </section>

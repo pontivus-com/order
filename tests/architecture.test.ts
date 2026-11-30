@@ -2218,8 +2218,11 @@ describe("architecture fitness", () => {
     const remediation = existsSync(join(repositoryRoot, remediationPath)) ? (() => {
       const sections = [...sourceText(remediationPath).matchAll(/^~~~uat-remediation-paths\r?\n([\s\S]*?)^~~~$/gm)];
       const bytes = sections[0]?.[1];
+      // This pin is the exact admitted remediation envelope. Extending the
+      // envelope is a governed change: update the document and this hash in the
+      // same commit so the current-tree comparison below stays authoritative.
       if (sections.length !== 1 || bytes === undefined ||
-          hashBlob(Buffer.from(bytes, "utf8")) !== "c9827c6c1af95779a665e26b013a6668204b158e") {
+          hashBlob(Buffer.from(bytes, "utf8")) !== "62539695438e105770163bda3c2a7de2e96fd624") {
         throw new Error("missing or changed exact UAT remediation path admission");
       }
       const paths = bytes.trimEnd().split("\n");

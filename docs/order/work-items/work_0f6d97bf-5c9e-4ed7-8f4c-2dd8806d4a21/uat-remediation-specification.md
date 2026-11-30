@@ -278,6 +278,7 @@ src/core/contracts.ts
 src/core/governance.ts
 src/core/lifecycle.ts
 src/core/markdown-proposal.ts
+src/core/work-item-source.ts
 src/daemon/authority.ts
 src/daemon/coordinator.ts
 src/daemon/execution.ts
@@ -342,6 +343,8 @@ Current-owner reference closure: CI 46251619853 demonstrated that the already-cr
 T02 exact physical scope disposition: the existing redundant WorkItem queue-return is owned by `ui/src/WorkItemWorkspace.tsx`, `ui/src/WorkItemIdentityRow.tsx` and `ui/src/primitives/WorkbenchIdentity.tsx`. Admit exactly these three necessary paths to remove the obsolete navigation leaf, adapter input and primitive region together under FR-UAT-01/SD-01. The resulting identity row retains only identity and actions; the Project breadcrumb is the sole queue navigation owner. The archive-success callback remains internal application navigation, not a duplicate control. This is direct realization of approved intent, not a new product behavior, dependency or authority owner. Preserve all historical campaign artifacts; final canonical owner reconciliation remains T11.1.
 
 T07 exact physical scope disposition: admit the existing `src/shell/work-item-source.ts` path for non-mutating structural WorkItem-root proof and safe source-root creation. The existing manifest shell consumes only that owner's root assertion; no source discovery or writer is introduced in the manifest shell. Register the exact same-layer edge in the existing architecture sensor and P4 owner. This is the necessary containment correction for SD-04C/D, not an expanded product contract.
+
+T05.2 exact physical scope disposition: admit the existing `src/core/work-item-source.ts` path for the single additive `pinnedOrderAuthoringRefs()` projection of the already-declared authoring and stage template headers. SD-03H.1 requires the installed catalog to prove the complete supported authoring pin inventory independently of the target manifest, and that inventory can only be derived from the template catalog that owns those pins. The function reads no filesystem, Git, network or UI state and adds no template, pin or selection law; it exposes the existing declared refs to the existing catalog consumer. This is projection of an existing owner, not a new semantic owner or dependency.
 
 T00 final verification requires exact baseline ancestry, original historical proof, scoped current-tree comparison and negative proof for out-of-scope change, protected historical drift and baseline substitution. Retain existing evidence; execute remaining proof only in final verification.
 

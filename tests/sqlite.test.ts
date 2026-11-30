@@ -331,7 +331,7 @@ describe("SQLite shell", () => {
       const oldPackageJson=canonical(legacyPackage),oldHash=hash(oldPackageJson),approval=id("approval",1);
       db.query("INSERT INTO approvals VALUES (?1,?2,?3,?4,?5,?6,?7,'operator',?8)").run(approval,work,commit,oldHash,plan.id,r3.id,sourceSha256,time);
       db.query("INSERT INTO executionTasks VALUES (?1,?2,'T1','CANDIDATE_DONE')").run(id("task",1),approval);
-      db.query("INSERT INTO candidateReviewEvents VALUES (?1,?2,1,?3,NULL,?4)").run(id("review",1),approval,time,JSON.stringify({tag:"OPENED",candidateHash:hash("candidate")}));
+      db.query("INSERT INTO candidateReviewEvents VALUES (?1,?2,1,?3,NULL,?4)").run(id("review",1),approval,time,canonical({tag:"OPENED",candidateHash:hash("candidate")}));
       const interruptedWork=id("work",3),run=id("run",1),proposal=id("event",2);
       db.query("INSERT INTO runs VALUES (?1,?2,NULL,'R1','INTERACTIVE','STAGE',NULL,'RUNNING',1,?3,?4,'lost-session',NULL,?5,NULL)")
         .run(run,interruptedWork,commit,hash("context"),time);
