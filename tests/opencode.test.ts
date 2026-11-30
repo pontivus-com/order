@@ -529,7 +529,13 @@ describe("OpenCode shell", () => {
   it("derives exact pinned MCP namespaces and trusted integration permissions", () => {
     const output = bunEval(`
       const o = await import("./src/shell/opencode.ts");
+      const rejected = [];
+      for (const names of [["docs/search","docs_search"],["alpha","alpha_beta"]]) {
+        try { o.openCodePermissionRules("STAGE",null,[],[],names); rejected.push(null); }
+        catch (error) { rejected.push(String(error)); }
+      }
       console.log(JSON.stringify({
+        rejected,
         normalized: [
           o.normalizeOpenCodeMcpNamespace("docs/search"),
           o.normalizeOpenCodeMcpNamespace("alpha.beta gamma"),
@@ -542,7 +548,8 @@ describe("OpenCode shell", () => {
           ["docs/search", "alpha.beta gamma", "docs/search"],
         ),
       }));
-    `) as { normalized: string[]; rules: unknown[] };
+    `) as { normalized: string[]; rules: unknown[]; rejected: (string | null)[] };
+    expect(output.rejected).toEqual([expect.stringContaining("ambiguous OpenCode MCP action namespace"),expect.stringContaining("ambiguous OpenCode MCP action namespace")]);
     expect(output.normalized).toEqual(["docs_search", "alpha_beta_gamma"]);
     expect(output.rules).toEqual([
       { action: "*", resource: "*", effect: "deny" },

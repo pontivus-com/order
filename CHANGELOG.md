@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Reject colliding normalized MCP action namespaces and bind the admitted server-name set to the transient provider session; reobserve the exact set before productive prompts and retire failed/drifted bindings.
+
 - Run guided and explicit provider login in the private account-control directory and propagate model observation failures rather than converting them to an empty catalog and triggering login.
 
 - Require productive location integration registration before model discovery, then bound account, skill, MCP and session admission by the original provider startup deadline. Distinguish failed account/model observations from proven missing prerequisites in readiness.

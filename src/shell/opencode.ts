@@ -98,7 +98,7 @@ export type OpenCodeServer = Readonly<{
   diagnosticStderr: DiagnosticStderrCapture;
   startupDeadline: number;
   // Exact permissions and session identity returned by shared admission.
-  binding: Readonly<{ sessionId: string; permissions: readonly PermissionRule[] }> | null;
+  binding: Readonly<{ sessionId: string; permissions: readonly PermissionRule[]; mcpServerNames: readonly string[] }> | null;
 }>;
 
 const concatBytes = (
@@ -937,9 +937,14 @@ export const openCodePermissionRules = (
   for (const skillId of [...new Set(skillIds)].sort()) {
     rules.push({ action: "skill", resource: skillId, effect: "allow" });
   }
-  for (const serverName of [...new Set(mcpServerNames)].sort()) {
+  const namespaces = [...new Set(mcpServerNames)].map(normalizeOpenCodeMcpNamespace).sort();
+  for (let i = 0; i < namespaces.length; i++) {
+    const namespace = namespaces[i]!;
+    if (namespace.length === 0 || namespaces.slice(i+1).some(other => other === namespace || other.startsWith(namespace + "_"))) {
+      throw new TypeError("ambiguous OpenCode MCP action namespace");
+    }
     rules.push({
-      action: normalizeOpenCodeMcpNamespace(serverName) + "_*",
+      action: namespace + "_*",
       resource: "*",
       effect: "allow",
     });
@@ -1152,7 +1157,8 @@ export const admitProductiveOpenCode = async (
     return {
       server: {
         ...server,
-        binding: {sessionId, permissions: Object.freeze(permissions.map(rule=>Object.freeze({...rule})))},
+        binding: Object.freeze({sessionId, permissions: Object.freeze(permissions.map(rule=>Object.freeze({...rule}))),
+          mcpServerNames: Object.freeze([...integration.mcpServerNames])}),
       },
       sessionId,
       trustedAccountId: integration.trustedAccountId,
@@ -1622,7 +1628,19 @@ export const runOpenCodeTurn = async (
       throw providerTurnFailure("FAILED", "ADMISSION", new TypeError("OpenCode session has no matching admitted permissions"));
     }
     const productivePermissions = binding.permissions;
-    requireSessionBinding(await server.client.session.get({sessionID}), server.model, productivePermissions);
+    try {
+      const observed = await server.client.mcp.list({ location: { directory: server.workspace } },
+        { signal: AbortSignal.timeout(startupTimeoutMillis) });
+      const names = [...new Set(observed.data.map(value => value.name))].sort();
+      if (canonicalJson(names) !== canonicalJson(binding.mcpServerNames)) {
+        throw new TypeError("OpenCode MCP server names changed after admission");
+      }
+      requireSessionBinding(await server.client.session.get({sessionID},
+        { signal: AbortSignal.timeout(startupTimeoutMillis) }), server.model, productivePermissions);
+    } catch (error) {
+      await stopOpenCodeServer(server).catch(() => undefined);
+      throw providerTurnFailure("FAILED", "ADMISSION", error);
+    }
     const text = await runPromptToText(
       server.client,
       sessionID,
