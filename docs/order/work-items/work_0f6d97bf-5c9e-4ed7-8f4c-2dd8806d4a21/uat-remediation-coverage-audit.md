@@ -791,3 +791,9 @@ Everything else in `tests/certification.test.ts` passes on the current candidate
 The operator has prohibited long test execution during implementation. The governing rule is plan §4.4: only L0/L1 unit and sensor owners are permitted without instruction (the complete allowlist is listed there), and every L2/L3/L4 invocation — daemon, installer, provider, browser, productive certification, required runners, CI dispatch — requires explicit operator instruction. Remediation QA remains the single final phase.
 
 Recorded cause: an area sweep of the daemon stage filter took 247 seconds because eight failing tests each consumed the full 30-second budget; runtime is dominated by timeout budgets, not by work. The prohibition replaces area sweeping, not assertion strength: propositions stay at their owning boundary and are executed when the operator directs the integrated run.
+
+### V.3 Batch scope — implementation only; QA is a separate final phase
+
+Per operator direction, every §4.2 batch is an implementation batch: it changes admitted source, tests, harness or documentation and proves that change with the permitted L0/L1 owners. No batch runs or requires integrated, installed or acceptance execution, and no batch exit is conditioned on one. The coordinator's verification gate now accepts permitted proof on the head and records integrated proof as deferred.
+
+The final QA phase is not a batch and owns no path: it exercises the required certification identities, the installer transaction, the pinned provider and the rendered application, then the independent remediation QA, only when the operator directs it. Its findings return to the owning batch as new implementation work.

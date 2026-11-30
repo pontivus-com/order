@@ -60,12 +60,14 @@ Source milestones proceed in the binding implementation order below. All outstan
 
 Binding operating rule for this remediation. This section is the sole current-state owner of "which agent may write which admitted path". No branch convention, PR comment, verbal instruction or prior model output creates or changes a write claim outside this register.
 
+**Every batch is an implementation batch.** A batch exists to change admitted source, tests, harness or documentation and to prove that change with the permitted L0/L1 owners of §4.4. A batch does not run, require, or wait for integrated, installed or acceptance execution, and no batch exit is conditioned on one. Integrated and acceptance execution is the separate final QA phase below, executed only when the operator directs it.
+
 1. **One writer per path.** Every admitted envelope path belongs to exactly one batch. The register below is the complete partition and the architecture fitness sensor enforces it mechanically; a path in no batch, in two batches, or outside the envelope fails the candidate.
 2. **Agent identity is the batch ID.** Every remediation commit carries a `Batch: B-<name>` trailer and touches only paths that batch owns. One documented exception exists: B-DOC owns this register, and when it changes the register it may also change the single `enforces the admitted implementation batch ownership partition` assertion in `tests/architecture.test.ts`, which is the enforcement artifact of the same edit and nothing else. Every other cross-batch commit is a delivery defect.
 3. **Concurrency.** Batches are sequential by default. Two batches may run concurrently only while their path sets are disjoint, which the partition guarantees. Batches never share a file "for a small change"; that requires an ownership transfer (rule 5).
 4. **Time locks, not file locks.** Exactly one required-verification run may execute at a time; its holder owns the bound candidate HEAD and report directory. While a run is in flight no batch commits or pushes, and no batch changes `pontivus-order.toml` or `.github/workflows/**` (B-CI), because the candidate identity is bound before and after the run.
 5. **Ownership transfer.** Taking a path from another batch requires editing this register in the same commit that first writes the path. A batch may not edit a path it does not own, once, for any reason.
-6. **Commit boundary for dirty-tree-refusing suites.** The installer and migration suites refuse a checkout with unstaged changes, so work that those suites must exercise is committed before the run. All other ordinary suites run against the working tree and can be batched freely.
+6. **Commit boundary applies only to authorized effect runs.** In normal implementation no suite refuses the working tree, so batching is free. If the operator authorizes an installer or migration execution, that run needs a committed checkout; committing for it is a delivery step, never an edit loop.
 7. **Verification owns no product path.** Final technical verification and installation observe and report; every correction it finds returns to the owning batch and is committed there.
 
 | Batch | Concern | Owns |
@@ -77,6 +79,8 @@ Binding operating rule for this remediation. This section is the sole current-st
 | B-UI | T01–T03 Workbench header, navigation, document review, Settings, browser transport | all `ui/src/**` |
 | B-HARNESS | T04.2/T04.3/T08 pinned scenario mechanisms, packaged candidate, required runner/report/inventory | the twelve designated required-verification owners under `tests/` |
 | B-TEST | Ordinary regression suites and the permanent architecture/governance sensors | every remaining `tests/**` owner |
+
+**Final QA phase (not a batch, owns no path).** After every batch is implemented, admitted and reconciled, one QA phase exercises the integrated and installed product: the required certification identities, the installer transaction, the pinned provider and the rendered application, followed by independent remediation QA. It runs only on explicit operator instruction, holds the §4.2 verification time lock, and may not be used to discover whether a batch works. Its findings return to the owning batch as new implementation work.
 
 The exact partition is canonical in the block below. It is generated from the envelope and must stay a strict, sorted, duplicate-free cover of it.
 
@@ -190,13 +194,13 @@ One coordinator manages the batches of §4.2. The coordinator is an operating ro
 **Duties.**
 
 1. Register integrity: verify every commit's `Batch: B-<name>` trailer and path set against §4.2; return any cross-batch write.
-2. Batch admission: admit only on the exact batch head, and only when all seven gates hold:
+2. Batch admission: admit only on the exact batch head, and only when all seven gates hold. Admission is source completion, not verification of the integrated product:
    - **scope** — every changed path is owned by that batch and inside the admitted envelope;
    - **architecture** — typecheck and the permanent architecture/governance sensors pass, with no sensor weakened, conditionalized or bypassed;
    - **functional pyramid** — the batch names the P1–P7 propositions it satisfies, the existing owner it extends, the exact dependency edges it adds, its same-change fitness registration, and an independent record of cohesion, canonical-ownership and minimum-sufficiency review; no DTO/parallel state/OOP family, no shadow owner, no speculative abstraction;
    - **failure semantics** — every new guard has a negative proof with valid unrelated prerequisites, an exact classification and a durable no-effect assertion;
    - **test integrity** — assertions bind real effects, no empty or placeholder body, no test-only production path, no reduced required inventory;
-   - **verification status** — each relied-on suite is executed on the batch head or explicitly recorded as not executed; no result is carried from a different head;
+   - **verification status** — every relied-on *permitted* L0/L1 proof is executed on the batch head, or explicitly recorded as not executed; no result is carried from a different head. Integrated, installed and acceptance proof is recorded as deferred to the final QA phase and is never a batch admission condition;
    - **traceability** — requirement → design section → task/milestone → production owner → verification proposition → acceptance criterion is complete for the batch.
 3. Open-defect inventory: maintain the outstanding items per batch; an item leaves only with evidence on the current head.
 4. Serialization: hold the §4.2 verification time lock and refuse a second concurrent run. The coordinator may not issue any run outside the §4.4 allowlist, and may not authorize one merely because a batch would benefit from it; only the operator authorizes L2–L4 execution.
