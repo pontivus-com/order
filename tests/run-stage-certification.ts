@@ -13,12 +13,38 @@ import {
 } from "../src/core/contracts.ts";
 import { command, packageCandidate } from "./packaged-candidate.ts";
 import { driveScenarioSchema, type DriveScenario } from "./drive-scenario-contract.ts";
+import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
+import { z } from "zod";
+import { consoleModel, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, startConsoleProtocolFixture } from "./console-protocol-fixture.ts";
 
 const root=process.argv[2];
 if(!root)throw new Error("Private scenario root is required");
 const binary=process.env.PONTIVUS_ORDER_OPENCODE_BIN,driveRoot=process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT;
 if(!binary||!driveRoot)throw new Error("Exact OpenCode/Drive tooling is required");
-const candidate=await packageCandidate(root,resolve("."));
+const mode=process.argv[3];
+const candidateSchema=z.strictObject({app:z.string().min(1),sourceCommit:z.string().regex(/^[0-9a-f]{40}$/),baseline:z.string().regex(/^[0-9a-f]{40}$/),patchSha256:z.string().min(1),changedPaths:z.array(z.string())});
+if(mode==="--console-parent"){
+  const packaged=await packageCandidate(root,resolve("."));
+  const descriptor=join(root,"console-candidate.json");
+  writeFileSync(descriptor,JSON.stringify(packaged),{mode:0o600});
+  const outcomes=[];
+  for(const scenario of ["accounts","foreign-origin"] as const){
+    const scratch=join(root,"console-"+scenario),caseRoot=join(root,"scenario-"+scenario);
+    mkdirSync(caseRoot,{mode:0o700});prepareConsoleIsolation(scratch);
+    const child=Bun.spawn([...isolatedConsoleCommand(scratch,["bun",resolve("tests/run-stage-certification.ts"),caseRoot,"--console-child",descriptor,scratch,scenario])],{stdout:"pipe",stderr:"inherit"});
+    const deadline=setTimeout(()=>child.kill("SIGKILL"),480_000);
+    try{
+      const [output,exit]=await Promise.all([new Response(child.stdout).text(),child.exited]);
+      if(exit!==0)throw new Error("isolated Console "+scenario+" failed: "+exit);
+      outcomes.push(JSON.parse(output.trim().split("\n").at(-1)!));
+    }finally{clearTimeout(deadline);child.kill();await child.exited;rmSync(scratch,{recursive:true,force:true});}
+  }
+  console.log(JSON.stringify({candidate:packaged,outcomes}));
+  process.exit(0);
+}
+if(mode!==undefined&&mode!=="--console-child")throw new Error("Unknown certification mode");
+const candidate=mode==="--console-child"?candidateSchema.parse(JSON.parse(readFileSync(process.argv[4]!,"utf8"))):await packageCandidate(root,resolve("."));
+if(mode==="--console-child"&&JSON.parse(readFileSync(join(candidate.app,"RELEASE.json"),"utf8")).gitCommit!==candidate.sourceCommit)throw new Error("isolated package identity mismatch");
 const installed=(path:string)=>pathToFileURL(join(candidate.app,path)).href;
 const cli:typeof import("../src/cli.ts")=await import(installed("src/cli.ts"));
 const config:typeof import("../src/shell/config.ts")=await import(installed("src/shell/config.ts"));
@@ -64,6 +90,135 @@ writeFileSync(join(harness,"real-path"),binary+"\n");
 const reserve=()=>Bun.listen({hostname:"127.0.0.1",port:0,socket:{data(){}}});
 const port=reserve();const bind="127.0.0.1:"+port.port;port.stop(true);
 const env={...process.env,HOME:home,PONTIVUS_ORDER_STATE_ROOT:state,PONTIVUS_ORDER_BIND:bind,PONTIVUS_ORDER_OPENCODE_BIN:wrapper};
+if(mode==="--console-child"){
+  const scratch=process.argv[5],scenario=process.argv[6];
+  assert(scratch&&(scenario==="accounts"||scenario==="foreign-origin"),"exact Console scenario required");
+  const promptMarker="Order lifecycle stage: R1";
+  const question="Confirm the controlled account admission.";
+  const productiveRequests:string[]=[];
+  const fixture=startConsoleProtocolFixture(scratch,raw=>{
+    const message=z.object({model:z.string(),messages:z.array(z.object({role:z.string(),content:z.unknown()}))}).parse(raw);
+    assert(message.model===consoleModel.id,"unexpected external model");
+    const actual=JSON.stringify(message.messages);
+    if(!actual.includes(promptMarker))return controlledModelSse(crypto.randomUUID(),{text:"Controlled account certification"});
+    assert(actual.includes(sourceMarker)&&actual.includes(productMarker),"actual productive authority not present");
+    productiveRequests.push(actual);
+    return controlledModelSse(crypto.randomUUID(),{text:JSON.stringify([{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question}])});
+  },{foreignAuthorizationOrigin:scenario==="foreign-origin"});
+  writeFileSync(join(harness,"console-protocol-root"),scratch+"\n");
+  try{
+    await fixture.preflight();
+    // This is an existing installation with no saved provider credential;
+    // the only credential creation below is the actual daemon login protocol.
+    config.writeOrderConfig(state,{version:4,model:consoleModel,repositoryRoots:[target],referenceRoots:[]});
+    const daemon=await server.startOrderDaemon(env);
+    try{
+      const base="http://"+bind;
+      let location="";
+      assert(await cli.runCli(["open"],env,text=>{location+=text;})===0,"Console browser bootstrap failed");
+      const connected=await fetch(location.trim(),{redirect:"manual"});
+      const cookie=connected.headers.get("set-cookie")?.split(";")[0];
+      assert(connected.status===303&&cookie?.startsWith("pontivus_order_session="),"actual browser session absent");
+      const request=async(method:string,path:string,body?:unknown)=>fetch(base+path,{method,redirect:"manual",headers:{Cookie:cookie!,...(method==="GET"?{}:{Origin:base,"Content-Type":"application/json"})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+      const json=async(method:string,path:string,body?:unknown,status=200)=>{
+        const response=await request(method,path,body);
+        if(response.status!==status)throw new Error(method+" "+path+" returned "+response.status+": "+await response.text());
+        return response.json();
+      };
+      const accountsPath="/api/opencode/accounts",loginPath=accountsPath+"/login";
+      const accountState=async()=>OpenCodeAccountStateSchema.parse(await json("GET",accountsPath));
+      const initial=await accountState();
+      assert(initial.accounts.length===0&&initial.activeAccountId===null,"credential store not empty");
+      if(scenario==="foreign-origin"){
+        const rejected=await request("POST",loginPath,{label:"Foreign origin"});
+        const error=z.object({code:z.string(),message:z.string()}).parse(await rejected.json());
+        assert(rejected.status===409&&error.code==="CURRENT_STATE_CONFLICT"&&error.message.includes("not the pinned Console origin"),"foreign origin not rejected at actual daemon boundary");
+        assert((await accountState()).accounts.length===0,"foreign origin created credential");
+        assert(fixture.observations.some(row=>row.kind==="device-code")&&!fixture.observations.some(row=>row.kind==="device-issued"),"foreign-origin device protocol evidence missing");
+        console.log(JSON.stringify({scenario,status:rejected.status,code:error.code,observations:fixture.observations}));
+      }else{
+        const beginLogin=async(label:string)=>{
+          const attempt=OpenCodeAccountLoginAttemptSchema.parse(await json("POST",loginPath,{label},201));
+          assert(attempt.status==="PENDING"&&new URL(attempt.authorizationUrl).origin==="https://opencode.ai","invalid actual login attempt");
+          return attempt;
+        };
+        const poll=async(id:string)=>OpenCodeAccountLoginAttemptSchema.parse(await json("GET",loginPath+"/"+id));
+        const cancelled=await beginLogin("Cancelled account");
+        assert((await poll(cancelled.id)).status==="PENDING","pending login observation absent");
+        assert((await request("DELETE",loginPath+"/"+cancelled.id)).status===204,"login cancellation failed");
+        assert((await accountState()).accounts.length===0&&!fixture.observations.some(row=>row.kind==="device-issued"),"cancelled login created credential");
+        const complete=async(label:string)=>{
+          const attempt=await beginLogin(label);
+          fixture.approveLatestDevice();
+          const deadline=Date.now()+60_000;
+          while(Date.now()<deadline){
+            const state=await poll(attempt.id);
+            if(state.status==="COMPLETED"){
+              const account=(await accountState()).accounts.find(row=>row.label===label);
+              assert(account&&account.status.status==="READY","completed login did not yield ready saved account");
+              return account;
+            }
+            assert(state.status==="PENDING","actual login failed: "+state.status);
+            await Bun.sleep(250);
+          }
+          throw new Error("actual login completion timed out");
+        };
+        const first=await complete("First account"),second=await complete("Second account");
+        assert(first.id!==second.id,"login identities collapsed");
+        const accountPath=(id:string)=>accountsPath+"/"+encodeURIComponent(id);
+        const renamed=OpenCodeAccountStateSchema.parse(await json("PATCH",accountPath(first.id),{label:"Renamed first"}));
+        assert(renamed.accounts.some(row=>row.id===first.id&&row.label==="Renamed first"),"actual rename lost identity");
+        const selected=OpenCodeAccountStateSchema.parse(await json("POST",accountPath(first.id)+"/activate",{expectedActiveAccountId:renamed.activeAccountId}));
+        assert(selected.activeAccountId===first.id,"actual account activation failed");
+        const modelCatalog=OpenCodeModelRefSchema.array().parse(await json("GET","/api/settings/models"));
+        assert(modelCatalog.some(row=>row.providerID===consoleModel.providerID&&row.id===consoleModel.id),"actual controlled model not observed");
+        const readiness=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
+        assert(readiness.ready,"controlled account installation not ready: "+JSON.stringify(readiness));
+        const item=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:project,schemaId:"change-v2",title:"Controlled account admission",concernIds:["shell"]},201));
+        const path="/api/work-items/"+item.id+"/runs";
+        const run=RunSchema.parse(await json("POST",path,{mode:"INTERACTIVE"},201));
+        const deadline=Date.now()+120_000;
+        let waiting:Run|null=null;
+        while(Date.now()<deadline){
+          const observed=RunSchema.array().parse(await json("GET",path)).find(row=>row.id===run.id);
+          assert(observed,"actual run disappeared");
+          if(observed.status==="WAITING_FOR_INPUT"){waiting=observed;break;}
+          assert(!["FAILED","BLOCKED","CANCELLED","COMPLETED"].includes(observed.status),"actual account Run terminated: "+JSON.stringify(observed));
+          await Bun.sleep(100);
+        }
+        assert(waiting?.providerSessionId&&productiveRequests.length>0,"actual productive account session absent");
+        const history=RunEventSchema.array().parse(await json("GET","/api/runs/"+run.id+"/events"));
+        assert(history.some(row=>row.event.tag==="HUMAN_INPUT_REQUESTED"&&row.event.question===question),"actual model response was not persisted");
+        const bound=daemon.coordinator.activeProviders.get(run.id)?.trustedAccountId;
+        assert(bound===first.id,"session not bound to selected actual identity");
+        const before=await accountState();
+        assert(before.mutationBlockers.includes("ACTIVE_RUN"),"active account mutation blocker absent");
+        const rejected=[];
+        for(const [method,path,body] of [
+          ["POST",accountPath(second.id)+"/activate",{expectedActiveAccountId:first.id}],
+          ["DELETE",accountPath(first.id),{expectedActiveAccountId:first.id}],
+          ["PATCH",accountPath(first.id),{label:"Forbidden rename"}],
+          ["POST",loginPath,{label:"Forbidden login"}],
+        ] as const){
+          const response=await request(method,path,body);
+          assert(response.status===409,"active account mutation admitted: "+method+" "+path);
+          rejected.push(response.status);
+        }
+        const after=await accountState();
+        assert(JSON.stringify(after)===JSON.stringify(before)&&daemon.coordinator.activeProviders.get(run.id)?.trustedAccountId===bound,"rejected mutations changed account state or bound session");
+        const stopped=RunSchema.parse(await json("POST","/api/runs/"+run.id+"/cancel",{}));
+        assert(stopped.status==="CANCELLED","actual productive Run not cancelled");
+        const removed=OpenCodeAccountStateSchema.parse(await json("DELETE",accountPath(second.id),{expectedActiveAccountId:first.id}));
+        assert(removed.activeAccountId===first.id&&removed.accounts.length===1&&removed.accounts[0]?.id===first.id,"actual removal affected active identity");
+        assert(fixture.observations.filter(row=>row.kind==="device-issued").length>=2,"actual device token exchange missing");
+        assert(fixture.observations.some(row=>row.kind==="console-config")&&fixture.observations.some(row=>row.kind==="catalog"),"controlled external protocol not exercised");
+        assert(!fixture.observations.some(row=>row.kind.startsWith("unexpected:")),"unexpected external protocol requests: "+JSON.stringify(fixture.observations));
+        console.log(JSON.stringify({scenario,initial,first,second,renamed,selected,readiness,waiting,bound,before,after,rejected,stopped,removed,observations:fixture.observations,productiveRequestCount:productiveRequests.length}));
+      }
+    }finally{await daemon.stop();}
+  }finally{fixture.stop();}
+  process.exit(0);
+}
 const model={providerID:"simulation",id:"order-sim-model"};
 // Seed only the isolated provider credential prerequisite through the real
 // pinned integration API. This is controlled simulation, not live OAuth.
