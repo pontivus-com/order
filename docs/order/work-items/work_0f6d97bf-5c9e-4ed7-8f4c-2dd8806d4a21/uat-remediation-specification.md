@@ -262,6 +262,17 @@ L1	tests/process.test.ts
 L1	tests/shell.test.ts
 L1	tests/sqlite.test.ts
 L2	tests/daemon.test.ts
+L2	tests/daemon-authority.test.ts
+L2	tests/daemon-commands.test.ts
+L2	tests/daemon-execution.test.ts
+L2	tests/daemon-http-recovery.test.ts
+L2	tests/daemon-lifecycle.test.ts
+L2	tests/daemon-native-qa.test.ts
+L2	tests/daemon-readiness.test.ts
+L2	tests/daemon-runtime-observability.test.ts
+L2	tests/daemon-settings.test.ts
+L2	tests/daemon-source.test.ts
+L2	tests/daemon-task-contract.test.ts
 L3	tests/browser.spec.ts
 L3	tests/installer.test.ts
 L3	tests/opencode.test.ts

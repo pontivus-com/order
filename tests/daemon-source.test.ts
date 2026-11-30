@@ -1,0 +1,1266 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import {
+  bunEval,
+  createFakeOpenCode,
+  createRepository,
+  providerEnvironment,
+  seedSignoffScript,
+  tempDir,
+  registerDaemonCleanup,
+} from "./daemon-support.ts";
+
+registerDaemonCleanup();
+
+describe("daemon control plane", () => {
+  it("rejects cross-project IDEA source reclassification outside the owning repository", () => {
+    const originalRepository = createRepository("original");
+    const reclassifiedRepository = createRepository("reclassified");
+    const state = tempDir("order-daemon-r1-reclassification-");
+    const workItemRoot = join(originalRepository, "docs", "order", "work-items");
+    mkdirSync(workItemRoot, { recursive: true });
+    const binary = createFakeOpenCode("fix");
+
+    const output = bunEval(`
+      const sourceCore = await import("./src/core/work-item-source.ts");
+      const sourceShell = await import("./src/shell/work-item-source.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [
+            ${JSON.stringify(originalRepository)},
+            ${JSON.stringify(reclassifiedRepository)},
+          ],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "original",
+        schemaId: "change-v1",
+        title: "reclassify before R1",
+        concernIds: ["shell"],
+      });
+      const source = sourceShell.readWorkItemSource(
+        runtime.config.repositoryRoots[0],
+        created.sourcePath,
+      );
+      const changedMarkdown = sourceCore.renderWorkItemSourceMarkdown(
+        { ...source.metadata, projectId: "reclassified" },
+        source.title,
+      );
+      sourceShell.replaceWorkItemSourceFile(
+        runtime.config.repositoryRoots[0],
+        source.path,
+        source.sha256,
+        changedMarkdown,
+      );
+      const reconciliation = await coord.reconcileSources(runtime);
+      let startError = null;
+      try {
+        await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      } catch (error) {
+        startError = error instanceof Error ? error.message : String(error);
+      }
+      const updated = coord.getWorkItem(runtime, created.id);
+      console.log(JSON.stringify({
+        codes: reconciliation.diagnostics.map((item) => item.code),
+        projectId: updated.projectId,
+        repositoryRoot: updated.repositoryRoot,
+        startError,
+        runCount: coord.listRuns(runtime, created.id).length,
+      }));
+      database.close();
+    `, providerEnvironment(binary, state)) as {
+      codes: string[];
+      projectId: string;
+      repositoryRoot: string;
+      startError: string | null;
+      runCount: number;
+    };
+
+    expect(output.codes).toContain("UNRESOLVED_PROJECT");
+    expect(output.projectId).toBe("original");
+    expect(output.repositoryRoot).toBe(originalRepository);
+    expect(output.startError).toContain("reconciliation is required");
+    expect(output.runCount).toBe(0);
+  }, 30_000);
+
+  it.each([
+    ["investigation-v1", "INVESTIGATION_COMPLETE"],
+    ["audit-v1", "AUDIT_COMPLETE"],
+    ["investigation-v2", "DUPLICATE"],
+    ["audit-v2", "ALREADY_SATISFIED"],
+    ["audit-v2", "DUPLICATE"],
+    ["investigation-v2", "ALREADY_SATISFIED"],
+  ] as const)("enforces same-project %s %s lineage and delivery-only remediation", (parentSchemaId, parentOutcome) => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-remediation-");
+    const workItemRoot = join(repository, "docs", "order", "work-items");
+    mkdirSync(workItemRoot, { recursive: true });
+
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const sourceCore = await import("./src/core/work-item-source.ts");
+      const sourceShell = await import("./src/shell/work-item-source.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+
+      const parentId = rt.newWorkItemId();
+      const parentMarkdown = sourceCore.renderWorkItemSourceMarkdown({
+        formatVersion: 1,
+        id: parentId,
+        projectId: "fixture",
+        concernIds: ["shell"],
+        schemaId: ${JSON.stringify(parentSchemaId)},
+      }, "finished investigation");
+      const created = sourceShell.createWorkItemSourceFile(runtime.config.repositoryRoots[0], "docs/order/work-items", parentId,
+        parentMarkdown,
+      );
+      const parentSource = sourceShell.readWorkItemSource(runtime.config.repositoryRoots[0], created.path,
+      );
+      sql.storeWorkItem(database, {
+        id: parentId,
+        projectId: "fixture",
+        repositoryRoot: ${JSON.stringify(repository)},
+        title: parentSource.title,
+        origin: "DISCOVERED",
+        schemaId: ${JSON.stringify(parentSchemaId)},
+        sourcePath: parentSource.path,
+        sourceSha256: parentSource.sha256,
+        derivedFromWorkItemId: null,
+        stage: "COMPLETE",
+        status: "COMPLETE",
+        outcome: ${JSON.stringify(parentOutcome)},
+        concernIds: ["shell"],
+        createdAt: rt.nowIsoDateTime(),
+      });
+
+      const child = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "remediate finding",
+        concernIds: ["shell"],
+        derivedFromWorkItemId: parentId,
+      });
+
+      let invalidChildRejected = false;
+      try {
+        await coord.createWorkItem(runtime, {
+          projectId: "fixture",
+          schemaId: "audit-v1",
+          title: "not remediation",
+          concernIds: ["shell"],
+          derivedFromWorkItemId: parentId,
+        });
+      } catch {
+        invalidChildRejected = true;
+      }
+
+      const selfId = rt.newWorkItemId();
+      const selfMarkdown = sourceCore.renderWorkItemSourceMarkdown({
+        formatVersion: 1,
+        id: selfId,
+        projectId: "fixture",
+        concernIds: ["shell"],
+        schemaId: "change-v1",
+        derivedFromWorkItemId: selfId,
+      }, "self linked");
+      sourceShell.createWorkItemSourceFile(runtime.config.repositoryRoots[0], "docs/order/work-items", selfId, selfMarkdown);
+      const reconciliation = await coord.reconcileSources(runtime);
+
+      console.log(JSON.stringify({
+        childParent: child.derivedFromWorkItemId,
+        childSchema: child.schemaId,
+        invalidChildRejected,
+        selfCodes: reconciliation.diagnostics
+          .map((item) => item.code),
+      }));
+      database.close();
+    `) as {
+      childParent: string | null;
+      childSchema: string;
+      invalidChildRejected: boolean;
+      selfCodes: string[];
+    };
+
+    expect(output.childParent).toMatch(/^work_/);
+    expect(output.childSchema).toBe("change-v1");
+    expect(output.invalidChildRejected).toBe(true);
+    expect(output.selfCodes).toContain("INVALID_SOURCE");
+  });
+
+  it("persists source and archive-marker changes through exact documentation Git commands", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-documentation-git-");
+
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "Git managed source",
+        concernIds: ["shell"],
+      });
+
+      const sourceStatus = await coord.getDocumentationGitStatus(runtime, created.id);
+      const sourceChanged = sourceStatus.paths.filter((path) =>
+        path.state === "MODIFIED" || path.state === "UNTRACKED" || path.state === "DELETED"
+      );
+      const sourceCommit = await coord.commitDocumentation(runtime, created.id, {
+        expectedHeadCommit: sourceStatus.headCommit,
+        expectedPaths: sourceChanged.map((path) => ({
+          repositoryPath: path.repositoryPath,
+          sha256: path.state === "DELETED" ? null : path.workingTreeSha256,
+        })),
+      });
+
+      await coord.setArchived(runtime, created.id, {
+        expectedArchived: false,
+        archived: true,
+      });
+      const archiveStatus = await coord.getDocumentationGitStatus(runtime, created.id);
+      const archiveChanged = archiveStatus.paths.filter((path) =>
+        path.state === "MODIFIED" || path.state === "UNTRACKED" || path.state === "DELETED"
+      );
+      const archiveCommit = await coord.commitDocumentation(runtime, created.id, {
+        expectedHeadCommit: archiveStatus.headCommit,
+        expectedPaths: archiveChanged.map((path) => ({
+          repositoryPath: path.repositoryPath,
+          sha256: path.state === "DELETED" ? null : path.workingTreeSha256,
+        })),
+      });
+
+      await coord.setArchived(runtime, created.id, {
+        expectedArchived: true,
+        archived: false,
+      });
+      const restoreStatus = await coord.getDocumentationGitStatus(runtime, created.id);
+      const restoreChanged = restoreStatus.paths.filter((path) =>
+        path.state === "MODIFIED" || path.state === "UNTRACKED" || path.state === "DELETED"
+      );
+      const restoreCommit = await coord.commitDocumentation(runtime, created.id, {
+        expectedHeadCommit: restoreStatus.headCommit,
+        expectedPaths: restoreChanged.map((path) => ({
+          repositoryPath: path.repositoryPath,
+          sha256: path.state === "DELETED" ? null : path.workingTreeSha256,
+        })),
+      });
+
+      const finalStatus = await coord.getDocumentationGitStatus(runtime, created.id);
+      console.log(JSON.stringify({
+        sourceStatus,
+        sourceCommit,
+        archiveStatus,
+        archiveCommit,
+        restoreStatus,
+        restoreCommit,
+        finalStatus,
+      }));
+      database.close();
+    `) as {
+      sourceStatus: { blockers: string[]; paths: Array<{ repositoryPath: string; state: string }> };
+      sourceCommit: { repositoryPaths: string[]; gitCommit: string };
+      archiveStatus: { paths: Array<{ repositoryPath: string; state: string }> };
+      archiveCommit: { repositoryPaths: string[] };
+      restoreStatus: { paths: Array<{ repositoryPath: string; state: string }> };
+      restoreCommit: { repositoryPaths: string[] };
+      finalStatus: { paths: Array<{ repositoryPath: string; state: string }> };
+    };
+
+    expect(output.sourceStatus.blockers).toEqual([]);
+    expect(output.sourceStatus.paths).toEqual([
+      expect.objectContaining({ state: "UNTRACKED", repositoryPath: expect.stringMatching(/work-request\.md$/) }),
+    ]);
+    expect(output.sourceCommit.repositoryPaths).toHaveLength(1);
+    expect(output.archiveStatus.paths).toContainEqual(
+      expect.objectContaining({ state: "UNTRACKED", repositoryPath: expect.stringMatching(/\.order-archived$/) }),
+    );
+    expect(output.archiveCommit.repositoryPaths).toContainEqual(
+      expect.stringMatching(/\.order-archived$/),
+    );
+    expect(output.restoreStatus.paths).toContainEqual(
+      expect.objectContaining({ state: "DELETED", repositoryPath: expect.stringMatching(/\.order-archived$/) }),
+    );
+    expect(output.restoreCommit.repositoryPaths).toContainEqual(
+      expect.stringMatching(/\.order-archived$/),
+    );
+    expect(output.finalStatus.paths.every((path) => path.state === "MATCHES_HEAD")).toBe(true);
+  });
+
+  it("edits the canonical title and archives/restores without lifecycle mutation", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-title-archive-");
+
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const sourceShell = await import("./src/shell/work-item-source.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "Original title",
+        concernIds: ["shell"],
+      });
+      const source = await coord.getWorkItemSource(runtime, created.id);
+      const titleWrite = await coord.updateTitle(runtime, created.id, {
+        expectedSourceSha256: source.sha256,
+        title: "Renamed title",
+      });
+      const renamed = coord.getWorkItem(runtime, created.id);
+      const beforeArchiveLifecycle = {
+        stage: renamed.stage,
+        status: renamed.status,
+        outcome: renamed.outcome,
+      };
+      const archived = await coord.setArchived(runtime, created.id, {
+        expectedArchived: false,
+        archived: true,
+      });
+      const defaultQueue = coord.listWorkItems(runtime).map((item) => item.id);
+      const allQueue = coord.listWorkItems(runtime, true).map((item) => item.id);
+      const marker = sourceShell.readWorkItemArchived(
+        runtime.config.repositoryRoots[0],
+        "docs/order/work-items",
+        created.id,
+      );
+      const restored = await coord.setArchived(runtime, created.id, {
+        expectedArchived: true,
+        archived: false,
+      });
+      console.log(JSON.stringify({
+        titleWrite,
+        renamed,
+        beforeArchiveLifecycle,
+        archived,
+        defaultQueue,
+        allQueue,
+        marker,
+        restored,
+      }));
+      database.close();
+    `) as {
+      titleWrite: { tag: string; sha256: string };
+      renamed: { title: string; stage: string; status: string; outcome: string | null };
+      beforeArchiveLifecycle: { stage: string; status: string; outcome: string | null };
+      archived: { archived: boolean; stage: string; status: string; outcome: string | null };
+      defaultQueue: string[];
+      allQueue: string[];
+      marker: boolean;
+      restored: { archived: boolean; stage: string; status: string; outcome: string | null };
+    };
+
+    expect(output.titleWrite.tag).toBe("UPDATED");
+    expect(output.renamed.title).toBe("Renamed title");
+    expect(output.archived.archived).toBe(true);
+    expect(output.marker).toBe(true);
+    expect(output.defaultQueue).toEqual([]);
+    expect(output.allQueue).toHaveLength(1);
+    expect({
+      stage: output.archived.stage,
+      status: output.archived.status,
+      outcome: output.archived.outcome,
+    }).toEqual(output.beforeArchiveLifecycle);
+    expect(output.restored.archived).toBe(false);
+    expect({
+      stage: output.restored.stage,
+      status: output.restored.status,
+      outcome: output.restored.outcome,
+    }).toEqual(output.beforeArchiveLifecycle);
+  });
+
+  it("discovers an existing source and binds its exact hash into R1 context", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-source-discovery-");
+    const workItemRoot = join(repository, "docs", "order", "work-items");
+    mkdirSync(workItemRoot, { recursive: true });
+
+    const output = bunEval(`
+      const core = await import("./src/core/work-item-source.ts");
+      const sourceShell = await import("./src/shell/work-item-source.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+
+      const id = rt.newWorkItemId();
+      const markdown = core.renderWorkItemSourceMarkdown({
+        formatVersion: 1,
+        id,
+        projectId: "fixture",
+        concernIds: ["shell"],
+        schemaId: "change-v1",
+      }, "discovered source");
+      const created = sourceShell.createWorkItemSourceFile(runtime.config.repositoryRoots[0], "docs/order/work-items", id,
+        markdown,
+      );
+      const reconciliation = await coord.reconcileSources(runtime);
+      const discovered = coord.getWorkItem(runtime, id);
+      sql.promoteIdeaToR1(database, id);
+      const r1 = coord.getWorkItem(runtime, id);
+      const before = await authority.resolveStageContext(runtime, r1, "R1");
+
+      const source = sourceShell.readWorkItemSource(runtime.config.repositoryRoots[0], discovered.sourcePath,
+      );
+      const changedMarkdown = source.markdown.replace(
+        "# discovered source",
+        "# externally changed source",
+      );
+      const changed = sourceShell.replaceWorkItemSourceFile(runtime.config.repositoryRoots[0], source.path,
+        source.sha256,
+        changedMarkdown,
+      );
+      await coord.reconcileSources(runtime);
+      const after = await authority.resolveStageContext(
+        runtime,
+        coord.getWorkItem(runtime, id),
+        "R1",
+      );
+      const updated = coord.getWorkItem(runtime, id);
+
+      console.log(JSON.stringify({
+        registered: reconciliation.registered,
+        created,
+        origin: discovered.origin,
+        schemaId: discovered.schemaId,
+        sourcePath: discovered.sourcePath,
+        sourceSha256: discovered.sourceSha256,
+        beforeSourceSha256: before.source.sha256,
+        beforeContextHash: before.contextHash,
+        changed,
+        afterSourceSha256: after.source.sha256,
+        afterContextHash: after.contextHash,
+        updatedStage: updated.stage,
+        updatedTitle: updated.title,
+      }));
+      database.close();
+    `) as {
+      registered: string[];
+      created: { path: string; sha256: string };
+      origin: string;
+      schemaId: string;
+      sourcePath: string;
+      sourceSha256: string;
+      beforeSourceSha256: string;
+      beforeContextHash: string;
+      changed: { tag: string; sha256: string };
+      afterSourceSha256: string;
+      afterContextHash: string;
+      updatedStage: string;
+      updatedTitle: string;
+    };
+
+    expect(output.registered).toHaveLength(1);
+    expect(output.origin).toBe("DISCOVERED");
+    expect(output.schemaId).toBe("change-v1");
+    expect(output.sourcePath).toBe(output.created.path);
+    expect(output.sourceSha256).toBe(output.created.sha256);
+    expect(output.beforeSourceSha256).toBe(output.created.sha256);
+    expect(output.changed.tag).toBe("UPDATED");
+    expect(output.afterSourceSha256).toBe(output.changed.sha256);
+    expect(output.afterContextHash).not.toBe(output.beforeContextHash);
+    expect(output.updatedStage).toBe("R1");
+    expect(output.updatedTitle).toBe("externally changed source");
+  });
+
+  it("blocks productive stage start when the canonical source is missing without changing lifecycle state", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-source-missing-boundary-");
+    const workItemRoot = join(repository, "docs", "order", "work-items");
+    mkdirSync(workItemRoot, { recursive: true });
+
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "missing source boundary",
+        concernIds: ["shell"],
+      });
+      fs.unlinkSync(path.join(runtime.config.repositoryRoots[0], created.sourcePath));
+      let rejected = false;
+      try {
+        await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      } catch {
+        rejected = true;
+      }
+      const after = coord.getWorkItem(runtime, created.id);
+      const diagnostics = await coord.getWorkItemSourceDiagnostics(runtime);
+      console.log(JSON.stringify({
+        rejected,
+        stage: after.stage,
+        status: after.status,
+        diagnostics: diagnostics
+          .filter((item) => item.workItemId === created.id)
+          .map((item) => item.code),
+      }));
+      database.close();
+    `) as {
+      rejected: boolean;
+      stage: string;
+      status: string;
+      diagnostics: string[];
+    };
+
+    expect(output).toEqual({
+      rejected: true,
+      stage: "IDEA",
+      status: "ACTIVE",
+      diagnostics: ["MISSING_SOURCE"],
+    });
+  });
+
+  it("keeps completed source changes diagnostic-only and preserves terminal history", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-completed-source-");
+    const workItemRoot = join(repository, "docs", "order", "work-items");
+    mkdirSync(workItemRoot, { recursive: true });
+
+    const output = bunEval(`
+      const sourceShell = await import("./src/shell/work-item-source.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "completed immutable source",
+        concernIds: ["shell"],
+      });
+      sql.updateWorkItemLifecycle(database, created.id, {
+        stage: "COMPLETE",
+        status: "COMPLETE",
+        outcome: "DUPLICATE",
+      });
+      const terminal = coord.getWorkItem(runtime, created.id);
+      const source = sourceShell.readWorkItemSource(runtime.config.repositoryRoots[0], terminal.sourcePath,
+      );
+      const write = sourceShell.replaceWorkItemSourceFile(runtime.config.repositoryRoots[0], source.path,
+        source.sha256,
+        source.markdown.replace(
+          "# completed immutable source",
+          "# changed after completion",
+        ),
+      );
+      const reconciliation = await coord.reconcileSources(runtime);
+      const after = coord.getWorkItem(runtime, created.id);
+      console.log(JSON.stringify({
+        write,
+        codes: reconciliation.diagnostics
+          .filter((item) => item.workItemId === created.id)
+          .map((item) => item.code),
+        stage: after.stage,
+        status: after.status,
+        outcome: after.outcome,
+        sourceSha256: after.sourceSha256,
+        originalSha256: terminal.sourceSha256,
+      }));
+      database.close();
+    `) as {
+      write: { tag: string };
+      codes: string[];
+      stage: string;
+      status: string;
+      outcome: string | null;
+      sourceSha256: string;
+      originalSha256: string;
+    };
+
+    expect(output.write.tag).toBe("UPDATED");
+    expect(output.codes).toContain("COMPLETED_SOURCE_CHANGED");
+    expect(output.stage).toBe("COMPLETE");
+    expect(output.status).toBe("COMPLETE");
+    expect(output.outcome).toBe("DUPLICATE");
+    expect(output.sourceSha256).toBe(output.originalSha256);
+  });
+
+  it("does not invalidate lifecycle state for an identical-byte source save", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-source-noop-save-");
+    const workItemRoot = join(repository, "docs", "order", "work-items");
+    mkdirSync(workItemRoot, { recursive: true });
+
+    const output = bunEval(`
+      const sourceShell = await import("./src/shell/work-item-source.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "no-op source save",
+        concernIds: ["shell"],
+      });
+      sql.updateWorkItemLifecycle(database, created.id, {
+        stage: "PLAN",
+        status: "ACTIVE",
+        outcome: null,
+      });
+      const before = coord.getWorkItem(runtime, created.id);
+      const source = sourceShell.readWorkItemSource(runtime.config.repositoryRoots[0], before.sourcePath,
+      );
+      const saved = await coord.saveSource(runtime, before.id, {
+        expectedSha256: source.sha256,
+        markdown: source.markdown,
+      });
+      const after = coord.getWorkItem(runtime, before.id);
+      console.log(JSON.stringify({
+        saved,
+        beforeStage: before.stage,
+        afterStage: after.stage,
+        beforeSha: before.sourceSha256,
+        afterSha: after.sourceSha256,
+      }));
+      database.close();
+    `) as {
+      saved: { tag: string; sha256: string };
+      beforeStage: string;
+      afterStage: string;
+      beforeSha: string;
+      afterSha: string;
+    };
+
+    expect(output.saved.tag).toBe("UPDATED");
+    expect(output.beforeStage).toBe("PLAN");
+    expect(output.afterStage).toBe("PLAN");
+    expect(output.beforeSha).toBe(output.afterSha);
+  });
+
+  it("returns STALE before parsing a stale source-save buffer and never overwrites newer bytes", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-source-save-stale-");
+    const workItemRoot = join(repository, "docs", "order", "work-items");
+    mkdirSync(workItemRoot, { recursive: true });
+
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sourceShell = await import("./src/shell/work-item-source.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "source stale",
+        concernIds: ["shell"],
+      });
+      const source = sourceShell.readWorkItemSource(runtime.config.repositoryRoots[0], created.sourcePath,
+      );
+      const newerMarkdown = source.markdown.replace("# source stale", "# newer source");
+      const external = sourceShell.replaceWorkItemSourceFile(runtime.config.repositoryRoots[0], source.path,
+        source.sha256,
+        newerMarkdown,
+      );
+      const stale = await coord.saveSource(runtime, created.id, {
+        expectedSha256: source.sha256,
+        markdown: "this is not valid WorkItem Markdown",
+      });
+      const exact = fs.readFileSync(
+        path.join(runtime.config.repositoryRoots[0], source.path),
+        "utf8",
+      );
+      const after = coord.getWorkItem(runtime, created.id);
+      console.log(JSON.stringify({
+        external,
+        stale,
+        exact,
+        title: after.title,
+        stage: after.stage,
+      }));
+      database.close();
+    `) as {
+      external: { tag: string; sha256: string };
+      stale: { tag: string; currentSha256: string };
+      exact: string;
+      title: string;
+      stage: string;
+    };
+
+    expect(output.external.tag).toBe("UPDATED");
+    expect(output.stale).toEqual({
+      tag: "STALE",
+      currentSha256: output.external.sha256,
+    });
+    expect(output.exact).toContain("# newer source");
+    expect(output.exact).not.toContain("not valid");
+    expect(output.title).toBe("newer source");
+    expect(output.stage).toBe("IDEA");
+  });
+
+  it("revalidates a waiting STAGE Run before recording human input", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-resume-source-freshness-");
+
+    const output = bunEval(seedSignoffScript(repository, state) + `
+      sql.updateWorkItemLifecycle(database, work, {
+        stage: "PLAN",
+        status: "ACTIVE",
+        outcome: null,
+      });
+      const planWorkItem = coord.getWorkItem(runtime, work);
+      const context = await authority.resolveStageContext(runtime, planWorkItem, "PLAN");
+      const waiting = runStore.insertRun(runtime, {
+        id: rt.newRunId(),
+        workItemId: work,
+        executionTaskId: null,
+        stage: "PLAN",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "WAITING_FOR_INPUT",
+        attempt: runStore.nextAttempt(runtime, work, "PLAN", null),
+        baselineCommit: approval.baselineCommit,
+        contextHash: context.contextHash,
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(),
+        endedAt: null,
+      });
+      runStore.appendRunEvent(runtime, waiting.id, {
+        tag: "STAGE_STARTED",
+        stage: "PLAN",
+        mode: "INTERACTIVE",
+        contextHash: context.contextHash,
+      });
+      const request = runStore.appendRunEvent(runtime, waiting.id, {
+        tag: "HUMAN_INPUT_REQUESTED",
+        category: "INFORMATION",
+        question: "clarify",
+      });
+      const waitingSource = sourceShell.readWorkItemSource(runtime.config.repositoryRoots[0], planWorkItem.sourcePath,
+      );
+      sourceShell.replaceWorkItemSourceFile(runtime.config.repositoryRoots[0], waitingSource.path,
+        waitingSource.sha256,
+        waitingSource.markdown.replace("# fixture", "# changed while waiting"),
+      );
+
+      let rejected = false;
+      try {
+        await coord.submitRunInput(runtime, waiting.id, "stale answer", request.id);
+      } catch {
+        rejected = true;
+      }
+      const beforeRecovery = {
+        workItem: coord.getWorkItem(runtime, work),
+        run: coord.listRuns(runtime, work).find((candidate) => candidate.id === waiting.id),
+        events: coord.listRunEvents(runtime, waiting.id),
+      };
+      await coord.cancelRun(runtime, waiting.id);
+      await coord.reconcileSources(runtime);
+      console.log(JSON.stringify({
+        rejected,
+        beforeRecovery: {
+          workItem: beforeRecovery.workItem,
+          runStatus: beforeRecovery.run?.status ?? null,
+          receivedCount: beforeRecovery.events.filter((event) => event.event.tag === "HUMAN_INPUT_RECEIVED").length,
+          conformanceFailures: beforeRecovery.events.filter((event) => event.event.tag === "CONFORMANCE_FAILED").length,
+        },
+        afterRecovery: coord.getWorkItem(runtime, work),
+      }));
+      database.close();
+    `) as {
+      rejected: boolean;
+      beforeRecovery: {
+        workItem: { stage: string; status: string };
+        runStatus: string | null;
+        receivedCount: number;
+        conformanceFailures: number;
+      };
+      afterRecovery: { stage: string; status: string };
+    };
+
+    expect(output.rejected).toBe(true);
+    expect(output.beforeRecovery.workItem).toMatchObject({ stage: "PLAN", status: "ACTIVE" });
+    expect(output.beforeRecovery.runStatus).toBe("WAITING_FOR_INPUT");
+    expect(output.beforeRecovery.receivedCount).toBe(0);
+    expect(output.beforeRecovery.conformanceFailures).toBe(0);
+    expect(output.afterRecovery).toMatchObject({ stage: "R1", status: "ACTIVE" });
+  }, 30_000);
+
+  it("rejects a resumed STAGE session after a clean source HEAD advance", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-stage-head-freshness-");
+
+    const output = bunEval(seedSignoffScript(repository, state) + `
+      const stageOwner = await import("./src/daemon/stage.ts");
+      sql.updateWorkItemLifecycle(database, work, {
+        stage: "PLAN",
+        status: "ACTIVE",
+        outcome: null,
+      });
+      const planWorkItem = coord.getWorkItem(runtime, work);
+      const context = await authority.resolveStageContext(runtime, planWorkItem, "PLAN");
+      const waiting = runStore.insertRun(runtime, {
+        id: rt.newRunId(),
+        workItemId: work,
+        executionTaskId: null,
+        stage: "PLAN",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "RUNNING",
+        attempt: runStore.nextAttempt(runtime, work, "PLAN", null),
+        baselineCommit: approval.baselineCommit,
+        contextHash: context.contextHash,
+        providerSessionId: "session_existing",
+        terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(),
+        endedAt: null,
+      });
+      const trigger = runStore.appendRunEvent(runtime, waiting.id, {
+        tag: "OBSERVATION_RECORDED",
+        title: "RESUME",
+        detail: "resume after external commit",
+        evidence: [],
+      });
+      runtime.activeProviders.set(waiting.id, {
+        server: {
+          process: { terminate: async () => undefined },
+        },
+        sessionId: "session_existing",
+        trustedAccountId: "cred_existing",
+        stageMaterialIdentity: "sha256:" + "a".repeat(64),
+      });
+
+      Bun.spawnSync(["git", "config", "user.email", "fixture@example.com"], { cwd: ${JSON.stringify(repository)} });
+      Bun.spawnSync(["git", "config", "user.name", "Fixture"], { cwd: ${JSON.stringify(repository)} });
+      await Bun.write(${JSON.stringify(repository)} + "/head-advance.txt", "committed change\\n");
+      Bun.spawnSync(["git", "add", "head-advance.txt"], { cwd: ${JSON.stringify(repository)} });
+      const committed = Bun.spawnSync(["git", "commit", "-m", "advance head"], { cwd: ${JSON.stringify(repository)} });
+      if (committed.exitCode !== 0) {
+        throw new Error(new TextDecoder().decode(committed.stderr));
+      }
+
+      const result = await stageOwner.runStageTurn(runtime, waiting, trigger.id, context);
+      const events = runStore.listRunEvents(runtime, waiting.id);
+      console.log(JSON.stringify({
+        status: result.status,
+        classification: result.terminalClassification,
+        productiveFailures: events
+          .filter((event) => event.event.tag === "PRODUCTIVE_INVOCATION_FAILED")
+          .map((event) => event.event),
+        providerFailures: events.filter((event) => event.event.tag === "PROVIDER_FAILED").length,
+        activeProvider: runtime.activeProviders.has(waiting.id),
+      }));
+      database.close();
+    `) as {
+      status: string;
+      classification: string | null;
+      productiveFailures: Array<{ classification: string; detail: string }>;
+      providerFailures: number;
+      activeProvider: boolean;
+    };
+
+    expect(output.status).toBe("FAILED");
+    expect(output.classification).toBe("PRECONDITION_FAILED");
+    expect(output.productiveFailures).toEqual([
+      expect.objectContaining({
+        classification: "PRECONDITION_FAILED",
+        detail: expect.stringContaining("source HEAD no longer equals the Run baseline"),
+      }),
+    ]);
+    expect(output.providerFailures).toBe(0);
+    expect(output.activeProvider).toBe(false);
+  }, 30_000);
+
+  it("routes an externally changed source through approval staleness to R1", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-source-stale-");
+
+    const output = bunEval(seedSignoffScript(repository, state) + `
+      const before = await authority.approvalFreshness(runtime, approval);
+      const current = coord.getWorkItem(runtime, work);
+      const currentSource = sourceShell.readWorkItemSource(runtime.config.repositoryRoots[0], current.sourcePath);
+      const changed = currentSource.markdown.replace("# fixture", "# changed fixture");
+      const write = sourceShell.replaceWorkItemSourceFile(runtime.config.repositoryRoots[0], currentSource.path,
+        currentSource.sha256,
+        changed,
+      );
+      const after = await authority.approvalFreshness(runtime, approval);
+      await coord.reconcileSources(runtime);
+      const updated = coord.getWorkItem(runtime, work);
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      console.log(JSON.stringify({
+        before,
+        write,
+        after,
+        stage: updated.stage,
+        status: updated.status,
+        taskStates: tasks.map((task) => task.state),
+      }));
+      database.close();
+    `) as {
+      before: { fresh: boolean; changedOwners: string[] };
+      write: { tag: string };
+      after: { fresh: boolean; changedOwners: string[] };
+      stage: string;
+      status: string;
+      taskStates: string[];
+    };
+
+    expect(output.before).toEqual({ fresh: true, changedOwners: [] });
+    expect(output.write.tag).toBe("UPDATED");
+    expect(output.after).toEqual({ fresh: false, changedOwners: ["R1"] });
+    expect(output.stage).toBe("R1");
+    expect(output.status).toBe("ACTIVE");
+    expect(output.taskStates.every((stateValue) => stateValue === "BLOCKED")).toBe(true);
+  }, 30_000);
+
+  it("converges created and discovered sources through the same registered WorkItem semantics", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-source-registration-owner-");
+    const output = bunEval(`
+      const sourceCore = await import("./src/core/work-item-source.ts");
+      const sourceShell = await import("./src/shell/work-item-source.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "registration semantics",
+        concernIds: ["shell"],
+      });
+
+      const discoveredId = rt.newWorkItemId();
+      sourceShell.createWorkItemSourceFile(
+        ${JSON.stringify(repository)},
+        "docs/order/work-items",
+        discoveredId,
+        sourceCore.renderWorkItemSourceMarkdown({
+          formatVersion: 1,
+          id: discoveredId,
+          projectId: "fixture",
+          concernIds: ["shell"],
+          schemaId: "change-v1",
+        }, "registration semantics"),
+      );
+      const reconciliation = await coord.reconcileSources(runtime);
+      const discovered = coord.getWorkItem(runtime, discoveredId);
+      const projection = (item) => ({
+        projectId: item.projectId,
+        title: item.title,
+        schemaId: item.schemaId,
+        stage: item.stage,
+        status: item.status,
+        outcome: item.outcome,
+        concernIds: item.concernIds,
+        archived: item.archived,
+      });
+      console.log(JSON.stringify({
+        createdOrigin: created.origin,
+        discoveredOrigin: discovered.origin,
+        sameSemantics:
+          JSON.stringify(projection(created)) === JSON.stringify(projection(discovered)),
+        registered: reconciliation.registered,
+      }));
+      database.close();
+    `) as {
+      createdOrigin: string;
+      discoveredOrigin: string;
+      sameSemantics: boolean;
+      registered: string[];
+    };
+
+    expect(output.createdOrigin).toBe("CREATED");
+    expect(output.discoveredOrigin).toBe("DISCOVERED");
+    expect(output.sameSemantics).toBe(true);
+    expect(output.registered).toHaveLength(1);
+  });
+
+  it("keeps unresolved project and concern diagnostics as distinct typed source conditions", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-source-resolution-");
+    const workItemRoot = join(repository, "docs", "order", "work-items");
+    mkdirSync(workItemRoot, { recursive: true });
+
+    const output = bunEval(`
+      const sourceCore = await import("./src/core/work-item-source.ts");
+      const sourceShell = await import("./src/shell/work-item-source.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+
+      const unknownProjectId = rt.newWorkItemId();
+      sourceShell.createWorkItemSourceFile(runtime.config.repositoryRoots[0], "docs/order/work-items", unknownProjectId,
+        sourceCore.renderWorkItemSourceMarkdown({
+          formatVersion: 1,
+          id: unknownProjectId,
+          projectId: "unknown-project",
+          concernIds: [],
+          schemaId: "change-v1",
+        }, "unknown project"),
+      );
+
+      const unknownConcernId = rt.newWorkItemId();
+      sourceShell.createWorkItemSourceFile(runtime.config.repositoryRoots[0], "docs/order/work-items", unknownConcernId,
+        sourceCore.renderWorkItemSourceMarkdown({
+          formatVersion: 1,
+          id: unknownConcernId,
+          projectId: "fixture",
+          concernIds: ["missing"],
+          schemaId: "change-v1",
+        }, "unknown concern"),
+      );
+
+      const reconciliation = await coord.reconcileSources(runtime);
+      console.log(JSON.stringify({
+        codes: reconciliation.diagnostics.map((item) => item.code).sort(),
+        count: coord.listWorkItems(runtime).length,
+      }));
+      database.close();
+    `) as { codes: string[]; count: number };
+
+    expect(output.codes).toEqual(["UNRESOLVED_CONCERN", "UNRESOLVED_PROJECT"]);
+    expect(output.count).toBe(0);
+  });
+
+  it("keeps the deterministic source path authoritative when bytes are moved elsewhere", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-source-deterministic-boundary-");
+
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "deterministic source boundary",
+        concernIds: ["shell"],
+      });
+      const original = path.join(runtime.config.repositoryRoots[0], created.sourcePath);
+      const movedPath = path.join(runtime.config.repositoryRoots[0], "moved-work-request.md");
+      fs.renameSync(original, movedPath);
+
+      let rejected = false;
+      try {
+        await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      } catch {
+        rejected = true;
+      }
+      const reconciliation = await coord.reconcileSources(runtime);
+      const after = coord.getWorkItem(runtime, created.id);
+      console.log(JSON.stringify({
+        rejected,
+        runCount: coord.listRuns(runtime, created.id).length,
+        sourcePath: after.sourcePath,
+        codes: reconciliation.diagnostics
+          .filter((item) => item.workItemId === created.id)
+          .map((item) => item.code),
+      }));
+      database.close();
+    `) as {
+      rejected: boolean;
+      runCount: number;
+      sourcePath: string;
+      codes: string[];
+    };
+
+    expect(output.rejected).toBe(true);
+    expect(output.runCount).toBe(0);
+    expect(output.sourcePath).toMatch(
+      /^docs\/order\/work-items\/work_.+\/work-request\.md$/,
+    );
+    expect(output.codes).toContain("MISSING_SOURCE");
+  });
+
+  it("does not create duplicate WorkItems when a second repository reuses an existing WorkItem id", () => {
+    const repositoryA = createRepository("duplicate-a");
+    const repositoryB = createRepository("duplicate-b");
+    const state = tempDir("order-daemon-source-duplicate-");
+
+    const output = bunEval(`
+      const sourceCore = await import("./src/core/work-item-source.ts");
+      const sourceShell = await import("./src/shell/work-item-source.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const repositories = [
+        ${JSON.stringify(repositoryA)},
+        ${JSON.stringify(repositoryB)},
+      ];
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: repositories,
+          referenceRoots: [],
+        },
+      );
+      const id = rt.newWorkItemId();
+      for (const [index, repositoryRoot] of repositories.entries()) {
+        const markdown = sourceCore.renderWorkItemSourceMarkdown({
+          formatVersion: 1,
+          id,
+          projectId: index === 0 ? "duplicate-a" : "duplicate-b",
+          concernIds: [],
+          schemaId: "change-v1",
+        }, "duplicate source");
+        sourceShell.createWorkItemSourceFile(
+          repositoryRoot,
+          "docs/order/work-items",
+          id,
+          markdown,
+        );
+      }
+      const reconciliation = await coord.reconcileSources(runtime);
+      console.log(JSON.stringify({
+        codes: reconciliation.diagnostics.map((item) => item.code),
+        count: coord.listWorkItems(runtime).length,
+      }));
+      database.close();
+    `) as { codes: string[]; count: number };
+
+    expect(output.codes.filter((code) => code === "DUPLICATE_WORK_ITEM_ID")).toHaveLength(2);
+    expect(output.count).toBe(0);
+  });
+});

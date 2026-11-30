@@ -1,0 +1,1197 @@
+import {
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import {
+  bunEval,
+  createFakeOpenCode,
+  createRepository,
+  fixtureManifest,
+  providerEnvironment,
+  runGit,
+  seedSignoffScript,
+  tempDir,
+  registerDaemonCleanup,
+} from "./daemon-support.ts";
+
+registerDaemonCleanup();
+
+describe("daemon control plane", () => {
+  it("resolves manifest precedence and P1 governance before STAGE provider use", () => {
+    const repository = createRepository();
+    writeFileSync(join(repository, "docs", "principles.md"), "# project principles\n");
+    writeFileSync(join(repository, "docs", "product-a.md"), "# product A\n");
+    writeFileSync(join(repository, "docs", "product-b.md"), "# product B\n");
+    const manifest = fixtureManifest
+      .replace(
+        'p1 = ["AGENTS.md"]',
+        'p1 = ["AGENTS.md", "docs/principles.md"]',
+      )
+      .replace(
+        "p2 = []",
+        'p2 = ["docs/product-a.md", "docs/product-b.md"]',
+      )
+      .replace(
+        "[refs]\n",
+        [
+          "[refs]",
+          'P1-STRICT = "docs/principles.md"',
+          'P1-FCIS-EXT = "AGENTS.md"',
+          "",
+        ].join("\n"),
+      )
+      .replace(
+        "[governance.fitness]\n",
+        [
+          "[precedence]",
+          'p2 = ["docs/product-b.md", "docs/product-a.md"]',
+          "",
+          "[[governance.overrides]]",
+          'defaultRuleId = "GW-P1-STRICT-TYPING"',
+          'source = "docs/principles.md"',
+          'authorityRef = "P1-STRICT"',
+          'gates = ["architecture"]',
+          "",
+          "[[governance.extensions]]",
+          'defaultRuleId = "GW-P1-FCIS"',
+          'source = "AGENTS.md"',
+          'authorityRef = "P1-FCIS-EXT"',
+          'gates = ["test"]',
+          "",
+          "[governance.fitness]",
+          "",
+        ].join("\n"),
+      );
+    writeFileSync(join(repository, "pontivus-order.toml"), manifest);
+    runGit(repository, "add", ".");
+    runGit(repository, "commit", "--amend", "--no-edit");
+
+    const state = tempDir("order-daemon-resolved-authority-");
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const stage = await import("./src/daemon/stage.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const repositoryRoot = ${JSON.stringify(repository)};
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [repositoryRoot],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "resolved authority",
+        concernIds: ["shell"],
+      });
+      const current = coord.getWorkItem(runtime, created.id);
+      const [, reachable] = await authority.resolveCurrentStageAuthority(
+        current,
+        "R1",
+      );
+      const resolved = await authority.resolveStageContextState(
+        runtime,
+        current,
+        "R1",
+      );
+      const prompt = await stage.stagePrompt(
+        current,
+        "R1",
+        resolved.context,
+        [],
+        [],
+        undefined,
+        undefined,
+        [],
+        [],
+        ${JSON.stringify(state)},
+      );
+      const p2Paths = resolved.context.artifacts
+        .filter((artifact) => artifact.authorityLayer === "P2")
+        .map((artifact) => artifact.repositoryPath);
+      const p1 = reachable.layers.find(
+        (entry) => entry.layer === "p1",
+      );
+      const p2 = reachable.layers.find(
+        (entry) => entry.layer === "p2",
+      );
+      const materialP2 = resolved.context.authority.layers.find(
+        (entry) => entry.layer === "p2",
+      );
+
+      const invalidManifest = fs.readFileSync(
+        repositoryRoot + "/pontivus-order.toml",
+        "utf8",
+      ).replace(
+        'p2 = ["docs/product-b.md", "docs/product-a.md"]',
+        'p2 = ["docs/product-b.md", "docs/missing.md"]',
+      );
+      fs.writeFileSync(repositoryRoot + "/pontivus-order.toml", invalidManifest);
+      let blockedBeforeRun = false;
+      try {
+        await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      } catch {
+        blockedBeforeRun = coord.listRuns(runtime, created.id).length === 0;
+      }
+      console.log(JSON.stringify({
+        p1,
+        p2,
+        p2Paths,
+        materialP2,
+        inherited: resolved.context.authority.inheritedDefaultRuleIds,
+        fitness: resolved.context.authority.fitnessGateIds,
+        promptHasProjection: prompt.includes("Resolved project authority projection:"),
+        blockedBeforeRun,
+      }));
+      database.close();
+    `) as {
+      p1: { layer: string; sources: string[]; precedence: string[] };
+      p2: { layer: string; sources: string[]; precedence: string[] };
+      p2Paths: string[];
+      materialP2: { layer: string; sources: string[]; precedence: string[] };
+      inherited: string[];
+      fitness: string[];
+      promptHasProjection: boolean;
+      blockedBeforeRun: boolean;
+    };
+
+    expect(output.p1.sources).toEqual(["AGENTS.md", "docs/principles.md"]);
+    expect(output.p2).toEqual({
+      layer: "p2",
+      sources: ["docs/product-b.md", "docs/product-a.md"],
+      precedence: ["docs/product-b.md", "docs/product-a.md"],
+    });
+    expect(output.p2Paths).toEqual([]);
+    expect(output.materialP2).toEqual({
+      layer: "p2",
+      sources: [],
+      precedence: [],
+    });
+    // Reachability/precedence remain available to governance while the
+    // productive context excludes unrelated selected sources.
+    expect(output.inherited).toContain("GW-P1-FCIS");
+    expect(output.inherited).not.toContain("GW-P1-STRICT-TYPING");
+    expect(output.fitness).toEqual(["architecture", "test"]);
+    expect(output.promptHasProjection).toBe(true);
+    expect(output.blockedBeforeRun).toBe(true);
+  }, 30_000);
+
+  it("binds current-v2 and historical schema pins to their exact lifecycle authority refs", () => {
+    const resolve = (schema: "change-v1" | "change-v2") => {
+      const repository = createRepository("fixture");
+      writeFileSync(join(repository, "docs", "work-lifecycle.md"), "# work lifecycle\n");
+      writeFileSync(join(repository, "docs", "lifecycle-context-current.md"), "# current lifecycle context\n");
+      writeFileSync(join(repository, "docs", "lifecycle-context-v1.md"), "# retained lifecycle context v1\n");
+      const manifestPath = join(repository, "pontivus-order.toml");
+      const manifest = readFileSync(manifestPath, "utf8")
+        .replace(
+          "p3 = []",
+          'p3 = ["docs/work-lifecycle.md", "docs/lifecycle-context-current.md", "docs/lifecycle-context-v1.md"]',
+        )
+        .replace(
+          'GW-DOC-WORK-LIFECYCLE-V1 = "AGENTS.md"',
+          'GW-DOC-WORK-LIFECYCLE-V1 = "docs/work-lifecycle.md"',
+        )
+        .replace(
+          'GW-DOC-LIFECYCLE-CONTEXT-V1 = "AGENTS.md"',
+          'GW-DOC-LIFECYCLE-CONTEXT-V1 = "docs/lifecycle-context-v1.md"',
+        )
+        .replace(
+          'GW-DOC-LIFECYCLE-CONTEXT-V2 = "AGENTS.md"',
+          'GW-DOC-LIFECYCLE-CONTEXT-V2 = "docs/lifecycle-context-current.md"',
+        );
+      writeFileSync(manifestPath, manifest);
+      runGit(repository, "add", ".");
+      runGit(repository, "commit", "--amend", "--no-edit");
+
+      const state = tempDir("order-daemon-authority-pin-");
+      try {
+        return bunEval(`
+          const sql = await import("./src/shell/sqlite.ts");
+          const coord = await import("./src/daemon/coordinator.ts");
+          const authority = await import("./src/daemon/authority.ts");
+          const database = sql.openOrderDatabase(${JSON.stringify(state)});
+          const repositoryRoot = ${JSON.stringify(repository)};
+          const runtime = coord.createCoordinatorRuntime(
+            database,
+            ${JSON.stringify(state)},
+            process.env,
+            {
+              version: 4,
+              model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+              repositoryRoots: [repositoryRoot],
+              referenceRoots: [],
+            },
+          );
+          const created = await coord.createWorkItem(runtime, {
+            projectId: "fixture",
+            schemaId: ${JSON.stringify(schema)},
+            title: "authority pin",
+            concernIds: [],
+          });
+          const current = coord.getWorkItem(runtime, created.id);
+          const [, reachable] = await authority.resolveCurrentStageAuthority(
+            current,
+            "R1",
+          );
+          const resolved = await authority.resolveStageContextState(
+            runtime,
+            current,
+            "R1",
+          );
+          const p3 = resolved.context.artifacts
+            .filter((artifact) => artifact.authorityLayer === "P3");
+          console.log(JSON.stringify({
+            staleStage: resolved.staleStage,
+            p3Paths: p3.map((artifact) => artifact.repositoryPath),
+            p3Bindings: p3.map((artifact) => ({
+              repositoryPath: artifact.repositoryPath,
+              ref: artifact.orderSource?.ref ?? null,
+              ownerVersion: artifact.orderSource?.ownerVersion ?? null,
+              gitCommit: artifact.orderSource === undefined ? null : artifact.gitCommit,
+            })),
+            reachableP3: reachable.layers.find((entry) => entry.layer === "p3") ?? null,
+            projectBindings: reachable.authorityRefs.filter(([ref]) =>
+              ref === "GW-DOC-LIFECYCLE-CONTEXT-V1" ||
+              ref === "GW-DOC-LIFECYCLE-CONTEXT-V2" ||
+              ref === "GW-DOC-WORK-LIFECYCLE-V1"),
+          }));
+          database.close();
+        `) as {
+          staleStage: string | null;
+          p3Paths: string[];
+          p3Bindings: Array<{
+            repositoryPath: string;
+            ref: string | null;
+            ownerVersion: string | null;
+            gitCommit: string | null;
+          }>;
+          reachableP3: { layer: string; sources: string[]; precedence: string[] } | null;
+          projectBindings: Array<[string, string]>;
+        };
+      } finally {
+        rmSync(repository, { recursive: true, force: true });
+        rmSync(state, { recursive: true, force: true });
+      }
+    };
+
+    const projectP3 = [
+      "docs/lifecycle-context-current.md",
+      "docs/lifecycle-context-v1.md",
+      "docs/work-lifecycle.md",
+    ];
+    const projectBindings: Array<[string, string]> = [
+      ["GW-DOC-LIFECYCLE-CONTEXT-V1", "docs/lifecycle-context-v1.md"],
+      ["GW-DOC-LIFECYCLE-CONTEXT-V2", "docs/lifecycle-context-current.md"],
+      ["GW-DOC-WORK-LIFECYCLE-V1", "docs/work-lifecycle.md"],
+    ];
+    const bindingsOf = (
+      value: ReturnType<typeof resolve>,
+    ) => value.p3Bindings.map(({ repositoryPath, ref, ownerVersion }) => ({
+      repositoryPath, ref, ownerVersion,
+    }));
+
+    // SD-03H/SD-03H.1: mandatory Order pins resolve to the exact installed
+    // catalog paths. The project declares the same logical refs and the same
+    // p3 documents; both stay reachable for governance but neither substitutes
+    // for the mandatory Order material.
+    const current = resolve("change-v2");
+    expect(current.staleStage).toBeNull();
+    expect(bindingsOf(current)).toEqual([
+      {
+        repositoryPath: "docs/requirements/lifecycle-context.v2.md",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V2",
+        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V2",
+      },
+      {
+        repositoryPath: "docs/requirements/lifecycle-context.md",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+      },
+      {
+        repositoryPath: "docs/requirements/work-lifecycle.v1.md",
+        ref: "GW-DOC-WORK-LIFECYCLE-V1",
+        ownerVersion: "GW-DOC-WORK-LIFECYCLE-V1",
+      },
+    ]);
+    expect(current.p3Paths.filter((path) => projectP3.includes(path))).toEqual([]);
+    expect(current.p3Bindings.map((binding) => binding.gitCommit)).toEqual([
+      expect.stringMatching(/^[0-9a-f]{40}$/),
+      expect.stringMatching(/^[0-9a-f]{40}$/),
+      expect.stringMatching(/^[0-9a-f]{40}$/),
+    ]);
+    expect(new Set(current.p3Bindings.map((binding) => binding.gitCommit)).size).toBe(1);
+    expect(current.reachableP3).toEqual({
+      layer: "p3",
+      sources: projectP3,
+      precedence: [],
+    });
+    expect(current.projectBindings).toEqual(projectBindings);
+
+    const retained = resolve("change-v1");
+    expect(retained.staleStage).toBeNull();
+    expect(bindingsOf(retained)).toEqual([
+      {
+        repositoryPath: "docs/requirements/lifecycle-context.v1.md",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V1",
+        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V1",
+      },
+      {
+        repositoryPath: "docs/requirements/lifecycle-context.md",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+      },
+      {
+        repositoryPath: "docs/requirements/work-lifecycle.v1.md",
+        ref: "GW-DOC-WORK-LIFECYCLE-V1",
+        ownerVersion: "GW-DOC-WORK-LIFECYCLE-V1",
+      },
+    ]);
+    expect(retained.p3Paths.filter((path) => projectP3.includes(path))).toEqual([]);
+    expect(new Set(retained.p3Bindings.map((binding) => binding.gitCommit)).size).toBe(1);
+    expect(retained.reachableP3).toEqual({
+      layer: "p3",
+      sources: projectP3,
+      precedence: [],
+    });
+    expect(retained.projectBindings).toEqual(projectBindings);
+  }, 60_000);
+
+  it("requires fresh producing context for new exact declarations and excludes prose-only authority", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-producing-authority-");
+    const binary = createFakeOpenCode("stage-bound-r1");
+    for (const name of ["additional", "dependency", "historical"]) {
+      writeFileSync(join(repository, "docs", name + ".md"), "# " + name + "\n");
+    }
+    const manifestPath = join(repository, "pontivus-order.toml");
+    const manifest = readFileSync(manifestPath, "utf8")
+      .replace("p3 = []", 'p3 = ["docs/additional.md", "docs/dependency.md", "docs/historical.md"]')
+      .replace("[refs]\n", '[refs]\nEXTRA = "docs/additional.md"\nDEPENDENCY = "docs/dependency.md"\nHISTORICAL = "docs/historical.md"\n')
+      .replace("[governance.fitness]", '[refDependencies]\nEXTRA = ["DEPENDENCY"]\n\n[governance.fitness]');
+    writeFileSync(manifestPath, manifest);
+    runGit(repository, "add", ".");
+    runGit(repository, "commit", "--amend", "--no-edit");
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const source = await import("./src/core/work-item-source.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const repositoryRoot = ${JSON.stringify(repository)};
+      const runtime = coord.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, {
+        version: 4, model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        repositoryRoots: [repositoryRoot], referenceRoots: [],
+      });
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture", schemaId: "change-v2", title: "producing authority", concernIds: [],
+      });
+      const work = coord.getWorkItem(runtime, created.id);
+      const outputPath = source.workItemDocumentPath("docs/order/work-items", work.id, "R1");
+      fs.writeFileSync(path.join(repositoryRoot, outputPath),
+        source.stageTemplateForSchema("change-v2", "R1").replace(" -->", ", EXTRA -->") +
+          "\\nHISTORICAL is mentioned only as evidence.\\n");
+      const artifact = await authority.currentFileArtifact(runtime, work, outputPath, "R1", "P1");
+      fs.writeFileSync(path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN), "binding-id"), artifact.id);
+      const initial = await authority.resolveStageContextState(runtime, work, "R1");
+      const candidate = await authority.resolveStageContextState(runtime, work, "R1", false, artifact);
+      const settle = async () => {
+        const run = await coord.startStageRun(runtime, work.id, "INTERACTIVE");
+        await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
+        return { run: coord.getRun(runtime, run.id), events: coord.listRunEvents(runtime, run.id) };
+      };
+      const first = await settle();
+      const second = await settle();
+      const current = coord.getWorkItem(runtime, work.id);
+      const downstream = await authority.resolveStageContextState(runtime, current, "R2", false);
+      const paths = (context) => context.artifacts.map((item) => item.repositoryPath);
+      console.log(JSON.stringify({
+        initial: paths(initial.context), producing: paths(candidate.context),
+        firstStatus: first.run.status, secondStatus: second.run.status,
+        firstFailed: first.events.some((event) => event.event.tag === "CONFORMANCE_FAILED" &&
+          event.event.summary.includes("stage context changed")),
+        secondConformed: second.events.some((event) => event.event.tag === "CONFORMANCE_PASSED"),
+        stage: current.stage, downstream: paths(downstream.context), outputPath,
+        downstreamStale: downstream.staleStage,
+      }));
+      database.close();
+    `, providerEnvironment(binary, state), 60_000) as {
+      initial: string[]; producing: string[]; firstStatus: string; secondStatus: string;
+      firstFailed: boolean; secondConformed: boolean; stage: string; downstream: string[];
+      outputPath: string; downstreamStale: string | null;
+    };
+    expect(output.initial).not.toContain("docs/additional.md");
+    expect(output.producing).toContain("docs/additional.md");
+    expect(output.producing).toContain("docs/dependency.md");
+    expect(output.producing).not.toContain(output.outputPath);
+    expect(output.producing).not.toContain("docs/historical.md");
+    expect(output.firstStatus).toBe("BLOCKED");
+    expect(output.firstFailed).toBe(true);
+    expect(output.secondStatus).toBe("COMPLETED");
+    expect(output.secondConformed).toBe(true);
+    expect(output.stage).toBe("R2");
+    expect(output.downstreamStale).toBeNull();
+    expect(output.downstream).toContain("docs/additional.md");
+    expect(output.downstream).toContain("docs/dependency.md");
+    expect(output.downstream).not.toContain("docs/historical.md");
+  }, 60_000);
+
+  it("satisfies a mandatory pinned template authority from the installed Order catalog when the project mapping is absent", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-catalog-satisfied-template-authority-");
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const governance = await import("./src/core/governance.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v2",
+        title: "catalog satisfied template authority",
+        concernIds: [],
+      });
+      const bound = (context) => context.artifacts
+        .filter((artifact) => artifact.authorityLayer === "P3")
+        .map((artifact) => ({
+          repositoryPath: artifact.repositoryPath,
+          ref: artifact.orderSource?.ref ?? null,
+        }));
+      const withProjectMapping = await authority.resolveStageContextState(
+        runtime,
+        coord.getWorkItem(runtime, created.id),
+        "R1",
+      );
+      const [, reachableWithProjectMapping] = await authority.resolveCurrentStageAuthority(
+        coord.getWorkItem(runtime, created.id),
+        "R1",
+      );
+      const manifestPath = ${JSON.stringify(join(repository, "pontivus-order.toml"))};
+      const withoutMappingText = fs.readFileSync(manifestPath, "utf8").replace(
+        'GW-DOC-LIFECYCLE-CONTEXT-V2 = "AGENTS.md"\\n',
+        "",
+      );
+      if (withoutMappingText === fs.readFileSync(manifestPath, "utf8"))
+        throw new TypeError("fixture did not remove the project mapping");
+      fs.writeFileSync(manifestPath, withoutMappingText);
+      const [, reachable] = await authority.resolveCurrentStageAuthority(
+        coord.getWorkItem(runtime, created.id),
+        "R1",
+      );
+      const withoutProjectMapping = await authority.resolveStageContextState(
+        runtime,
+        coord.getWorkItem(runtime, created.id),
+        "R1",
+      );
+      let unavailableCatalogError = null;
+      try {
+        governance.resolveSourceAwareAuthorityRefs(
+          reachable,
+          [],
+          {},
+          ["GW-DOC-LIFECYCLE-CONTEXT-V2"],
+          [],
+          [],
+        );
+      } catch (caught) {
+        unavailableCatalogError = caught instanceof Error ? caught.message : String(caught);
+      }
+      console.log(JSON.stringify({
+        withProjectMapping: bound(withProjectMapping.context),
+        withProjectMappingStale: withProjectMapping.staleStage,
+        withoutProjectMapping: bound(withoutProjectMapping.context),
+        withoutProjectMappingStale: withoutProjectMapping.staleStage,
+        projectMappingReachable: reachableWithProjectMapping.authorityRefs.filter(([ref]) =>
+          ref === "GW-DOC-LIFECYCLE-CONTEXT-V2"),
+        projectMappingRemoved: reachable.authorityRefs.filter(([ref]) =>
+          ref === "GW-DOC-LIFECYCLE-CONTEXT-V2"),
+        unavailableCatalogError,
+        runCount: coord.listRuns(runtime, created.id).length,
+      }));
+      database.close();
+    `) as {
+      withProjectMapping: Array<{ repositoryPath: string; ref: string | null }>;
+      withProjectMappingStale: string | null;
+      withoutProjectMapping: Array<{ repositoryPath: string; ref: string | null }>;
+      withoutProjectMappingStale: string | null;
+      projectMappingReachable: Array<[string, string]>;
+      projectMappingRemoved: Array<[string, string]>;
+      unavailableCatalogError: string | null;
+      runCount: number;
+    };
+
+    // SD-03H: a mandatory Order pin resolves from the exact installed catalog
+    // irrespective of a same-spelled project binding, so an absent project
+    // mapping neither refuses Start Research nor changes the material.
+    const catalogMaterial = [
+      { repositoryPath: "docs/requirements/lifecycle-context.v2.md", ref: "GW-DOC-LIFECYCLE-CONTEXT-V2" },
+      { repositoryPath: "docs/requirements/lifecycle-context.md", ref: "GW-DOC-LIFECYCLE-CONTEXT-V3" },
+      { repositoryPath: "docs/requirements/work-lifecycle.v1.md", ref: "GW-DOC-WORK-LIFECYCLE-V1" },
+    ];
+    expect(output.withProjectMappingStale).toBeNull();
+    expect(output.withProjectMapping).toEqual(catalogMaterial);
+    expect(output.withoutProjectMappingStale).toBeNull();
+    expect(output.withoutProjectMapping).toEqual(catalogMaterial);
+    // The project binding stays visible but never substitutes for the pin.
+    expect(output.projectMappingReachable).toEqual([
+      ["GW-DOC-LIFECYCLE-CONTEXT-V2", "AGENTS.md"],
+    ]);
+    expect(output.projectMappingRemoved).toEqual([]);
+    expect(output.withoutProjectMapping.map((artifact) => artifact.repositoryPath))
+      .not.toContain("AGENTS.md");
+    // A genuinely unavailable catalog still fails closed at the same owner.
+    expect(output.unavailableCatalogError).toContain(
+      "mandatory Order authority is unavailable: GW-DOC-LIFECYCLE-CONTEXT-V2",
+    );
+    expect(output.runCount).toBe(0);
+  }, 30_000);
+
+  it.each([
+    ["R2", "P2", "ordinary"],
+    ["R2", "P2", "before-effect"],
+    ["R2", "P2", "after-effect"],
+    ["DESIGN", "P4", "before-effect"],
+    ["DESIGN", "P4", "after-effect"],
+  ] as const)("adopts %s %s permanent authority with %s intent and rejects a stale base", (ownerStage, layer, interruption) => {
+    const repository = createRepository();
+    writeFileSync(join(repository, "docs", "product.md"), "# product\n");
+    writeFileSync(
+      join(repository, "pontivus-order.toml"),
+      fixtureManifest.replace(layer.toLowerCase() + " = []", layer.toLowerCase() + ' = ["docs/product.md"]'),
+    );
+    runGit(repository, "add", ".");
+    runGit(repository, "commit", "--amend", "--no-edit");
+
+    const state = tempDir("order-daemon-governance-proposal-");
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const repositoryRoot = ${JSON.stringify(repository)};
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [repositoryRoot],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "governance proposal",
+        concernIds: ["shell"],
+      });
+      sql.updateWorkItemLifecycle(database, created.id, {
+        stage: ${JSON.stringify(ownerStage)},
+        status: "ACTIVE",
+        outcome: null,
+      });
+      const workItem = coord.getWorkItem(runtime, created.id);
+      const run = runStore.insertRun(runtime, {
+        id: rt.newRunId(),
+        workItemId: workItem.id,
+        executionTaskId: null,
+        stage: ${JSON.stringify(ownerStage)},
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "RUNNING",
+        attempt: 1,
+        baselineCommit: await repo.resolveHeadCommit(repositoryRoot),
+        contextHash: rt.sha256Text("governance-proposal"),
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(),
+        endedAt: null,
+      });
+      runStore.appendRunEvent(runtime, run.id, {
+        tag: "STAGE_STARTED",
+        stage: ${JSON.stringify(ownerStage)},
+        mode: "INTERACTIVE",
+        contextHash: run.contextHash,
+      });
+      runStore.appendRunEvent(runtime, run.id, {
+        tag: "AGENT_MESSAGE_FINAL",
+        text: "Permanent authority proposal ready",
+        evidence: [],
+      });
+      const productPath = "docs/product.md";
+      const base = rt.sha256Text("# product\\n");
+      const rejectedPostimages = [];
+      // Exercise the real Git patch effect through daemon admission, not a
+      // synthetic invalid diff or an already-rejected pathname.
+      for (const fault of ["delete", "symlink"]) {
+        const absolute = repositoryRoot + "/" + productPath;
+        fs.unlinkSync(absolute);
+        if (fault === "symlink") fs.symlinkSync("nonexistent.md", absolute);
+        const diff = Bun.spawnSync(["git", "diff", "--binary", "--", productPath], {
+          cwd: repositoryRoot, stdout: "pipe", stderr: "pipe",
+        });
+        if (fault === "symlink") fs.unlinkSync(absolute);
+        fs.writeFileSync(absolute, "# product\\n");
+        if (diff.exitCode !== 0 || diff.stdout.length === 0) throw new Error("failed to generate invalid-postimage fixture");
+        const invalid = runStore.appendRunEvent(runtime, run.id, {
+          tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: productPath, baseSha256: base,
+          role: "GOVERNANCE", authorityLayer: ${JSON.stringify(layer)},
+          unifiedDiff: new TextDecoder().decode(diff.stdout), rationale: "Reject nonregular result",
+        });
+        let error = null;
+        try { await coord.adoptArtifactProposal(runtime, invalid.id); }
+        catch (failure) { error = String(failure); }
+        const preserved = fs.lstatSync(absolute).isFile() &&
+          fs.readFileSync(absolute, "utf8") === "# product\\n";
+        const intent = coord.listRunEvents(runtime, run.id).some(event =>
+          event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+          event.event.proposalEventId === invalid.id);
+        rejectedPostimages.push({ fault, error, preserved, intent });
+        if (!preserved || intent || error === null) throw new Error("unsafe nonregular proposal admission");
+        await coord.rejectArtifactProposal(runtime, invalid.id);
+        runStore.appendRunEvent(runtime, run.id, {
+          tag: "AGENT_MESSAGE_FINAL", text: "Corrected permanent authority proposal", evidence: [],
+        });
+      }
+      const proposal = runStore.appendRunEvent(runtime, run.id, {
+        tag: "ARTIFACT_PROPOSAL_CREATED",
+        targetPath: productPath,
+        baseSha256: base,
+        role: "GOVERNANCE",
+        authorityLayer: ${JSON.stringify(layer)},
+        unifiedDiff:
+          "--- a/docs/product.md\\n" +
+          "+++ b/docs/product.md\\n" +
+          "@@ -1 +1 @@\\n" +
+          "-# product\\n" +
+          "+# product adopted\\n",
+        rationale: "Adopt the durable product decision",
+      });
+      const manifestPath = repositoryRoot + "/pontivus-order.toml";
+      const originalManifest = fs.readFileSync(manifestPath, "utf8");
+      const ownerLayer = ${JSON.stringify(layer)}.toLowerCase();
+      fs.writeFileSync(manifestPath, originalManifest.replace(ownerLayer + ' = ["docs/product.md"]', ownerLayer + " = []"));
+      let changedOwnerError = null;
+      try { await coord.adoptArtifactProposal(runtime, proposal.id); }
+      catch (error) { changedOwnerError = String(error); }
+      fs.writeFileSync(manifestPath, originalManifest);
+      // An exact postimage without persisted human intent is still stale.
+      await repo.adoptProposalPatch(repositoryRoot, productPath, base, proposal.event.unifiedDiff);
+      let noIntentError = null;
+      try { await coord.adoptArtifactProposal(runtime, proposal.id); }
+      catch (error) { noIntentError = String(error); }
+      const noIntentPreserved = fs.readFileSync(repositoryRoot + "/" + productPath, "utf8") === "# product adopted\\n";
+      const prematureIntent = coord.listRunEvents(runtime, run.id).some(event =>
+        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && event.event.proposalEventId === proposal.id);
+      fs.writeFileSync(repositoryRoot + "/" + productPath, "# product\\n");
+      if (changedOwnerError === null || noIntentError === null || !noIntentPreserved || prematureIntent) {
+        throw new Error("unsafe governance adoption without current owner and intent");
+      }
+      if (${JSON.stringify(interruption)} !== "ordinary") {
+        runStore.appendRunEvent(runtime, run.id, {
+          tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+          proposalEventId: proposal.id,
+        });
+      }
+      if (${JSON.stringify(interruption)} === "after-effect") {
+        await repo.adoptProposalPatch(repositoryRoot, productPath, base, proposal.event.unifiedDiff);
+      }
+      const adopted = await coord.adoptArtifactProposal(runtime, proposal.id);
+      let repeatedError = null;
+      try { await coord.adoptArtifactProposal(runtime, proposal.id); }
+      catch (error) { repeatedError = String(error); }
+      const repeatedPreserved = fs.readFileSync(repositoryRoot + "/" + productPath, "utf8") === "# product adopted\\n";
+      const exactDispositions = coord.listRunEvents(runtime, run.id).filter(event =>
+        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.proposalEventId === proposal.id).length;
+      let driftError = null;
+      const driftPath = "docs/drift.md";
+      const before = "line one\\nline two\\nline three\\nline four\\nline five\\n";
+      const driftPatch = "--- a/docs/drift.md\\n+++ b/docs/drift.md\\n@@ -1,3 +1,3 @@\\n-line one\\n+adopted one\\n line two\\n line three\\n";
+      fs.writeFileSync(repositoryRoot + "/" + driftPath, before);
+      await repo.adoptProposalPatch(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch);
+      fs.appendFileSync(repositoryRoot + "/" + driftPath, "unrelated change\\n");
+      const observed = fs.readFileSync(repositoryRoot + "/" + driftPath, "utf8");
+      try {
+        await repo.adoptProposalPatch(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch, true);
+      } catch (error) {
+        driftError = error instanceof Error ? error.message : String(error);
+      }
+      const driftPreserved = fs.readFileSync(repositoryRoot + "/" + driftPath, "utf8") === observed;
+      const danglingPath = "docs/dangling.md";
+      const danglingTarget = repositoryRoot + "/docs/nonexistent.md";
+      fs.symlinkSync(danglingTarget, repositoryRoot + "/" + danglingPath);
+      const newPatch = "diff --git a/docs/dangling.md b/docs/dangling.md\\nnew file mode 100644\\n--- /dev/null\\n+++ b/docs/dangling.md\\n@@ -0,0 +1 @@\\n+new\\n";
+      let danglingRejected = false;
+      try { await repo.adoptProposalPatch(repositoryRoot, danglingPath, null, newPatch, true); }
+      catch (error) { danglingRejected = String(error).includes("symlink"); }
+      const danglingPreserved = fs.lstatSync(repositoryRoot + "/" + danglingPath).isSymbolicLink() &&
+        fs.readlinkSync(repositoryRoot + "/" + danglingPath) === danglingTarget && !fs.existsSync(danglingTarget);
+
+      runStore.appendRunEvent(runtime, run.id, {
+        tag: "AGENT_MESSAGE_FINAL",
+        text: "Second permanent authority proposal",
+        evidence: [],
+      });
+      const staleBase = rt.sha256Text("# product adopted\\n");
+      const stale = runStore.appendRunEvent(runtime, run.id, {
+        tag: "ARTIFACT_PROPOSAL_CREATED",
+        targetPath: productPath,
+        baseSha256: staleBase,
+        role: "GOVERNANCE",
+        authorityLayer: ${JSON.stringify(layer)},
+        unifiedDiff:
+          "--- a/docs/product.md\\n" +
+          "+++ b/docs/product.md\\n" +
+          "@@ -1 +1 @@\\n" +
+          "-# product adopted\\n" +
+          "+# stale attempt\\n",
+        rationale: "This base will become stale",
+      });
+      fs.writeFileSync(repositoryRoot + "/" + productPath, "# external change\\n");
+      let staleReadError = null;
+      try {
+        coord.readArtifactProposalTarget(runtime, stale.id);
+      } catch (error) {
+        staleReadError = error instanceof Error ? error.message : String(error);
+      }
+      let staleError = null;
+      try {
+        await coord.adoptArtifactProposal(runtime, stale.id);
+      } catch (error) {
+        staleError = error instanceof Error ? error.message : String(error);
+      }
+      const events = coord.listRunEvents(runtime, run.id);
+      console.log(JSON.stringify({
+        adopted: {
+          role: adopted.role,
+          layer: adopted.authorityLayer,
+          path: adopted.repositoryPath,
+        },
+        contentAfterFirstAdoption:
+          events.some((event) =>
+            event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+            event.event.proposalEventId === proposal.id &&
+            event.event.disposition === "ADOPTED"
+          ),
+        staleReadError,
+        staleError,
+        driftError,
+        driftPreserved, danglingRejected, danglingPreserved, rejectedPostimages,
+        changedOwnerError, noIntentError, noIntentPreserved, prematureIntent,
+        repeatedError, repeatedPreserved, exactDispositions,
+        adoptionRequests: events.filter((event) =>
+          event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"
+        ).length,
+        stage: coord.getWorkItem(runtime, workItem.id).stage,
+      }));
+      database.close();
+    `) as {
+      adopted: { role: string; layer: string; path: string };
+      contentAfterFirstAdoption: boolean;
+      staleReadError: string | null;
+      staleError: string | null;
+      driftError: string | null;
+      driftPreserved: boolean;
+      danglingRejected: boolean;
+      danglingPreserved: boolean;
+      rejectedPostimages: { fault: string; error: string | null; preserved: boolean; intent: boolean }[];
+      changedOwnerError: string | null; noIntentError: string | null; noIntentPreserved: boolean; prematureIntent: boolean;
+      repeatedError: string | null; repeatedPreserved: boolean; exactDispositions: number;
+      adoptionRequests: number;
+      stage: string;
+    };
+
+    expect(output.adopted).toEqual({
+      role: "GOVERNANCE",
+      layer,
+      path: "docs/product.md",
+    });
+    expect(output.contentAfterFirstAdoption).toBe(true);
+    expect(output.staleReadError).toContain("baseSha256 is stale");
+    expect(output.staleError).toContain("baseSha256 is stale");
+    expect(output.adoptionRequests).toBe(1);
+    expect(output.stage).toBe(ownerStage);
+    expect(output.driftError).toContain("reconstructed base");
+    expect(output.driftPreserved).toBe(true);
+    expect(output.danglingRejected).toBe(true);
+    expect(output.danglingPreserved).toBe(true);
+    expect(output.changedOwnerError).toContain("not admitted by current resolved authority");
+    expect(output.noIntentError).toContain("baseSha256 is stale");
+    expect(output.noIntentPreserved).toBe(true);
+    expect(output.prematureIntent).toBe(false);
+    expect(output.repeatedError).toContain("already dispositioned");
+    expect(output.repeatedPreserved).toBe(true);
+    expect(output.exactDispositions).toBe(1);
+    expect(output.rejectedPostimages.map(value => value.fault)).toEqual(["delete", "symlink"]);
+    for (const value of output.rejectedPostimages) {
+      expect(value.error).not.toBeNull();
+      expect(value.preserved).toBe(true);
+      expect(value.intent).toBe(false);
+    }
+  }, 30_000);
+
+  it("rejects STAGE completion after durable decision input without later adoption", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-durable-decision-");
+    const binary = createFakeOpenCode("stage-durable-complete");
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "durable decision",
+        concernIds: ["shell"],
+      });
+      const run = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      await Promise.all([...runtime.stageTurnTasks.values()]);
+      const request = coord.listRunEvents(runtime, run.id).find(
+        (event) => event.event.tag === "HUMAN_INPUT_REQUESTED"
+      );
+      if (!request || request.event.tag !== "HUMAN_INPUT_REQUESTED") {
+        throw new Error("missing durable request");
+      }
+      await coord.submitRunInput(
+        runtime,
+        run.id,
+        "Use the canonical authority.",
+        request.id,
+      );
+      await Promise.all(
+        [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
+      );
+      const finalRun = coord.getRun(runtime, run.id);
+      const events = coord.listRunEvents(runtime, run.id);
+      const retry = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      await Promise.all([...runtime.stageTurnTasks.values()]);
+      const retryEvents = coord.listRunEvents(runtime, retry.id);
+      await coord.cancelRun(runtime, retry.id);
+      console.log(JSON.stringify({
+        status: finalRun.status,
+        retryEvidence: retryEvents.some((event) =>
+          event.event.tag === "AGENT_MESSAGE_FINAL" &&
+          event.event.text === "prior durable decision requires current coverage"
+        ),
+        terminalClassification: finalRun.terminalClassification,
+        completions: events.filter((event) =>
+          event.event.tag === "STAGE_COMPLETED"
+        ).length,
+        providerFailure: events.find((event) =>
+          event.event.tag === "PROVIDER_FAILED"
+        )?.event ?? null,
+        workItem: coord.getWorkItem(runtime, created.id),
+      }));
+      database.close();
+    `, providerEnvironment(binary, state), 30_000) as {
+      status: string;
+      retryEvidence: boolean;
+      terminalClassification: string | null;
+      completions: number;
+      providerFailure: { tag: string; detail: string } | null;
+      workItem: { stage: string; status: string };
+    };
+
+    expect(output.status).toBe("FAILED");
+    expect(output.terminalClassification).toBe("PROVIDER_FAILURE");
+    expect(output.completions).toBe(0);
+    expect(output.retryEvidence).toBe(true);
+    expect(output.providerFailure?.detail).toContain(
+      "later adopted canonical authority proposal",
+    );
+    expect(output.workItem).toMatchObject({ stage: "R1", status: "ACTIVE" });
+  }, 30_000);
+
+  it("carries exact owning-stage decisions and adoption chronology into a fresh Run after explicit source Save", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-decision-history-");
+    const binary = createFakeOpenCode("stage-durable-history");
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const sourceCore = await import("./src/core/work-item-source.ts");
+      const repositoryRoot = ${JSON.stringify(repository)};
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, {
+        version: 4, model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        repositoryRoots: [repositoryRoot], referenceRoots: [],
+      });
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture", schemaId: "change-v1", title: "decision history", concernIds: [],
+      });
+      sql.promoteIdeaToR1(database, created.id);
+      const work = coord.getWorkItem(runtime, created.id);
+      const baseline = await repo.resolveHeadCommit(repositoryRoot);
+      const append = (run, payload) => runStore.appendRunEvent(runtime, run.id, payload);
+      const prior = (id, stage, status) => {
+        const stamp = rt.nowIsoDateTime();
+        const run = runStore.insertRun(runtime, {
+          id: rt.newRunId(), workItemId: id, executionTaskId: null,
+          stage, mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+          status: "RUNNING", attempt: runStore.nextAttempt(runtime, id, stage, null),
+          baselineCommit: baseline, contextHash: rt.sha256Text("prior decision context"),
+          providerSessionId: null, terminalClassification: null, startedAt: stamp, endedAt: null,
+        });
+        append(run, { tag: "STAGE_STARTED", stage, mode: "INTERACTIVE", contextHash: run.contextHash });
+        return { run, finish: () => runStore.updateRun(runtime, run.id, {
+          status, terminalClassification: status === "FAILED" ? "PROVIDER_FAILURE" : null, endedAt: rt.nowIsoDateTime(),
+        }) };
+      };
+      const answer = (run, category, question, text) => {
+        const request = append(run, { tag: "HUMAN_INPUT_REQUESTED", category, question });
+        return append(run, { tag: "HUMAN_INPUT_RECEIVED", requestEventId: request.id, text });
+      };
+      const first = prior(work.id, "R1", "CANCELLED");
+      const firstAnswer = answer(first.run, "AUTHORITY_DECISION", "original decision question", "historical decision alpha");
+      answer(first.run, "STAGE_CHOICE", "second decision question", "historical decision beta");
+      answer(first.run, "INFORMATION", "ordinary information question", "ordinary information only");
+      answer(first.run, "EVIDENCE", "ordinary evidence question", "ordinary evidence only");
+      const artifactPath = sourceCore.workItemDocumentPath("docs/order/work-items", work.id, "R1");
+      fs.writeFileSync(path.join(repositoryRoot, artifactPath), "unrelated adopted material\\n");
+      const artifact = await authority.currentFileArtifact(runtime, work, artifactPath, "R1", "P1");
+      const proposed = append(first.run, { tag: "ARTIFACT_PROPOSAL_CREATED",
+        targetPath: artifactPath, baseSha256: null, role: "R1", authorityLayer: "P1",
+        unifiedDiff: "--- /dev/null\\n+++ b/" + artifactPath + "\\n@@ -0,0 +1 @@\\n+unrelated adopted material\\n",
+        rationale: "unrelated adoption rationale" });
+      append(first.run, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposed.id });
+      append(first.run, { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposed.id,
+        disposition: "ADOPTED", adoptedArtifactRefId: artifact.id });
+      append(first.run, { tag: "HUMAN_INPUT_REQUESTED", category: "AUTHORITY_DECISION", question: "unanswered question excluded" });
+      first.finish();
+      const failed = prior(work.id, "R1", "FAILED");
+      answer(failed.run, "AUTHORITY_CONFLICT", "superseding decision question", "superseding decision gamma");
+      failed.finish();
+      const otherStage = prior(work.id, "R2", "CANCELLED");
+      answer(otherStage.run, "AUTHORITY_DECISION", "foreign-stage question", "foreign-stage decision");
+      otherStage.finish();
+      const other = await coord.createWorkItem(runtime, {
+        projectId: "fixture", schemaId: "change-v1", title: "other item", concernIds: [],
+      });
+      const otherItem = prior(other.id, "R1", "CANCELLED");
+      answer(otherItem.run, "AUTHORITY_DECISION", "foreign-item question", "foreign-item decision");
+      otherItem.finish();
+      const original = fs.readFileSync(path.join(repositoryRoot, work.sourcePath), "utf8");
+      const saved = await coord.saveSource(runtime, work.id, {
+        expectedSha256: work.sourceSha256,
+        markdown: original + "\\nDurable authority: superseding decision gamma. Retain historical decision beta.\\n",
+      });
+      const current = coord.getWorkItem(runtime, work.id);
+      const fresh = await coord.startStageRun(runtime, work.id, "INTERACTIVE");
+      await Promise.all([...runtime.stageTurnTasks.values()]);
+      const prompt = fs.readFileSync(path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN), "durable-history-prompt"), "utf8");
+      const events = coord.listRunEvents(runtime, fresh.id);
+      await coord.cancelRun(runtime, fresh.id);
+      console.log(JSON.stringify({ prompt, saved, sourceHash: current.sourceSha256, artifactId: artifact.id,
+        artifactHash: artifact.sha256, firstAnswerId: firstAnswer.id,
+        providerObserved: events.some(event => event.event.tag === "AGENT_MESSAGE_FINAL" &&
+          event.event.text === "history captured for inspection"),
+        completed: events.some(event => event.event.tag === "STAGE_COMPLETED") }));
+      database.close();
+    `, providerEnvironment(binary, state), 60_000) as {
+      prompt: string; saved: { tag: string; sha256: string }; sourceHash: string; artifactId: string;
+      artifactHash: string; firstAnswerId: string; providerObserved: boolean; completed: boolean;
+    };
+    expect(output.saved.tag).toBe("UPDATED");
+    expect(output.saved.sha256).toBe(output.sourceHash);
+    expect(output.providerObserved).toBe(true);
+    expect(output.completed).toBe(false);
+    for (const evidence of [
+      "historical decision alpha", "historical decision beta", "superseding decision gamma",
+      "original decision question", "second decision question", "superseding decision question",
+      output.firstAnswerId, output.artifactId, output.artifactHash, output.sourceHash,
+      "unrelated adoption rationale", "Durable authority: superseding decision gamma.",
+      "A new attempt, unrelated adoption or prior chat answer alone is not coverage",
+      "explain any superseded decision using current durable authority",
+    ]) expect(output.prompt).toContain(evidence);
+    for (const excluded of [
+      "ordinary information only", "ordinary evidence only", "unanswered question excluded",
+      "foreign-stage decision", "foreign-item decision",
+    ]) expect(output.prompt).not.toContain(excluded);
+  }, 60_000);
+
+  it("rejects sign-off when material authority changes after R3", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-signoff-stale-");
+    const output = bunEval(`
+      let rejected = false;
+      let message = "";
+      try {
+        ${seedSignoffScript(
+          repository,
+          state,
+          'await Bun.write(repositoryRoot + "/AGENTS.md", "# changed authority\\n");',
+        )}
+      } catch (error) {
+        rejected = true;
+        message = error instanceof Error ? error.message : String(error);
+      }
+      console.log(JSON.stringify({ rejected, message }));
+    `) as { rejected: boolean; message: string };
+
+    expect(output.rejected).toBe(true);
+    expect(output.message).toContain("current R3 conformance is missing or stale");
+  }, 30_000);
+
+  it("does not stale an Approval for newly reachable but non-material authority", () => {
+    const repository = createRepository();
+    mkdirSync(join(repository, "docs", "governance"), { recursive: true });
+    writeFileSync(
+      join(repository, "pontivus-order.toml"),
+      fixtureManifest.replace(
+        'p1 = ["AGENTS.md"]',
+        'p1 = ["AGENTS.md", "docs/governance/*.md"]',
+      ),
+    );
+    runGit(repository, "add", "pontivus-order.toml");
+    runGit(repository, "commit", "--amend", "--no-edit");
+
+    const state = tempDir("order-daemon-new-reachable-authority-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      await Bun.write(repositoryRoot + "/docs/governance/new.md", "# newly reachable but unreferenced P1 authority\\n");
+      const freshness = await authority.approvalFreshness(runtime, approval);
+      console.log(JSON.stringify(freshness));
+      database.close();
+    `) as { fresh: boolean; changedOwners: string[] };
+
+    expect(output).toEqual({ fresh: true, changedOwners: [] });
+  }, 30_000);
+
+  it("stales an Approval when material P1 authority changes post-signoff", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-material-authority-stale-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      await Bun.write(repositoryRoot + "/AGENTS.md", "# changed material P1 authority\\n");
+      const freshness = await authority.approvalFreshness(runtime, approval);
+      console.log(JSON.stringify(freshness));
+      database.close();
+    `) as { fresh: boolean; changedOwners: string[] };
+
+    // SD-03F: return through the earliest actual dependent stage of the
+    // existing conformance lineage. AGENTS.md is materialized by R1's p1/p2
+    // context, so the changed P1 material stales the R1 conformance first;
+    // the owning return is R1, not the changed artifact's p1 layer label.
+    expect(output.fresh).toBe(false);
+    expect(output.changedOwners).toEqual(["R1"]);
+  }, 30_000);
+
+  it("does not let a running execution Run overwrite an observed source-drift return", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-running-source-drift-");
+    const binary = createFakeOpenCode("noop-delay");
+    const providerStarted = join(binary, "..", "provider-started");
+    const providerRelease = join(binary, "..", "provider-release");
+
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const fs = await import("node:fs");
+      const tickPromise = coord.runCoordinatorTick(runtime);
+      for (
+        let attempt = 0;
+        attempt < 500 && !fs.existsSync(${JSON.stringify(providerStarted)});
+        attempt += 1
+      ) {
+        await Bun.sleep(10);
+      }
+      if (!fs.existsSync(${JSON.stringify(providerStarted)})) {
+        throw new Error("delayed provider did not start");
+      }
+
+      const beforeDrift = coord.getWorkItem(runtime, work);
+      const driftSource = sourceShell.readWorkItemSource(runtime.config.repositoryRoots[0], beforeDrift.sourcePath,
+      );
+      sourceShell.replaceWorkItemSourceFile(runtime.config.repositoryRoots[0], driftSource.path,
+        driftSource.sha256,
+        driftSource.markdown.replace("# fixture", "# changed during builder"),
+      );
+      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
+      const tick = await tickPromise;
+      await coord.waitForExecutionDrains(runtime);
+
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
+      const latest = runs.at(-1);
+      const events = latest ? coord.listRunEvents(runtime, latest.id) : [];
+      console.log(JSON.stringify({
+        tick,
+        workItem: coord.getWorkItem(runtime, work),
+        taskState: tasks[0]?.state ?? null,
+        runStatus: latest?.status ?? null,
+        terminalClassification: latest?.terminalClassification ?? null,
+        staleFailures: events.filter((event) =>
+          event.event.tag === "VALIDATION_FAILED" &&
+          event.event.classification === "APPROVAL_STALE"
+        ).length,
+      }));
+      database.close();
+    `, providerEnvironment(binary, state), 180_000) as {
+      tick: { result: string };
+      workItem: { stage: string; status: string; outcome: string | null };
+      taskState: string | null;
+      runStatus: string | null;
+      terminalClassification: string | null;
+      staleFailures: number;
+    };
+
+    expect(output.tick.result).toBe("STARTED");
+    expect(output.workItem).toMatchObject({
+      stage: "R1",
+      status: "ACTIVE",
+      outcome: null,
+    });
+    expect(output.taskState).toBe("BLOCKED");
+    expect(output.runStatus).toBe("BLOCKED");
+    expect(output.terminalClassification).toBe("APPROVAL_STALE");
+    expect(output.staleFailures).toBe(1);
+  }, 30_000);
+});

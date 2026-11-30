@@ -1,0 +1,890 @@
+import {
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import {
+  bunEval,
+  createFakeOpenCode,
+  createRepository,
+  providerEnvironment,
+  seedSignoffScript,
+  tempDir,
+  registerDaemonCleanup,
+} from "./daemon-support.ts";
+
+registerDaemonCleanup();
+
+describe("daemon control plane", () => {
+  it("blocks a stage completion that has no lifecycle output artifact", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-empty-stage-output-");
+    const binary = createFakeOpenCode("stage-empty-output");
+
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "empty R1 output",
+        concernIds: ["shell"],
+      });
+      const run = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      await Promise.all(
+        [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
+      );
+      const settled = coord.getRun(runtime, run.id);
+      const after = coord.getWorkItem(runtime, created.id);
+      const events = coord.listRunEvents(runtime, run.id);
+      console.log(JSON.stringify({
+        runStatus: settled.status,
+        stage: after.stage,
+        completionCount: events.filter((event) =>
+          event.event.tag === "STAGE_COMPLETED"
+        ).length,
+        failures: events
+          .filter((event) => event.event.tag === "CONFORMANCE_FAILED")
+          .map((event) => event.event.tag === "CONFORMANCE_FAILED"
+            ? event.event.summary
+            : ""),
+      }));
+      database.close();
+    `, providerEnvironment(binary, state)) as {
+      runStatus: string;
+      stage: string;
+      completionCount: number;
+      failures: string[];
+    };
+
+    expect(output).toEqual({
+      runStatus: "BLOCKED",
+      stage: "R1",
+      completionCount: 1,
+      failures: ["stage completion requires exactly one current output ArtifactRef; received 0"],
+    });
+  }, 30_000);
+
+  it("preserves schema-outcome conformance after exact output binding passes", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-kind-invalid-r1-");
+    const binary = createFakeOpenCode("stage-invalid-r1");
+
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sql = await import("./src/shell/sqlite.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const runStore = await import("./src/daemon/run.ts");
+
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const repositoryRoot = ${JSON.stringify(repository)};
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [repositoryRoot],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "audit-v1",
+        title: "audit completion mismatch",
+        concernIds: ["shell"],
+      });
+      sql.promoteIdeaToR1(database, created.id);
+      const workItem = coord.getWorkItem(runtime, created.id);
+      const outputPath =
+        "docs/order/work-items/" + workItem.id + "/research.md";
+      fs.mkdirSync(path.dirname(path.join(repositoryRoot, outputPath)), {
+        recursive: true,
+      });
+      fs.writeFileSync(path.join(repositoryRoot, outputPath), "# Audit research\\n");
+      const artifact = await authority.currentFileArtifact(
+        runtime,
+        workItem,
+        outputPath,
+        "R1",
+        "P1",
+      );
+      fs.writeFileSync(
+        path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN), "binding-id"),
+        artifact.id,
+      );
+      const priorRun = runStore.insertRun(runtime, {
+        id: rt.newRunId(),
+        workItemId: workItem.id,
+        executionTaskId: null,
+        stage: "R1",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "COMPLETED",
+        attempt: 1,
+        baselineCommit: await repo.resolveHeadCommit(repositoryRoot),
+        contextHash: rt.sha256Text("prior-audit-r1-draft"),
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(),
+        endedAt: rt.nowIsoDateTime(),
+      });
+      runStore.appendRunEvent(runtime, priorRun.id, {
+        tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "AUDIT_COMPLETE" },
+        artifactRefIds: [artifact.id],
+      });
+      runStore.appendRunEvent(runtime, priorRun.id, {
+        tag: "CONFORMANCE_PASSED",
+        stage: "R1",
+        outputArtifactRefIds: [artifact.id],
+        contextHash: priorRun.contextHash,
+        evidence: [],
+      });
+
+      const run = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      await Promise.all(
+        [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
+      );
+      const settled = coord.getRun(runtime, run.id);
+      const after = coord.getWorkItem(runtime, created.id);
+      const events = coord.listRunEvents(runtime, run.id);
+      console.log(JSON.stringify({
+        runStatus: settled.status,
+        stage: after.stage,
+        failures: events
+          .filter((event) => event.event.tag === "CONFORMANCE_FAILED")
+          .map((event) => event.event.tag === "CONFORMANCE_FAILED"
+            ? event.event.summary
+            : ""),
+      }));
+      database.close();
+    `, providerEnvironment(binary, state)) as {
+      runStatus: string;
+      stage: string;
+      failures: string[];
+    };
+
+    expect(output).toEqual({
+      runStatus: "BLOCKED",
+      stage: "R1",
+      failures: ["R1 outcome CONFIRMED is invalid for schema audit-v1"],
+    });
+  }, 30_000);
+
+  it("promotes only when completion binds the exact current lifecycle artifact", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-bound-r1-");
+    const binary = createFakeOpenCode("stage-bound-r1");
+
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sql = await import("./src/shell/sqlite.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const runStore = await import("./src/daemon/run.ts");
+
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const repositoryRoot = ${JSON.stringify(repository)};
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [repositoryRoot],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "bound R1 output",
+        concernIds: ["shell"],
+      });
+      sql.promoteIdeaToR1(database, created.id);
+      const workItem = coord.getWorkItem(runtime, created.id);
+      const outputPath =
+        "docs/order/work-items/" + workItem.id + "/research.md";
+      fs.mkdirSync(path.dirname(path.join(repositoryRoot, outputPath)), {
+        recursive: true,
+      });
+      fs.writeFileSync(path.join(repositoryRoot, outputPath), "# Change research\\n");
+      const artifact = await authority.currentFileArtifact(
+        runtime,
+        workItem,
+        outputPath,
+        "R1",
+        "P1",
+      );
+      fs.writeFileSync(
+        path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN), "binding-id"),
+        artifact.id,
+      );
+      const priorRun = runStore.insertRun(runtime, {
+        id: rt.newRunId(),
+        workItemId: workItem.id,
+        executionTaskId: null,
+        stage: "R1",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "COMPLETED",
+        attempt: 1,
+        baselineCommit: await repo.resolveHeadCommit(repositoryRoot),
+        contextHash: rt.sha256Text("prior-change-r1-draft"),
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(),
+        endedAt: rt.nowIsoDateTime(),
+      });
+      runStore.appendRunEvent(runtime, priorRun.id, {
+        tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" },
+        artifactRefIds: [artifact.id],
+      });
+      runStore.appendRunEvent(runtime, priorRun.id, {
+        tag: "CONFORMANCE_PASSED",
+        stage: "R1",
+        outputArtifactRefIds: [artifact.id],
+        contextHash: priorRun.contextHash,
+        evidence: [],
+      });
+
+      const run = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      await Promise.all(
+        [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
+      );
+      const settled = coord.getRun(runtime, run.id);
+      const after = coord.getWorkItem(runtime, created.id);
+      const events = coord.listRunEvents(runtime, run.id);
+      const conformance = events.findLast((event) =>
+        event.event.tag === "CONFORMANCE_PASSED"
+      );
+      console.log(JSON.stringify({
+        runStatus: settled.status,
+        stage: after.stage,
+        conformanceOutput:
+          conformance?.event.tag === "CONFORMANCE_PASSED"
+            ? conformance.event.outputArtifactRefIds
+            : [],
+        expectedArtifact: artifact.id,
+      }));
+      database.close();
+    `, providerEnvironment(binary, state)) as {
+      runStatus: string;
+      stage: string;
+      conformanceOutput: string[];
+      expectedArtifact: string;
+    };
+
+    expect(output.runStatus).toBe("COMPLETED");
+    expect(output.stage).toBe("R2");
+    expect(output.conformanceOutput).toEqual([output.expectedArtifact]);
+  }, 30_000);
+
+  it("keeps sign-off package inspection read-only when current Markdown diverges", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-signoff-recovery-");
+
+    const output = bunEval(seedSignoffScript(
+      repository,
+      state,
+      `
+        const fsForRecovery = await import("node:fs");
+        fsForRecovery.writeFileSync(
+          repositoryRoot + "/docs/plan.md",
+          "plan changed after conformance\\n",
+        );
+        const beforeWorkItem = coord.getWorkItem(runtime, work);
+        const beforeArtifactCount = coord.listArtifacts(runtime, work).length;
+        const beforeBytes = fsForRecovery.readFileSync(
+          repositoryRoot + "/docs/plan.md",
+          "utf8",
+        );
+        const serverForRecovery = await import("./src/daemon/server.ts");
+        let error = null;
+        let classified = null;
+        try {
+          await coord.computeSignoffPackage(runtime, work);
+        } catch (caught) {
+          error = caught instanceof Error ? caught.message : String(caught);
+          classified = serverForRecovery.classifyHttpFailure(caught);
+        }
+        const recovered = coord.getWorkItem(runtime, work);
+        const afterArtifactCount = coord.listArtifacts(runtime, work).length;
+        const afterBytes = fsForRecovery.readFileSync(
+          repositoryRoot + "/docs/plan.md",
+          "utf8",
+        );
+        let wrongOwnerError = null;
+        try {
+          await coord.reconcileWorkItemAuthority(runtime, work, "DESIGN");
+        } catch (caught) {
+          wrongOwnerError = caught instanceof Error ? caught.message : String(caught);
+        }
+        const afterWrongOwner = coord.getWorkItem(runtime, work);
+        const reconciled = await coord.reconcileWorkItemAuthority(runtime, work, "PLAN");
+        const finalArtifactCount = coord.listArtifacts(runtime, work).length;
+        const finalBytes = fsForRecovery.readFileSync(
+          repositoryRoot + "/docs/plan.md",
+          "utf8",
+        );
+        console.log(JSON.stringify({
+          error,
+          classified,
+          stage: recovered.stage,
+          status: recovered.status,
+          projectionUnchanged:
+            JSON.stringify(recovered) === JSON.stringify(beforeWorkItem),
+          artifactCountUnchanged: afterArtifactCount === beforeArtifactCount,
+          bytesUnchanged: afterBytes === beforeBytes,
+          wrongOwnerError,
+          wrongOwnerStateUnchanged:
+            JSON.stringify(afterWrongOwner) === JSON.stringify(recovered),
+          reconciled: {
+            stage: reconciled.stage,
+            status: reconciled.status,
+            outcome: reconciled.outcome,
+          },
+          recoveryArtifactCountUnchanged: finalArtifactCount === beforeArtifactCount,
+          recoveryBytesUnchanged: finalBytes === beforeBytes,
+        }));
+        database.close();
+        process.exit(0);
+      `,
+    )) as {
+      error: string | null;
+      classified: {
+        status: number;
+        code: string;
+        message: string;
+        sourceDiagnostic: null;
+        staleAuthorityOwner: string | null;
+      } | null;
+      stage: string;
+      status: string;
+      projectionUnchanged: boolean;
+      artifactCountUnchanged: boolean;
+      bytesUnchanged: boolean;
+      wrongOwnerError: string | null;
+      wrongOwnerStateUnchanged: boolean;
+      reconciled: { stage: string; status: string; outcome: string | null };
+      recoveryArtifactCountUnchanged: boolean;
+      recoveryBytesUnchanged: boolean;
+    };
+
+    expect(output.error).toMatch(/missing or stale: PLAN/);
+    expect(output.classified).toMatchObject({
+      status: 409,
+      code: "STALE_AUTHORITY",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: "PLAN",
+    });
+    expect(output).toMatchObject({ stage: "AWAITING_SIGNOFF", status: "ACTIVE" });
+    expect(output.projectionUnchanged).toBe(true);
+    expect(output.artifactCountUnchanged).toBe(true);
+    expect(output.bytesUnchanged).toBe(true);
+    expect(output.wrongOwnerError).toMatch(/owner changed/);
+    expect(output.wrongOwnerStateUnchanged).toBe(true);
+    expect(output.reconciled).toEqual({
+      stage: "PLAN",
+      status: "ACTIVE",
+      outcome: null,
+    });
+    expect(output.recoveryArtifactCountUnchanged).toBe(true);
+    expect(output.recoveryBytesUnchanged).toBe(true);
+  }, 30_000);
+
+  it("does not misclassify an unavailable WorkItem root as semantic approval staleness", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-source-precondition-");
+
+    const output = bunEval(seedSignoffScript(repository, state) + `
+      const fsForFailure = await import("node:fs");
+      const server = await import("./src/daemon/server.ts");
+      fsForFailure.rmSync((runtime.config.repositoryRoots[0] + "/docs/order/work-items"), { recursive: true, force: true });
+      fsForFailure.writeFileSync((runtime.config.repositoryRoots[0] + "/docs/order/work-items"), "not a directory");
+      const before = coord.getWorkItem(runtime, work);
+      let verdict = null;
+      let classification = null;
+      let message = "";
+      try {
+        verdict = await authority.approvalFreshness(runtime, approval);
+      } catch (error) {
+        classification = server.classifyHttpFailure(error);
+        message = error instanceof Error ? error.message : String(error);
+      }
+      console.log(JSON.stringify({
+        verdict,
+        classification,
+        message,
+        workItemUnchanged:
+          JSON.stringify(coord.getWorkItem(runtime, work)) === JSON.stringify(before),
+        runCount: coord.listRuns(runtime, work).length,
+      }));
+      database.close();
+    `) as {
+      verdict: unknown;
+      classification: { code: string; staleAuthorityOwner: string | null; sourceDiagnostic: unknown } | null;
+      message: string;
+      workItemUnchanged: boolean;
+      runCount: number;
+    };
+
+    // SD-04B: an unavailable WorkItem root is a repository/structural
+    // precondition, never a semantic approval-staleness finding. The freshness
+    // observer fails closed and the HTTP classification owner reports a plain
+    // current-state conflict with no stale owner and no source diagnostic.
+    expect(output.verdict).toBeNull();
+    expect(output.classification).toMatchObject({
+      code: "CURRENT_STATE_CONFLICT",
+      staleAuthorityOwner: null,
+      sourceDiagnostic: null,
+    });
+    expect(output.message).toMatch(/WorkItem root/);
+    expect(output.workItemUnchanged).toBe(true);
+    expect(output.runCount).toBe(5);
+  }, 30_000);
+
+  it("materializes current lifecycle Markdown snapshots from latest STAGE lineage", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-current-lifecycle-");
+    const workItemRoot = join(repository, "docs", "order", "work-items");
+    mkdirSync(workItemRoot, { recursive: true });
+    writeFileSync(join(repository, "docs", "plan.md"), "plan original\n");
+
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const run = await import("./src/daemon/run.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const workItem = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "current lifecycle",
+        concernIds: ["shell"],
+      });
+      sql.updateWorkItemLifecycle(database, workItem.id, {
+        stage: "R3",
+        status: "ACTIVE",
+        outcome: null,
+      });
+      const beforeBytes = new TextEncoder().encode("plan original\\n");
+      const plan = {
+        id: rt.newArtifactRefId(),
+        workItemId: workItem.id,
+        repositoryPath: "docs/plan.md",
+        role: "PLAN",
+        authorityLayer: "P7",
+        sha256: rt.sha256(beforeBytes),
+        gitCommit: null,
+      };
+      sql.storeArtifact(database, plan);
+      const runRow = run.insertRun(runtime, {
+        id: rt.newRunId(),
+        workItemId: workItem.id,
+        executionTaskId: null,
+        stage: "PLAN",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "RUNNING",
+        attempt: run.nextAttempt(runtime, workItem.id, "PLAN", null),
+        baselineCommit: await (await import("./src/shell/repository.ts")).resolveHeadCommit(${JSON.stringify(repository)}),
+        contextHash: rt.sha256(new TextEncoder().encode("context")),
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(),
+        endedAt: null,
+      });
+      run.appendRunEvent(runtime, runRow.id, {
+        tag: "STAGE_COMPLETED",
+        completion: { stage: "PLAN", outcome: "ACCEPTED" },
+        artifactRefIds: [plan.id],
+      });
+      fs.writeFileSync(${JSON.stringify(repository)} + "/docs/plan.md", "plan externally changed\\n");
+
+      const current = await coord.listCurrentLifecycleArtifacts(runtime, workItem.id);
+      const drafts = await authority.currentStageDraftArtifacts(
+        runtime,
+        coord.getWorkItem(runtime, workItem.id),
+        "PLAN",
+      );
+      const content = await coord.readArtifactContent(runtime, drafts[0].id);
+      console.log(JSON.stringify({
+        count: current.length,
+        draftCount: drafts.length,
+        oldId: plan.id,
+        currentId: drafts[0]?.id ?? null,
+        currentHash: drafts[0]?.sha256 ?? null,
+        text: new TextDecoder().decode(content),
+      }));
+      database.close();
+    `) as {
+      count: number;
+      draftCount: number;
+      oldId: string;
+      currentId: string | null;
+      currentHash: string | null;
+      text: string;
+    };
+
+    expect(output.count).toBe(0);
+    expect(output.draftCount).toBe(1);
+    expect(output.currentId).not.toBe(output.oldId);
+    expect(output.currentHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(output.text).toBe("plan externally changed\n");
+  });
+
+  it("returns direct PLAN Markdown edits to PLAN and rejects direct R3 mutation", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-direct-edit-");
+    const workItemRoot = join(repository, "docs", "order", "work-items");
+    mkdirSync(workItemRoot, { recursive: true });
+    writeFileSync(join(repository, "docs", "plan.md"), "plan before\n");
+    writeFileSync(join(repository, "docs", "r3.md"), "r3 before\n");
+
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const stageOwner = await import("./src/daemon/stage.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const workItem = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "direct edit",
+        concernIds: ["shell"],
+      });
+      sql.updateWorkItemLifecycle(database, workItem.id, {
+        stage: "AWAITING_SIGNOFF",
+        status: "ACTIVE",
+        outcome: null,
+      });
+      const planBytes = new TextEncoder().encode("plan before\\n");
+      const r3Bytes = new TextEncoder().encode("r3 before\\n");
+      const plan = {
+        id: rt.newArtifactRefId(),
+        workItemId: workItem.id,
+        repositoryPath: "docs/plan.md",
+        role: "PLAN",
+        authorityLayer: "P7",
+        sha256: rt.sha256(planBytes),
+        gitCommit: null,
+      };
+      const r3 = {
+        id: rt.newArtifactRefId(),
+        workItemId: workItem.id,
+        repositoryPath: "docs/r3.md",
+        role: "R3",
+        authorityLayer: null,
+        sha256: rt.sha256(r3Bytes),
+        gitCommit: null,
+      };
+      sql.storeArtifact(database, plan);
+      sql.storeArtifact(database, r3);
+      const priorPlanRun = runStore.insertRun(runtime, {
+        id: rt.newRunId(),
+        workItemId: workItem.id,
+        executionTaskId: null,
+        stage: "PLAN",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "COMPLETED",
+        attempt: 1,
+        baselineCommit: "a".repeat(40),
+        contextHash: "sha256:" + "a".repeat(64),
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: "2026-11-11T04:00:00.000Z",
+        endedAt: "2026-11-11T04:00:00.000Z",
+      });
+      runStore.appendRunEvent(runtime, priorPlanRun.id, {
+        tag: "STAGE_COMPLETED", completion: { stage: "PLAN", outcome: "ACCEPTED" },
+        artifactRefIds: [plan.id],
+      });
+      runStore.appendRunEvent(runtime, priorPlanRun.id, {
+        tag: "CONFORMANCE_PASSED",
+        stage: "PLAN",
+        outputArtifactRefIds: [plan.id],
+        contextHash: priorPlanRun.contextHash,
+        evidence: [],
+      });
+
+      const saved = await coord.saveArtifactContent(runtime, plan.id, {
+        expectedSha256: plan.sha256,
+        markdown: "plan after\\n",
+      });
+      const after = coord.getWorkItem(runtime, workItem.id);
+      const currentLifecycle = await coord.listCurrentLifecycleArtifacts(runtime, workItem.id);
+      const currentPlan = currentLifecycle.find((artifact) => artifact.role === "PLAN") ?? null;
+      const drafts = await authority.currentStageDraftArtifacts(runtime, after, "PLAN");
+      const completionArtifacts = authority.currentStageCompletionArtifacts(
+        runtime,
+        after,
+        "PLAN",
+      );
+      const contextState = await authority.resolveStageContextState(runtime, after, "PLAN");
+      const prompt = await stageOwner.stagePrompt(
+        after,
+        "PLAN",
+        contextState.context,
+        drafts,
+        [],
+        undefined,
+        completionArtifacts,
+        [],
+        [],
+        ${JSON.stringify(state)},
+      );
+      let r3Rejected = false;
+      try {
+        await coord.saveArtifactContent(runtime, r3.id, {
+          expectedSha256: r3.sha256,
+          markdown: "r3 after\\n",
+        });
+      } catch {
+        r3Rejected = true;
+      }
+      console.log(JSON.stringify({
+        saved,
+        stage: after.stage,
+        originalPlanId: plan.id,
+        currentPlanId: currentPlan?.id ?? null,
+        currentPlanSha256: currentPlan?.sha256 ?? null,
+        draftCount: drafts.length,
+        draftSha256: drafts[0]?.sha256 ?? null,
+        promptHasDraft:
+          prompt.includes("Current stage draft for review") &&
+          prompt.includes("plan after"),
+        completionArtifactId: completionArtifacts[0]?.id ?? null,
+        promptHasCompletionBinding:
+          completionArtifacts.length === 1 &&
+          prompt.includes(completionArtifacts[0].id),
+        conformanceCount: runStore.listRunEvents(runtime, priorPlanRun.id)
+          .filter((event) => event.event.tag === "CONFORMANCE_PASSED").length,
+        r3Rejected,
+      }));
+      database.close();
+    `) as {
+      saved: { tag: string; sha256: string };
+      stage: string;
+      originalPlanId: string;
+      currentPlanId: string | null;
+      currentPlanSha256: string | null;
+      draftCount: number;
+      draftSha256: string | null;
+      promptHasDraft: boolean;
+      completionArtifactId: string | null;
+      promptHasCompletionBinding: boolean;
+      conformanceCount: number;
+      r3Rejected: boolean;
+    };
+
+    expect(output.saved.tag).toBe("UPDATED");
+    expect(output.saved.sha256).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(output.stage).toBe("PLAN");
+    expect(output.currentPlanId).not.toBeNull();
+    expect(output.currentPlanId).not.toBe(output.originalPlanId);
+    expect(output.currentPlanSha256).toBe(output.saved.sha256);
+    expect(output.draftCount).toBe(1);
+    expect(output.draftSha256).toBe(output.saved.sha256);
+    expect(output.promptHasDraft).toBe(true);
+    expect(output.completionArtifactId).toBe(output.currentPlanId);
+    expect(output.promptHasCompletionBinding).toBe(true);
+    expect(output.conformanceCount).toBe(1);
+    expect(output.r3Rejected).toBe(true);
+    expect(readFileSync(join(repository, "docs", "plan.md"), "utf8")).toBe("plan after\n");
+    expect(readFileSync(join(repository, "docs", "r3.md"), "utf8")).toBe("r3 before\n");
+  });
+
+  it("reconciles a pending deterministic-path proposal from repository facts on the next coordinator pass", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-proposal-reconcile-");
+
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const runStore = await import("./src/daemon/run.ts");
+
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const workItem = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "proposal",
+        concernIds: ["shell"],
+      });
+      sql.promoteIdeaToR1(database, workItem.id);
+      const proposalPath =
+        "docs/order/work-items/" + workItem.id + "/research.md";
+      const absoluteProposal = path.join(${JSON.stringify(repository)}, proposalPath);
+      fs.writeFileSync(absoluteProposal, "accepted\\n");
+      const proposalDiff = Bun.spawnSync(
+        ["git", "diff", "--no-index", "--binary", "--", "/dev/null", proposalPath],
+        {
+          cwd: ${JSON.stringify(repository)},
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      if (proposalDiff.exitCode !== 1) {
+        throw new TypeError("failed to create proposal diff");
+      }
+      const diff = new TextDecoder().decode(proposalDiff.stdout);
+      fs.rmSync(absoluteProposal);
+
+      const baseline = await repo.resolveHeadCommit(${JSON.stringify(repository)});
+      const run = runStore.insertRun(runtime, {
+        id: rt.newRunId(),
+        workItemId: workItem.id,
+        executionTaskId: null,
+        stage: "R1",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "RUNNING",
+        attempt: 1,
+        baselineCommit: baseline,
+        contextHash: "sha256:" + "a".repeat(64),
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: "2026-11-11T04:00:00.000Z",
+        endedAt: null,
+      });
+      runStore.appendRunEvent(runtime, run.id, {
+        tag: "STAGE_STARTED",
+        stage: "R1",
+        mode: "INTERACTIVE",
+        contextHash: run.contextHash,
+      });
+      runStore.appendRunEvent(runtime, run.id, {
+        tag: "AGENT_MESSAGE_FINAL",
+        text: "proposal ready",
+        evidence: [],
+      });
+      const proposal = runStore.appendRunEvent(runtime, run.id, {
+        tag: "ARTIFACT_PROPOSAL_CREATED",
+        targetPath: proposalPath,
+        baseSha256: null,
+        role: "R1",
+        authorityLayer: "P1",
+        unifiedDiff: diff,
+        rationale: "test proposal",
+      });
+      const absent = coord.readArtifactProposalTarget(runtime, proposal.id);
+      if (absent.length !== 0) throw new Error("absent target returned bytes");
+      fs.writeFileSync(absoluteProposal, "unexpected existing target\\n");
+      let existingRejected = false;
+      try { coord.readArtifactProposalTarget(runtime, proposal.id); } catch { existingRejected = true; }
+      if (!existingRejected) throw new Error("pending new target existence concealed");
+      fs.rmSync(absoluteProposal);
+      runStore.appendRunEvent(runtime, run.id, {
+        tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+        proposalEventId: proposal.id,
+      });
+      await repo.adoptProposalPatch(
+        ${JSON.stringify(repository)},
+        proposalPath,
+        null,
+        diff,
+      );
+
+      const tick = await coord.runCoordinatorTick(runtime);
+      const events = coord.listRunEvents(runtime, run.id);
+      const disposition = events.find((event) =>
+        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+      );
+      console.log(JSON.stringify({
+        tick,
+        disposition: disposition?.event ?? null,
+        content: await Bun.file(absoluteProposal).text(),
+        stage: coord.getWorkItem(runtime, workItem.id).stage,
+        proposalPath,
+      }));
+      database.close();
+    `) as {
+      tick: { result: string };
+      disposition: { tag: string; disposition: string } | null;
+      content: string;
+      stage: string;
+      proposalPath: string;
+    };
+
+    expect(output.tick.result).toBe("NO_WORK");
+    expect(output.disposition).toMatchObject({
+      tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+      disposition: "ADOPTED",
+    });
+    expect(output.content).toBe("accepted\n");
+    expect(output.proposalPath).toMatch(/\/research\.md$/);
+    expect(output.stage).toBe("R1");
+  }, 30_000);
+});

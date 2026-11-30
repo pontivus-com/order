@@ -1,0 +1,379 @@
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import {
+  bunEval,
+  createFakeOpenCode,
+  createRepository,
+  providerEnvironment,
+  seedSignoffScript,
+  tempDir,
+  registerDaemonCleanup,
+} from "./daemon-support.ts";
+
+registerDaemonCleanup();
+
+describe("daemon control plane", () => {
+  it("classifies canonical HTTP failures without leaking unexpected daemon detail", () => {
+    const output = bunEval(`
+      const contracts = await import("./src/core/contracts.ts");
+      const server = await import("./src/daemon/server.ts");
+
+      const malformed = server.classifyHttpFailure(
+        Object.assign(new TypeError("invalid request"), { orderHttpStatus: 400 }),
+      );
+      const absent = server.classifyHttpFailure(new TypeError("WorkItem does not exist"));
+      const conflict = server.classifyHttpFailure(new TypeError("WorkItem is not awaiting sign-off"));
+      const unexpected = server.classifyHttpFailure(new Error("secret internal detail"));
+      let unexpectedSchema;
+      try {
+        contracts.WorkItemSchema.parse({});
+      } catch (error) {
+        unexpectedSchema = server.classifyHttpFailure(error);
+      }
+      const staleWithoutOwnerAccepted = contracts.OrderHttpErrorSchema.safeParse({
+        code: "STALE_AUTHORITY",
+        message: "stale",
+        sourceDiagnostic: null,
+        staleAuthorityOwner: null,
+      }).success;
+      const mixedRecoveryOwnersAccepted = contracts.OrderHttpErrorSchema.safeParse({
+        code: "STALE_AUTHORITY",
+        message: "stale",
+        sourceDiagnostic: {
+          projectId: "fixture",
+          path: null,
+          workItemId: null,
+          code: "MISSING_SOURCE",
+          detail: "missing",
+        },
+        staleAuthorityOwner: "PLAN",
+      }).success;
+      console.log(JSON.stringify({
+        malformed,
+        absent,
+        conflict,
+        unexpected,
+        unexpectedSchema,
+        staleWithoutOwnerAccepted,
+        mixedRecoveryOwnersAccepted,
+      }));
+    `) as {
+      malformed: { status: number; code: string; message: string; sourceDiagnostic: unknown; staleAuthorityOwner: unknown };
+      absent: { status: number; code: string; message: string; sourceDiagnostic: unknown; staleAuthorityOwner: unknown };
+      conflict: { status: number; code: string; message: string; sourceDiagnostic: unknown; staleAuthorityOwner: unknown };
+      unexpected: { status: number; code: string; message: string; sourceDiagnostic: unknown; staleAuthorityOwner: unknown };
+      unexpectedSchema: { status: number; code: string; message: string; sourceDiagnostic: unknown; staleAuthorityOwner: unknown };
+      staleWithoutOwnerAccepted: boolean;
+      mixedRecoveryOwnersAccepted: boolean;
+    };
+
+    expect(output.malformed).toMatchObject({
+      status: 400,
+      code: "INVALID_REQUEST",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    });
+    expect(output.absent).toEqual({
+      status: 404,
+      code: "NOT_FOUND",
+      message: "WorkItem does not exist",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    });
+    expect(output.conflict).toEqual({
+      status: 409,
+      code: "CURRENT_STATE_CONFLICT",
+      message: "WorkItem is not awaiting sign-off",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    });
+    expect(output.unexpected).toEqual({
+      status: 500,
+      code: "INTERNAL_ERROR",
+      message: "Internal daemon error",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    });
+    expect(output.unexpected.message).not.toContain("secret internal detail");
+    expect(output.unexpectedSchema).toEqual({
+      status: 500,
+      code: "INTERNAL_ERROR",
+      message: "Internal daemon error",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    });
+    expect(output.staleWithoutOwnerAccepted).toBe(false);
+    expect(output.mixedRecoveryOwnersAccepted).toBe(false);
+  });
+
+  it("preserves the exact canonical source diagnostic on HTTP conflict classification", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-http-source-conflict-");
+
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const server = await import("./src/daemon/server.ts");
+      const repository = ${JSON.stringify(repository)};
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "source conflict",
+        concernIds: ["shell"],
+      });
+      fs.unlinkSync(path.join(repository, created.sourcePath));
+      let classified = null;
+      try {
+        await coord.getWorkItemSource(runtime, created.id);
+      } catch (error) {
+        classified = server.classifyHttpFailure(error);
+      }
+      console.log(JSON.stringify({ created, classified }));
+      database.close();
+    `) as {
+      created: { id: string; projectId: string; sourcePath: string };
+      classified: {
+        status: number;
+        code: string;
+        message: string;
+        sourceDiagnostic: {
+          projectId: string;
+          path: string | null;
+          workItemId: string;
+          code: string;
+          detail: string;
+        };
+        staleAuthorityOwner: null;
+      };
+    };
+
+    expect(output.classified).toMatchObject({
+      status: 409,
+      code: "WORK_ITEM_SOURCE_CONFLICT",
+      sourceDiagnostic: {
+        projectId: output.created.projectId,
+        path: null,
+        workItemId: output.created.id,
+        code: "MISSING_SOURCE",
+      },
+      staleAuthorityOwner: null,
+    });
+    expect(output.classified.message).toBe(output.classified.sourceDiagnostic.detail);
+  });
+
+  it("reconciles orphan candidate evidence before charging interruption recovery", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-orphan-candidate-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const execution = await import("./src/daemon/execution.ts");
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      const task = tasks[0];
+      if (!task) throw new Error("missing task");
+      sql.setExecutionTaskState(database, task.id, "RUNNING");
+      const runningTask = { ...task, state: "RUNNING" };
+      const context = await authority.approvalContext(runtime, approval, runningTask, "BUILDER");
+      const run = execution.createExecutionRun(
+        runtime,
+        coord.getWorkItem(runtime, work),
+        runningTask,
+        approval,
+        "BUILDER",
+        null,
+        context.contextHash,
+      );
+      const workspace = execution.workspaceForRun(runtime, run.id);
+      await repo.createFreshCheckout(repositoryRoot, workspace, approval.baselineCommit);
+      await Bun.write(workspace + "/src/target.ts", "recovered candidate\\n");
+      const capture = await repo.captureCandidate(workspace);
+      rt.writeRunEvidenceBytes(
+        ${JSON.stringify(state)},
+        run.id,
+        "candidate/patch.diff",
+        capture.patch,
+      );
+
+      await coord.recoverInterruptedRuns(runtime);
+      const recovered = coord.getRun(runtime, run.id);
+      const events = coord.listRunEvents(runtime, run.id);
+      console.log(JSON.stringify({
+        status: recovered.status,
+        terminalClassification: recovered.terminalClassification,
+        candidateEvents: events.filter((event) => event.event.tag === "CANDIDATE_STATE_RECORDED").length,
+      }));
+    `) as {
+      status: string;
+      terminalClassification: string | null;
+      candidateEvents: number;
+    };
+
+    expect(output).toEqual({
+      status: "COMPLETED",
+      terminalClassification: null,
+      candidateEvents: 1,
+    });
+  }, 30_000);
+
+  it("returns a stage Run before the OpenCode turn completes", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-stage-start-visibility-");
+    const binary = createFakeOpenCode("stage-delay");
+    const providerStarted = join(binary, "..", "provider-started");
+    const providerRelease = join(binary, "..", "provider-release");
+
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "stage start visibility",
+        concernIds: ["shell"],
+      });
+      const startPromise = coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      const result = await Promise.race([
+        startPromise.then((run) => ({ returnedBeforeRelease: true, runId: run.id })),
+        Bun.sleep(500).then(() => ({ returnedBeforeRelease: false, runId: null })),
+      ]);
+      const fs = await import("node:fs");
+      for (let attempt = 0; attempt < 500 && !fs.existsSync(${JSON.stringify(providerStarted)}); attempt += 1) {
+        await Bun.sleep(10);
+      }
+      const visibleRun = result.runId === null ? null : coord.getRun(runtime, result.runId);
+      const startedEvent = visibleRun === null
+        ? null
+        : coord.listRunEvents(runtime, visibleRun.id)[0]?.event.tag ?? null;
+      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
+      const run = result.runId === null
+        ? await startPromise
+        : visibleRun;
+      await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
+      const current = coord.getRun(runtime, run.id);
+      if (current.status === "RUNNING" || current.status === "WAITING_FOR_INPUT") {
+        await coord.cancelRun(runtime, run.id);
+      }
+      console.log(JSON.stringify({
+        returnedBeforeRelease: result.returnedBeforeRelease,
+        startedEvent: startedEvent ?? coord.listRunEvents(runtime, run.id)[0]?.event.tag ?? null,
+      }));
+      database.close();
+    `, providerEnvironment(binary, state)) as {
+      returnedBeforeRelease: boolean;
+      startedEvent: string | null;
+    };
+
+    expect(output).toEqual({
+      returnedBeforeRelease: true,
+      startedEvent: "STAGE_STARTED",
+    });
+  }, 30_000);
+
+  it("records causal admission evidence and applies no effects for a provider-success invalid STAGE batch", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-invalid-stage-batch-");
+    const binary = createFakeOpenCode("stage-invalid-batch");
+
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "invalid batch",
+        concernIds: ["shell"],
+      });
+      const run = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
+      const settled = coord.getRun(runtime, run.id);
+      const events = coord.listRunEvents(runtime, run.id);
+      const diagnosticRefs = events
+        .filter((event) => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED")
+        .flatMap((event) => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" ? event.event.evidence : []);
+      const admissionRef = diagnosticRefs.find((ref) =>
+        ref.relativePath.endsWith("/order-stage-batch-admission.json")
+      );
+      const admission = admissionRef === undefined
+        ? null
+        : JSON.parse(new TextDecoder().decode(
+            rt.readRunEvidenceBytes(runtime.stateRoot, run.id, admissionRef.relativePath),
+          ));
+      const failure = events.findLast((event) => event.event.tag === "PROVIDER_FAILED");
+      console.log(JSON.stringify({
+        status: settled.status,
+        classification: settled.terminalClassification,
+        messages: events.filter((event) => event.event.tag === "AGENT_MESSAGE_FINAL").length,
+        admission,
+        failure: failure?.event ?? null,
+      }));
+      database.close();
+    `, providerEnvironment(binary, state), 30_000) as {
+      status: string;
+      classification: string | null;
+      messages: number;
+      admission: {
+        phase: string;
+        code: string;
+        eventTags: string[];
+        truncated: boolean;
+      } | null;
+      failure: { tag: string; detail: string; evidence: Array<{ relativePath: string }> } | null;
+    };
+
+    expect(output.status).toBe("FAILED");
+    expect(output.classification).toBe("PROVIDER_FAILURE");
+    expect(output.messages).toBe(0);
+    expect(output.admission).toEqual({
+      phase: "ORDER_STAGE_BATCH_ADMISSION",
+      code: "MULTIPLE_AGENT_MESSAGES",
+      eventTags: ["AGENT_MESSAGE_FINAL", "AGENT_MESSAGE_FINAL"],
+      truncated: false,
+    });
+    expect(output.failure).toMatchObject({
+      tag: "PROVIDER_FAILED",
+      detail: "Agent result could not be accepted",
+    });
+    expect(output.failure?.evidence.some((ref) =>
+      ref.relativePath.endsWith("/order-stage-batch-admission.json")
+    )).toBe(true);
+  }, 30_000);
+});
