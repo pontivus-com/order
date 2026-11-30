@@ -6,7 +6,7 @@
 
 ## Exact task units/dependencies/objectives
 
-Use the external integrated PR delivery route targeting the accepted `release/v0.6.0` successor under the Work request and `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`. A01–A05 allocate the R2/DESIGN delta; the batch register allocates physical write ownership. Native task independence and mandatory P7 checkpoints remain governed by `GW-DOC-LIFECYCLE-CONTEXT` and `GW-DOC-SPECIFICATION-STANDARD`; do not manufacture native Approval or use the unimplemented runtime to bootstrap itself. The verification contract governs execution cadence.
+Use the external campaign working-branch route on the accepted `release/v0.6.0` successor under the Work request and `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §2. A01–A05 allocate the R2/DESIGN delta; the batch register allocates physical write ownership. Native task independence and mandatory P7 checkpoints remain governed by `GW-DOC-LIFECYCLE-CONTEXT` and `GW-DOC-SPECIFICATION-STANDARD`; do not manufacture native Approval or use the unimplemented runtime to bootstrap itself. The verification contract governs execution cadence.
 
 ### A01 — Canonical realization, PLAN/R3 and shipped methods
 
@@ -91,7 +91,7 @@ Apply `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE`, `
 - **S2 — ordered source realization:** integrate B-CORE/B-SHELL handoffs into B-DAEMON; complete its ordered shared-owner changes A01–A04, then B-UI consumer integration. Other independent test/fitness source proceeds concurrently; send necessary interface correction to its owning batch, do not copy a local substitute.
 - **S3 — final source reconciliation:** integrate every batch, reconcile canonical owners, catalog, manifest, case inventory, architecture registration and changelog; complete the independent-case source audit. Coordinator independently audits the full diff and traceability and freezes the candidate for A05.
 
-For each delegation identify batch, A-step/D-section, exact allowed paths, input revision, interface dependencies, deliverable and source exit. Workers return changed/deleted paths, governing refs, source evidence, test source IDs, blockers and handoffs. Coordinator reviews actual diff before admission and integrates isolated worktrees/local patches without force-push. Contract or material architecture changes return to the responsible DESIGN/PLAN owner under S8–S10.
+For each delegation identify batch, A-step/D-section, exact allowed paths, input revision, interface dependencies, deliverable and source exit. Workers return changed/deleted paths, governing refs, source evidence, test source IDs, blockers and handoffs. Coordinator reviews actual diff before admission and integrates detached local worktrees/patches on the designated campaign branch. Contract or material architecture changes return to the responsible DESIGN/PLAN owner under S8–S10.
 
 ## Expected production and test/validation surface
 
@@ -121,13 +121,13 @@ The minimum-change forecast is A01–A05's existing-owner extensions and DESIGN 
 
 After S3, execute A05 under `GW-DOC-VALIDATION-STANDARD` on the frozen candidate. F1–F5 label delivery phases, not canonical V0–V7 or R2 F01–F05; respect the existing runner's mandatory prerequisite order:
 
-1. **F1 candidate and static gates:** exact baseline/PR merge identity, dependency-lock, typecheck, architecture and required scope/ancestry/retained-pin fitness. Verify all required test identities, manifest gate union and packaged resource registration.
+1. **F1 candidate and static gates:** exact baseline and frozen campaign candidate identity, dependency-lock, typecheck, architecture and required scope/ancestry/retained-pin fitness. Verify all required test identities, manifest gate union and packaged resource registration.
 2. **F2 focused mechanics and feasibility:** execute existing unit/contract/regression owners (including migration/installer transaction where assigned by existing runner), D04.2 actual pinned provider and gate-effect isolation proof on the integrated candidate. Stop on an unsafe mechanism; return material incompatibility to DESIGN, not a test relaxation.
 3. **F3 integrated product:** build/package and execute existing required productive/integration certification in its governed dependency order; prove R2 F01–F05 including D03.1 lifecycle, D05.6 qualification and D02.2 matched measurements. Do not infer live behavior from fixture-only evidence or claim unavailable tokens.
 4. **F4 rendered and installed proof:** execute the existing browser/atlas and installed-product/upgrade verification on the exact candidate using the established harness order; canonical clean-checkout install and source identity/readiness, independent technical review.
 5. **F5 independent human QA:** only after all required technical proof is complete, present exact installed candidate for operator review, findings, retest and acceptance; no self-certification or release.
 
-One coordinator owns final verification and report custody. No batch commits, pushes, candidate/config changes or competing required sessions while any required case is in flight. Preserve individual failure evidence, attribute the earliest owner and stop affected downstream proof. After owning-batch correction (or renewed DESIGN/PLAN/R3 for a material decision), review and freeze the successor; retest the smallest affected standalone case(s) first. Complete invalidated/required proof on the exact final candidate under existing gate law; reuse only identity-valid evidence. No test weakening, gate bypass or fabricated PASS. Merge only with complete required evidence and operator disposition.
+One coordinator owns final verification and report custody. No batch commits, pushes, candidate/config changes or competing required sessions while any required case is in flight. Preserve individual failure evidence, attribute the earliest owner and stop affected downstream proof. After owning-batch correction (or renewed DESIGN/PLAN/R3 for a material decision), review and freeze the successor; retest the smallest affected standalone case(s) first. Complete invalidated/required proof on the exact final candidate under existing gate law; reuse only identity-valid evidence. No test weakening, gate bypass or fabricated PASS. Public integration to master requires complete required evidence against the exact PR merge candidate and operator disposition.
 
 ### Readiness conditions
 
