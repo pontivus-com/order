@@ -15,19 +15,19 @@
 ~~~text
 Queue
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│ Order › pontivus-legal ▾ › Work queue                       OpenCode ●   Settings   Theme │
+│ Order › example-project ▾ › Work queue                       OpenCode ●   Settings   Theme │
 └───────────────────────────────────────────────────────────────────────────────────────────┘
   Work queue content
 
 WorkItem
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│ Order › pontivus-legal ▾ › Dossier redesign                OpenCode ●   Settings   Theme │
+│ Order › example-project ▾ › Dossier redesign                OpenCode ●   Settings   Theme │
 └───────────────────────────────────────────────────────────────────────────────────────────┘
   WorkItem identity / lifecycle rail / workspace (existing owners)
 
 Settings
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│ Order › pontivus-legal ▾ › Settings                         OpenCode ●   Settings   Theme │
+│ Order › example-project ▾ › Settings                         OpenCode ●   Settings   Theme │
 └───────────────────────────────────────────────────────────────────────────────────────────┘
   Existing Settings section navigation: Repositories | OpenCode | Model
 ~~~

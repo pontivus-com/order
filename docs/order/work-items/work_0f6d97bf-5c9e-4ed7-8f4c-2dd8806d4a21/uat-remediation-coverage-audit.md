@@ -765,3 +765,23 @@ Executing the ordinary suites for the first time on this branch established that
 - The migrated candidate database version assertion still bound v4 instead of v5.
 
 Installer suite after corrections: 212 passing, 10 remaining in one class (workspace cwd), then corrected. A combined run of installer, daemon, shell, core, SQLite, migration, Markdown/presentation, report, process, architecture and certification suites was started to obtain a complete remaining-failure inventory; its outcome is recorded when it settles. No required-certification identity was executed and no verification claim is made here.
+
+### V.1 Open material decision — project mappings for mandatory Order concerns
+
+Observed on the current candidate with an isolated adopter fixture (temp repository, current `change-v2`/`change-v1` schemas, real coordinator and resolution):
+
+- `resolveCurrentStageAuthority` lists the project's declared `p3` documents in `layers.p3.sources`.
+- The resolved stage context materialises the mandatory pins from the installed Order catalog (`docs/requirements/lifecycle-context.v2.md`, `docs/requirements/lifecycle-context.md`, `docs/requirements/work-lifecycle.v1.md` for `change-v2`).
+- The project's `refs` entries for `GW-DOC-LIFECYCLE-CONTEXT-V2`, `GW-DOC-LIFECYCLE-CONTEXT-V1` and `GW-DOC-WORK-LIFECYCLE-V1` do **not** appear in `authorityRefs`, and the project-mapped files are not materialised as P3 authority.
+- `layers.p3` in the resolved *context* authority is empty, and Start Research is **not** refused when the project mapping is removed, because the catalog satisfies the pin.
+
+This is consistent with SD-03H's "mandatory Order refs resolve from the catalog irrespective of a same-spelled project binding", and it is the intended UAT-04 correction. It is not consistent with an explicit project declaration being silently inert.
+
+Open decision for the owning design (SD-03H), required before the Wave 1 certification body is rewritten and before any production change:
+
+1. **Diagnose (preferred disposition if admitted):** a project `refs` entry whose logical key is a mandatory Order concern is rejected with an exact diagnostic, so an operator cannot believe a project file governs when it does not. This needs a canonical failure classification and no-effect proof, and it changes the adopter fixture in the existing certification test.
+2. **Tolerate:** the declaration is admissible and intentionally non-binding, in which case the certification test asserts non-substitution and the absence of any authority effect, and the behaviour must be documented where an adopter reads it.
+
+Until this is decided, the Wave 1 `certifies schema-pinned material authority through the production STAGE path` body stays failing and is **not** reconciled by weakening its assertions. No production change was made for this question.
+
+Everything else in `tests/certification.test.ts` passes on the current candidate; the remaining `tests/daemon.test.ts` failures are the coordinator's triage input and are not yet dispositioned.
