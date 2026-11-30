@@ -160,6 +160,22 @@ if(mode==="--console-child"){
       }
       const saved=config.readOrderConfig(state);
       assert(saved.model?.id===consoleModel.id&&saved.model.providerID===consoleModel.providerID&&saved.repositoryRoots.length===1&&saved.repositoryRoots[0]===target,"setup did not persist exact selected model and root");
+      let retainedSetupExit:number|null=null,versionOutput="",explicitLogin:null|Awaited<ReturnType<typeof runConsoleTerminal>>=null;
+      if(scenario==="fresh-setup"){
+        let retainedOutput="";
+        retainedSetupExit=await cli.runCli(["setup"],env,text=>{retainedOutput+=text;},text=>{throw new Error(text);},async prompt=>{throw new Error("Retained setup unexpectedly prompted: "+prompt);});
+        assert(retainedSetupExit===0&&retainedOutput.includes("existing choices retained")&&JSON.stringify(config.readOrderConfig(state))===JSON.stringify(saved),"retained setup altered persisted choices");
+        explicitLogin=await runConsoleTerminal(candidate.app,env,"login",target,fixture);
+        assert(explicitLogin.exit===0&&explicitLogin.deviceApproved,"actual standalone login failed");
+        assert(JSON.stringify(config.readOrderConfig(state))===JSON.stringify(saved),"provider login changed Order configuration");
+        assert(await cli.runCli(["--version"],env,text=>{versionOutput+=text;})===0,"actual packaged CLI version failed");
+        const release=z.object({version:z.string()}).parse(JSON.parse(readFileSync(join(candidate.app,"RELEASE.json"),"utf8")));
+        assert(versionOutput.trim()===release.version,"CLI version differs from release");
+        const workspaces=readFileSync(join(harness,"account-control-workspaces"),"utf8").trim().split("\n");
+        assert(workspaces.length>0&&workspaces.every(path=>path===join(state,"opencode","account-control")),"standalone or guided account control escaped private workspace");
+        const logins=readFileSync(join(harness,"login-argv.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line));
+        assert(JSON.stringify(logins)===JSON.stringify([["--standalone","auth","login"],["--standalone","auth","login","opencode"]]),"actual login argv differs");
+      }
       const daemon=await server.startOrderDaemon(env);
       try{
         const base="http://"+bind;let location="";
@@ -186,12 +202,16 @@ if(mode==="--console-child"){
           const failure=z.object({code:z.string(),message:z.string()}).parse(await refused.json());
           assert(refused.status===409&&failure.code==="CURRENT_STATE_CONFLICT"&&failure.message.includes("stage template AuthorityRef is not reachable in R1 context: GW-DOC-WORK-LIFECYCLE-V1"),"historical failure did not reach expected authority boundary: "+JSON.stringify(failure));
           const observed=await request("GET","/api/work-items/"+item.id),runs=await request("GET","/api/work-items/"+item.id+"/runs");
-          assert(observed.status===200&&WorkItemSchema.parse(await observed.json()).stage==="IDEA"&&runs.status===200&&RunSchema.array().parse(await runs.json()).length===0&&fixture.observations.filter(row=>row.kind==="model-request").length===before,"historical refusal changed state or invoked provider");
+          assert(observed.status===200&&WorkItemSchema.parse(await observed.json()).stage==="IDEA"&&runs.status===200&&RunSchema.array().parse(await runs.json()).length===0&&fixture.observations.filter(row=>row.kind==="model-request").length===before&&!existsSync(join(harness,"productive-workspaces")),"historical refusal changed state or invoked provider");
           console.log(JSON.stringify({scenario,sourceCommit:candidate.sourceCommit,terminal,diagnosticRecovery:terminal.exit!==0,status:refused.status,failure,ready,runCount:0}));
         }else{
           const readiness=await request("GET","/api/settings/readiness");
           assert(readiness.status===200&&InstallationReadinessSchema.parse(await readiness.json()).ready,"fresh setup not ready");
-          console.log(JSON.stringify({scenario,sourceCommit:candidate.sourceCommit,terminal,ready,accountId:accounts.activeAccountId}));
+          let statusOutput="";
+          assert(await cli.runCli(["status"],env,text=>{statusOutput+=text;})===0,"actual CLI status failed");
+          const health=await request("GET","/api/health");
+          assert(health.status===200&&JSON.stringify(JSON.parse(statusOutput))===JSON.stringify(await health.json()),"CLI status did not observe actual daemon health");
+          console.log(JSON.stringify({scenario,sourceCommit:candidate.sourceCommit,terminal,ready,accountId:accounts.activeAccountId,retainedSetupExit,explicitLogin,versionOutput,statusOutput}));
         }
       }finally{await daemon.stop();}
     }else{

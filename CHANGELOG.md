@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Bind actual fresh and retained setup, standalone login, CLI status/version and historical refusal to the bootstrap proof; preserve the canonical gate environment boundary.
+
 - Add a distinct immutable pre-correction package probe and genuine disposable-terminal guided setup scenario; preserve the original authority refusal separately from corrected-candidate evidence.
 
 - Align native MCP action names with the pinned hyphen-preserving namespace law; verify actual account conflict classification and non-promotion of provider contributions; reobserve repaired Git identity after asynchronous provider/root reproof and before publication.

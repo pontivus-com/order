@@ -66,7 +66,8 @@ async function main():Promise<void>{
   const required={...identity,reportSha256:createHash("sha256").update(bytes).digest("hex"),
     node:"v26.13.0",bun:"1.4.4",openCodeVersion:"opencode v2.2.6",driveVersion:"2.4.1",effectVersion:"4.0.1",expected,actual};
   if(canonicalJson(certification)!==canonicalJson(required))throw new Error("inner certification evidence mismatch");
-  // Successful certification remains inside the same invocation-owned directory.
+  // Only a fully verified report is identified as the successful output.
+  if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,"report_dir="+reportDir+"\n");
   console.log(JSON.stringify({gate:"test",reportDir,head,exitCode:result.exitCode,reportSha256:required.reportSha256}));
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -24,6 +24,12 @@ if [[ -f "${root}/console-protocol-root" ]]; then
   if [[ "${1:-}" == "serve" && -z "${OPENCODE_CONFIG_DIR:-}" ]] || [[ "${1:-}" == "--standalone" && "${2:-}" == "auth" && "${3:-}" == "login" ]]; then
     printf '%s\n' "$PWD" >> "${root}/account-control-workspaces"
   fi
+  if [[ "${1:-}" == "--standalone" && "${2:-}" == "auth" && "${3:-}" == "login" ]]; then
+    bun -e 'process.stdout.write(JSON.stringify(process.argv.slice(1))+"\n")' -- "$@" >> "${root}/login-argv.jsonl"
+  fi
+  if [[ "${1:-}" == "serve" && -n "${OPENCODE_CONFIG_DIR:-}" ]]; then
+    printf '%s\n' "$PWD" >> "${root}/productive-workspaces"
+  fi
   if [[ "${1:-}" == "serve" && -n "${OPENCODE_CONFIG_DIR:-}" && -f "${scratch}/schedule-source" ]]; then
     exec bun "$(cat "${scratch}/schedule-source")" --schedule "${scratch}" "${real}" "$@"
   fi
