@@ -39,6 +39,7 @@ import {
   inspectProjectManifestBootstrap,
   prepareProjectRootForInstall,
   restoreInstallerManifest,
+  legacyProjectManifestPresent,
   type InstallerManifestCustody,
 } from "../shell/project.ts";
 import {
@@ -158,7 +159,7 @@ const repositoryState = async (
   try { gitIdentity = await repositoryLocalIdentity(repositoryRoot); } catch { /* unavailable observation, not structural failure */ }
   const manifestPath = join(repositoryRoot, "pontivus-order.toml");
   const manifest = lstatSync(manifestPath,{throwIfNoEntry:false});
-  const legacy = lstatSync(join(repositoryRoot,"gateweft.toml"),{throwIfNoEntry:false});
+  const legacy = legacyProjectManifestPresent(repositoryRoot) ? {} : undefined;
   if (manifest === undefined && legacy === undefined) {
     let bootstrap: Awaited<ReturnType<typeof inspectProjectManifestBootstrap>> | null = null;
     if (inspectCandidate) {
