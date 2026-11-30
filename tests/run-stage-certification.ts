@@ -337,7 +337,10 @@ if(mode==="--console-child"){
         assert(fixture.observations.filter(row=>row.kind==="native-tool:order-proof"&&row.detail==="controlled native proof").length===1,"native MCP effect absent or duplicated");
         const accountWorkspaces=readFileSync(join(harness,"account-control-workspaces"),"utf8").trim().split("\n");
         assert(accountWorkspaces.length>0&&accountWorkspaces.every(workspace=>workspace===join(state,"opencode","account-control")),"account control escaped private workspace");
-        console.log(JSON.stringify({scenario,initial,first,second,renamed,selected,readiness,waiting,bound,before,after,rejected,stopped,removed,accountWorkspaces,providerObservations,nativeResults,authorityContent,observations:fixture.observations,productiveRequestCount:productiveRequests.length}));
+        const accountWorkspacePaths=readdirSync(join(state,"opencode","account-control"),{recursive:true}).map(String);
+        assert(!accountWorkspacePaths.some(path=>path.endsWith("AGENTS.md")),"control workspace contains repository instruction material");
+        assert(readFileSync(join(target,"AGENTS.md"),"utf8")==="# "+sourceMarker+"\n","account mutations altered canonical project instructions");
+        console.log(JSON.stringify({scenario,initial,first,second,renamed,selected,readiness,waiting,bound,before,after,rejected,stopped,removed,accountWorkspaces,accountWorkspacePaths,providerObservations,nativeResults,authorityContent,observations:fixture.observations,productiveRequestCount:productiveRequests.length}));
       }
     }finally{await daemon.stop();}
     }

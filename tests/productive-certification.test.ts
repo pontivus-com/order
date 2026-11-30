@@ -292,7 +292,7 @@ const controlledAccountEvidence=()=>{
     z.object({scenario:z.literal("accounts"),initial:OpenCodeAccountStateSchema,first:OpenCodeAccountSchema,second:OpenCodeAccountSchema,
       renamed:OpenCodeAccountStateSchema,selected:OpenCodeAccountStateSchema,readiness:InstallationReadinessSchema,waiting:RunSchema,
       bound:z.string(),before:OpenCodeAccountStateSchema,after:OpenCodeAccountStateSchema,rejected:z.array(z.number()),
-      stopped:RunSchema,removed:OpenCodeAccountStateSchema,accountWorkspaces:z.array(z.string()).min(1),
+      stopped:RunSchema,removed:OpenCodeAccountStateSchema,accountWorkspaces:z.array(z.string()).min(1),accountWorkspacePaths:z.array(z.string()),
       observations,providerObservations:z.array(z.record(z.string(),z.unknown())),nativeResults:z.array(z.object({id:z.string(),content:z.string()})),authorityContent:z.array(z.object({id:z.string(),sha256:z.string()})).min(1),productiveRequestCount:z.literal(3)}),
     z.object({scenario:z.literal("foreign-origin"),status:z.literal(409),code:z.literal("CURRENT_STATE_CONFLICT"),observations}),
   ])}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
@@ -331,6 +331,25 @@ describe(mandatoryTitle, () => {
     // The independent required installer assertions compose the fresh/upgrade/
     // interrupted transaction proof in the same required report.
   },2_380_000);
+  it("OC-54",()=>{
+    const proof=accountProtocol().outcomes[0];
+    expect(proof.initial.accounts).toEqual([]);
+    expect(proof.first.id).not.toBe(proof.second.id);
+    expect(proof.renamed.accounts).toContainEqual(expect.objectContaining({id:proof.first.id,label:"Renamed first"}));
+    expect(proof.selected.activeAccountId).toBe(proof.first.id);
+    expect(proof.removed.accounts.map(row=>row.id)).toEqual([proof.first.id]);
+    expect(proof.observations.some(row=>row.kind==="device-code"&&row.detail==="1")).toBe(true);
+    expect(proof.observations.filter(row=>row.kind==="device-issued").map(row=>row.detail)).not.toContain("1");
+    expect(new Set(proof.accountWorkspaces).size).toBe(1);
+    expect(proof.accountWorkspaces[0]).toMatch(/\/opencode\/account-control$/);
+    expect(proof.accountWorkspacePaths.some(path=>path.endsWith("AGENTS.md"))).toBe(false);
+    expect(proof.rejected).toEqual([409,409,409,409]);
+    expect(proof.after).toEqual(proof.before);
+    const simulated=stageEvidence().account;
+    expect(simulated.accountControlWorkspaces.every(path=>path.endsWith("/opencode/account-control"))).toBe(true);
+    expect(simulated.boundBefore).not.toBe(simulated.boundAfter);
+    // Exact standalone and unselected guided login paths are exercised by PV-BOOT.
+  },2_440_000);
   it("OC-61",()=>{
     const proof=accountProtocol().outcomes[0];
     const observed=proof.providerObservations.filter(row=>row.kind==="first-prompt-observation");

@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Separate failed-gate diagnostic artifacts from verified report outputs and bind the isolated account lifecycle observations to OC-54.
+
 - Bind actual fresh and retained setup, standalone login, CLI status/version and historical refusal to the bootstrap proof; preserve the canonical gate environment boundary.
 
 - Add a distinct immutable pre-correction package probe and genuine disposable-terminal guided setup scenario; preserve the original authority refusal separately from corrected-candidate evidence.

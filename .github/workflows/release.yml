@@ -187,11 +187,11 @@ jobs:
         run: bun tests/run-required-gate.ts
 
       - name: Upload required certification evidence
-        if: ${{ always() && steps.required_verification.outputs.report_dir != '' }}
+        if: ${{ always() && (steps.required_verification.outputs.report_dir != '' || steps.required_verification.outputs.diagnostic_dir != '') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: required-certification
-          path: ${{ steps.required_verification.outputs.report_dir }}
+          path: ${{ steps.required_verification.outputs.report_dir || steps.required_verification.outputs.diagnostic_dir }}
           if-no-files-found: error
           retention-days: 14
 

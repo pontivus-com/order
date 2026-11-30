@@ -33,7 +33,8 @@ async function main():Promise<void>{
   const scratch=mkdtempSync(join(temp,"order-required-gate-"));
   // Publish the invocation-owned directory before any gate effect, so even
   // a thrown startup error or timeout leaves diagnostic evidence uploadable.
-  if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,"report_dir="+scratch+"\n");
+  if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,"diagnostic_dir="+scratch+"\n");
+  writeFileSync(join(scratch,"invocation.json"),JSON.stringify(identity,null,2));
   const manifest=await loadValidatedProjectManifest(root);
   const gate=manifest.verification.test;
   if(!gate||canonicalJson(gate.argv)!==canonicalJson(["bun","tests/run-required-verification.ts"])||
