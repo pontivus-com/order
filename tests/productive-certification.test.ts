@@ -229,17 +229,7 @@ const stageCertification=()=>{
   const child=spawnSync("bun",["tests/run-stage-certification.ts",root],{encoding:"utf8",maxBuffer:32*1024*1024,timeout:900_000});
   if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
   const result=z.object({
-    migrationProof:z.object({
-      versionBefore:z.number(),migratedVersion:z.number(),archiveSuffix:z.string(),
-      tables:z.array(z.string()),rowHashes:z.record(z.string(),z.string()),
-      archiveBefore:z.record(z.string(),z.string()),archiveAfter:z.record(z.string(),z.string()),
-      rollbackSuffix:z.string(),rollbackBefore:z.array(z.string().nullable()),rollbackAfter:z.array(z.string().nullable()),
-      stageMembership:z.array(z.object({id:z.string(),stage:z.string(),status:z.string(),outcome:z.string().nullable(),archived:z.number()})),
-      terminalRuns:z.array(z.object({id:z.string(),status:z.string(),classification:z.string().nullable()})),
-      reviewCount:z.number(),orderSourceNonNull:z.number(),
-    }),
     terminalProof:z.record(z.string(),z.object({stage:z.string(),outcome:z.string().nullable(),artifacts:z.number(),runs:z.number()})),
-    browserProof:z.object({observations:z.record(z.string(),z.unknown()),mutations:z.array(z.string())}),
     ingressProof:z.object({
       projects:z.array(z.record(z.string(),z.unknown())),
       diagnostics:z.array(z.record(z.string(),z.unknown())),
@@ -293,6 +283,42 @@ const stageCertification=()=>{
       switched:OpenCodeAccountStateSchema,switchedRun:RunSchema,boundBefore:z.string(),boundAfter:z.string(),
       controlFailureStatus:z.number(),controlFailureBody:z.string(),observationFailureReadiness:InstallationReadinessSchema,missingAccountFailure:z.object({code:z.string(),message:z.string()}),accountControlWorkspaces:z.array(z.string()).min(1)}),
     execution:z.object({executionHistory:z.array(z.object({run:RunSchema,events:z.array(RunEventSchema)})),stages:z.array(z.string()).length(8),qaHistory:z.array(CandidateReviewEventSchema),accepted:CandidateReviewEventSchema,prematureStatus:z.number(),staleSubmitStatus:z.number(),duplicateAcceptStatus:z.number(),copyValue:z.string(),targetValue:z.string()}),
+    migrationProof:z.object({
+      versionBefore:z.number(),versionAfter:z.number(),unopenedRefusal:z.string().nullable(),archiveSuffix:z.string(),
+      tables:z.array(z.string()),beforeMigration:z.record(z.string(),z.string()),afterMigration:z.record(z.string(),z.string()),
+      archiveBefore:z.record(z.string(),z.string().nullable()),archiveAfter:z.record(z.string(),z.string().nullable()),
+      orderSourceColumns:z.array(z.string()),orderSourceNonNull:z.number(),integrity:z.string(),
+      artifacts:z.object({count:z.number(),rows:z.array(z.object({id:z.string(),workItemId:z.string(),repositoryPath:z.string(),
+        role:z.string(),authorityLayer:z.string(),sha256:z.string(),gitCommit:z.string()}))}),
+      approvals:z.array(z.object({id:z.string(),workItemId:z.string(),baselineCommit:z.string(),packageHash:z.string(),
+        planArtifactRefId:z.string(),r3ArtifactRefId:z.string(),sourceSha256:z.string()})),
+      stages:z.array(z.object({id:z.string(),stage:z.string(),status:z.string(),outcome:z.string().nullable(),archived:z.boolean(),
+        schemaId:z.string(),sourcePath:z.string(),sourceSha256:z.string(),runs:z.number()})),
+      execution:z.object({approvalId:z.string(),packageHash:z.string(),closureMembers:z.array(z.string()),
+        planArtifactRefId:z.string(),r3ArtifactRefId:z.string()}),
+      acceptance:z.object({approvalId:z.string(),history:z.array(z.object({sequence:z.number(),event:z.record(z.string(),z.unknown())}))}),
+      terminalRefusal:z.string().nullable(),presignoffRefusal:z.string().nullable(),
+      recovery:z.object({before:z.array(z.object({id:z.string(),status:z.string(),providerSessionId:z.string().nullable()})),
+        after:z.array(z.object({id:z.string(),status:z.string(),providerSessionId:z.string().nullable()})),
+        runs:z.array(z.object({id:z.string(),status:z.string(),classification:z.string().nullable(),
+          providerSessionId:z.string().nullable(),events:z.array(z.string())})),
+        adoptionEvents:z.array(z.string()),adoptionArtifacts:z.number(),adoptionStage:z.string()}),
+      postUpgrade:z.object({start:z.record(z.string(),z.number()),end:z.record(z.string(),z.number())}),
+      rollback:z.object({version:z.number(),archiveBytes:z.string(),
+        before:z.array(z.string().nullable()),after:z.array(z.string().nullable())}),
+    }),
+    browserProof:z.object({
+      observations:z.object({
+        queueLabel:z.string(),settingsUrl:z.string(),switchedUrl:z.string(),backUrl:z.string(),backProjectLabel:z.string(),
+        appearance:z.object({lightSurface:z.string(),darkSurface:z.string(),narrowThemeControl:z.string()}),
+        settingsResponsive:z.array(z.string()),workItemResponsive:z.array(z.string()),
+        settingsRecovery:z.object({diagnosis:z.string(),connectDisabled:z.boolean(),repositories:z.array(z.string())}),
+        adoption:z.object({adoptedArtifactRefId:z.string(),repositoryPath:z.string(),sha256:z.string(),mutations:z.array(z.string())}),
+        rejectionDisposition:z.literal("REJECTED"),rejectionMutations:z.array(z.string()),
+        mutationsDuringNavigation:z.array(z.string()),reviewRegionCount:z.number(),reviewAdditionVisible:z.literal(true),
+      }).passthrough(),
+      mutations:z.array(z.string()),
+    }),
   }).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
   return result;
 };
