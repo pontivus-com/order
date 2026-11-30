@@ -1,12 +1,12 @@
 <!-- Order template: change-r2-v2; authority: GW-DOC-WORK-LIFECYCLE-V1, GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-SPECIFICATION-STANDARD-V2, GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION -->
 
-# 0.6.0 functional design addendum — minimum concurrent execution delta
+# 0.6.0 functional design addendum — minimum concurrent execution and agent instruction delta
 
 **Status:** revised preparatory functional design, not admitted R2. Supersedes the over-scoped draft at prior Git history. The Work request and accepted post-UAT R1 remain prerequisites. This document defines only the required behavioral delta; existing canonical requirements remain binding by reference.
 
 ## P2 intent and R1 factual basis
 
-Execute approved plans faster and with less model context overhead. Multiple approved WorkItems and multiple independently executable tasks within each WorkItem must progress concurrently, using the existing task, Run, approval, workspace and verification model. See research E01–E29. Remove contradictory serial-only P2/P3 restrictions at the existing owners; do not reconstruct product architecture.
+Execute approved plans faster and with less model context overhead. Multiple approved WorkItems and multiple independently executable tasks within each WorkItem must progress concurrently, using the existing task, Run, approval, workspace and verification model. See research E01–E35. Remove contradictory serial-only P2/P3 restrictions at the existing owners; do not reconstruct product architecture.
 
 ## Functional authority disposition ledger
 
@@ -16,6 +16,7 @@ Execute approved plans faster and with less model context overhead. Multiple app
 | F02 | DELTA | GW-DOC-SPECIFICATION-STANDARD |
 | F03 | DELTA | GW-DOC-LIFECYCLE-CONTEXT |
 | F04 | DELTA | GW-DOC-WORKBENCH-UX |
+| F05 | DELTA | GW-DOC-LIFECYCLE-CONTEXT; affected Workbench and skill-admission owners |
 
 ## Required observable outcome/delta
 
@@ -27,6 +28,8 @@ Execute approved plans faster and with less model context overhead. Multiple app
 
 **F04 — Concurrent operation in existing Workbench.** Existing queue and Implementation master/detail must accurately show multiple active plans/tasks, task progress and blockers and permit exact eligible task start, active Run cancellation and blocked-task recovery. Preserve current/historical distinction, task selection, navigation and existing Acceptance behavior; adapt only consumers demonstrably affected by singular assumptions. No new dashboard, header redesign, dependency editor, metrics UI or independent control plane.
 
+**F05 — Governed application-wide agent instruction and discipline defaults.** Every AI-assisted workflow operation uses a shipped, best-practice default instruction set appropriate to its existing stage/role and the disciplines actually involved in its assigned work. Work kind alone is not sufficient: one CHANGE can require research, functional requirements, solution design, planning, UI/UX, backend/software engineering, DevOps, documentation and QA/QC. Provide reusable specialist methods/skills alongside the stage/role decision instructions; select only applicable ones, including multiple disciplines when justified, without copying a full discipline prompt into every stage. Reuse existing WorkItem kind/schema, stage, Run role/QA trigger, concern and signed task/authority facts; avoid a parallel classification system or inference from ambiguous task names. The operator can inspect and edit application-wide owned defaults and their applicable skill selection for future execution through governed existing UI; distinguish owned editable skills from external trusted integration skills that may only be inspectable/selected. Inspect the exact Order-submitted instructions/context and admitted skill identity for each actual Run/turn, including concurrent and historical work. No prompt or skill can override signed scope, stage authority, mechanical output/permission/verification or independent review. Edits must have explicit validated activation, deterministic identity, appropriate freshness/reapproval treatment if signed authority changes, and must not silently change active/retained invocation bindings. Retain actual execution evidence; never imply visibility of unobservable provider-side instructions.
+
 ## Acceptance criteria
 
 | Requirement | Minimum proof |
@@ -35,12 +38,13 @@ Execute approved plans faster and with less model context overhead. Multiple app
 | F02 | Representative plan uses existing task contract, genuine parallel opportunities, no unnecessary serial edges, no unsafe overlap, dependency on another task's candidate bytes or joint correctness claim that separate candidate verification cannot establish; R3 rejects invalid decomposition. |
 | F03 | Actual model request for Builder/Reviewer/Remediator omits irrelevant signed material while retaining required authority, scope protections, role evidence and exact closure integrity. Compare aggregate input tokens/context on matched workload; no loss of correctness. |
 | F04 | Existing queue and master/detail show concurrent activity and exact task/Run controls, including blocked/active siblings, stale/historical selection, navigation and responsive/keyboard/theme regression. No false candidate acceptance or unrelated action target. |
+| F05 | Fresh installation has useful approved defaults for every applicable existing AI stage/role and representative disciplines; same CHANGE selects distinct stage methods and discipline skills, mixed concerns select only applicable set, QA/QC remains independent, unknown/missing required selection is explicit and governed. Show/edit an owned default, prove new admitted invocation uses the new exact version while active and historical invocations retain their bindings, inspect actual submitted turn including appended machine contract and exact admitted skills. Prove no authority/permission/validation bypass and no irrelevant specialist prompt injection. |
 
 Measure matched representative serial vs concurrent execution elapsed time and actual token expenditure where provider usage is available; otherwise distinguish measured prompt size from token/billing estimates. Prove positive overlap, less avoidable context and improved elapsed time without weakening verification. Use the matched-workload protocol in DESIGN D02.2: positive actual overlap, strictly less avoidable injected input on the materiality case and lower end-to-end elapsed time on the overlap case, with unchanged required correctness. Real token expenditure is measured only from available provider usage, not inferred from fixture payload length. No telemetry product or arbitrary percentage target. Confirm representative workload and feasibility after UAT.
 
 ## Scope/exclusions
 
-Only required changes to existing planning/context, scheduler/admission, exact task/Run effect and lifecycle semantics, and affected presentation/transport/verification. Retain original signed plan schema, eligibility-only dependencies, immutable baseline, task-owned candidates, existing candidate-set Acceptance, single daemon/SQLite owner, current roles, source-aware authority and verification. No mandatory material dependency transport, integrated candidate composition engine, graph editor, new priority/fairness policy, quotas, resource reservation subsystem, capacity UI, persisted scheduling state, migration or schema version unless an exact required fact cannot be represented and owner approves the minimum extension. A simple bounded execution limit using the existing configuration mechanism or deterministic default is sufficient; no new setting assumed. No unrelated lifecycle redesign, provider change or automatic delivery.
+Only required changes to existing planning/context, scheduler/admission, exact task/Run effect and lifecycle semantics, governed instruction/skill defaults and their editing/inspection, and affected presentation/transport/verification. No general-purpose agent builder, prompt marketplace, workflow editor, new work kind or arbitrary override hierarchy. Retain original signed plan schema, eligibility-only dependencies, immutable baseline, task-owned candidates, existing candidate-set Acceptance, single daemon/SQLite owner, current roles, source-aware authority and verification. No mandatory material dependency transport, integrated candidate composition engine, graph editor, new priority/fairness policy, quotas, resource reservation subsystem, capacity UI, persisted scheduling state, migration or schema version unless an exact required fact cannot be represented and owner approves the minimum extension. A simple bounded execution limit using the existing configuration mechanism or deterministic default is sufficient; no new setting assumed. No unrelated lifecycle redesign, provider change or automatic delivery.
 
 ## Failure/negative behavior
 
@@ -52,4 +56,4 @@ REFERENCE existing GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-DOC-CANONICAL-CONTRACTS,
 
 ## Open product/authority questions
 
-Post-UAT exact baseline and authority resolution; actual pinned provider and gate isolation; confirmation of the proposed fixed bounded capacity and existing aggregate/Resume semantics, practical matched workload and actual evidence. No new configurable capacity or public policy surface is required. No production expansion absent proven necessity. R2 admission requires actual post-UAT research and current owner reconciliation.
+Post-UAT exact baseline and authority resolution; actual pinned provider and gate isolation; confirmation of the proposed fixed bounded capacity and existing aggregate/Resume semantics, practical matched workload and actual evidence; F05 exact default/skill inventory, applicability and source/edit/activation/custody mechanism and pinned-runtime proof. No new configurable capacity or public policy surface is required. No production expansion absent proven necessity. R2 admission requires actual post-UAT research and current owner reconciliation.

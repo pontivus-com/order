@@ -8,17 +8,17 @@
 
 | Package | Dependency | Requirement/design | Objective / minimum forecast |
 |---|---|---|---|
-| A01 | accepted successor and admitted design | F01,F02 / D01 | Implement already-admitted canonical serial-law, planning/readiness and catalog changes; exact signed execution scope is fixed before approval, not an A01 decision. Retain task contract; no material dependency schema. |
+| A01 | accepted successor and admitted design | F01,F02,F05 / D01,D05 | Implement already-admitted canonical serial-law, planning/readiness and catalog changes; exact signed execution scope is fixed before approval, not an A01 decision. Retain task contract; no material dependency schema. |
 | A02 | A01 | F01 / D01,D03 | Adapt existing coordinator, exact task admission/continuation, capacity, recovery and affected aggregate transitions. Use existing per-task state, workspaces, provider and validation; remove global exclusion. Close E13–E17/E22–E27 admission/refill, Settings/account lifetime guards, exact task recovery, stale effects, provider startup and shutdown/gate isolation. |
-| A03 | A01 | F03 / D02 | Narrow existing task/role context material projection; retain full integrity and protected paths. Independently executable from A02 only if actual shared authority/execution owner conflicts resolved. |
-| A04 | A02 | F04 / D04 | Correct affected existing UI projection/commands and queue/master-detail states, including E19/E28 exact execution Resume and active-plus-blocked coherence. Reuse current surfaces. |
-| A05 | A02–A04 | F01–F04 / D01–D04 | Run required existing gates and targeted concurrent, context and UX proof; matched performance evaluation; independent QA and exact final acceptance. Author proof at owning package, not separate new test architecture. |
+| A03 | A01 | F03,F05 / D02,D05 | Narrow existing task/role context material projection; retain full integrity and protected paths. Independently executable from A02 only if actual shared authority/execution owner conflicts resolved. |
+| A04 | A02,A03 (F05 exact binding before inspection) | F04,F05 / D04,D05 | Correct affected existing UI projection/commands and queue/master-detail states, including E19/E28 exact execution Resume and active-plus-blocked coherence. Reuse current surfaces. |
+| A05 | A02–A04 | F01–F05 / D01–D05 | Run required existing gates and targeted concurrent, context and UX proof; matched performance evaluation; independent QA and exact final acceptance. Author proof at owning package, not separate new test architecture. |
 
 This is a responsibility forecast, not a mandate to create five signed tasks. Combine coupled work where baseline independence cannot be proved; split only when existing contract permits meaningful independent execution. Optimize the plan itself without assuming unimplemented concurrency. No native self-bootstrap.
 
 ## Requirement/design traceability
 
-F01 → A01/A02/A05; F02 → A01/A05; F03 → A03/A05; F04 → A04/A05. DESIGN I01–I17 is investigation inventory, not mandatory source modification. R3 checks actual complete affected consumers and proof, including explicit unchanged dispositions.
+F01 → A01/A02/A05; F02 → A01/A05; F03 → A03/A05; F04 → A04/A05; F05 → A01/A03/A04/A05 (A02 only where admission integration requires). DESIGN I01–I18 is investigation inventory, not mandatory source modification. R3 checks actual complete affected consumers and proof, including explicit unchanged dispositions.
 
 ## Module ownership/decomposition constraints and architecture-feedback checkpoints
 
@@ -44,7 +44,7 @@ Actual post-UAT baseline, admitted exact functional/design delta, complete reuse
 
 ## Minimum-change forecast
 
-Start from no new schema, migration, dependencies, state, settings, UI surfaces or provider. A new or changed semantic fact is allowed only if source/effect evidence proves existing capability insufficient for F01–F04 and DESIGN admits the narrow correction. Do not turn the integration inventory into implementation scope. Measure representative work without adding a telemetry product.
+Start from no new schema, migration, dependencies, state, settings, UI surfaces or provider. A new or changed semantic fact is allowed only if source/effect evidence proves existing capability insufficient for F01–F05 and DESIGN admits the narrow correction. Do not turn the integration inventory into implementation scope. Measure representative work without adding a telemetry product.
 
 ## Verification contract
 
@@ -76,6 +76,10 @@ Gate bindings observed in current manifest (confirm after UAT): A01 foundation/c
 | G06 plan | A01–A05 exact anticipated symbols, replacements, checkpoints, existing gate and test owners | Accepted baseline, admitted owner decisions, final exact signed task block and independent R3 not yet present |
 
 Do not sign off any unresolved row. Post-UAT predecessor and proof are actual blockers, not delegated implementation choices. R1 revalidates factual prerequisites; DESIGN confirms or narrowly corrects candidate decisions on evidence; PLAN binds exact scopes and gates; R3 independently rejects missing proof/authority or returns to its owner. This section is a preparatory completion ledger, not a second readiness artifact or READY_FOR_SIGNOFF.
+
+### F05 scope integration — additional investigation, not new executable tasks
+
+Retain A01–A05 as responsibility forecasts. A01 resolves actual permanent default/skill ownership, shipped method content and applicable existing PLAN/R3 instructions; governing decisions belong to R2/DESIGN before approval, not the implementation worker. A03 extends existing stage.ts/execution.ts prompt builders, authority.ts/run.ts identity and evidence, shell/opencode.ts actual skill admission only as required, with approved default source/installer ownership and exact binding; coordinate shared A02 effects. A04 extends existing Settings/Markdown/Technical Context and necessary canonical HTTP/command owners for owned default edit/activation and exact read-only invocation inspection. A05 proves representative stage/discipline selection, multi-discipline work, default content quality, real skill admission and non-applicable omissions, edit conflicts, stable concurrent and historical bindings, actual submitted prompt and unchanged permissions/output/verification. No new work package, agent registry, pipeline or separate UI system. Existing gate union applies to actual affected concerns. Exact source/skill inventories, shipped texts, deterministic selection, version and edit/activation contracts, actual UI state and runtime proof remain unresolved F05 design gates; do not sign off until independently closed. Preserve original F01–F04 acceptance and post-UAT prerequisite.
 
 ## Canonical order-tasks block
 

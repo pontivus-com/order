@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Record the operator-directed fifth parallel-execution requirement for application-wide best-practice stage/role instructions and applicable discipline skills, governed editing and exact invocation inspection; investigate reuse of existing prompt, skill, evidence and Workbench owners before design admission. No production change.
+
 - Refine the narrow parallel-execution addendum's G01–G06 specification gaps: proposed bounded dispatch/tick and Resume semantics, existing PLAN/R3 enforcement, exact signed context selection, selected-task Workbench interactions, pinned OpenCode feasibility gate and task-level owner/test/gate forecasts. Preserve four requirements and five work packages; no runtime or readiness claim.
 
 - Audit the existing WorkItem/task/Run workflow state machine for the parallel-execution addendum, preserving stage order and exact sign-off/Acceptance while closing concurrent transition, invalidation, recovery and observation obligations. No new requirements or state model.

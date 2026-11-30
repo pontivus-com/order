@@ -2,7 +2,7 @@
 
 # Minimum-delta solution design — preparatory direction
 
-**Status:** deliberately narrowed design direction, not admitted DESIGN or executable specification. Finalize only after accepted post-UAT R1 and functional design. Research E01–E29 is the reuse-first factual basis. No new model presumed.
+**Status:** deliberately narrowed design direction, not admitted DESIGN or executable specification. Finalize only after accepted post-UAT R1 and functional design. Research E01–E35 is the reuse-first factual basis. No new model presumed.
 
 ## Requirement-to-solution map
 
@@ -12,6 +12,7 @@
 | D02 | F03 | Existing authority projection narrowed to task/role |
 | D03 | F01 | Existing lifecycle, validation, recovery and candidate-set integrity under overlap |
 | D04 | F04 | Existing Workbench, exact commands and projections |
+| D05 | F05 | Existing stage/role prompt, discipline skill, edit and inspection boundaries (investigation) |
 
 ## Canonical owner/affected boundaries
 
@@ -111,6 +112,29 @@ Queue retains existing project list and navigation. For visible current EXECUTIO
 
 R1/DESIGN must run a focused actual pinned OpenCode v2.2.6 (or exact accepted successor pin) probe before final task sign-off. Use existing productive admission and Drive fixtures: four simultaneous isolated workspaces/processes sharing existing persistent OpenCode state, unique actual ports/session/registry/controller correlation, distinct native read/edit/tool inputs and evidence, exact signed instruction/permission/credential binding. Keep all four productive turns genuinely overlapping with a controlled barrier, cancel one during active work and one during delayed admission, prove only its process/session/config is cleaned, others complete with no cross-session results, workspace leakage, store locking/corruption or credential mutation. Prove concurrent required gate invocation with existing isolated workspace/environment and test state/scratch roots, or narrowly serialize the exact unsafe shared effect. Use scratch/controlled test account; no live credential changes. Fix only existing harness correlation where needed for the probe under separately authorized verification work; do not alter production provider or pin to make probe pass. Record exact binaries, commands, state identities, overlap, terminal results and negative proof against accepted UAT commit. If failure, return to DESIGN with actual mechanism and smallest necessary correction; no automatic database split/provider replacement or wider scope. No actual probe has been executed in this documentation change.
 
+### D05 — Application-wide stage instructions and discipline skills (investigation direction, not admitted design)
+
+Do not introduce another harness. Extend the existing stagePrompt, executionPrompt, renderArtifacts, authority selection, OpenCode productive admission and Run evidence owners; preserve mechanical permission, event schema, output-contract and validation code. Resolve application-wide shipped defaults and one editable current source per instruction/skill at the owning canonical concern. No copy of governing P1–P7 meaning in editable method prose. No new provider, generic prompt engine or arbitrary template DSL. F05 requires actual default content authoring and validation, not just moving strings out of code.
+
+Distinguish **workflow responsibility** (what decision may be made) from **discipline** (how specialist work is performed). Candidate minimum reusable coverage, to validate against actual existing skills before creating any:
+
+| Existing workflow responsibility | Default method | Applicable reusable disciplines (examples, not mandatory new skill IDs) |
+|---|---|---|
+| R1, including defect/audit/investigation | Evidence gathering, root cause, uncertainty, audit criteria | Repository investigation, domain research, architecture/UI/operations analysis as needed |
+| R2 | Functional intent, scope, observable acceptance, negative cases | Requirements engineering, UX/product analysis where relevant |
+| DESIGN | Reuse-first architecture, integration, failure and tradeoffs | Backend/data/API, UX/UI, DevOps/security, documentation design as relevant |
+| PLAN | Cohesive task decomposition, dependencies, authority and verification | Implementation planning plus applicable specialist estimation/effect boundaries |
+| R3 | Independent readiness and authority/traceability review | Applicable specialist feasibility/quality review; not implementation |
+| BUILDER / REMEDIATOR | Exact signed task or proven defect, minimum change | Software engineering, UI implementation, DevOps, tests or documentation according to signed scope |
+| REVIEWER including QA submissions | Independent QC against task/criteria; exact QA finding assessment when bound | Relevant code/architecture, UI/UX, operational, documentation and verification disciplines |
+| Existing checkpoint/retry/format repair | Exact causal continuation or format-only repair | Retain applicable original Run binding; no fresh discipline inference or broadened authority |
+
+Use one stage/role default with reusable discipline selection, rather than an exhaustive kind × stage × discipline prompt matrix. Work kind/schema differentiates applicable intent (e.g. audit vs defect R1), not a substitute for stage or discipline. Resolve mapping from existing concerns/authorityRefs/acceptanceRefs/objective/signed scope and stage/role/QA facts. Concern IDs are project-defined; do not globally equate Order's ui/foundation etc. with arbitrary external project IDs. Require exact explicit applicability at existing owner, not opaque LLM free-text routing. If a missing binding fact is indispensable, demonstrate with actual case and approve only smallest existing-contract extension before PLAN. No requirement to invent a discipline registry or mandatory new task field.
+
+Application-wide shipped defaults must be available without per-project prompt setup. Operator editing targets owned method sources and applicable skill assignment, not authoritative runtime output or arbitrary external provider skills. Investigate existing Markdown save/hash/conflict, Settings ownership and installation/package custody; choose minimum existing surface extension. Existing WorkItemContext/Run evidence should show exact instruction and skill identity and actual submitted prompt per turn (including final shell protocol addition and repair), with read-only historical inspection, honest provider-side visibility limits, access protections and no secrets exposure. Bind effective instruction/skill revision at appropriate admission boundary; keep active Run/continuation stable, preserve exact Approval/task authority and historical hashes, and explicitly reconcile future edits with sign-off/freshness when material governing content changes. Do not silently substitute a newer default in an existing signed invocation chain. Prefer existing artifact/evidence custody and version identity; prove exact needed carrier before adding any schema. Resolve external/native skill actual content/version/visibility and admission per pinned OpenCode, select only applicable admitted skills without bypassing trusted integration constraints. No new standalone configuration subsystem. Existing D02 task-material projection stays independent of complete signed closure and protections.
+
+Final DESIGN must identify exact owned default resources and their contents, actual skill sources and minimal applicable selection law, existing editor/activation/identity/retention and provider binding, actual prompt capture including output/repair and UI read/edit states, plus installation/upgrade/default preservation and negative tests. Validate default method quality against representative real work and F01–F04; no claim of best practice from a label or a shipped empty template. E30–E35 are investigation evidence, not proof of feasibility. No final F05 design or production work authorized yet.
+
 ## Contracts/state/data-flow changes
 
 Current signed PLAN -> existing materialized tasks -> existing eligibility -> bounded atomic admission -> independent existing task Run/role loop -> existing task proof -> existing aggregate candidate-set Acceptance. Preserve immutable approval/candidate histories. No migration, dependency schema or persisted state/event addition asserted; the existing execution Resume command body and tick acknowledgment semantics are the two necessary command-contract deltas. If an exact required missing fact or command is demonstrated, document why reuse fails and resolve minimal canonical change before PLAN.
@@ -136,8 +160,9 @@ Current signed PLAN -> existing materialized tasks -> existing eligibility -> bo
 | I15 | Existing components/theme/reference atlas | REUSE; update impacted derived captures and assertions only. |
 | I16 | Existing required productive certification | EXTEND targeted concurrency and context/performance scenarios and fixed Drive instance correlation for actual parallel providers; no new harness architecture. |
 | I17 | Canonical refs/catalog/installation/delivery | CHECK exact changed semantics, update only affected pins/material; preserve existing delivery. |
+| I18 | Existing prompt/skill defaults, admission, editing and exact turn evidence | CHECK E30–E35 and D05; extend only required current owners, including installation and Workbench. |
 
-Post-UAT investigation must prove each disposition against actual producer/carrier/consumer and effects, including negative paths. CHECK is unresolved, not authorization; settle as REUSE/EXTEND/NOT IMPACTED. Any extension must trace to F01–F04 or existing binding invariant and show why no-change/reuse is insufficient.
+Post-UAT investigation must prove each disposition against actual producer/carrier/consumer and effects, including negative paths. CHECK is unresolved, not authorization; settle as REUSE/EXTEND/NOT IMPACTED. Any extension must trace to F01–F05 or existing binding invariant and show why no-change/reuse is insufficient.
 
 ## Decisions/rationale/rejected alternatives
 
@@ -153,4 +178,4 @@ Exact task-local effects must not affect other tasks, except actual approval-wid
 
 ## Validation obligations
 
-Targeted actual overlap at both dimensions, dependency/capacity/duplicate checks, isolated workspaces/provider/gate effects, scoped failure/cancel/restart, aggregate/Acceptance races, minimal context/full closure integrity and existing Workbench exact action identity; matched serial/concurrent workload and prompt economy. Reuse post-UAT mandatory verification; no new certification framework. Final DESIGN must prove actual affected edges before signed PLAN. Research E13–E29 bind the explicit end-to-end audit corrections; use the accepted post-UAT successor to confirm/refine them. No broader requirement is introduced.
+Targeted actual overlap at both dimensions, dependency/capacity/duplicate checks, isolated workspaces/provider/gate effects, scoped failure/cancel/restart, aggregate/Acceptance races, minimal context/full closure integrity and existing Workbench exact action identity; matched serial/concurrent workload and prompt economy. Reuse post-UAT mandatory verification; no new certification framework. Final DESIGN must prove actual affected edges before signed PLAN. Research E13–E29 bind the explicit end-to-end audit corrections; use the accepted post-UAT successor to confirm/refine them. F05 is the sole additional operator-directed requirement; D05 remains investigation direction pending exact design.
