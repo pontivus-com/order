@@ -7,6 +7,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 ## [Unreleased]
 
 - Define the mandatory post-UAT 0.6.0 parallel execution and governed instruction addendum: concurrent task admission/lifecycle, baseline-independent planning, minimum task context, existing Workbench controls, independently editable workflow prompts/discipline skills and exact invocation evidence. Document implementation and verification scope; no production change or sign-off claimed.
+- Specify post-UAT parallel source batches, final-only executable verification and independently runnable test cases with script-only aggregation and exact complete-gate evidence.
+- Designate release/v0.6.0 as the exclusive remaining campaign working branch; prohibit additional campaign branches and stacked PRs, retaining final verified public PR delivery.
 - Require concise, unique-anchor documentation replacements and complete pre-commit audits, with mandatory atomic Git Data API change sets in remote editing environments.
 
 - Reconstruct the compact Workbench header, guarded Project navigation/switching and exact document-oriented proposal review, preserving safe structured Markdown, exact byte/patch and independent mutation admission.

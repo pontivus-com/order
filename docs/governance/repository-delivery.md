@@ -37,9 +37,11 @@ This includes:
 - version/changelog metadata;
 - emergency/revert corrections.
 
-Every change is made on a short-lived branch and ultimately delivered through a pull request targeting `master`. When the operator explicitly designates one existing working branch for an in-flight release campaign, supporting work for that campaign may use stacked pull requests targeting that branch. All such work converges through the campaign's single integration PR to `master`; it must not be delivered independently to `master` or delivered twice. The same PR audit, exact-candidate verification, scope/authority and operator decision boundaries apply to stacked integration. An integration target does not itself confer execution authority or waive an existing sign-off.
+Changes use short-lived branches and pull requests, except for the explicit 0.6.0 campaign designation below. Other operator-designated campaign integration targets may use stacked PRs under the ordinary PR audit, verification, authority and operator decision boundaries. All work ultimately reaches `master` through a pull request.
 
-The PR is the durable review/audit boundary. Chat approval, an agent plan, a successful local test run or write access does not create a direct-push exception.
+**Binding 0.6.0 campaign branch designation (operator, 2026-11-30):** `release/v0.6.0` is the sole working and integration branch for all remaining Order 0.6.0 work, including documentation, governance, implementation, tests, configuration and remediation. Do not create, reopen or use feature, fix, documentation, post-UAT, UAT, batch, supporting or other remote branches or stacked PRs for this campaign. Delegate through detached local worktrees or local patches; one coordinator audits and publishes coherent, non-force commits to `release/v0.6.0` with an expected-head check. Campaign source commits and their review records are the internal audit boundary; no separate internal PR is required. Consolidate already-prepared source-only documentation through the existing internal PR after complete diff review, subject to actual GitHub merge requirements, and retire its source branch. This is source publication, not a separate executable milestone, verification or acceptance. The remaining campaign converges through a single final integration PR from `release/v0.6.0` to `master`, with all required exact-candidate verification and explicit operator disposition. The designation grants no product scope or signed-task authority and waives no final gate. Only the operator may change this designation.
+
+The public delivery PR is the durable review/audit boundary. No campaign designation, chat approval, agent plan, local test result or write access permits direct delivery to `master`.
 
 Permitted branch prefixes are:
 
@@ -64,7 +66,7 @@ Branches are deleted after merge/closure unless a specific release/recovery inve
 
 ## 3. Pull request contract
 
-Every non-release PR must:
+Every non-release PR must satisfy the following contract, except for the existing source-only internal consolidation under §2:
 
 1. start from current `master`, or from the explicitly designated in-flight campaign integration target under §2; stale supporting candidates must reconcile the current target before merge;
 2. contain one cohesive change/work package;
@@ -255,7 +257,7 @@ A submitted review may provide additional evidence, but review presence or revie
 For repository implementation work, schedule remote PR verification at the relevant implementation/evidence milestones, not at every intermediate commit, correction, or conversational handoff.
 
 - Derive milestones from the governing implementation plan and its mandatory checkpoint, dependency, and acceptance boundaries. For ordinary work without a prescribed sequence, use coherent implementation batches and exact-candidate pre-merge verification. Do not add arbitrary verification stops between those boundaries.
-- Complete related authorized implementation and test changes as a batch. Create coherent intermediate commits without advancing the PR branch ref; publish the accumulated fast-forward commit sequence once at the next required milestone. Preserve the exact signed scope and ordinary PR audit trail.
+- Complete related authorized implementation and test changes as a batch. Publish coherent fast-forward commit sequences at the governed source/evidence milestones on the authorized working branch; preserve exact scope and attributable audit evidence. For the §2 campaign designation, source publication on the working branch is not an executable verification milestone. The admitted PLAN owns final-only execution, subject to mandatory signed checkpoints.
 - Perform source review, diff/scope checks and available focused local checks during implementation. Do not substitute source review for a required executable check. A mandatory P7 in-task checkpoint or phase-local evidence/acceptance dependency must still be satisfied before the dependent work begins; when remote execution is necessary, that boundary is a valid CI milestone.
 - Do not dispatch or rerun full CI solely to verify every small edit or poll an unfinished run as an implementation activity. Continue independent authorized work while verification runs where the governing dependencies permit. Consolidate related failure analysis and corrections into a single repair batch before rerunning the applicable verification; do not weaken tests or knowingly advance past a failed prerequisite.
 - Retain results against the exact candidate and milestone. Any change invalidating required evidence must be reverified at the next applicable boundary; never carry a stale PASS forward as current proof. Final PR verification, explicit human acceptance where required, and release verification remain mandatory against the exact admitted candidate.
@@ -282,7 +284,7 @@ Workflow dependencies/actions must be immutable-pinned and added to the external
 
 The agent-only temporary GitHub Actions exception owned by `GW-DOC-AGENT-OPERATING-RULES-V1` remains valid under this public-delivery model.
 
-Temporary workflows may be added to the current PR branch when an already-authorized implementation or verification action cannot be performed through the available local/runtime/connectors.
+Temporary workflows may be added to the authorized working branch when an already-authorized implementation or verification action cannot be performed through the available local/runtime/connectors; §2 and the admitted PLAN constrain branch and execution cadence.
 
 They are distinct from the permanent `.github/workflows/ci.yml` and `.github/workflows/release.yml` owned by this standard:
 
