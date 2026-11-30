@@ -206,6 +206,48 @@ One coordinator manages the batches of §4.2. The coordinator is an operating ro
 
 **Reporting.** Per batch: `ADMITTED` or `RETURNED`, the deciding criterion, the exact evidence inspected, and the remaining items. Coordinator verdicts are admission control; they are not technical PASS and not acceptance.
 
+### 4.4 Verification selection and cost discipline
+
+The full ordinary suite is an **integration** suite, not a unit suite: it builds Git repositories, SQLite state and provider processes per test. Running all of it per edit is the wrong instrument and does not scale. Selection is therefore part of the binding method, and running the wrong tier is a process defect even when it passes.
+
+| Tier | Owner files | Purpose | When |
+|---|---|---|---|
+| 0 pure | `core`, `markdown-proposal`, `workbench-presentation`, `required-report` | canonical law, parsing, presentation classification | every edit to the owning module, seconds |
+| 1 effect | `shell`, `sqlite`, `order-migration` | shell/SQLite/migration effects | edits to those owners, under a minute |
+| 2 integration | `daemon` | in-process daemon, HTTP, lifecycle, roles | the affected area only; whole file at a batch gate |
+| 3 transaction | `installer` | real installer transaction, rollback, migration | installer/setup/readiness edits; whole file at a batch gate |
+| 4 sensors | `architecture`, `certification` | scope, ownership, fitness, identity | every commit, seconds |
+| 5 external | `opencode`, productive certification, browser | pinned provider, required identities, rendered UI | batch gate or candidate verification only |
+| 6 required | required-verification entrypoint | the 121 mandatory identities | final candidate only |
+
+Rules:
+
+1. **Default per-edit command** is `node node_modules/vitest/vitest.mjs related <changed files>` or the tier-0/1 file that owns the change. It must finish in seconds.
+2. **Batch gate** is the tier-0..4 files the batch can affect. It is not the whole suite.
+3. **Whole ordinary suite** runs only when a batch is proposed for admission and the coordinator requires a cross-batch signal, and then once.
+4. **Tier 5** runs at batch gate where the batch touches those owners; **tier 6** runs only on the final candidate.
+5. A run whose expected duration exceeds two minutes must name the file, the purpose and the budget before it starts.
+6. Agents receive an explicit file whitelist and a wall-clock budget with the task. An unbounded "run the tests" instruction is a briefing defect by the coordinator.
+7. The installer suite refuses a dirty checkout, so its tier-3 run is scheduled after the commit, never used as an edit loop.
+
+**Module → selection map.** An edit selects the row that owns it, not the suite.
+
+| Changed production owner | Test selection | Typical cost |
+|---|---|---|
+| `src/core/{contracts,canonical,governance,authority-selection,lifecycle,work-item-source}.ts` | `tests/core.test.ts`, `tests/architecture.test.ts` | seconds |
+| `src/core/markdown-proposal.ts`, `ui/src/{DocumentChangeView,ProposalReview,workbench-presentation}.tsx?` | `tests/markdown-proposal.test.ts`, `tests/workbench-presentation.test.ts` | seconds |
+| `src/shell/{sqlite,runtime}.ts`, `src/installer.ts` migration | `tests/sqlite.test.ts`, `tests/order-migration.test.ts` | under a minute |
+| `src/shell/{project,setup,repository}.ts`, `src/daemon/settings.ts` | `tests/shell.test.ts`, `tests/installer.test.ts`, `tests/daemon.test.ts -t "repository\|root\|identity\|Settings\|readiness"` | 3–4 min |
+| `src/daemon/{authority,stage,run,coordinator}.ts` | `tests/daemon.test.ts -t "STAGE\|stage\|Run\|Approval\|authority\|context"` | 2–4 min |
+| `src/daemon/{execution,validation}.ts` | `tests/daemon.test.ts -t "V0\|V5\|V6\|BUILDER\|REVIEWER\|REMEDIATOR\|candidate"` | 2–4 min |
+| `src/shell/opencode.ts` | `tests/opencode.test.ts` (pinned provider, tier 5) | minutes |
+| `ui/src/**` | `tests/workbench-presentation.test.ts`, `tests/browser.spec.ts -g "<surface>"` | seconds to minutes |
+| `tests/**` harness owners | `tests/required-report.test.ts`, `tests/architecture.test.ts` | seconds |
+| `docs/**` | `tests/architecture.test.ts`, `tests/certification.test.ts` | seconds |
+| `.github/workflows/**`, `pontivus-order.toml` | `tests/architecture.test.ts`, `tests/certification.test.ts` | seconds |
+
+**Known scaling defect (tracked, B-TEST).** `tests/daemon.test.ts` is one file of 106 integration tests and dominates wall clock because Vitest parallelises files, not tests inside a file. It must be split by concern (admission, Settings/activation, source, Approval, stage/continuation, execution/validation, recovery) behind one shared test-support fixture, so file-level parallelism applies and a batch pays only its own area. Until that split lands, tier 2 is selected by name filter, never wholesale.
+
 ### Expected source/test surfaces (forecast, not authorized scope)
 
 - Header: ui/src/app.tsx, ui/src/primitives/WorkbenchToolbar.tsx, WorkbenchAppShell.tsx and WorkbenchUtilityLink.tsx if required by approved composition, theme.css, browser/certification and reference atlas/manifest.
