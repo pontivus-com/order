@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Audit the four-requirement parallel execution addendum end to end against existing coordinator, readiness/configuration, recovery, provider, gates, authority, Workbench and certification paths; clarify required minimal integration corrections and existing capabilities to reuse. No new functional scope or runtime change.
+
 - Narrow the separate 0.6.0 parallel execution addendum to four functional deltas grounded in existing task/Run, approval, workspace, context, lifecycle and Workbench owners; remove speculative dependency composition, scheduling/persistence and UI expansion. Retain conditional integration-impact assessment and post-UAT design admission.
 
 - Add substantive preparatory research, functional requirements, candidate solution design and implementation work-package/verification drafts for the separate 0.6.0 parallel implementation addendum, including explicit producer/carrier/consumer integration closure and complete Workbench scope. Final design admission and exact signed PLAN remain blocked on the accepted post-UAT baseline; no implementation or executable proof implied.

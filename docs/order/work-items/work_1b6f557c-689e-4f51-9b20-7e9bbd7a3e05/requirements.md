@@ -6,7 +6,7 @@
 
 ## P2 intent and R1 factual basis
 
-Execute approved plans faster and with less model context overhead. Multiple approved WorkItems and multiple independently executable tasks within each WorkItem must progress concurrently, using the existing task, Run, approval, workspace and verification model. See research E01–E12. Remove contradictory serial-only P2/P3 restrictions at the existing owners; do not reconstruct product architecture.
+Execute approved plans faster and with less model context overhead. Multiple approved WorkItems and multiple independently executable tasks within each WorkItem must progress concurrently, using the existing task, Run, approval, workspace and verification model. See research E01–E21. Remove contradictory serial-only P2/P3 restrictions at the existing owners; do not reconstruct product architecture.
 
 ## Functional authority disposition ledger
 
@@ -19,7 +19,7 @@ Execute approved plans faster and with less model context overhead. Multiple app
 
 ## Required observable outcome/delta
 
-**F01 — Concurrent execution.** The existing coordinator can progress multiple approved WorkItems and multiple eligible independent tasks in each, simultaneously, under a bounded capacity. Reuse existing dependency eligibility, independent task/Run identities, isolated checkouts, role continuation, validation, retry budgets and exact Approval/candidate-set semantics. Remove unrelated global execution exclusion. Capacity is refilled promptly when eligible work exists. A task-local failure, cancel or retry cannot interrupt unrelated approved work; a genuine approval-wide authority or scope return remains approval-wide. Independent ready siblings may progress despite a task-local blocker; derive aggregate blocked/active meaning consistently from current facts. No new task state or broad lifecycle change is required by this intent.
+**F01 — Concurrent execution.** The existing coordinator can progress multiple approved WorkItems and multiple eligible independent tasks in each, simultaneously, under a bounded capacity. Reuse existing dependency eligibility, independent task/Run identities, isolated checkouts, role continuation, validation, retry budgets and exact Approval/candidate-set semantics. Remove unrelated global execution exclusion. Capacity is refilled promptly when eligible work exists, with available slots permitting both levels of concurrency rather than monopolization by one plan. A task-local failure, cancel or retry cannot interrupt unrelated approved work; a genuine approval-wide authority or scope return remains approval-wide. Independent ready siblings may progress despite a task-local blocker; derive aggregate blocked/active meaning consistently from current facts. No new task state or broad lifecycle change is required by this intent.
 
 **F02 — Parallel-efficient planning.** PLAN decomposes approved work into the minimum sufficient cohesive tasks, maximizing safe independent execution while avoiding needless fragmentation, redundant context and unjustified sequential dependencies. Each task remains independently executable and verifiable from the immutable Approval baseline; tightly coupled cumulative changes remain ordered internal steps of one task. Use existing dependsOn, scope/exclusions, authorityRefs, acceptanceRefs, concernIds, changeSurface and gates. R3 rejects unsafe independence, conflicting effects, unneeded serial edges, unsupported execution assumptions and excessive duplication. Do not invent dependency kinds or a new graph contract.
 
@@ -31,8 +31,8 @@ Execute approved plans faster and with less model context overhead. Multiple app
 
 | Requirement | Minimum proof |
 |---|---|
-| F01 | Actual simultaneous execution of at least two independent tasks in one approved WorkItem and a task in another, with bounded capacity; same/different configured repository isolation where supported; dependency and admission refusal, capacity refill, task-local failure/cancel, restart, stale approval and exactly-once terminal/aggregate transitions. All existing verification and Acceptance law still holds. |
-| F02 | Representative plan uses existing task contract, genuine parallel opportunities, no unnecessary serial edges, no unsafe overlap or dependency on another task's candidate bytes; R3 rejects invalid decomposition. |
+| F01 | Actual simultaneous execution of at least two independent tasks in one approved WorkItem and a task in another, with bounded capacity; independent work in the same configured repository and across configured repositories; dependency and admission refusal, capacity refill, task-local failure/cancel, restart, stale approval and exactly-once terminal/aggregate transitions. All existing verification and Acceptance law still holds. |
+| F02 | Representative plan uses existing task contract, genuine parallel opportunities, no unnecessary serial edges, no unsafe overlap, dependency on another task's candidate bytes or joint correctness claim that separate candidate verification cannot establish; R3 rejects invalid decomposition. |
 | F03 | Actual model request for Builder/Reviewer/Remediator omits irrelevant signed material while retaining required authority, scope protections, role evidence and exact closure integrity. Compare aggregate input tokens/context on matched workload; no loss of correctness. |
 | F04 | Existing queue and master/detail show concurrent activity and exact task/Run controls, including blocked/active siblings, stale/historical selection, navigation and responsive/keyboard/theme regression. No false candidate acceptance or unrelated action target. |
 

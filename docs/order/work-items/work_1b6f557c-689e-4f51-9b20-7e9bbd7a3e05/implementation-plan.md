@@ -9,9 +9,9 @@
 | Package | Dependency | Requirement/design | Objective / minimum forecast |
 |---|---|---|---|
 | A01 | accepted successor and admitted design | F01,F02 / D01 | Reconcile affected canonical serial restrictions, planning/readiness and actual signed execution scope. Retain task contract; no material dependency schema. |
-| A02 | A01 | F01 / D01,D03 | Adapt existing coordinator, exact task admission/continuation, capacity, recovery and affected aggregate transitions. Use existing per-task state, workspaces, provider and validation; remove global exclusion. |
+| A02 | A01 | F01 / D01,D03 | Adapt existing coordinator, exact task admission/continuation, capacity, recovery and affected aggregate transitions. Use existing per-task state, workspaces, provider and validation; remove global exclusion. Close E13–E17 admission/refill, Settings/account lifetime guards, exact task recovery, stale effects, provider startup and shutdown/gate isolation. |
 | A03 | A01 | F03 / D02 | Narrow existing task/role context material projection; retain full integrity and protected paths. Independently executable from A02 only if actual shared authority/execution owner conflicts resolved. |
-| A04 | A02 | F04 / D04 | Correct affected existing UI projection/commands and queue/master-detail states. Reuse current surfaces. |
+| A04 | A02 | F04 / D04 | Correct affected existing UI projection/commands and queue/master-detail states, including E19 exact execution Resume and active-plus-blocked coherence. Reuse current surfaces. |
 | A05 | A02–A04 | F01–F04 / D01–D04 | Run required existing gates and targeted concurrent, context and UX proof; matched performance evaluation; independent QA and exact final acceptance. Author proof at owning package, not separate new test architecture. |
 
 This is a responsibility forecast, not a mandate to create five signed tasks. Combine coupled work where baseline independence cannot be proved; split only when existing contract permits meaningful independent execution. Optimize the plan itself without assuming unimplemented concurrency. No native self-bootstrap.
@@ -29,10 +29,10 @@ Reuse existing canonical owners, FCIS, SoC, DRY and strict typing. No DTOs, seco
 | Package | Forecast existing owners (confirm post-UAT) | Completion evidence |
 |---|---|---|
 | A01 | Existing P2/P3/P4/P6 docs, current refs and actual PLAN/R3 authoring consumers | Contradictory serial law removed; existing dependency/contract retained, exact owner and version trace. |
-| A02 | daemon/coordinator.ts, execution.ts, runtime.ts; core/lifecycle.ts; existing Run/SQLite/server/settings consumers only where proven | Actual bounded overlap and refill, exact admission/continuation, no duplicate claims, isolated same/different repo effects, task-local failure/restart and aggregate/QA correctness. |
-| A03 | daemon/authority.ts and execution prompt/render consumer; existing core selector if applicable | Actual role requests exclude irrelevant material; full integrity/permissions and historical context reconstitution intact. |
-| A04 | core/lifecycle.ts, ui/ExecutionWorkspace.tsx, WorkItemWorkspace.tsx, WorkItemQueue.tsx and affected exact HTTP/observation consumers | Concurrent active/blocked tasks visible, exact start/cancel/resume, stale/historical/focus and existing layout regression. No new UI surface. |
-| A05 | Existing core/daemon/provider/browser/installed certification and manifest verification owners | Required gates and targeted proof, equivalent workload timing/context/token results, actual installed evidence and final independent QA. |
+| A02 | daemon/coordinator.ts, execution.ts, runtime.ts; core/lifecycle.ts; existing Run/SQLite/server/settings consumers only where proven | Actual bounded overlap and refill, exact admission/continuation, no duplicate claims, isolated same/different repo effects, task-local failure/restart and aggregate/QA correctness. Guard Settings/account mutations between roles, exact ready-root/manual admission, cancel during delayed startup and gates, shutdown drain and no recovery of live Runs. |
+| A03 | daemon/authority.ts and execution prompt/render consumer; existing core selector if applicable | Actual role requests exclude irrelevant material; relevant PLAN/authority evidence retained, full integrity/permissions and historical context reconstitution intact (E18). |
+| A04 | core/lifecycle.ts, ui/ExecutionWorkspace.tsx, WorkItemWorkspace.tsx, WorkItemQueue.tsx and affected exact HTTP/observation consumers | Concurrent active/blocked tasks visible without false convergence; exact start/cancel/resume for multiple blockers/active siblings, stale/historical/focus and existing layout regression. No new UI surface. |
+| A05 | Existing core/daemon/provider/browser/installed certification and manifest verification owners | Required gates and targeted proof, equivalent workload timing/context/token results, actual installed evidence and final independent QA. Real pinned simultaneous processes with separate Drive correlation (E20), shared DB/session/permission isolation and exact cancellation; reuse existing test harness. |
 
 ## Required deletions/replacements
 
