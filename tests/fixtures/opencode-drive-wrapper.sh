@@ -4,6 +4,26 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")" && pwd)"
 real="$(cat "${root}/real-path")"
 
+# This branch belongs exclusively to the controlled external protocol
+# scenario. Refuse to use its private trust root outside the namespace.
+if [[ -f "${root}/console-protocol-root" ]]; then
+  scratch="$(cat "${root}/console-protocol-root")"
+  test "$(ip -o link show | cut -d: -f2 | tr -d ' ' | cut -d@ -f1)" = lo
+  test -z "$(ip -4 route show default)"
+  test -z "$(ip -6 route show default)"
+  cmp -s /etc/hosts "${scratch}/hosts"
+  unset OPENCODE_SIMULATE OPENCODE_DRIVE DRIVE_REGISTRY_DIR
+  unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+  export SSL_CERT_FILE="${scratch}/ca.pem"
+  export NODE_EXTRA_CA_CERTS="${scratch}/ca.pem"
+  export OPENCODE_CONFIG_CONTENT="$(bun -e '
+    const base=JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
+    const provider=JSON.parse(await Bun.file(process.argv[1]).text());
+    process.stdout.write(JSON.stringify({...base,update:"disable",providers:{...(base.providers??{}),"certification-local":provider}}));
+  ' "${scratch}/protocol-provider.json")"
+  exec "${real}" "$@"
+fi
+
 if [[ "${1:-}" == "serve" ]]; then
   merged="$(bun -e '
     const base = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
