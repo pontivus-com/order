@@ -15,7 +15,12 @@ const LlmController = await import(moduleUrl("node_modules/opencode-drive/src/dr
 
 const turns=[scenario,...scenario.continuations];
 const faultBudget=scenario.fault==="stall"?3_660_000:60_000;
+// OpenCode's bounded provider-retry schedule can exceed one minute before it
+// surfaces the transport error, so the disconnect fault keeps answering
+// retries for longer than its per-request budget.
+const disconnectRetryBudget=180_000;
 let faultStarted:number|null=null;
+let faultLastRequestAt=0;
 const total=turns.reduce((sum,turn)=>sum+turn.steps.length+1,0);
 let observed=0;
 let turnIndex=0;
@@ -46,6 +51,9 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
     if(faultStarted!==null&&turn===undefined){
       const fault=turns.at(-1)?.fault??"disconnect";
       record({kind:"fault-retry",id:request.id,index,fault});
+      // Retries are answered while the backend stays attached, so the
+      // provider observes an immediate transport error on every attempt.
+      faultLastRequestAt=Date.now();
       return fault==="stall"
         ? LlmController.response(Llm.pause(faultBudget),Llm.disconnect())
         : LlmController.response(Llm.disconnect());
@@ -93,6 +101,7 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
     }
     if(turn.fault!==undefined){
       faultStarted=Date.now();
+      faultLastRequestAt=faultStarted;
       record({kind:"fault-request",fault:turn.fault,id:request.id,startedAt:faultStarted});
       turnIndex++; stepIndex=0;
       return turn.fault==="disconnect" ? LlmController.response(Llm.disconnect()) :
@@ -119,13 +128,26 @@ const program=Effect.scoped(Effect.gen(function*(){
       attached=true;
       yield* Effect.promise(()=>Bun.write(join(harness,"drive-compatible"),"attached\n"));
       if(scenario.fault!==undefined){
-        // A fault scenario has no productive settlement: the single matched
-        // fault request is the whole controlled exchange. Retiring the backend
-        // at that point makes the real product classify the transport loss
-        // instead of letting the provider retry against a still-open fixture.
+        // A fault scenario has no productive settlement: the matched fault
+        // request is the whole controlled exchange. For a disconnect, keep the
+        // controlled backend attached until the provider stops asking so every
+        // retry receives an immediate transport error. Retiring the backend
+        // here instead leaves retries waiting on a backend with no client; the
+        // provider never reaches its retry limit and the product cannot
+        // classify the loss until the harness tears the daemon down. A stall
+        // retires immediately so the production timeout is observed without an
+        // extended retry cycle.
         const faultDeadline=Date.now()+faultBudget;
         while(faultStarted===null&&Date.now()<faultDeadline)yield* Effect.sleep("10 millis");
         if(faultStarted===null)return yield* Effect.die(new Error("fault request was not observed"));
+        if(scenario.fault==="disconnect"){
+          // The provider retry schedule is capped at ten seconds between
+          // attempts; a longer quiet window proves no retry is still pending.
+          const quietMillis=15_000;
+          const retryDeadline=Date.now()+disconnectRetryBudget;
+          while(Date.now()<retryDeadline&&Date.now()-faultLastRequestAt<quietMillis)
+            yield* Effect.sleep("10 millis");
+        }
         yield* attachment.detach();
         yield* controller.shutdown();
         yield* Effect.promise(()=>Bun.write(join(harness,"settled"),"settled\n"));
