@@ -21,7 +21,11 @@ function commandVersion(command: string): string {
 function outside(root: string, path: string): string {
   const actual = realpathSync(path);
   const rel = relative(root, actual);
-  if (!rel || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep))) {
+  // Outside means a parent ("..") or an unrelated path; the candidate root and
+  // every descendant are rejected. A parent directory is a valid provisioning
+  // location and must not be mistaken for containment.
+  const within = rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep));
+  if (within) {
     throw new Error("Certification dependencies and evidence must be outside candidate: " + actual);
   }
   return actual;

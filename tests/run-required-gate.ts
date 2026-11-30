@@ -29,7 +29,10 @@ async function main():Promise<void>{
   const identity={head,patchSha256:before.patchSha256,changedPaths:before.changedPaths};
   const temp=realpathSync(process.env.RUNNER_TEMP||tmpdir());
   const rel=relative(root,temp);
-  if(!rel||(!isAbsolute(rel)&&rel!==".."&&!rel.startsWith(".."+sep)))throw new Error("gate scratch must be outside candidate");
+  // A parent directory (or any unrelated path) is a valid scratch location;
+  // only the candidate root and its descendants are rejected.
+  const within=rel===""||(!isAbsolute(rel)&&rel!==".."&&!rel.startsWith(".."+sep));
+  if(within)throw new Error("gate scratch must be outside candidate");
   const scratch=mkdtempSync(join(temp,"order-required-gate-"));
   // Publish the invocation-owned directory before any gate effect, so even
   // a thrown startup error or timeout leaves diagnostic evidence uploadable.
