@@ -1,0 +1,124 @@
+name: Post-UAT verification (temporary scaffolding)
+
+# TEMPORARY execution scaffolding. Runs only the already-authorized required
+# verification on the exact pinned toolchain because the long integration
+# suites cannot complete reliably on the local runtime. Removed after the
+# evidence is obtained (AGENTS.md temporary GitHub Actions operational
+# scaffolding).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: required-verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      CI: "1"
+      PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state
+      PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
+      PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: /tmp/pontivus-order-opencode-drive
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@v4
+
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: Install exact OpenCode
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/pontivus-order-opencode
+          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.2.6
+          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.2.6"
+
+      - name: Install exact OpenCode Drive verification tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          mkdir -p "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          cd "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          printf '{"private":true,"type":"module"}\n' > package.json
+          bun add --exact opencode-drive@2.4.1 effect@4.0.1
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/opencode-drive/package.json').version")" = "2.4.1"
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/effect/package.json').version")" = "4.0.1"
+
+      - name: dependency-lock
+        run: bun ci
+
+      - name: typecheck
+        run: bun run tsc --noEmit
+
+      - name: Install Playwright Chromium
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+
+      - name: build
+        run: node node_modules/vite/bin/vite.js build
+
+      - name: daemon integration suites
+        run: >
+          node node_modules/vitest/vitest.mjs run
+          tests/daemon.test.ts
+          tests/daemon-authority.test.ts
+          tests/daemon-commands.test.ts
+          tests/daemon-execution.test.ts
+          tests/daemon-http-recovery.test.ts
+          tests/daemon-lifecycle.test.ts
+          tests/daemon-native-qa.test.ts
+          tests/daemon-readiness.test.ts
+          tests/daemon-runtime-observability.test.ts
+          tests/daemon-settings.test.ts
+          tests/daemon-source.test.ts
+          tests/daemon-task-contract.test.ts
+
+      - name: browser gate
+        env:
+          PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state
+        run: node node_modules/@playwright/test/cli.js test
+
+      - name: required productive certification suites
+        env:
+          PONTIVUS_ORDER_REQUIRE_OPENCODE_DRIVE: "1"
+        run: >
+          node node_modules/vitest/vitest.mjs run
+          tests/productive-certification.test.ts
+          tests/opencode.test.ts
+          tests/installer.test.ts
+
+      - name: Upload required certification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: post-uat-required-certification
+          path: |
+            /tmp/order-required-*
+          if-no-files-found: warn
+          retention-days: 14
