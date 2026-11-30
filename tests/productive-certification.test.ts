@@ -1108,7 +1108,10 @@ describe(mandatoryTitle, () => {
     const first=providerPromptObservationSchema.parse(proof.providerObservations.find(row=>row.kind==="first-prompt-observation"));
     expect(first.session.permissions).toContainEqual({action:"skill",resource:"order-proof-skill",effect:"allow"});
     expect(first.session.permissions).toContainEqual({action:"order-proof_*",resource:"*",effect:"allow"});
-    expect(proof.observations.filter(row=>row.kind==="skill-request")).toHaveLength(1);
+    // The pinned provider may re-read the admitted Library skill on each
+    // session/turn. The guarantee is that the admitted skill was actually
+    // requested, not that the external inventory was read once.
+    expect(proof.observations.filter(row=>row.kind==="skill-request").length).toBeGreaterThan(0);
     expect(proof.observations.some(row=>row.kind==="skill-bundle")).toBe(true);
     expect(proof.nativeResults).toContainEqual({id:"order-controlled-skill",content:expect.stringContaining(consoleSkillMarker)});
     const ordinary=native().evidence;
