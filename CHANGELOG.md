@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Complete the 17 previously unregistered required certification identities with substantive assertion bodies and supporting harness evidence, including a real model-binding provider fault, exact HTTP ingress guards, genuine frozen-v4 migration/rollback custody and a real pinned-Chromium rendered proposal/rejection scenario. Several identities remain guard/lineage-only where no genuine positive effect could be sourced without execution. Authored source only; no executable verification performed.
+
 - Reconcile the current canonical implementation-contract P7 boundary from the SQLite v4 schema to the productive v5 schema; retained v1–v4 owners and historical sections are unchanged. Source documentation only; no executable verification performed.
 
 - Complete a source-level T11.1 review of the remaining current canonical owners against the implemented source-aware authority, per-operation readiness and v5 custody delta. Corrected the one concrete contradiction and left owners without a contradiction unchanged. Record the outstanding required-certification identities, stale daemon expectations, open project-refs decision and absence of final technical/install/QA execution in the coverage audit. No verification or acceptance claim.
