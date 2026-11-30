@@ -740,14 +740,18 @@ export const LifecycleDocumentMaterial = ({
               items={[
               {
                 id: "repository-path",
-                label: "Repository path",
+                label: selectedArtifact.orderSource === undefined ? "Repository path" : "Order source path (read-only)",
                 value: selectedArtifact.repositoryPath,
               },
-              {
+              ...(selectedArtifact.orderSource === undefined ? [{
                 id: "workitem-documents",
                 label: "WorkItem documents",
                 value: git.workItemDirectory,
-              },
+              }] : [
+                {id:"order-ref",label:"Order authority",value:selectedArtifact.orderSource.ref},
+                {id:"order-version",label:"Versioned owner",value:selectedArtifact.orderSource.ownerVersion},
+                {id:"order-commit",label:"Order source commit",value:selectedArtifact.gitCommit},
+              ]),
               ]}
             />
             {planTasks === null ? null : planTasks.block === null ? (

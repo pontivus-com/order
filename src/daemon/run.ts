@@ -21,10 +21,7 @@ import {
   type WorkStage,
 } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import {
-  readCommittedFile,
-  readWorkingTreeFile,
-} from "../shell/repository.ts";
+import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 import {
   stopOpenCodeServer,
 } from "../shell/opencode.ts";
@@ -172,24 +169,38 @@ export const readReferencedEvidence = (
 export const renderArtifacts = async (
   workItem: WorkItem,
   artifacts: readonly ArtifactRef[],
+  stateRoot?: string,
 ): Promise<string> => {
   const chunks: string[] = [];
+  const orderGroups = new Map<string, ArtifactRef[]>();
+  const decoder = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
   for (const artifact of artifacts) {
-    const bytes = artifact.gitCommit === null
-      ? readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)
-      : await readCommittedFile(
-          workItem.repositoryRoot,
-          artifact.gitCommit,
-          artifact.repositoryPath,
-        );
-    if (sha256(bytes) !== artifact.sha256) {
-      throw new TypeError(
-        `ArtifactRef bytes no longer match before prompt rendering: ${artifact.repositoryPath}`,
-      );
+    if (artifact.workItemId !== workItem.id) throw new TypeError("context artifact belongs to another WorkItem");
+    if (artifact.orderSource !== undefined) {
+      const key = canonicalJson([artifact.repositoryPath,artifact.sha256,artifact.gitCommit,artifact.orderSource.ownerVersion]);
+      const group = orderGroups.get(key) ?? [];
+      group.push(artifact);
+      orderGroups.set(key,group);
+      continue;
     }
-    chunks.push(
-      `--- ${artifact.repositoryPath} [${artifact.role}/${artifact.authorityLayer ?? "none"}] ---\n${new TextDecoder("utf-8", { fatal: true }).decode(bytes)}`,
-    );
+    const bytes = await readArtifactBytes(stateRoot,workItem.repositoryRoot,artifact);
+    chunks.push("--- "+artifact.repositoryPath+" ["+artifact.role+"/"+(artifact.authorityLayer??"none")+"] ---\n"+decoder.decode(bytes));
+  }
+  for (const group of orderGroups.values()) {
+    const first = group[0]!;
+    const bytes = await readArtifactBytes(stateRoot,workItem.repositoryRoot,first);
+    for (const artifact of group) verifyOrderAuthorityBytes(artifact, bytes);
+    const bindings = group.map(artifact => artifact.orderSource!);
+    const ranges = bindings.flatMap(source => source.ranges).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+    const merged: [number,number][] = [];
+    for (const [start,end] of ranges) {
+      const last = merged.at(-1);
+      if (last !== undefined && start <= last[1]) last[1]=Math.max(last[1],end);
+      else merged.push([start,end]);
+    }
+    chunks.push("--- Order authority (read-only): "+first.repositoryPath+" ---\n"+
+      canonicalJson({sourceCommit:first.gitCommit,sha256:first.sha256,bindings})+"\n"+
+      merged.map(([start,end])=>decoder.decode(bytes.subarray(start,end))).join("\n\n"));
   }
   return chunks.join("\n\n");
 };

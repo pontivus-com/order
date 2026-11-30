@@ -2,7 +2,7 @@
 
 **Status:** Binding design standard
 **Canonical concern ID:** `GW-DOC-LIFECYCLE-CONTEXT`  
-**Versioned concern ID:** `GW-DOC-LIFECYCLE-CONTEXT-V2`  
+**Versioned concern ID:** `GW-DOC-LIFECYCLE-CONTEXT-V3`  
 
 ## 1. Purpose
 
@@ -98,7 +98,7 @@ Before invoking an agent, Order resolves:
 
 Concern applicability is resolved before authority projection according to [GW-DOC-TECHNICAL-ARCHITECTURE](../architecture/technical-architecture.md). Concerns are project-defined applicability metadata and do not create separate workflows.
 
-Authority applicability is deterministic. Every explicit `AuthorityRef` is first resolved by exact lookup through the validated project `pontivus-order.toml [refs]` map owned by [GW-DOC-CANONICAL-CONTRACTS §14](../contracts/canonical-contracts.md). A missing mapping is incomplete context; agents never search prose or infer the source of an identifier.
+Authority applicability is deterministic. Mandatory Order kernel, inherited defaults, exact schema pins and current integration law resolve only against the admitted Order distribution catalog. Project concern sources, precedence, overrides/extensions and R2 REFERENCE/DELTA owners resolve only through the validated target manifest and repository. Explicit stage/task refs resolve through the exact project binding when declared, otherwise through an exact admitted and applicable Order catalog binding. Preserve selection purpose until source resolution; a project alias cannot satisfy a mandatory Order pin, and the same spelling from both origins must not collapse. An invalid project binding never falls back. Unresolved or ambiguous authority is incomplete context; agents never search prose or infer a source. The carrier and exact closure law are owned by `GW-DOC-CANONICAL-CONTRACTS`.
 
 The applicable source set is the union of:
 
@@ -591,6 +591,8 @@ Freshness rules depend on lifecycle position:
 - pre-sign-off work may be returned to the owning stage for revalidation;
 - signed execution work becomes APPROVAL_STALE when material signed authority changes;
 - current repository/runtime evidence used by R1, R3, implementation preflight, or audit must be refreshed according to the stage's evidence needs.
+
+Current material comparison uses the source-aware semantic identity and freshness law in `GW-DOC-CANONICAL-CONTRACTS` §5–6. Origin, selected ref, owner version, source path, full byte hash and applicable ranges participate in Order material freshness; unrelated Order commit changes alone do not. A material difference returns through the earliest actual dependent stage/conformance lineage, not merely the layer label of the changed source. Historical Approval and terminal provenance remain immutable.
 
 A stale context is never silently used because it is cheaper.
 

@@ -22,6 +22,7 @@ import {
   ArtifactRefIdSchema,
   CommitWorkItemDocumentationSchema,
   ConnectRepositorySchema,
+  UpdateRepositoryGitIdentitySchema,
   DisconnectRepositorySchema,
   MigrateWorkItemDocumentRootSchema,
   CreateWorkItemSourceSchema,
@@ -120,6 +121,8 @@ import {
   availableOpenCodeModels,
   connectRepository,
   connectedRepositoryStates,
+  inspectRepositoryCandidate,
+  updateRepositoryGitIdentity,
   createCoordinatorRuntimeOwner,
   disconnectRepository,
   installationReadiness,
@@ -624,6 +627,8 @@ const routeApi = async (
     return jsonResponse(await installationReadiness(owner));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/repositories") {
+    const candidate = url.searchParams.get("candidateRoot");
+    if (candidate !== null) return jsonResponse([await inspectRepositoryCandidate(candidate)]);
     return jsonResponse(await connectedRepositoryStates(runtime.config));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/models") {
@@ -634,6 +639,11 @@ const routeApi = async (
       ConnectRepositorySchema.parse(await readJsonBody(request))
     );
     return jsonResponse(await connectRepository(owner, body));
+  }
+  if (request.method === "PUT" && url.pathname === "/api/settings/repositories/git-identity") {
+    const body = await parseRequest(async () =>
+      UpdateRepositoryGitIdentitySchema.parse(await readJsonBody(request)));
+    return jsonResponse(await updateRepositoryGitIdentity(owner, body));
   }
   if (request.method === "POST" && url.pathname === "/api/settings/repositories/disconnect") {
     const body = await parseRequest(async () =>
@@ -1140,6 +1150,10 @@ export const startDaemonServer = (
     hostname: bind.hostname,
     port: bind.port,
     development: false,
+    // Readiness and sign-off observations legitimately spawn provider
+    // processes and can exceed Bun.serve's 10s default request timeout.
+    // Align with the 180s bound already used by the guided setup owner.
+    idleTimeout: 180,
     async fetch(request) {
       const url = new URL(request.url);
 

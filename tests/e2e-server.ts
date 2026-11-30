@@ -793,6 +793,25 @@ persistEvent(historicalProposalRun.id, 4, {
 
 const proposalPath = `${workItemsRoot}/${proposalItem.id}/implementation-plan.md`;
 let proposalEventId: string | null = null;
+const structuredProposalItem = workItem("Structured proposal review", "PLAN", "ACTIVE", null);
+storeWorkItem(database, structuredProposalItem);
+const structuredProposalRun = RunSchema.parse({
+  id: newRunId(),
+  workItemId: structuredProposalItem.id,
+  executionTaskId: null,
+  stage: "PLAN",
+  mode: "INTERACTIVE",
+  role: "STAGE",
+  triggerEventId: null,
+  status: "RUNNING",
+  attempt: 1,
+  baselineCommit,
+  contextHash: sha256Text("proposal-structured-context"),
+  providerSessionId: null,
+  terminalClassification: null,
+  startedAt: stamp,
+  endedAt: null,
+});
 const rejectionItem = workItem("Proposal rejection review", "PLAN", "ACTIVE", null);
 storeWorkItem(database, rejectionItem);
 const rejectionRun = RunSchema.parse({
@@ -2474,6 +2493,11 @@ const liveProposal = appendRunEvent(daemon.coordinator, proposalRun.id, {
 });
 proposalEventId = liveProposal.id;
 
+// Existing-target deletion-only proposal: the browser must display the exact
+// removed text and preserved context, and Reject must leave these bytes intact.
+const rejectionPath = `${workItemsRoot}/${rejectionItem.id}/implementation-plan.md`;
+const rejectionBase = "Retained before\nremove this line\nRetained after\n";
+writeFileSync(join(repositoryRoot, rejectionPath), rejectionBase);
 insertRun(daemon.coordinator, rejectionRun);
 appendRunEvent(daemon.coordinator, rejectionRun.id, {
   tag: "STAGE_STARTED",
@@ -2483,15 +2507,39 @@ appendRunEvent(daemon.coordinator, rejectionRun.id, {
 });
 appendRunEvent(daemon.coordinator, rejectionRun.id, {
   tag: "ARTIFACT_PROPOSAL_CREATED",
-  targetPath: `${workItemsRoot}/${rejectionItem.id}/implementation-plan.md`,
-  baseSha256: null,
+  targetPath: rejectionPath,
+  baseSha256: sha256Text(rejectionBase),
   role: "PLAN",
   authorityLayer: "P7",
   unifiedDiff:
-    "--- /dev/null\n+++ b/" +
-    `${workItemsRoot}/${rejectionItem.id}/implementation-plan.md` +
-    "\n@@ -0,0 +1 @@\n+reject proposal\n",
+    "--- a/" + rejectionPath + "\n+++ b/" + rejectionPath +
+    "\n@@ -1,3 +1,2 @@\n Retained before\n-remove this line\n Retained after\n",
   rationale: "Exercise the canonical Reject mutation.",
+});
+
+// Mixed structural proposal: complete independent headings/paragraphs render
+// through the canonical Markdown leaf while a table, raw HTML and a reference
+// definition keep exact pre-wrapped source.
+const structuredPath = `${workItemsRoot}/${structuredProposalItem.id}/implementation-plan.md`;
+const structuredBase = "# Plan\n\nIntro paragraph.\n\n## Steps\n\nStep one.\nStep two.\n";
+writeFileSync(join(repositoryRoot, structuredPath), structuredBase);
+insertRun(daemon.coordinator, structuredProposalRun);
+appendRunEvent(daemon.coordinator, structuredProposalRun.id, {
+  tag: "STAGE_STARTED",
+  stage: "PLAN",
+  mode: "INTERACTIVE",
+  contextHash: structuredProposalRun.contextHash,
+});
+appendRunEvent(daemon.coordinator, structuredProposalRun.id, {
+  tag: "ARTIFACT_PROPOSAL_CREATED",
+  targetPath: structuredPath,
+  baseSha256: sha256Text(structuredBase),
+  role: "PLAN",
+  authorityLayer: "P7",
+  unifiedDiff:
+    "--- a/" + structuredPath + "\n+++ b/" + structuredPath + "\n@@ -1,8 +1,14 @@\n" +
+    " # Plan\n \n-Intro paragraph.\n+Intro paragraph revised.\n \n ## Steps\n \n-Step one.\n-Step two.\n+Step three.\n+\n+| a | b |\n+| - | - |\n+\n+<div>unsafe</div>\n+\n+[ref]: https://x.test\n",
+  rationale: "Exercise the exact structured proposal presentation.",
 });
 
 insertRun(daemon.coordinator, {

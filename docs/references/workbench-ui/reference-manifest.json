@@ -6,12 +6,12 @@
     "p3": {
       "id": "GW-DOC-WORKBENCH-UX-V2",
       "path": "docs/requirements/workbench.md",
-      "blob": "7569fc5be387c974fe7fe0c3bc123c300f147311"
+      "blob": "8c6627042f9286fedf8fd0539bc8d0b279a71d7b"
     },
     "p4": {
       "id": "GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2",
       "path": "docs/architecture/workbench.md",
-      "blob": "7985991b91c5717677da6a38e057c00eb2e4e2fe"
+      "blob": "443ce8c6c9e5073df51a3ffd0c71faf3c5d65435"
     },
     "theme": {
       "id": "GW-DOC-WORKBENCH-THEME-V1",

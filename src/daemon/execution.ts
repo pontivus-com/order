@@ -142,6 +142,7 @@ export const executionPrompt = async (
   context: ResolvedContext,
   failure?: RunEvent,
   reviewerInputs?: string,
+  stateRoot?: string,
 ): Promise<string> => {
   const roleInstruction =
     role === "BUILDER"
@@ -166,7 +167,7 @@ export const executionPrompt = async (
     failure === undefined ? "" : `Triggering failure: ${canonicalJson(failure)}`,
     reviewerInputs ?? "",
     "Resolved canonical sources:",
-    await renderArtifacts(workItem, context.artifacts),
+    await renderArtifacts(workItem, context.artifacts, stateRoot),
   ].filter((value) => value.length > 0).join("\n\n");
 };
 
@@ -476,7 +477,7 @@ export const executeMutatingRun = async (
     closure.plan,
     closure.r3,
     ...closure.material,
-  ].map((artifact) => artifact.repositoryPath);
+  ].filter(artifact=>artifact.orderSource===undefined).map((artifact) => artifact.repositoryPath);
   const parentCandidate = candidateForRun(runtime, run, approval);
   try {
     if (parentCandidate === null) {
@@ -533,7 +534,7 @@ export const executeMutatingRun = async (
       ? getRunEvent(runtime, run.triggerEventId)
       : undefined;
     let triggeringEvent = trigger;
-    let prompt = await executionPrompt(workItem, run.role, task, context, failure);
+    let prompt = await executionPrompt(workItem, run.role, task, context, failure, undefined, runtime.stateRoot);
     let checkpointOrdinal = 0;
 
     while (true) {
@@ -883,7 +884,7 @@ export const executeReviewerRun = async (
     closure.plan,
     closure.r3,
     ...closure.material,
-  ].map((artifact) => artifact.repositoryPath);
+  ].filter(artifact=>artifact.orderSource===undefined).map((artifact) => artifact.repositoryPath);
   const scopeError = validateChangedPaths(task, capture.changedPaths, protectedPaths);
   if (scopeError !== null) {
     const failure = appendValidationFailed(
@@ -930,6 +931,7 @@ export const executeReviewerRun = async (
         context,
         undefined,
         reviewerInputs(runtime, capture, [...preflight, v2, v3]),
+        runtime.stateRoot,
       ),
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(

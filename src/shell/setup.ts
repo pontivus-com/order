@@ -3,8 +3,12 @@ import { isAbsolute, join, relative, sep } from "node:path";
 
 import {
   InstallationReadinessSchema,
+  admittedGitIdentityValue,
+  gitIdentityValueStatus,
+  GitIdentityValueSchema,
   OrderConfigSchema,
   type InstallationReadiness,
+  type RepositoryGitIdentity,
   type LegacyOrderConfigV2,
   type OrderConfig,
   type RepositoryPath,
@@ -28,6 +32,8 @@ import {
 import {
   listAvailableOpenCodeModels,
   loginOpenCodeProviderInteractive,
+  observeSavedOpenCodeAccounts,
+  usableActiveOpenCodeAccount,
 } from "./opencode.ts";
 import {
   loadConfiguredProjects,
@@ -38,6 +44,9 @@ import {
 import {
   createWorkingTreeFileExclusive,
   readWorkingTreeFile,
+  repositoryLocalIdentity,
+  repairRepositoryLocalIdentity,
+  restoreRepositoryLocalIdentity,
 } from "./repository.ts";
 import { loadDaemonToken, resolveStateRoot, sha256 } from "./runtime.ts";
 import {
@@ -54,6 +63,7 @@ import {
 export { captureInstallerConfigSnapshot, releaseInstallerConfigSnapshot, restoreInstallerConfig, requireInstallerConfigPublication } from "./config.ts";
 export type { InstallerConfigPublication, InstallerConfigSnapshot } from "./config.ts";
 export { requireInstallerManifest, restoreInstallerManifest } from "./project.ts";
+export { repositoryLocalIdentity, restoreRepositoryLocalIdentity } from "./repository.ts";
 export type { InstallerManifestCustody, InstallerManifestEffects } from "./project.ts";
 
 export type SetupQuestion = (prompt: string) => Promise<string>;
@@ -376,10 +386,11 @@ const runGuidedSetupInternal = async (
   established = false,
   onIncompleteDatabaseInspection: () => void = () => {},
   manifestEffects?: InstallerManifestEffects,
+  identityWritten: (root:string,before:RepositoryGitIdentity,written:RepositoryGitIdentity)=>void = () => {},
 ): Promise<number> => {
   const allowLegacyUpdate = publication !== undefined;
   const stateRoot = resolveStateRoot(environment);
-  const home = requireSetupHome(environment);
+  requireSetupHome(environment);
   const configured = publication !== undefined
     ? readInstallerConfigForUpgrade(stateRoot, publication.snapshot)
     : readOrderConfigIfPresent(stateRoot);
@@ -455,6 +466,63 @@ const runGuidedSetupInternal = async (
     }
     return 0;
   }
+
+  const completeIdentityAdmission = async (
+    config: OrderConfig, publish: () => void | Promise<void>,
+    preparePublication: () => void | Promise<void> = () => {},
+  ): Promise<number> => {
+    // Establish local attribution only after the operator sees the exact root
+    // and the observed/proposed values; established recovery remains nonmutating.
+    const identities: [string,RepositoryGitIdentity,RepositoryGitIdentity][]=[];
+    const observedIdentities = new Map<string, RepositoryGitIdentity>();
+    const restoreIdentities=async()=>{
+      const failures:unknown[]=[];
+      while(identities.length>0){
+        const [root,before,written]=identities.pop()!;
+        try{await restoreRepositoryLocalIdentity(root,before,written);}
+        catch(error){failures.push(error);}
+      }
+      if(failures.length)throw new AggregateError(failures,"Guided setup Git identity restoration incomplete");
+    };
+    try {
+      for (const root of config.repositoryRoots) {
+        const before = await repositoryLocalIdentity(root);
+        const name = admittedGitIdentityValue(before.authorNameValues);
+        const email = admittedGitIdentityValue(before.authorEmailValues);
+        if (name !== null && email !== null) {
+          observedIdentities.set(root, before);
+          continue;
+        }
+        if ([before.authorNameValues, before.authorEmailValues].some(values =>
+          ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values))))
+          throw new TypeError("Repair ambiguous or invalid repository-local Git identity for " + root);
+        const desiredName = name ?? GitIdentityValueSchema.parse((await question("Git author name for " + root + ": ")).trim());
+        const desiredEmail = email ?? GitIdentityValueSchema.parse((await question("Git author email for " + root + ": ")).trim());
+        writeStdout("Repository-local Git identity: " + root + "\nCurrent: " + JSON.stringify(before) +
+          "\nProposed: " + JSON.stringify({ authorName: desiredName, authorEmail: desiredEmail }) + "\n");
+        if ((await question("Confirm repository-local Git identity? [yes/no]: ")).trim().toLowerCase() !== "yes")
+          { await restoreIdentities(); return 130; }
+        const written=await repairRepositoryLocalIdentity(root, before, desiredName, desiredEmail);
+        identities.push([root,before,written]);
+        observedIdentities.set(root, written);
+      }
+      await preparePublication();
+      // Earlier roots may have changed while the operator was answering
+      // questions about later roots. Never publish a stale admission.
+      for (const [root, admitted] of observedIdentities) {
+        const observed = await repositoryLocalIdentity(root);
+        if (JSON.stringify(observed) !== JSON.stringify(admitted))
+          throw new TypeError("Repository-local Git identity changed during guided setup: " + root);
+      }
+      await publish();
+      for(const [root,before,written] of identities)identityWritten(root,before,written);
+    } catch(error){
+      try{await restoreIdentities();}
+      catch(recovery){throw new AggregateError([error,recovery],"Guided setup failed; Git identity restoration incomplete");}
+      throw error;
+    }
+    return 0;
+  };
 
   // Fresh or unproven installation must establish exact roots before provider work.
   let installerRoots: Pick<OrderConfig, "repositoryRoots" | "referenceRoots"> | null = null;
@@ -537,47 +605,73 @@ const runGuidedSetupInternal = async (
     return true;
   };
   const providerOperation = async <T>(
-    operation: (workspace: string) => Promise<T>,
-    onProviderFailure?: () => T,
+    operation: () => Promise<T>,
   ): Promise<T> => {
     for (;;) {
       // A correction can itself be invalidated while answering another
       // root question. Re-prove the complete repaired set before using it.
       while (await repairStartupDrift()) { /* repeat guided correction */ }
-      const workspace = installerRoots?.repositoryRoots[0] ?? existing?.repositoryRoots[0] ?? home;
       try {
-        return await operation(workspace);
+        return await operation();
       } catch (error) {
         if (await repairStartupDrift()) continue;
-        if (onProviderFailure !== undefined) return onProviderFailure();
         throw error;
       }
     }
   };
-  let models = existing === null
-    ? []
-    : await providerOperation(workspace => listAvailableOpenCodeModels(stateRoot, workspace, environment), () => []);
-  if (installerRoots !== null && models.length > 0) {
-    const choice = (await question("Retain saved OpenCode credentials or login again? [retain/login]: ")).trim().toLowerCase();
-    if (choice === "login") models = [];
-    else if (choice !== "" && choice !== "retain") throw new TypeError("choose retain or login");
-  }
-  const existingModelIndex = existing?.model === null || existing?.model === undefined
-    ? -1
-    : models.findIndex((model) =>
-        model.providerID === existing.model!.providerID && model.id === existing.model!.id
-      );
-
+  const observeAccount = async () => {
+    try {
+      return usableActiveOpenCodeAccount(await providerOperation(() => observeSavedOpenCodeAccounts(stateRoot, environment)));
+    } catch (error) {
+      throw new Error("OPENCODE_ACCOUNT_OBSERVATION_FAILED: retry account observation", {cause:error});
+    }
+  };
+  const observeModels = async () => {
+    try {
+      return await providerOperation(() => listAvailableOpenCodeModels(stateRoot, environment));
+    } catch (error) {
+      throw new Error("OPENCODE_MODEL_OBSERVATION_FAILED: retry model observation", {cause:error});
+    }
+  };
   if (
     existing !== null &&
     existing.model !== null &&
     existing.repositoryRoots.length > 0 &&
-    existingModelIndex >= 0 &&
     !reconfigure && publication === undefined
   ) {
-    await loadConfiguredProjects(existing.repositoryRoots);
+    const retained = existing;
+    const proveRetainedRoots = async (): Promise<void> => {
+      const exact = buildOrderConfig(retained.model, retained.repositoryRoots, retained.referenceRoots);
+      if (JSON.stringify(exact) !== JSON.stringify(retained))
+        throw new TypeError("Retained setup root identity changed; inspect browser Settings");
+      await loadConfiguredProjects(retained.repositoryRoots);
+    };
+    await proveRetainedRoots();
+    const identityResult = await completeIdentityAdmission(retained, async () => {
+      await proveRetainedRoots();
+      if (JSON.stringify(readOrderConfig(stateRoot)) !== JSON.stringify(retained))
+        throw new TypeError("Retained setup configuration changed; inspect browser Settings");
+      if (upgrading) writeOrderConfig(stateRoot, retained);
+    });
+    if (identityResult !== 0) return identityResult;
+    // Local identity repair is complete independently of provider availability.
+    // A retained configuration is not a readiness assertion.
+    try {
+      const account = await observeAccount();
+      if (account === undefined) {
+        writeStdout("OPENCODE_ACCOUNT_REQUIRED: retained configuration; complete account recovery in Settings.\n");
+        return 1;
+      }
+      const available = await observeModels();
+      if (!available.some(model => model.providerID === retained.model!.providerID && model.id === retained.model!.id)) {
+        writeStdout("MODEL_INVALID: retained configuration; repair model selection in Settings.\n");
+        return 1;
+      }
+    } catch (error) {
+      writeStdout(String(error) + "\n");
+      return 1;
+    }
     if (upgrading) {
-      writeOrderConfig(stateRoot, existing);
       writeStdout(
         "Order configuration upgraded to version 4; existing provider/model/repository/reference choices retained.\n",
       );
@@ -587,19 +681,22 @@ const runGuidedSetupInternal = async (
     return 0;
   }
 
-  if (models.length === 0) {
-    const login = await providerOperation(workspace => loginOpenCodeProviderInteractive(
-      stateRoot,
-      workspace,
-      environment,
-    ));
+  let account = await observeAccount();
+  let loginRequested = account === undefined;
+  if (installerRoots !== null && account !== undefined) {
+    const choice = (await question("Retain saved OpenCode credentials or login again? [retain/login]: ")).trim().toLowerCase();
+    if (choice === "login") loginRequested = true;
+    else if (choice !== "" && choice !== "retain") throw new TypeError("choose retain or login");
+  }
+  if (loginRequested) {
+    const login = await providerOperation(() => loginOpenCodeProviderInteractive(stateRoot, environment));
     if (login.cancelled) return 130;
     if (login.exitCode !== 0) return login.exitCode;
-    models = await providerOperation(workspace => listAvailableOpenCodeModels(stateRoot, workspace, environment));
+    account = await observeAccount();
+    if (account === undefined) throw new TypeError("OPENCODE_ACCOUNT_REQUIRED: login did not establish a usable active account");
   }
-  if (models.length === 0) {
-    throw new TypeError("no enabled OpenCode models are available after provider authentication");
-  }
+  const models = await observeModels();
+  if (models.length === 0) throw new TypeError("MODEL_INVALID: no enabled OpenCode models are available");
 
   writeStdout("Available OpenCode models:\n");
   models.forEach((model, index) => {
@@ -670,7 +767,23 @@ const runGuidedSetupInternal = async (
     : OrderConfigSchema.parse({
         version: 4, model: selectedModel, repositoryRoots, referenceRoots,
       });
-  writeOrderConfig(stateRoot, config, publication);
+  const identityResult = await completeIdentityAdmission(config, () => {
+    writeOrderConfig(stateRoot, config, publication);
+  }, async () => {
+    const currentAccount = await observeAccount();
+    if (currentAccount?.id !== account?.id || currentAccount === undefined)
+      throw new TypeError("OPENCODE_ACCOUNT_REQUIRED: selected account changed during setup");
+    const currentModels = await observeModels();
+    if (!currentModels.some(model => model.providerID === selectedModel.providerID && model.id === selectedModel.id))
+      throw new TypeError("MODEL_INVALID: selected model changed during setup");
+    if (installerRoots !== null && !await reproveInstallerRoots())
+      throw new TypeError("configured roots changed during setup");
+    const exact = buildOrderConfig(config.model, config.repositoryRoots, config.referenceRoots);
+    if (JSON.stringify(exact) !== JSON.stringify(config))
+      throw new TypeError("configured root identity changed during setup");
+    await loadConfiguredProjects(config.repositoryRoots);
+  });
+  if (identityResult !== 0) return identityResult;
   writeStdout(
     upgrading
       ? "Order configuration upgraded to version 4.\n"
@@ -702,6 +815,7 @@ export const runInstallerGuidedSetup = async (
   projectManifestCreated: (custody: InstallerManifestCustody) => void,
   onIncompleteDatabaseInspection: () => void = () => {},
   manifestEffects?: InstallerManifestEffects,
+  identityWritten: (root:string,before:RepositoryGitIdentity,written:RepositoryGitIdentity)=>void = () => {},
 ): Promise<number> =>
   runGuidedSetupInternal(
     false,
@@ -713,6 +827,7 @@ export const runInstallerGuidedSetup = async (
     established,
     onIncompleteDatabaseInspection,
     manifestEffects,
+    identityWritten,
   );
 
 const observeInstalledReadiness = async (

@@ -4,9 +4,35 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")" && pwd)"
 real="$(cat "${root}/real-path")"
 
-if [[ "${PWD}" == */opencode/account-control ]]; then
-  export OPENCODE_SIMULATE=1
-  unset OPENCODE_DRIVE
+# This branch belongs exclusively to the controlled external protocol
+# scenario. Refuse to use its private trust root outside the namespace.
+if [[ -f "${root}/console-protocol-root" ]]; then
+  scratch="$(cat "${root}/console-protocol-root")"
+  test "$(ip -o link show | cut -d: -f2 | tr -d ' ' | cut -d@ -f1)" = lo
+  test -z "$(ip -4 route show default)"
+  test -z "$(ip -6 route show default)"
+  cmp -s /etc/hosts "${scratch}/hosts"
+  unset OPENCODE_SIMULATE OPENCODE_DRIVE DRIVE_REGISTRY_DIR
+  unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+  export SSL_CERT_FILE="${scratch}/ca.pem"
+  export NODE_EXTRA_CA_CERTS="${scratch}/ca.pem"
+  export OPENCODE_CONFIG_CONTENT="$(bun -e '
+    const base=JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
+    const provider=JSON.parse(await Bun.file(process.argv[1]).text());
+    process.stdout.write(JSON.stringify({...base,update:"disable",providers:{...(base.providers??{}),"certification-local":provider}}));
+  ' "${scratch}/protocol-provider.json")"
+  if [[ "${1:-}" == "serve" && -z "${OPENCODE_CONFIG_DIR:-}" ]] || [[ "${1:-}" == "--standalone" && "${2:-}" == "auth" && "${3:-}" == "login" ]]; then
+    printf '%s\n' "$PWD" >> "${root}/account-control-workspaces"
+  fi
+  if [[ "${1:-}" == "--standalone" && "${2:-}" == "auth" && "${3:-}" == "login" ]]; then
+    bun -e 'process.stdout.write(JSON.stringify(process.argv.slice(1))+"\n")' -- "$@" >> "${root}/login-argv.jsonl"
+  fi
+  if [[ "${1:-}" == "serve" && -n "${OPENCODE_CONFIG_DIR:-}" ]]; then
+    printf '%s\n' "$PWD" >> "${root}/productive-workspaces"
+  fi
+  if [[ "${1:-}" == "serve" && -n "${OPENCODE_CONFIG_DIR:-}" && -f "${scratch}/schedule-source" ]]; then
+    exec bun "$(cat "${scratch}/schedule-source")" --schedule "${scratch}" "${real}" "$@"
+  fi
   exec "${real}" "$@"
 fi
 
@@ -34,23 +60,59 @@ if [[ "${1:-}" == "serve" ]]; then
   ')"
   export OPENCODE_CONFIG_CONTENT="${merged}"
   export OPENCODE_SIMULATE=1
-  export OPENCODE_DRIVE=1
-
-  primed=0
-  "${real}" "$@" | while IFS= read -r line; do
-    if [[ "${primed}" -eq 0 && "${line}" =~ (http://127\.0\.0\.1:[0-9]+) ]]; then
-      endpoint="${BASH_REMATCH[1]}"
-      curl -sS -u "opencode:${OPENCODE_PASSWORD}" \
-        --get \
-        --data-urlencode "location[directory]=${PWD}" \
-        "${endpoint}/api/integration/opencode" \
-        >/dev/null 2>&1 || true
-      sleep 9
-      primed=1
+  # Account and model-catalog control processes must never attach to the
+  # productive scenario or consume its exchanges.
+  if [[ -z "${OPENCODE_CONFIG_DIR:-}" ]]; then
+    unset OPENCODE_DRIVE
+    printf '%s\n' "$PWD" >> "${root}/account-control-workspaces"
+    if [[ -f "${root}/account-control-failure" ]]; then
+      echo "Certification: isolated account-control startup fault" >&2
+      exit 94
     fi
-    printf '%s\n' "${line}"
-  done
-  exit "${PIPESTATUS[0]}"
+    exec "${real}" "$@"
+  fi
+  if [[ -f "${root}/case-queue" ]]; then
+    exec 9>"${root}/case-queue.lock"
+    flock -x 9
+    IFS= read -r selected < "${root}/case-queue" || { echo "Unexpected productive provider invocation" >&2; exit 92; }
+    tail -n +2 "${root}/case-queue" > "${root}/case-queue.next"
+    mv "${root}/case-queue.next" "${root}/case-queue"
+    flock -u 9
+    exec 9>&-
+    [[ "${selected}" =~ ^case-[a-f0-9-]+$ ]]
+    root="${root}/${selected}"
+    test -d "${root}"
+    touch "${root}/provider-started"
+  elif [[ -f "${root}/active-case" ]]; then
+    selected="$(cat "${root}/active-case")"
+    [[ "${selected}" =~ ^case-[a-f0-9-]+$ ]]
+    root="${root}/${selected}"
+    test -d "${root}"
+  fi
+  # Test-owned fault, after real binary/version and local productive admission.
+  # Account-control processes never reach this marker.
+  if [[ -f "${root}/startup-failure" ]]; then
+    echo "Certification: productive provider startup fault" >&2
+    exit 93
+  fi
+  # Model-binding fault: the real provider becomes ready, but its configured
+  # model catalogue no longer contains the model Order tries to bind. Order
+  # must classify this as a provider-origin failure before any model turn.
+  if [[ -f "${root}/binding-failure" ]]; then
+    echo "Certification: productive model binding fault" >&2
+    export OPENCODE_CONFIG_CONTENT="$(bun -e '
+      const base = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
+      const simulation = { ...(base.providers?.simulation ?? {}), models: {} };
+      process.stdout.write(JSON.stringify({ ...base, providers: { ...(base.providers ?? {}), simulation } }));
+    ')"
+  fi
+  export OPENCODE_DRIVE=certification
+  export DRIVE_REGISTRY_DIR="${root}"
+
+  # Pass the actual provider endpoint through immediately. Only Order may
+  # activate the productive location; the controller independently attaches
+  # to the published Drive registry as it becomes available.
+  exec "${real}" "$@"
 fi
 
 exec "${real}" "$@"

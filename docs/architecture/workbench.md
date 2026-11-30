@@ -18,7 +18,7 @@ The implementation remains a functional-core / imperative-shell system. This des
 The realization conforms to:
 
 - `GW-DOC-WORKBENCH-UX-V2`, including its functional state-transition model and §22 binding functional requirements;
-- `GW-DOC-WORK-LIFECYCLE-V1 §2.1-§2.3` for the canonical cross-step lifecycle relation;
+- `GW-DOC-WORK-LIFECYCLE §2.1-§2.3` for the canonical cross-step lifecycle relation;
 - `GW-DOC-LIFECYCLE-CONTEXT` for stage decision/context/conformance boundaries;
 - `GW-DOC-VALIDATION-STANDARD-V1` for post-signoff failure classification;
 - `GW-DOC-TECHNICAL-ARCHITECTURE` for FCIS/SoC topology and module/dependency ownership;
@@ -1882,7 +1882,7 @@ The UI remediation is structurally complete only when all of the following are t
 
 Table-driven core tests enumerate every row of:
 
-- `GW-DOC-WORK-LIFECYCLE-V1 §2.2`;
+- `GW-DOC-WORK-LIFECYCLE §2.2`;
 - `GW-DOC-WORKBENCH-UX-V2 §21.1-§21.8`.
 
 For each state/event pair the test proves either exactly one expected transition or explicit rejection.

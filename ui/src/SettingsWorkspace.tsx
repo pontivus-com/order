@@ -7,6 +7,10 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 
 import {
   type ConnectedRepositoryState,
+  type UpdateRepositoryGitIdentity,
+  admittedGitIdentityValue,
+  gitIdentityValueStatus,
+  GitIdentityValueSchema,
   type OpenCodeModelRef,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
@@ -65,6 +69,7 @@ const invalidateSettings = async (
   queryClient: ReturnType<typeof useQueryClient>,
 ): Promise<void> => {
   await Promise.all([
+    queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemDocumentationGitStatusRoot }),
     queryClient.invalidateQueries({
       queryKey: workbenchQueryKeys.settingsConfig,
     }),
@@ -92,9 +97,11 @@ const invalidateSettings = async (
 const SettingsNavigation = ({
   section,
   onNavigate,
+  hrefForSection,
 }: Readonly<{
   section: SettingsSection;
   onNavigate: (section: SettingsSection) => void;
+  hrefForSection: (section: SettingsSection) => string;
 }>) => (
   <nav className="order-settings-nav" aria-label="Settings sections">
     {([
@@ -103,7 +110,7 @@ const SettingsNavigation = ({
       ["model", "Model & runtime"],
     ] as const).map(([id, label]) => (
       <div key={id} className="order-settings-nav-item" aria-current={section === id ? "page" : undefined}>
-        <WorkbenchUtilityLink label={label} href={"/settings/" + id}
+        <WorkbenchUtilityLink label={label} href={hrefForSection(id)}
           onNavigate={(event) => {
             event.preventDefault();
             onNavigate(id);
@@ -113,15 +120,16 @@ const SettingsNavigation = ({
   </nav>
 );
 
-const RepositorySettings = ({
-  queueProjectId,
-  onQueueProjectChange,
-}: Readonly<{
-  queueProjectId: string;
-  onQueueProjectChange: (projectId: string) => void;
-}>) => {
+const RepositorySettings = () => {
   const queryClient = useQueryClient();
   const [repositoryRoot, setRepositoryRoot] = useState("");
+  const [candidate, setCandidate] = useState<ConnectedRepositoryState | null>(null);
+  const [candidateConfigHash, setCandidateConfigHash] = useState<string | null>(null);
+  const [bootstrapConsent, setBootstrapConsent] = useState(false);
+  const [identityEdit, setIdentityEdit] = useState<ConnectedRepositoryState | null>(null);
+  const [identityConfigHash, setIdentityConfigHash] = useState<string | null>(null);
+  const [authorName, setAuthorName] = useState("");
+  const [authorEmail, setAuthorEmail] = useState("");
   const [addRepositoryOpen, setAddRepositoryOpen] = useState(false);
   const [disconnectRepositoryRoot, setDisconnectRepositoryRoot] =
     useState<string | null>(null);
@@ -146,23 +154,57 @@ const RepositorySettings = ({
     }
   }, [configQuery.data?.sha256]);
 
+  const inspectCandidate = useMutation({
+    mutationFn: (root:string) => api.inspectRepositoryCandidate(root),
+    onSuccess: observed => {
+      setCandidate(observed);
+      setBootstrapConsent(false);
+      setAuthorName(admittedGitIdentityValue(observed.gitIdentity?.authorNameValues ?? []) ?? "");
+      setAuthorEmail(admittedGitIdentityValue(observed.gitIdentity?.authorEmailValues ?? []) ?? "");
+    },
+  });
+  const candidateAdmitted = candidate !== null && candidate.repositoryRoot === repositoryRoot.trim() &&
+    candidateConfigHash !== null && candidate.gitIdentity !== null && candidate.projectId !== null &&
+    (candidate.manifestSha256 !== null || (candidate.bootstrapManifestSha256 !== null && bootstrapConsent)) &&
+    [candidate.gitIdentity.authorNameValues,candidate.gitIdentity.authorEmailValues].every(values =>
+      !["INVALID","AMBIGUOUS"].includes(gitIdentityValueStatus(values))) &&
+    GitIdentityValueSchema.safeParse(authorName).success && GitIdentityValueSchema.safeParse(authorEmail).success;
+
   const connect = useMutation({
     mutationFn: () => {
-      const config = configQuery.data;
-      if (config === undefined) {
-        throw new TypeError("Order configuration is unavailable");
-      }
+      if (!candidateAdmitted || candidate?.gitIdentity == null || candidateConfigHash === null)
+        throw new TypeError("Exact candidate and explicit setup consent are required");
       return api.connectRepository({
-        expectedConfigSha256: config.sha256,
-        repositoryRoot: repositoryRoot.trim(),
+        expectedConfigSha256:candidateConfigHash,
+        repositoryRoot:candidate.repositoryRoot,
+        expectedManifestSha256:candidate.manifestSha256,
+        createManifestSha256:candidate.manifestSha256 === null && bootstrapConsent ? candidate.bootstrapManifestSha256 : null,
+        expectedGitIdentity:candidate.gitIdentity,authorName,authorEmail,
       });
     },
     onSuccess: async () => {
       setRepositoryRoot("");
+      setCandidate(null);
+      setCandidateConfigHash(null);
+      setBootstrapConsent(false);
       setAddRepositoryOpen(false);
       await invalidateSettings(queryClient);
     },
   });
+
+  const identityRepair = useMutation({
+    mutationFn: (command: UpdateRepositoryGitIdentity) => api.updateRepositoryGitIdentity(command),
+    onSuccess: async () => { setIdentityEdit(null); await invalidateSettings(queryClient); },
+    onError: async () => { await invalidateSettings(queryClient); },
+  });
+  const beginIdentityEdit = (repository: ConnectedRepositoryState): void => {
+    if (repository.gitIdentity === null || configQuery.data === undefined) return;
+    identityRepair.reset();
+    setIdentityEdit(repository);
+    setIdentityConfigHash(configQuery.data.sha256);
+    setAuthorName(admittedGitIdentityValue(repository.gitIdentity.authorNameValues) ?? "");
+    setAuthorEmail(admittedGitIdentityValue(repository.gitIdentity.authorEmailValues) ?? "");
+  };
 
   const disconnect = useMutation({
     mutationFn: (root: string) => {
@@ -217,11 +259,6 @@ const RepositorySettings = ({
   });
 
   const repositories = repositoriesQuery.data ?? [];
-  const readyProjects = repositories.flatMap((repository) =>
-    repository.status === "READY" && repository.projectId !== null
-      ? [repository.projectId]
-      : []
-  );
   const migrationTarget =
     repositories.find(
       (repository) =>
@@ -307,61 +344,46 @@ const RepositorySettings = ({
 
   if (addRepositoryOpen) {
     return (
-      <section
-        className="order-settings-pane"
-        data-testid="settings-repositories"
-      >
+      <section className="order-settings-pane" data-testid="settings-repositories">
         <div className="order-settings-bounded-task" data-testid="add-repository-form">
-          <WorkbenchSectionHeader
-            title="Add repository"
-            description="Connect an existing Git repository. Order does not create or initialize repositories here."
-          />
-          <WorkbenchForm
-            content={
-              <TextInput
-                label="Exact Git root"
-                value={repositoryRoot}
-                onChange={setRepositoryRoot}
-                placeholder="/absolute/path/to/repository"
-                width="100%"
-              />
-            }
-            actions={
-              <>
-                <WorkbenchAction
-                  label="Connect repository"
-                  tone="primary"
-                  loading={connect.isPending}
-                  disabled={
-                    connect.isPending || configQuery.data === undefined ||
-                    repositoryRoot.trim().length === 0
-                  }
-                  onClick={() => connect.mutate()}
-                />
-                <WorkbenchAction
-                  label="Cancel add repository"
-                  disabled={connect.isPending}
-                  onClick={() => {
-                    setRepositoryRoot("");
-                    setAddRepositoryOpen(false);
-                  }}
-                />
-              </>
-            }
-            feedback={
-              connect.error ? (
-                <WorkbenchNotice
-                  tone="danger"
-                  title="Repository could not be connected"
-                  description={errorText(connect.error)}
-                />
-              ) : undefined
-            }
-          />
-          <WorkbenchSection content={
-            <p>Choose an existing Git repository with a valid Order project manifest.
-              The connection must not duplicate or overlap an existing target repository.</p>
-          } />
+          <WorkbenchSectionHeader title="Add repository"
+            description="Connect an existing Git repository. Order does not create or initialize repositories here."/>
+          <WorkbenchForm content={<>
+            <TextInput label="Exact Git root" value={repositoryRoot}
+              onChange={value=>{setRepositoryRoot(value);setCandidate(null);setCandidateConfigHash(null);setBootstrapConsent(false);}}
+              placeholder="/absolute/path/to/repository" width="100%" isDisabled={inspectCandidate.isPending || connect.isPending}/>
+            {candidate !== null && <>
+              <WorkbenchFacts label="Observed repository" items={[
+                {id:"root",label:"Exact Git root",value:<code>{candidate.repositoryRoot}</code>},
+                {id:"project",label:"Project",value:candidate.projectId??"Unavailable"},
+                {id:"manifest",label:"Manifest",value:candidate.manifestSha256??candidate.bootstrapManifestSha256??"Unavailable"},
+                {id:"local-name",label:"Current local name",value:JSON.stringify(candidate.gitIdentity?.authorNameValues??[])},
+                {id:"local-email",label:"Current local email",value:JSON.stringify(candidate.gitIdentity?.authorEmailValues??[])},
+              ]}/>
+              {candidate.bootstrapManifestSha256!==null && <WorkbenchNotice tone="warning" title="Project manifest is absent"
+                description="Create only the displayed deterministic bootstrap manifest. It records repository facts, not invented project authority. No Git commit is created."
+                action={<WorkbenchAction label={bootstrapConsent?"Withdraw manifest creation consent":"Consent to create this manifest"}
+                  onClick={()=>setBootstrapConsent(!bootstrapConsent)} disabled={connect.isPending}/>}/>}
+              {candidate.manifestSha256===null && candidate.bootstrapManifestSha256===null &&
+                <WorkbenchNotice tone="danger" title="Manifest repair required" description={repositoryAttentionText(candidate)}/>}
+              {candidate.gitIdentity!==null && <>
+                <TextInput label="Repository-local author name" value={authorName} onChange={setAuthorName} width="100%"/>
+                <TextInput label="Repository-local author email" value={authorEmail} onChange={setAuthorEmail} width="100%"/>
+                <p>Confirming connection authorizes the displayed local Git values for this exact repository.</p>
+              </>}
+            </>}
+          </>} actions={<>
+            <WorkbenchAction label="Inspect repository" tone="secondary" loading={inspectCandidate.isPending}
+              disabled={connect.isPending||inspectCandidate.isPending||configQuery.data===undefined||repositoryRoot.trim().length===0}
+              onClick={()=>{if(configQuery.data===undefined)return;setCandidate(null);setCandidateConfigHash(configQuery.data.sha256);
+                inspectCandidate.mutate(repositoryRoot.trim());}}/>
+            <WorkbenchAction label="Connect repository" tone="primary" loading={connect.isPending}
+              disabled={!candidateAdmitted||connect.isPending||inspectCandidate.isPending}
+              onClick={()=>connect.mutate()}/>
+            <WorkbenchAction label="Cancel add repository" disabled={connect.isPending||inspectCandidate.isPending}
+              onClick={()=>{setRepositoryRoot("");setCandidate(null);setCandidateConfigHash(null);setBootstrapConsent(false);setAddRepositoryOpen(false);}}/>
+          </>} feedback={connect.error||inspectCandidate.error?<WorkbenchNotice tone="danger"
+            title="Repository setup failed" description={errorText(connect.error??inspectCandidate.error)}/>:undefined}/>
         </div>
       </section>
     );
@@ -417,6 +439,10 @@ const RepositorySettings = ({
                 <WorkbenchFacts label="Repository identity" items={[
                   { id: "project", label: "Project", value: repository.projectId ?? "Repository needs attention", emphasis: "strong" },
                   { id: "git-root", label: "Git root", value: <code>{repository.repositoryRoot}</code> },
+                  { id: "git-identity", label: "Local Git identity", value: repository.gitIdentity === null
+                    ? "Observation unavailable"
+                    : "Name: " + gitIdentityValueStatus(repository.gitIdentity.authorNameValues) +
+                      " · Email: " + gitIdentityValueStatus(repository.gitIdentity.authorEmailValues) },
                   { id: "workitems", label: "WorkItem documents", value: <code>{repository.workItemsRoot ?? "Unavailable until configuration is valid"}</code> },
                 ]} />
               ),
@@ -433,6 +459,12 @@ const RepositorySettings = ({
               ),
               actions: (
                 <div className="order-inline-actions">
+                  {repository.gitIdentity !== null && <WorkbenchAction
+                    label={"Edit Git identity for " + (repository.projectId ?? repository.repositoryRoot)}
+                    disabled={identityRepair.isPending || configQuery.data === undefined ||
+                      [repository.gitIdentity.authorNameValues, repository.gitIdentity.authorEmailValues].some(values =>
+                        ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values)))}
+                    onClick={() => beginIdentityEdit(repository)} />}
                   {repository.status === "READY" ? (
                     <WorkbenchAction
                       label={
@@ -469,22 +501,6 @@ const RepositorySettings = ({
               ),
             },
           }))}
-        />
-      ) : null}
-
-      {readyProjects.length > 1 ? (
-        <Selector
-          label="Queue and creation context"
-          options={[
-            { value: "", label: "All ready repositories" },
-            ...readyProjects.map((projectId) => ({
-              value: projectId,
-              label: projectId,
-            })),
-          ]}
-          value={queueProjectId}
-          onChange={onQueueProjectChange}
-          width="100%"
         />
       ) : null}
 
@@ -525,6 +541,30 @@ const RepositorySettings = ({
           }
         />} />
 
+      <WorkbenchConfirmation kind="safety" open={identityEdit !== null}
+        onOpenChange={open => { if (!open) setIdentityEdit(null); }}
+        title="Confirm repository-local Git identity"
+        description={identityEdit === null ? null : <>
+          <p>Only this repository's direct-local Git values will be changed. No commit will be created.</p>
+          <WorkbenchFacts label="Observed identity" items={[
+            {id:"root",label:"Git root",value:<code>{identityEdit.repositoryRoot}</code>},
+            {id:"name",label:"Current name",value:JSON.stringify(identityEdit.gitIdentity?.authorNameValues ?? [])},
+            {id:"email",label:"Current email",value:JSON.stringify(identityEdit.gitIdentity?.authorEmailValues ?? [])},
+          ]}/>
+          <TextInput label="New author name" value={authorName} onChange={setAuthorName} width="100%"/>
+          <TextInput label="New author email" value={authorEmail} onChange={setAuthorEmail} width="100%"/>
+          {identityRepair.error && <WorkbenchNotice tone="danger" title="Git identity could not be saved"
+            description={errorText(identityRepair.error)} />}
+          {(!GitIdentityValueSchema.safeParse(authorName).success || !GitIdentityValueSchema.safeParse(authorEmail).success) &&
+            <p>Enter nonempty trimmed values without control characters.</p>}
+        </>}
+        confirmLabel="Save local Git identity" pending={identityRepair.isPending}
+        onConfirm={() => {
+          if (identityEdit?.gitIdentity == null || identityConfigHash === null ||
+              !GitIdentityValueSchema.safeParse(authorName).success || !GitIdentityValueSchema.safeParse(authorEmail).success) return;
+          identityRepair.mutate({repositoryRoot:identityEdit.repositoryRoot,expectedConfigSha256:identityConfigHash,
+            expectedGitIdentity:identityEdit.gitIdentity,authorName,authorEmail});
+        }}/>
       <WorkbenchConfirmation
         kind="destructive"
         open={disconnectTarget !== null}
@@ -750,13 +790,11 @@ const SettingsDiagnostics = ({
 export const SettingsWorkspace = ({
   section,
   onNavigate,
-  queueProjectId,
-  onQueueProjectChange,
+  hrefForSection,
 }: Readonly<{
   section: SettingsSection;
   onNavigate: (section: SettingsSection) => void;
-  queueProjectId: string;
-  onQueueProjectChange: (projectId: string) => void;
+  hrefForSection: (section: SettingsSection) => string;
 }>) => {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const readinessQuery = useQuery({
@@ -795,10 +833,7 @@ export const SettingsWorkspace = ({
             <span key={blocker}>
               {index > 0 ? " · " : ""}
               <Link
-                href={
-                  "/settings/" +
-                  settingsDestinationForReadinessBlocker(blocker)
-                }
+                href={hrefForSection(settingsDestinationForReadinessBlocker(blocker))}
                 isStandalone
                 onClick={(event) => {
                   event.preventDefault();
@@ -818,10 +853,7 @@ export const SettingsWorkspace = ({
 
   const content =
     section === "repositories" ? (
-      <RepositorySettings
-        queueProjectId={queueProjectId}
-        onQueueProjectChange={onQueueProjectChange}
-      />
+      <RepositorySettings />
     ) : section === "opencode" ? (
       <OpenCodeAccountSettings />
     ) : (
@@ -837,6 +869,7 @@ export const SettingsWorkspace = ({
       <WorkbenchSettingsLayout
         navigation={
           <SettingsNavigation
+            hrefForSection={hrefForSection}
             section={section}
             onNavigate={onNavigate}
           />

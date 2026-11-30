@@ -4,10 +4,10 @@ projectId = "order"
 [authority]
 p1 = ["AGENTS.md", "docs/governance/minimum-change.md", "docs/governance/systems-governance.md", "docs/governance/repository-delivery.md", "docs/governance/repository-delivery.v1.md"]
 p2 = ["docs/product/system-brief.md", "docs/product/product-identity.md"]
-p3 = ["docs/requirements/work-lifecycle.md", "docs/requirements/specification-standard.md", "docs/requirements/specification-standard.v1.md", "docs/requirements/validation-standard.md", "docs/requirements/project-governance-integration.md", "docs/requirements/lifecycle-context.md", "docs/requirements/lifecycle-context.v1.md", "docs/requirements/work-item-documents.md", "docs/requirements/work-item-documents.v1.md", "docs/requirements/markdown-workbench.md", "docs/requirements/workbench.md", "docs/requirements/installation-readiness.md"]
-p4 = ["docs/architecture/execution-control-plane.md", "docs/architecture/opencode-integration.md", "docs/architecture/technical-architecture.md", "docs/architecture/technical-architecture.v1.md", "docs/references/external-facts.md", "docs/references/external-facts.v1-2026-11-12.md", "docs/references/openspec.md", "docs/references/spec-kit.md", "docs/references/kiro-specs.md", "docs/references/bmad.md", "docs/architecture/workbench.md", "docs/architecture/workbench-theme.md"]
+p3 = ["docs/requirements/work-lifecycle.md", "docs/requirements/work-lifecycle.v1.md", "docs/requirements/specification-standard.md", "docs/requirements/specification-standard.v1.md", "docs/requirements/validation-standard.md", "docs/requirements/project-governance-integration.md", "docs/requirements/lifecycle-context.md", "docs/requirements/lifecycle-context.v1.md", "docs/requirements/lifecycle-context.v2.md", "docs/requirements/work-item-documents.md", "docs/requirements/work-item-documents.v1.md", "docs/requirements/markdown-workbench.md", "docs/requirements/workbench.md", "docs/requirements/installation-readiness.md"]
+p4 = ["docs/architecture/execution-control-plane.md", "docs/architecture/opencode-integration.md", "docs/architecture/technical-architecture.md", "docs/architecture/technical-architecture.v1.md", "docs/architecture/technical-architecture.v2.md", "docs/references/external-facts.md", "docs/references/external-facts.v1-2026-11-12.md", "docs/references/openspec.md", "docs/references/spec-kit.md", "docs/references/kiro-specs.md", "docs/references/bmad.md", "docs/architecture/workbench.md", "docs/architecture/workbench-theme.md"]
 p5 = ["docs/decisions/technical-decisions.md"]
-p6 = ["docs/contracts/canonical-contracts.md", "docs/contracts/canonical-contracts.v1.md"]
+p6 = ["docs/contracts/canonical-contracts.md", "docs/contracts/canonical-contracts.v1.md", "docs/contracts/canonical-contracts.v2.md"]
 
 [refs]
 GW-P1-DOD = "docs/governance/systems-governance.md"
@@ -27,7 +27,8 @@ GW-DOC-SYSTEM-BRIEF-V1 = "docs/product/system-brief.md"
 GW-DOC-PRODUCT-IDENTITY = "docs/product/product-identity.md"
 GW-DOC-PRODUCT-IDENTITY-V1 = "docs/product/product-identity.md"
 GW-DOC-WORK-LIFECYCLE = "docs/requirements/work-lifecycle.md"
-GW-DOC-WORK-LIFECYCLE-V1 = "docs/requirements/work-lifecycle.md"
+GW-DOC-WORK-LIFECYCLE-V1 = "docs/requirements/work-lifecycle.v1.md"
+GW-DOC-WORK-LIFECYCLE-V2 = "docs/requirements/work-lifecycle.md"
 GW-DOC-EXECUTION-CONTROL-PLANE = "docs/architecture/execution-control-plane.md"
 GW-DOC-EXECUTION-CONTROL-PLANE-V1 = "docs/architecture/execution-control-plane.md"
 GW-DOC-TECHNICAL-DECISIONS = "docs/decisions/technical-decisions.md"
@@ -47,13 +48,21 @@ GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID = "docs/governance/systems-governance.md"
 GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1 = "docs/governance/systems-governance.md"
 GW-DOC-LIFECYCLE-CONTEXT = "docs/requirements/lifecycle-context.md"
 GW-DOC-LIFECYCLE-CONTEXT-V1 = "docs/requirements/lifecycle-context.v1.md"
-GW-DOC-LIFECYCLE-CONTEXT-V2 = "docs/requirements/lifecycle-context.md"
+GW-DOC-LIFECYCLE-CONTEXT-V2 = "docs/requirements/lifecycle-context.v2.md"
+GW-DOC-LIFECYCLE-CONTEXT-V3 = "docs/requirements/lifecycle-context.md"
 GW-DOC-TECHNICAL-ARCHITECTURE = "docs/architecture/technical-architecture.md"
 GW-DOC-TECHNICAL-ARCHITECTURE-V1 = "docs/architecture/technical-architecture.v1.md"
-GW-DOC-TECHNICAL-ARCHITECTURE-V2 = "docs/architecture/technical-architecture.md"
+GW-DOC-TECHNICAL-ARCHITECTURE-V2 = "docs/architecture/technical-architecture.v2.md"
+GW-DOC-TECHNICAL-ARCHITECTURE-V3 = "docs/architecture/technical-architecture.md"
 GW-DOC-CANONICAL-CONTRACTS = "docs/contracts/canonical-contracts.md"
 GW-DOC-CANONICAL-CONTRACTS-V1 = "docs/contracts/canonical-contracts.v1.md"
-GW-DOC-CANONICAL-CONTRACTS-V2 = "docs/contracts/canonical-contracts.md"
+GW-DOC-CANONICAL-CONTRACTS-V2 = "docs/contracts/canonical-contracts.v2.md"
+GW-DOC-CANONICAL-CONTRACTS-V3 = "docs/contracts/canonical-contracts.md"
+GW-SPEC-ORDER-SOURCE-BINDING = "docs/contracts/canonical-contracts.md"
+GW-SPEC-ORDER-AUTHORITY-DECISIONS = "docs/contracts/canonical-contracts.md"
+GW-SPEC-ORDER-PRODUCTIVE-ADMISSION = "docs/contracts/canonical-contracts.md"
+GW-SPEC-ORDER-SIGNED-EXECUTION = "docs/contracts/canonical-contracts.md"
+GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE = "docs/contracts/canonical-contracts.md"
 GW-DOC-EXTERNAL-FACTS = "docs/references/external-facts.md"
 GW-DOC-EXTERNAL-FACTS-V1-2026-11-12 = "docs/references/external-facts.v1-2026-11-12.md"
 GW-DOC-EXTERNAL-FACTS-V1-2026-11-16 = "docs/references/external-facts.md"
@@ -340,11 +349,11 @@ inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["tests/architecture.test.ts"]
 
 [verification.test]
-argv = ["node", "node_modules/vitest/vitest.mjs", "run"]
+argv = ["bun", "tests/run-required-verification.ts"]
 cwd = "."
-timeoutSeconds = 1800
-inheritEnv = ["PATH", "HOME", "TMPDIR", "PONTIVUS_ORDER_TEST_STATE_ROOT", "PONTIVUS_ORDER_OPENCODE_BIN", "PONTIVUS_ORDER_OPENCODE_MODEL"]
-materialRefs = []
+timeoutSeconds = 7200
+inheritEnv = ["PATH", "HOME", "TMPDIR", "PONTIVUS_ORDER_TEST_STATE_ROOT", "PONTIVUS_ORDER_OPENCODE_BIN", "PONTIVUS_ORDER_OPENCODE_MODEL", "PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT"]
+materialRefs = ["tests/console-protocol-fixture.ts","tests/run-required-gate.ts","tests/installer.test.ts","tests/sqlite.test.ts","tests/run-required-verification.ts","tests/required-report.ts","tests/required-report.test.ts","tests/required-case-inventory.ts","docs/architecture/opencode-integration.md","tests/opencode.test.ts","tests/productive-certification.test.ts","tests/opencode-drive-controller.ts", "tests/drive-scenario-contract.ts", "tests/run-drive-scenario.ts", "tests/packaged-candidate.ts", "tests/run-stage-certification.ts","tests/fixtures/opencode-drive-wrapper.sh"]
 
 [verification.build]
 argv = ["node", "node_modules/vite/bin/vite.js", "build"]

@@ -2,7 +2,7 @@
 
 **Status:** Binding technical design standard
 **Canonical concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE`  
-**Versioned concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE-V2`  
+**Versioned concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE-V3`  
 
 ## 1. Purpose
 
@@ -42,7 +42,7 @@ These ids classify the existing material P4 constraints; the detailed contracts 
 
 This document does not create a second lifecycle or governance system. Functional ownership remains:
 
-- lifecycle and transitions -> [GW-DOC-WORK-LIFECYCLE-V1](../requirements/work-lifecycle.md);
+- lifecycle and transitions -> [GW-DOC-WORK-LIFECYCLE](../requirements/work-lifecycle.md);
 - validation semantics -> [GW-DOC-VALIDATION-STANDARD-V1](../requirements/validation-standard.md);
 - OpenCode semantics -> [GW-DOC-OPENCODE-INTEGRATION-V1](opencode-integration.md);
 - project authority -> [GW-DOC-PROJECT-GOVERNANCE-INTEGRATION-V1](../requirements/project-governance-integration.md);
@@ -601,18 +601,18 @@ Rules:
 
 v1 uses SHA-256 over exact bytes.
 
-Each material `ArtifactRef` identifies an exact repository file at an exact baseline.
+Each project material `ArtifactRef` identifies an exact target-repository file. Order-owned framework material identifies an exact independently committed distribution source and selected byte ranges under `GW-DOC-CANONICAL-CONTRACTS` §5.
 
 Approval package hashing uses Order canonical JSON defined in [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md).
 
 Before sign-off:
 
 - one Git commit is selected as approval baseline;
-- every material artifact is reachable at that commit;
-- the working-tree version of each material artifact is byte-identical to that commit;
+- every project material artifact is reachable at that commit and the working-tree bytes match it;
+- every Order framework ArtifactRef retains its independently admitted Order source commit and exact verified full source bytes in immutable state-root custody;
 - `pontivus-order.toml` and material verification scripts/config/lockfiles are included where applicable.
 
-Material uncommitted authority blocks sign-off.
+Material uncommitted project authority or missing/corrupt admitted Order authority blocks sign-off. Order source identity cannot authorize a project file mutation or substitute for the project execution baseline.
 
 ## 13. Interactive stage runs
 
@@ -1034,7 +1034,7 @@ It owns only regular-file create/replace mechanics after the caller has already 
 - preservation of existing target permission bits on replacement;
 - exclusive new-file creation/read-back proof.
 
-It owns no root/path-containment policy, WorkItem semantics, Git semantics or lifecycle policy. `src/shell/work-item-source.ts` and `src/shell/repository.ts` are its two feature consumers and remain responsible for authorizing their different roots/paths before invoking it. Existing config/evidence writers are not refactored merely for textual reuse because they have different immutability/private-mode contracts and are outside this feature's change necessity.
+It owns no root/path-containment policy, WorkItem semantics, Git semantics or lifecycle policy. `src/shell/work-item-source.ts` and `src/shell/repository.ts` remain responsible for authorizing their different roots/paths before invoking it. The Order distribution catalog and immutable authority custody owners (`src/shell/authority-catalog.ts`, `src/shell/authority-bytes.ts`) may consume only its exclusive create operation after proving their respective non-project output or custody paths; they may not replace existing retained bytes. Existing config/evidence writers are not refactored merely for textual reuse because they have different immutability/private-mode contracts and are outside this feature's change necessity.
 
 #### Portable-source filesystem shell
 
@@ -1318,7 +1318,7 @@ Permanent tests must prove at least:
 - source hash participates in context identity;
 - source edit during active daemon invalidates promotion/approval as required;
 - source-bound sign-off/V0/V1 freshness with required non-null Approval source binding;
-- fresh SQLite initialization creates the complete current schema with `user_version = 4`;
+- fresh SQLite initialization creates the complete current schema with `user_version = 5`;
 - ordinary startup rejects unsupported versions; only stopped-daemon installer migrates supported predecessors under P6 §§32/38;
 - current lifecycle-artifact query selects only canonical current role snapshots and excludes superseded history;
 - direct R1/R2/DESIGN/PLAN Markdown save is hash-guarded and returns to owner;
@@ -2186,7 +2186,7 @@ The blocker computation is owned once in the daemon and reused by readiness/sett
 
 `src/shell/project.ts` continues to prove exact Git roots and validated project manifests.
 
-The daemon settings owner derives `ConnectedRepositoryState` directly from:
+The manifest shell delegates non-mutating structural WorkItem-root containment to `src/shell/work-item-source.ts` through the single `assertWorkItemsDirectory` import. That filesystem owner proves every existing directory component and rejects dangling or intermediate symbolic links; absent directories remain valid until explicitly created. Manifest observation does not require productive authority material to be present. The daemon settings owner derives `ConnectedRepositoryState` directly from:
 
 ```text
 OrderConfig.repositoryRoots
@@ -2477,9 +2477,9 @@ The selected `authority.p1`–`authority.p6` sources are a **reachable authority
 
 The pure resolved projection must preserve enough ref/source identity to make that applicability deterministic. The daemon materializes only the applicable authority sources for the current stage and schema pin, then applies explicit same-layer precedence among sources that are simultaneously applicable. It must not turn `projectAuthorityForLayers(...)` or raw layer membership into an "include every selected file" context policy. Historical schema pins remain resolvable under their exact versioned authority while current v2 work consumes current stable owners unless a governing template/task explicitly names an older versioned ref.
 
-`src/shell/project.ts` remains the repository-pattern/I/O owner. It expands authority and precedence selections against normalized repository-relative paths and validates that every referenced/precedence/override/extension source is reachable. It does not decide semantic authority.
+`src/shell/authority-catalog.ts` owns distribution catalog derivation and exact source verification. `src/shell/authority-bytes.ts` owns immutable full-byte retention and the common ArtifactRef read boundary; historical reads do not depend on the current installation. Catalog entries are derived from the committed Order manifest and explicit exact selectors, not a second semantic registry. The catalog consumes `parseProjectManifestText` and `repositoryPatternMatches` from the existing manifest shell owner; it does not independently parse TOML or interpret repository patterns. The installed candidate validates catalog/source commit and bytes before daemon activation. Retained source blobs are included in state backup/restore. `src/shell/project.ts` remains the repository-pattern/I/O owner. It expands authority and precedence selections against normalized repository-relative paths and validates that every referenced/precedence/override/extension source is reachable. It does not decide semantic authority.
 
-`src/daemon/authority.ts` consumes the pure resolved result before constructing stage context. The provider receives the exact current manifest plus material authority artifacts in the resolved layer/precedence order; the daemon never asks the provider to invent precedence/default/override semantics. A same-layer semantic contradiction for which the resolved relation supplies no winner remains `CONTRADICTORY_AUTHORITY` and blocks through the existing stage/conformance path.
+`src/daemon/authority.ts` composes the pure project result with exact source-purpose selections under `GW-DOC-LIFECYCLE-CONTEXT` before constructing stage context. The immutable source-byte shell validates, retains and reads exact Order source bytes; it never supplies project precedence or changes target files. The provider receives the exact current manifest plus material authority artifacts in the resolved layer/precedence order; the daemon never asks the provider to invent precedence/default/override semantics. A same-layer semantic contradiction for which the resolved relation supplies no winner remains `CONTRADICTORY_AUTHORITY` and blocks through the existing stage/conformance path.
 
 The resolved projection is transient functional-core output only. No new DTO, persisted table, HTTP model, ArtifactRole, lifecycle state or shadow authority document is introduced.
 

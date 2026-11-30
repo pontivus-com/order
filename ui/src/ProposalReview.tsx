@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run, WorkItem } from "../../src/core/contracts.ts";
 import { deriveProposalDecision, type StageRunInteraction } from "../../src/core/lifecycle.ts";
+import { interpretMarkdownProposal } from "../../src/core/markdown-proposal.ts";
 import * as api from "./http.ts";
 import { DocumentChangeView } from "./DocumentChangeView.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
@@ -36,6 +37,8 @@ export const ProposalReview = ({
     queryFn: () => api.readProposalTarget(selection.eventId),
     enabled: proposal !== null,
     retry: false,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
   });
   const disposition = proposal === null
     ? null : proposalDispositionFor(events, selection.eventId);
@@ -51,7 +54,10 @@ export const ProposalReview = ({
       else await api.rejectProposal(selection.eventId);
     },
     onSuccess: async () => { await invalidate(); onBack(); },
-    onError: async (error) => { onMutationError?.(error); await invalidate(); },
+    onError: async (error) => {
+      onMutationError?.(error);
+      await Promise.all([invalidate(), targetQuery.refetch()]);
+    },
   });
 
   if (eventsQuery.isPending) return <WorkbenchState kind="loading" title="Loading proposal review…" />;
@@ -59,14 +65,12 @@ export const ProposalReview = ({
     description={eventsQuery.error instanceof Error ? eventsQuery.error.message : String(eventsQuery.error)} />;
   if (proposal === null) return <WorkbenchState kind="empty" title="Proposal is no longer available"
     description="Return to the owning workflow step to select a current proposal event." />;
-  let currentMarkdown: string | null = null;
-  if (targetQuery.data !== undefined && !targetQuery.isError) {
-    try {
-      currentMarkdown = new TextDecoder("utf-8", { fatal: true }).decode(targetQuery.data);
-    } catch {
-      // An undecodable exact target remains inspection-only.
-    }
-  }
+  const interpretation = targetQuery.data !== undefined && !targetQuery.isError
+    ? proposal.baseSha256 === null && targetQuery.data.length !== 0
+      ? { kind: "failure" as const, reason: "New proposal target observation did not establish absence." }
+      : interpretMarkdownProposal(proposal.targetPath, proposal.baseSha256,
+          proposal.baseSha256 === null ? null : targetQuery.data, proposal.unifiedDiff)
+    : null;
 
   const ownsDecision = selection.runId === currentRunId && currentInteraction?.tag === "OPEN";
   const currentDecision = deriveProposalDecision(events);
@@ -112,7 +116,7 @@ export const ProposalReview = ({
                   action={<WorkbenchAction label="Retry target inspection" onClick={() => { void targetQuery.refetch(); }} />}
                 /> : null}
                 <DocumentChangeView
-                  currentMarkdown={currentMarkdown}
+                  interpretation={interpretation}
                   unifiedDiff={proposal.unifiedDiff}
                 />
               </>
@@ -163,7 +167,7 @@ export const ProposalReview = ({
                   label="Adopt"
                   tone="primary"
                   loading={decision.isPending}
-                  disabled={mutationsDisabled || decision.isPending || currentMarkdown === null || targetQuery.isFetching}
+                  disabled={mutationsDisabled || decision.isPending || interpretation?.kind !== "success" || targetQuery.isFetching}
                   onClick={() => decision.mutate("ADOPT")}
                 />
               </div>

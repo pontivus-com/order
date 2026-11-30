@@ -154,7 +154,6 @@ export const runCli = async (
     const stateRoot = resolveStateRoot(environment);
     const result = await loginOpenCodeProvider(
       stateRoot,
-      process.cwd(),
       argv[2]!,
       environment,
     );

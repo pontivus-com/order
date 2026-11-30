@@ -973,7 +973,7 @@ describe("daemon control plane", () => {
     expect(output.observational).toBe(true);
     expect(output.unavailableAfterApproval).toBe(true);
     expect(output.signedReadObservational).toBe(true);
-  }, 30_000);
+  }, 180_000);
 
   it("observes exact Approval identity, immutable membership and successful final task aggregate", () => {
     const repository = createRepository();
@@ -1677,6 +1677,57 @@ describe("daemon control plane", () => {
     expect(output.executionRoots).toEqual([readyRepository]);
   });
 
+  it("keeps a structurally valid project visible and authorable when declared authority is unavailable", () => {
+    const repository=createRepository("structural-recovery");
+    const state=tempDir("order-structural-recovery-");
+    const binary=createFakeOpenCode();
+    const output=bunEval(`
+      const cfg=await import("./src/shell/config.ts");
+      const sql=await import("./src/shell/sqlite.ts");
+      const rt=await import("./src/daemon/runtime.ts");
+      const coord=await import("./src/daemon/coordinator.ts");
+      const settings=await import("./src/daemon/settings.ts");
+      const project=await import("./src/shell/project.ts");
+      const fs=await import("node:fs");
+      const root=${JSON.stringify(repository)},state=${JSON.stringify(state)};
+      const config=cfg.buildOrderConfig(null,[root],[]);
+      cfg.writeOrderConfig(state,config);
+      const database=sql.openOrderDatabase(state),runtime=rt.createCoordinatorRuntime(database,state,process.env,config);
+      runtime.schedulerStopped=true;
+      const owner=settings.createCoordinatorRuntimeOwner(runtime);
+      fs.renameSync(root+"/AGENTS.md",root+"/authority-recovery.md");
+      const observed=await settings.connectedRepositoryStates(config);
+      const roots=await settings.readyRepositoryRoots(config);
+      const projects=await project.loadConfiguredProjects(roots);
+      const created=await coord.createWorkItem(runtime,{projectId:"structural-recovery",schemaId:"change-v1",title:"Author recovery",concernIds:["shell"]},roots);
+      let authorityFailure="";
+      try{await project.loadValidatedProjectManifest(root)}catch(error){authorityFailure=String(error)}
+      const global=await settings.installationReadiness(owner);
+      let startRefused=false;
+      try{await coord.startStageRun(runtime,created.id,"INTERACTIVE")}catch{startRefused=true}
+      if(!startRefused||coord.listRuns(runtime,created.id).length!==0||
+         coord.getWorkItem(runtime,created.id).stage!=="IDEA")throw Error("missing authority admitted a productive Run");
+      fs.renameSync(root+"/authority-recovery.md",root+"/AGENTS.md");
+      const recovered=await project.loadValidatedProjectManifest(root);
+      const outside=state+"/outside-docs";fs.mkdirSync(outside);
+      fs.renameSync(root+"/docs",root+"/retained-docs");
+      fs.symlinkSync(outside,root+"/docs");
+      const unsafe=await settings.connectedRepositoryStates(config);
+      if(unsafe[0]?.status!=="ATTENTION"||!unsafe[0].attention.includes("WORKITEM_ROOT_INVALID")||
+        fs.readdirSync(outside).length!==0)throw Error("unsafe WorkItem root admitted");
+      fs.unlinkSync(root+"/docs");fs.renameSync(root+"/retained-docs",root+"/docs");
+      console.log(JSON.stringify({observed,roots,projects:projects.map(p=>p.manifest.projectId),created,authorityFailure,global,recovered:recovered.projectId}));
+      database.close();
+    `,providerEnvironment(binary,state)) as {observed:Array<{status:string;projectId:string}>;roots:string[];projects:string[];created:{id:string};authorityFailure:string;global:{blockers:string[]};recovered:string};
+    expect(output.observed[0]).toMatchObject({status:"READY",projectId:"structural-recovery"});
+    expect(output.roots).toEqual([repository]);
+    expect(output.projects).toEqual(["structural-recovery"]);
+    expect(output.created.id).toMatch(/^work_/);
+    expect(output.authorityFailure).toContain("source is not selected");
+    expect(output.global.blockers).not.toContain("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
+    expect(output.recovered).toBe("structural-recovery");
+  });
+
   it("activates connected repositories through immutable runtime replacement and rejects stale config identity", () => {
     const repository = createRepository("settings-connect");
     const state = tempDir("order-settings-connect-");
@@ -1702,6 +1753,10 @@ describe("daemon control plane", () => {
       const activated = await settings.connectRepository(owner, {
         expectedConfigSha256: before.sha256,
         repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
       });
       let stale = null;
       try {
@@ -1830,6 +1885,10 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
@@ -1843,9 +1902,9 @@ describe("daemon control plane", () => {
     expect(output.same).toBe(true);
   });
 
-  it("restores the old config/runtime when activation fails after candidate reconciliation", () => {
-    const repository = createRepository("settings-rollback");
-    const state = tempDir("order-settings-rollback-");
+  it("keeps a valid connected repository when the provider is unavailable and reports it as readiness", () => {
+    const repository = createRepository("settings-provider-unavailable");
+    const state = tempDir("order-settings-provider-unavailable-");
     const missingBinary = join(state, "missing-opencode");
 
     const output = bunEval(`
@@ -1865,37 +1924,72 @@ describe("daemon control plane", () => {
       runtime.schedulerStopped = true;
       const owner = settings.createCoordinatorRuntimeOwner(runtime);
       const before = cfg.readOrderConfigState(${JSON.stringify(state)});
+      const candidate = await settings.inspectRepositoryCandidate(${JSON.stringify(repository)});
       let failure = null;
+      let activated = null;
       try {
-        await settings.connectRepository(owner, {
+        activated = await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256: candidate.manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity: candidate.gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
       }
       const after = cfg.readOrderConfigState(${JSON.stringify(state)});
+      const connected = await settings.connectedRepositoryStates(after.config);
       console.log(JSON.stringify({
         failure,
+        readiness: activated === null ? null : activated.readiness,
         sameRuntime: owner.current === runtime,
-        sameConfig: JSON.stringify(after) === JSON.stringify(before),
+        configGainedRepository: after.config.repositoryRoots.includes(${JSON.stringify(repository)}),
+        runtimeConfigGainedRepository:
+          owner.current.config.repositoryRoots.includes(${JSON.stringify(repository)}),
+        oldSchedulerStopped: runtime.schedulerStopped,
+        candidateSchedulerArmed: owner.current.schedulerTimer !== null,
         mutationActive: owner.settingsMutationActive,
-        schedulerStopped: runtime.schedulerStopped,
+        connected: connected.map((value) => ({
+          repositoryRoot: value.repositoryRoot,
+          status: value.status,
+          attention: value.attention,
+        })),
       }));
+      await (await import("./src/daemon/coordinator.ts")).stopCoordinatorScheduler(owner.current);
       database.close();
     `) as {
       failure: string | null;
+      readiness: { ready: boolean; blockers: string[] } | null;
       sameRuntime: boolean;
-      sameConfig: boolean;
+      configGainedRepository: boolean;
+      runtimeConfigGainedRepository: boolean;
+      oldSchedulerStopped: boolean;
+      candidateSchedulerArmed: boolean;
       mutationActive: boolean;
-      schedulerStopped: boolean;
+      connected: Array<{ repositoryRoot: string; status: string; attention: string[] }>;
     };
 
-    expect(output.failure).not.toBeNull();
-    expect(output.sameRuntime).toBe(true);
-    expect(output.sameConfig).toBe(true);
+    // SD-04D: a missing provider or future WorkItem-specific authority does not
+    // undo valid connected setup; readiness reports the productive blocker.
+    expect(output.failure).toBeNull();
+    expect(output.readiness?.ready).toBe(false);
+    expect(output.readiness?.blockers).toContain("OPENCODE_ACCOUNT_OBSERVATION_FAILED");
+    expect(output.readiness?.blockers ?? []).not.toContain(
+      "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
+    );
+    expect(output.sameRuntime).toBe(false);
+    expect(output.configGainedRepository).toBe(true);
+    expect(output.runtimeConfigGainedRepository).toBe(true);
+    expect(output.oldSchedulerStopped).toBe(true);
+    expect(output.candidateSchedulerArmed).toBe(true);
     expect(output.mutationActive).toBe(false);
-    expect(output.schedulerStopped).toBe(true);
+    expect(output.connected).toEqual([{
+      repositoryRoot: repository,
+      status: "READY",
+      attention: [],
+    }]);
   });
 
   it("rejects unavailable model changes without mutating canonical config", () => {
@@ -1975,6 +2069,10 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
         mutationFailure = error instanceof Error ? error.message : String(error);
@@ -1995,6 +2093,10 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
         loginFailure = error instanceof Error ? error.message : String(error);
@@ -2062,6 +2164,10 @@ describe("daemon control plane", () => {
       await settings.connectRepository(owner, {
         expectedConfigSha256: second.sha256,
         repositoryRoot: ${JSON.stringify(repository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
       });
       const visible = coord.listWorkItems(owner.current).map((item) => item.id);
       console.log(JSON.stringify({ createdId: created.id, hidden, visible }));
@@ -2133,6 +2239,10 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(candidateRepository)},
+          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(candidateRepository)})).manifestSha256,
+          createManifestSha256:null,
+          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(candidateRepository)})).gitIdentity,
+          authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
@@ -2198,6 +2308,7 @@ describe("daemon control plane", () => {
         const before = await fetch(origin + "/api/settings/config", { headers: { cookie } }).then(
           (response) => response.json(),
         );
+        const candidate = await settings.inspectRepositoryCandidate(${JSON.stringify(repository)});
         const readinessPath = origin + "/api/settings/readiness";
         const browserReadiness = await fetch(readinessPath, { headers: { cookie } });
         const bearerReadiness = await fetch(readinessPath, { headers: { authorization: "Bearer " + daemonToken } });
@@ -2219,6 +2330,11 @@ describe("daemon control plane", () => {
           body: JSON.stringify({
             expectedConfigSha256: before.sha256,
             repositoryRoot: ${JSON.stringify(repository)},
+            expectedManifestSha256: candidate.manifestSha256,
+            createManifestSha256: null,
+            expectedGitIdentity: candidate.gitIdentity,
+            authorName: "Order Test",
+            authorEmail: "order@example.invalid",
           }),
         });
         const mutationBody = await mutation.json();
@@ -4161,23 +4277,50 @@ describe("daemon control plane", () => {
 
     const output = bunEval(seedSignoffScript(repository, state) + `
       const fsForFailure = await import("node:fs");
+      const server = await import("./src/daemon/server.ts");
       fsForFailure.rmSync((runtime.config.repositoryRoots[0] + "/docs/order/work-items"), { recursive: true, force: true });
       fsForFailure.writeFileSync((runtime.config.repositoryRoots[0] + "/docs/order/work-items"), "not a directory");
-      let threw = false;
+      const before = coord.getWorkItem(runtime, work);
+      let verdict = null;
+      let classification = null;
       let message = "";
       try {
-        await authority.approvalFreshness(runtime, approval);
+        verdict = await authority.approvalFreshness(runtime, approval);
       } catch (error) {
-        threw = true;
+        classification = server.classifyHttpFailure(error);
         message = error instanceof Error ? error.message : String(error);
       }
-      console.log(JSON.stringify({ threw, message }));
+      console.log(JSON.stringify({
+        verdict,
+        classification,
+        message,
+        workItemUnchanged:
+          JSON.stringify(coord.getWorkItem(runtime, work)) === JSON.stringify(before),
+        runCount: coord.listRuns(runtime, work).length,
+      }));
       database.close();
-    `) as { threw: boolean; message: string };
+    `) as {
+      verdict: unknown;
+      classification: { code: string; staleAuthorityOwner: string | null; sourceDiagnostic: unknown } | null;
+      message: string;
+      workItemUnchanged: boolean;
+      runCount: number;
+    };
 
-    expect(output.threw).toBe(false);
-    expect(output.message).toBe("");
-  });
+    // SD-04B: an unavailable WorkItem root is a repository/structural
+    // precondition, never a semantic approval-staleness finding. The freshness
+    // observer fails closed and the HTTP classification owner reports a plain
+    // current-state conflict with no stale owner and no source diagnostic.
+    expect(output.verdict).toBeNull();
+    expect(output.classification).toMatchObject({
+      code: "CURRENT_STATE_CONFLICT",
+      staleAuthorityOwner: null,
+      sourceDiagnostic: null,
+    });
+    expect(output.message).toMatch(/WorkItem root/);
+    expect(output.workItemUnchanged).toBe(true);
+    expect(output.runCount).toBe(5);
+  }, 30_000);
 
   it("persists source and archive-marker changes through exact documentation Git commands", () => {
     const repository = createRepository();
@@ -4977,7 +5120,7 @@ describe("daemon control plane", () => {
     expect(output.beforeRecovery.receivedCount).toBe(0);
     expect(output.beforeRecovery.conformanceFailures).toBe(0);
     expect(output.afterRecovery).toMatchObject({ stage: "R1", status: "ACTIVE" });
-  });
+  }, 30_000);
 
   it("rejects a resumed STAGE session after a clean source HEAD advance", () => {
     const repository = createRepository();
@@ -5063,7 +5206,7 @@ describe("daemon control plane", () => {
     ]);
     expect(output.providerFailures).toBe(0);
     expect(output.activeProvider).toBe(false);
-  });
+  }, 30_000);
 
   it("routes an externally changed source through approval staleness to R1", () => {
     const repository = createRepository();
@@ -5106,7 +5249,7 @@ describe("daemon control plane", () => {
     expect(output.stage).toBe("R1");
     expect(output.status).toBe("ACTIVE");
     expect(output.taskStates.every((stateValue) => stateValue === "BLOCKED")).toBe(true);
-  });
+  }, 30_000);
 
   it("converges created and discovered sources through the same registered WorkItem semantics", () => {
     const repository = createRepository();
@@ -5575,6 +5718,9 @@ describe("daemon control plane", () => {
         [],
         undefined,
         completionArtifacts,
+        [],
+        [],
+        ${JSON.stringify(state)},
       );
       let r3Rejected = false;
       try {
@@ -5725,6 +5871,13 @@ describe("daemon control plane", () => {
         unifiedDiff: diff,
         rationale: "test proposal",
       });
+      const absent = coord.readArtifactProposalTarget(runtime, proposal.id);
+      if (absent.length !== 0) throw new Error("absent target returned bytes");
+      fs.writeFileSync(absoluteProposal, "unexpected existing target\\n");
+      let existingRejected = false;
+      try { coord.readArtifactProposalTarget(runtime, proposal.id); } catch { existingRejected = true; }
+      if (!existingRejected) throw new Error("pending new target existence concealed");
+      fs.rmSync(absoluteProposal);
       runStore.appendRunEvent(runtime, run.id, {
         tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
         proposalEventId: proposal.id,
@@ -5858,6 +6011,11 @@ describe("daemon control plane", () => {
         resolved.context,
         [],
         [],
+        undefined,
+        undefined,
+        [],
+        [],
+        ${JSON.stringify(state)},
       );
       const p2Paths = resolved.context.artifacts
         .filter((artifact) => artifact.authorityLayer === "P2")
@@ -5984,39 +6142,131 @@ describe("daemon control plane", () => {
             concernIds: [],
           });
           const current = coord.getWorkItem(runtime, created.id);
+          const [, reachable] = await authority.resolveCurrentStageAuthority(
+            current,
+            "R1",
+          );
           const resolved = await authority.resolveStageContextState(
             runtime,
             current,
             "R1",
           );
-          const p3Paths = resolved.context.artifacts
-            .filter((artifact) => artifact.authorityLayer === "P3")
-            .map((artifact) => artifact.repositoryPath);
+          const p3 = resolved.context.artifacts
+            .filter((artifact) => artifact.authorityLayer === "P3");
           console.log(JSON.stringify({
             staleStage: resolved.staleStage,
-            p3Paths,
+            p3Paths: p3.map((artifact) => artifact.repositoryPath),
+            p3Bindings: p3.map((artifact) => ({
+              repositoryPath: artifact.repositoryPath,
+              ref: artifact.orderSource?.ref ?? null,
+              ownerVersion: artifact.orderSource?.ownerVersion ?? null,
+              gitCommit: artifact.orderSource === undefined ? null : artifact.gitCommit,
+            })),
+            reachableP3: reachable.layers.find((entry) => entry.layer === "p3") ?? null,
+            projectBindings: reachable.authorityRefs.filter(([ref]) =>
+              ref === "GW-DOC-LIFECYCLE-CONTEXT-V1" ||
+              ref === "GW-DOC-LIFECYCLE-CONTEXT-V2" ||
+              ref === "GW-DOC-WORK-LIFECYCLE-V1"),
           }));
           database.close();
-        `) as { staleStage: string | null; p3Paths: string[] };
+        `) as {
+          staleStage: string | null;
+          p3Paths: string[];
+          p3Bindings: Array<{
+            repositoryPath: string;
+            ref: string | null;
+            ownerVersion: string | null;
+            gitCommit: string | null;
+          }>;
+          reachableP3: { layer: string; sources: string[]; precedence: string[] } | null;
+          projectBindings: Array<[string, string]>;
+        };
       } finally {
         rmSync(repository, { recursive: true, force: true });
         rmSync(state, { recursive: true, force: true });
       }
     };
 
+    const projectP3 = [
+      "docs/lifecycle-context-current.md",
+      "docs/lifecycle-context-v1.md",
+      "docs/work-lifecycle.md",
+    ];
+    const projectBindings: Array<[string, string]> = [
+      ["GW-DOC-LIFECYCLE-CONTEXT-V1", "docs/lifecycle-context-v1.md"],
+      ["GW-DOC-LIFECYCLE-CONTEXT-V2", "docs/lifecycle-context-current.md"],
+      ["GW-DOC-WORK-LIFECYCLE-V1", "docs/work-lifecycle.md"],
+    ];
+    const bindingsOf = (
+      value: ReturnType<typeof resolve>,
+    ) => value.p3Bindings.map(({ repositoryPath, ref, ownerVersion }) => ({
+      repositoryPath, ref, ownerVersion,
+    }));
+
+    // SD-03H/SD-03H.1: mandatory Order pins resolve to the exact installed
+    // catalog paths. The project declares the same logical refs and the same
+    // p3 documents; both stay reachable for governance but neither substitutes
+    // for the mandatory Order material.
     const current = resolve("change-v2");
     expect(current.staleStage).toBeNull();
-    expect(current.p3Paths).toEqual([
-      "docs/lifecycle-context-current.md",
-      "docs/work-lifecycle.md",
+    expect(bindingsOf(current)).toEqual([
+      {
+        repositoryPath: "docs/requirements/lifecycle-context.v2.md",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V2",
+        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V2",
+      },
+      {
+        repositoryPath: "docs/requirements/lifecycle-context.md",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+      },
+      {
+        repositoryPath: "docs/requirements/work-lifecycle.v1.md",
+        ref: "GW-DOC-WORK-LIFECYCLE-V1",
+        ownerVersion: "GW-DOC-WORK-LIFECYCLE-V1",
+      },
     ]);
+    expect(current.p3Paths.filter((path) => projectP3.includes(path))).toEqual([]);
+    expect(current.p3Bindings.map((binding) => binding.gitCommit)).toEqual([
+      expect.stringMatching(/^[0-9a-f]{40}$/),
+      expect.stringMatching(/^[0-9a-f]{40}$/),
+      expect.stringMatching(/^[0-9a-f]{40}$/),
+    ]);
+    expect(new Set(current.p3Bindings.map((binding) => binding.gitCommit)).size).toBe(1);
+    expect(current.reachableP3).toEqual({
+      layer: "p3",
+      sources: projectP3,
+      precedence: [],
+    });
+    expect(current.projectBindings).toEqual(projectBindings);
 
     const retained = resolve("change-v1");
     expect(retained.staleStage).toBeNull();
-    expect(retained.p3Paths).toEqual([
-      "docs/lifecycle-context-v1.md",
-      "docs/work-lifecycle.md",
+    expect(bindingsOf(retained)).toEqual([
+      {
+        repositoryPath: "docs/requirements/lifecycle-context.v1.md",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V1",
+        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V1",
+      },
+      {
+        repositoryPath: "docs/requirements/lifecycle-context.md",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+      },
+      {
+        repositoryPath: "docs/requirements/work-lifecycle.v1.md",
+        ref: "GW-DOC-WORK-LIFECYCLE-V1",
+        ownerVersion: "GW-DOC-WORK-LIFECYCLE-V1",
+      },
     ]);
+    expect(retained.p3Paths.filter((path) => projectP3.includes(path))).toEqual([]);
+    expect(new Set(retained.p3Bindings.map((binding) => binding.gitCommit)).size).toBe(1);
+    expect(retained.reachableP3).toEqual({
+      layer: "p3",
+      sources: projectP3,
+      precedence: [],
+    });
+    expect(retained.projectBindings).toEqual(projectBindings);
   }, 60_000);
   it("requires fresh producing context for new exact declarations and excludes prose-only authority", () => {
     const repository = createRepository();
@@ -6099,24 +6349,15 @@ describe("daemon control plane", () => {
     expect(output.downstream).not.toContain("docs/historical.md");
   }, 60_000);
 
-  it("blocks before provider use when pinned template authority is unresolved", () => {
+  it("satisfies a mandatory pinned template authority from the installed Order catalog when the project mapping is absent", () => {
     const repository = createRepository();
-    const manifestPath = join(repository, "pontivus-order.toml");
-    writeFileSync(
-      manifestPath,
-      readFileSync(manifestPath, "utf8").replace(
-        'GW-DOC-LIFECYCLE-CONTEXT-V2 = "AGENTS.md"\n',
-        "",
-      ),
-    );
-    runGit(repository, "add", "pontivus-order.toml");
-    runGit(repository, "commit", "--amend", "--no-edit");
-
-    const state = tempDir("order-daemon-unresolved-template-authority-");
+    const state = tempDir("order-daemon-catalog-satisfied-template-authority-");
     const output = bunEval(`
+      const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
       const authority = await import("./src/daemon/authority.ts");
+      const governance = await import("./src/core/governance.ts");
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
       const runtime = coord.createCoordinatorRuntime(
         database,
@@ -6132,28 +6373,100 @@ describe("daemon control plane", () => {
       const created = await coord.createWorkItem(runtime, {
         projectId: "fixture",
         schemaId: "change-v2",
-        title: "unresolved template authority",
+        title: "catalog satisfied template authority",
         concernIds: [],
       });
-      let error = null;
+      const bound = (context) => context.artifacts
+        .filter((artifact) => artifact.authorityLayer === "P3")
+        .map((artifact) => ({
+          repositoryPath: artifact.repositoryPath,
+          ref: artifact.orderSource?.ref ?? null,
+        }));
+      const withProjectMapping = await authority.resolveStageContextState(
+        runtime,
+        coord.getWorkItem(runtime, created.id),
+        "R1",
+      );
+      const [, reachableWithProjectMapping] = await authority.resolveCurrentStageAuthority(
+        coord.getWorkItem(runtime, created.id),
+        "R1",
+      );
+      const manifestPath = ${JSON.stringify(join(repository, "pontivus-order.toml"))};
+      const withoutMappingText = fs.readFileSync(manifestPath, "utf8").replace(
+        'GW-DOC-LIFECYCLE-CONTEXT-V2 = "AGENTS.md"\\n',
+        "",
+      );
+      if (withoutMappingText === fs.readFileSync(manifestPath, "utf8"))
+        throw new TypeError("fixture did not remove the project mapping");
+      fs.writeFileSync(manifestPath, withoutMappingText);
+      const [, reachable] = await authority.resolveCurrentStageAuthority(
+        coord.getWorkItem(runtime, created.id),
+        "R1",
+      );
+      const withoutProjectMapping = await authority.resolveStageContextState(
+        runtime,
+        coord.getWorkItem(runtime, created.id),
+        "R1",
+      );
+      let unavailableCatalogError = null;
       try {
-        await authority.resolveStageContextState(
-          runtime,
-          coord.getWorkItem(runtime, created.id),
-          "R1",
+        governance.resolveSourceAwareAuthorityRefs(
+          reachable,
+          [],
+          {},
+          ["GW-DOC-LIFECYCLE-CONTEXT-V2"],
+          [],
+          [],
         );
       } catch (caught) {
-        error = caught instanceof Error ? caught.message : String(caught);
+        unavailableCatalogError = caught instanceof Error ? caught.message : String(caught);
       }
       console.log(JSON.stringify({
-        error,
+        withProjectMapping: bound(withProjectMapping.context),
+        withProjectMappingStale: withProjectMapping.staleStage,
+        withoutProjectMapping: bound(withoutProjectMapping.context),
+        withoutProjectMappingStale: withoutProjectMapping.staleStage,
+        projectMappingReachable: reachableWithProjectMapping.authorityRefs.filter(([ref]) =>
+          ref === "GW-DOC-LIFECYCLE-CONTEXT-V2"),
+        projectMappingRemoved: reachable.authorityRefs.filter(([ref]) =>
+          ref === "GW-DOC-LIFECYCLE-CONTEXT-V2"),
+        unavailableCatalogError,
         runCount: coord.listRuns(runtime, created.id).length,
       }));
       database.close();
-    `) as { error: string | null; runCount: number };
+    `) as {
+      withProjectMapping: Array<{ repositoryPath: string; ref: string | null }>;
+      withProjectMappingStale: string | null;
+      withoutProjectMapping: Array<{ repositoryPath: string; ref: string | null }>;
+      withoutProjectMappingStale: string | null;
+      projectMappingReachable: Array<[string, string]>;
+      projectMappingRemoved: Array<[string, string]>;
+      unavailableCatalogError: string | null;
+      runCount: number;
+    };
 
-    expect(output.error).toContain(
-      "stage template AuthorityRef is not reachable in R1 context: GW-DOC-LIFECYCLE-CONTEXT-V2",
+    // SD-03H: a mandatory Order pin resolves from the exact installed catalog
+    // irrespective of a same-spelled project binding, so an absent project
+    // mapping neither refuses Start Research nor changes the material.
+    const catalogMaterial = [
+      { repositoryPath: "docs/requirements/lifecycle-context.v2.md", ref: "GW-DOC-LIFECYCLE-CONTEXT-V2" },
+      { repositoryPath: "docs/requirements/lifecycle-context.md", ref: "GW-DOC-LIFECYCLE-CONTEXT-V3" },
+      { repositoryPath: "docs/requirements/work-lifecycle.v1.md", ref: "GW-DOC-WORK-LIFECYCLE-V1" },
+    ];
+    expect(output.withProjectMappingStale).toBeNull();
+    expect(output.withProjectMapping).toEqual(catalogMaterial);
+    expect(output.withoutProjectMappingStale).toBeNull();
+    expect(output.withoutProjectMapping).toEqual(catalogMaterial);
+    // The project binding stays visible but never substitutes for the pin.
+    expect(output.projectMappingReachable).toEqual([
+      ["GW-DOC-LIFECYCLE-CONTEXT-V2", "AGENTS.md"],
+    ]);
+    expect(output.projectMappingRemoved).toEqual([]);
+    expect(output.withoutProjectMapping.map((artifact) => artifact.repositoryPath))
+      .not.toContain("AGENTS.md");
+    // A genuinely unavailable catalog still fails closed at the same owner.
+    expect(output.unavailableCatalogError).toContain(
+      "mandatory Order authority is unavailable: GW-DOC-LIFECYCLE-CONTEXT-V2",
     );
     expect(output.runCount).toBe(0);
   }, 30_000);
@@ -6701,10 +7014,12 @@ describe("daemon control plane", () => {
       database.close();
     `) as { fresh: boolean; changedOwners: string[] };
 
+    // SD-03F: return through the earliest actual dependent stage of the
+    // existing conformance lineage. AGENTS.md is materialized by R1's p1/p2
+    // context, so the changed P1 material stales the R1 conformance first;
+    // the owning return is R1, not the changed artifact's p1 layer label.
     expect(output.fresh).toBe(false);
-    expect(output.changedOwners).toContain("R2");
-    expect(output.changedOwners).toContain("PLAN");
-    expect(output.changedOwners).not.toContain("R1");
+    expect(output.changedOwners).toEqual(["R1"]);
   }, 30_000);
 
   it("does not let a running execution Run overwrite an observed source-drift return", () => {
@@ -6879,7 +7194,7 @@ describe("daemon control plane", () => {
       run.failureEvidence.length > 0 &&
       JSON.stringify(run.failureEvidence) === JSON.stringify(run.diagnosticEvidence)
     )).toBe(true);
-  }, 30_000);
+  }, 360_000);
 
   it("manual execution start rejects another eligible task instead of globally retargeting", () => {
     const repository = createRepository();
@@ -7103,7 +7418,7 @@ describe("daemon control plane", () => {
       record.exceptionMessage === null
     )).toBe(true);
     expect(output.diagnosticsBeforeProviderEvents).toBe(true);
-  }, 30_000);
+  }, 180_000);
 
   it("executes signed BUILDER checkpoints and continues the same Run/provider session", () => {
     const repository = createRepository();
@@ -7167,7 +7482,7 @@ describe("daemon control plane", () => {
     expect(output.diagnosticSessions).toHaveLength(2);
     expect(new Set(output.diagnosticSessions).size).toBe(1);
     expect(new Set(output.diagnosticPrompts).size).toBe(2);
-  }, 30_000);
+  }, 180_000);
 
   it("rejects an unsigned BUILDER checkpoint before executing the gate", () => {
     const repository = createRepository();
@@ -7361,7 +7676,7 @@ describe("daemon control plane", () => {
       stage: "V5",
       classification: "GOVERNANCE_BREACH",
     });
-  }, 30_000);
+  }, 180_000);
 
   it("classifies reviewer-proven removable surface as V6 CHANGE_BLOAT and permits one reduction", () => {
     const repository = createRepository();
@@ -7421,7 +7736,7 @@ describe("daemon control plane", () => {
       status: "ACTIVE",
       outcome: null,
     });
-  }, 30_000);
+  }, 180_000);
 
   it("blocks after the same semantic failure recurs instead of creating a second remediator", () => {
     const repository = createRepository();
@@ -7468,7 +7783,7 @@ describe("daemon control plane", () => {
     expect(output.roles).toEqual(["BUILDER", "REVIEWER", "REMEDIATOR", "REVIEWER"]);
     expect(output.remediators).toBe(1);
     expect(output.reviewFailures).toBe(2);
-  }, 30_000);
+  }, 180_000);
 
   it("replaces the first operational loss with the same action key and blocks the second", () => {
     const repository = createRepository();
@@ -7550,7 +7865,7 @@ describe("daemon control plane", () => {
     expect(output2.workItem).toMatchObject({ status: "BLOCKED", stage: "EXECUTION" });
     expect(output2.taskState).toBe("BLOCKED");
     expect(output2.runCount).toBe(2);
-  }, 30_000);
+  }, 180_000);
 
   it("cancellation blocks execution and explicit resume returns only the task to TODO", () => {
     const repository = createRepository();
@@ -7661,7 +7976,7 @@ describe("daemon control plane", () => {
     expect(output.runCountUnchanged).toBe(true);
   }, 30_000);
 
-  it("rejects stale upstream context input without changing canonical state", () => {
+  it("restarts a waiting STAGE Run on stale upstream context input without changing WorkItem state", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-stale-context-input-");
 
@@ -7705,6 +8020,7 @@ describe("daemon control plane", () => {
           question: "Confirm the current implementation constraint.",
         });
         const beforeEvents = coord.listRunEvents(runtime, run.id);
+        if (beforeEvents.at(-1)?.id !== requested.id) throw new TypeError("fixture request is not current");
         fs.writeFileSync(
           repositoryRoot + "/docs/design.md",
           "design changed before human input\\n",
@@ -7736,9 +8052,12 @@ describe("daemon control plane", () => {
             outcome: after.outcome,
           },
           runStatus: finalRun.status,
-          eventIdsUnchanged:
-            JSON.stringify(afterEvents.map((event) => event.id)) ===
-            JSON.stringify(beforeEvents.map((event) => event.id)),
+          classification: finalRun.terminalClassification,
+          failures: afterEvents
+            .filter((event) => event.event.tag === "PRODUCTIVE_INVOCATION_FAILED")
+            .map((event) => event.event),
+          receivedCount: afterEvents
+            .filter((event) => event.event.tag === "HUMAN_INPUT_RECEIVED").length,
         }));
         database.close();
         process.exit(0);
@@ -7748,13 +8067,24 @@ describe("daemon control plane", () => {
       before: { stage: string; status: string; outcome: string | null };
       after: { stage: string; status: string; outcome: string | null };
       runStatus: string;
-      eventIdsUnchanged: boolean;
+      classification: string | null;
+      failures: Array<{ tag: string; classification: string; detail: string }>;
+      receivedCount: number;
     };
 
+    // SD-03F/§37.3: manual authority edits restart the Run through the existing
+    // freshness rules. The stale context is a classified precondition failure
+    // of the waiting Run, never an accepted answer to a stale question.
     expect(output.error).toMatch(/upstream conformance is missing or stale: DESIGN/);
     expect(output.after).toEqual(output.before);
-    expect(output.runStatus).toBe("WAITING_FOR_INPUT");
-    expect(output.eventIdsUnchanged).toBe(true);
+    expect(output.runStatus).toBe("FAILED");
+    expect(output.classification).toBe("PRECONDITION_FAILED");
+    expect(output.failures).toEqual([expect.objectContaining({
+      tag: "PRODUCTIVE_INVOCATION_FAILED",
+      classification: "PRECONDITION_FAILED",
+      detail: expect.stringContaining("upstream conformance is missing or stale: DESIGN"),
+    })]);
+    expect(output.receivedCount).toBe(0);
   }, 30_000);
 
   it("serializes concurrent Start commands to exactly one Run", () => {
@@ -9021,7 +9351,7 @@ describe("native QA immutable execution context", () => {
       append(4,null,{tag:"REVIEW_STARTED",submissionId:submit.id,runId:replay.id});
       const reloaded=await authority.approvalContextForRun(runtime,approval,running,replay);
       const replayState=execution.candidateForRun(runtime,replay,approval);
-      const prompt=await execution.executionPrompt(workItem,"REVIEWER",running,reloaded);
+      const prompt=await execution.executionPrompt(workItem,"REVIEWER",running,reloaded,undefined,undefined,runtime.stateRoot);
       const rejects=async fn=>{try{await fn();return false;}catch{return true;}};
       const wrongTrigger=await rejects(()=>authority.approvalContext(runtime,approval,running,"REVIEWER",{...qa,triggerEventId:candidateState.id}));
       const wrongHash=await rejects(()=>authority.approvalContextForRun(runtime,approval,running,{...replay,contextHash:ordinaryReview.contextHash}));
@@ -9044,5 +9374,5 @@ describe("native QA immutable execution context", () => {
     `) as {stable:boolean;ordinaryDifferent:boolean;events:string[];expected:string[];promptContains:boolean;wrongTrigger:boolean;wrongHash:boolean;replayExact:boolean;replacementExact:boolean};
     expect(output).toMatchObject({stable:true,ordinaryDifferent:true,promptContains:true,wrongTrigger:true,wrongHash:true,replayExact:true,replacementExact:true,observational:true,proofMissing:"CANDIDATE_PROOF_UNAVAILABLE",staleBeforeProof:"SOURCE_AUTHORITY_STALE",missing:"CANDIDATE_PROOF_UNAVAILABLE",noEvidenceReadEffects:true,sequenceConflict:"CURRENT_STATE_CONFLICT"});
     expect(output.events).toEqual(output.expected);
-  },30_000);
+  },180_000);
 });

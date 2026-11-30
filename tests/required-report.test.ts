@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { requiredCaseNames, mandatoryTitle, requiredOpenCodeCaseNames, openCodeIntegrationSuite, requiredInstallerCaseNames, installerSuite } from "./required-case-inventory.ts";
+import { verifyRequiredReport } from "./required-report.ts";
+const root = "/candidate";
+const name = mandatoryTitle + " OC-01";
+const file = (assertions: unknown[], path = root + "/tests/productive-certification.test.ts") =>
+  ({ name: path, status: "passed", assertionResults: assertions });
+const passed = { fullName: name, status: "passed" };
+const report = (testResults: unknown[]) => ({ success: true, startTime: 100, testResults });
+
+describe("required certification report rejection", () => {
+  it("admits only exact successful required assertions", () => {
+    expect(verifyRequiredReport(report([file([passed])]), root, [name], 100)).toEqual([name]);
+  });
+  it.each([
+    report([]), report([file([])]), report([file([passed, passed])]),
+    report([file([{ ...passed, status: "skipped" }])]),
+    report([file([{ ...passed, status: "todo" }])]),
+    report([file([{ ...passed, fullName: mandatoryTitle + " OC-99" }])]),
+    report([file([passed], "/outside/productive-certification.test.ts")]),
+    report([file([passed], root + "/tests/other.test.ts")]),
+    { ...report([file([passed])]), success: false },
+    { ...report([file([passed])]), startTime: 99 },
+    { ...report([file([passed])]), numRuntimeErrorTestSuites: 1 },
+    report([{ ...file([passed]), status: "failed" }]),
+  ])("rejects incomplete, foreign, duplicate, skipped or unsuccessful reports %#", value => {
+    expect(() => verifyRequiredReport(value, root, [name], 100)).toThrow();
+  });
+  it("requires every exact OpenCode integration assertion on the same report", () => {
+    const expected = [name, ...requiredOpenCodeCaseNames];
+    const entries = requiredOpenCodeCaseNames.map(fullName => ({fullName,status:"passed"}));
+    const integration = file(entries, root + "/" + openCodeIntegrationSuite);
+    expect(verifyRequiredReport(report([file([passed]), integration]), root, expected, 100)).toEqual([...expected].sort());
+    for (const invalid of [
+      file(entries.slice(1), root + "/" + openCodeIntegrationSuite),
+      file([{...entries[0],status:"skipped"}, ...entries.slice(1)], root + "/" + openCodeIntegrationSuite),
+      file(entries, root + "/tests/other.test.ts"),
+      file([...entries,entries[0]], root + "/" + openCodeIntegrationSuite),
+    ]) expect(() => verifyRequiredReport(report([file([passed]),invalid]),root,expected,100)).toThrow();
+  });
+  it("requires exact installer transaction constituents without treating unrelated installer tests as mandatory identities", () => {
+    const expected = [name, ...requiredInstallerCaseNames];
+    const entries = requiredInstallerCaseNames.map(fullName => ({fullName,status:"passed"}));
+    const installer = file([...entries, {fullName:"unrelated installer test",status:"passed"}], root + "/" + installerSuite);
+    expect(verifyRequiredReport(report([file([passed]),installer]),root,expected,100)).toEqual([...expected].sort());
+    for (const invalid of [
+      file(entries.slice(1), root + "/" + installerSuite),
+      file([{...entries[0],status:"skipped"},...entries.slice(1)], root + "/" + installerSuite),
+      file(entries, root + "/tests/other.test.ts"),
+      file([...entries,entries[0]], root + "/" + installerSuite),
+    ]) expect(() => verifyRequiredReport(report([file([passed]),invalid]),root,expected,100)).toThrow();
+  });
+  it("does not permit shrinking or duplicating the canonical matrix", () => {
+    const matrix = "### 14.4 Required permanent test matrix\n" +
+      Array.from({ length: 73 }, (_, i) => (i + 1) + ". proposition").join("\n");
+    expect(requiredCaseNames(matrix)).toHaveLength(98);
+    expect(new Set([...requiredCaseNames(matrix),...requiredOpenCodeCaseNames,...requiredInstallerCaseNames]).size).toBe(121);
+    expect(() => requiredCaseNames(matrix.replace("73. proposition", ""))).toThrow();
+    expect(() => requiredCaseNames(matrix.replace("73. proposition", "72. proposition"))).toThrow();
+  });
+});

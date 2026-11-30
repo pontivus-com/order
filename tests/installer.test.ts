@@ -74,10 +74,13 @@ const createProject = (): string => {
 // Embed fixture configuration in the executable: the actual installer
 // materializes only the binary, not adjacent test fixture files.
 const fakeOpenCodeSource = (config: Readonly<Record<string, unknown>>): string => `#!/usr/bin/env bun
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const config = ${JSON.stringify(config)};
+// A successful login creates one stored credential; a failed or cancelled
+// login must not. Serve observes whatever the credential store actually holds.
+const credentialPath = process.argv[1] + ".credential";
 const record = (value) => {
   if (config.recordPath) appendFileSync(config.recordPath, JSON.stringify(value) + "\\n");
 };
@@ -96,6 +99,9 @@ if (
   record({ kind: "login", args, cwd: process.cwd() });
   if (config.loginMarkerPath) writeFileSync(config.loginMarkerPath, "started\\n");
   if (config.loginMode === "hang") await Bun.sleep(60_000);
+  if ((config.loginExitCode ?? 0) === 0) {
+    writeFileSync(credentialPath, JSON.stringify({ id: "fixture-login-account", label: "Fixture login account" }));
+  }
   process.exit(config.loginExitCode ?? 0);
 }
 
@@ -124,6 +130,11 @@ const server = Bun.serve({
     if (request.method === "GET" && url.pathname === "/api/info") {
       return json({ version: "2.2.6" });
     }
+    if (request.method === "GET" && url.pathname === "/api/integration") {
+      return json({ location: { directory: process.cwd() }, data: [{
+        id: "opencode", name: "OpenCode", methods: [{ id: "device", type: "oauth", name: "Device" }], connections: [],
+      }] });
+    }
     if (request.method === "GET" && url.pathname === "/api/model") {
       return json({
         location: { directory: process.cwd() },
@@ -132,6 +143,23 @@ const server = Bun.serve({
           id: "glm-5.3-flash-free",
           enabled: true,
         }],
+      });
+    }
+    // Saved-account observation is a distinct readiness fact. A fixture that
+    // declares connections models a successful observation; truly failed
+    // observation must remain a failure and never an empty inventory.
+    if (request.method === "GET" && url.pathname === "/api/integration/opencode") {
+      return json({
+        location: { directory: process.cwd() },
+        data: {
+          id: "opencode",
+          name: "OpenCode",
+          methods: [{ id: "device", type: "oauth", name: "Device" }],
+          connections: config.accountConnections ??
+            (existsSync(credentialPath)
+              ? [{ id: "fixture-login-account", type: "credential", method: "oauth", label: "Fixture login account" }]
+              : []),
+        },
       });
     }
     return json({ message: "not found" }, 404);
@@ -333,7 +361,7 @@ describe("guided productive installer setup", () => {
     ]);
     const calls = readFileSync(recordPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
     expect(calls.some(call => call.kind === "login")).toBe(true);
-    expect(calls.every(call => call.cwd === project)).toBe(true);
+    expect(calls.every(call => call.cwd === join(stateRoot, "opencode", "account-control"))).toBe(true);
   });
 
   it("fresh success completes provider, model and repository choices before returning zero", () => {
@@ -507,7 +535,7 @@ type InstallerTransactionFixture = Readonly<{
   failCleanup?: "config" | "application" | "launcher" | "unit";
   readinessToken?: "missing" | "invalid";
   bind?: string;
-  legacyDatabaseVersion?: 1 | 2 | 3 | 4;
+  legacyDatabaseVersion?: 1 | 2 | 3 | 4 | 5;
   v3MigrationCorrupt?: boolean;
   repositoryNativeV2?: Readonly<{ root: string; activeExecution: boolean }>;
   legacyRootInWal?: boolean;
@@ -531,6 +559,8 @@ type InstallerTransactionFixture = Readonly<{
 // Execute the production transaction and the installed setup/config/SQLite modules.
 // Only runtime download/build processes, host supervision and HTTP responses are
 // controlled; deployment, configuration and compensation filesystem effects are real.
+const predecessorV4Schema = "\nCREATE TABLE workItems (\n  id TEXT PRIMARY KEY,\n  projectId TEXT NOT NULL,\n  repositoryRoot TEXT NOT NULL,\n  title TEXT NOT NULL,\n  origin TEXT NOT NULL,\n  stage TEXT NOT NULL,\n  status TEXT NOT NULL,\n  outcome TEXT,\n  concernIdsJson TEXT NOT NULL CHECK (json_valid(concernIdsJson)),\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  createdAt TEXT NOT NULL\n) STRICT;\n\nCREATE TABLE artifactRefs (\n  id TEXT PRIMARY KEY,\n  workItemId TEXT NOT NULL REFERENCES workItems(id),\n  repositoryPath TEXT NOT NULL,\n  role TEXT NOT NULL,\n  authorityLayer TEXT,\n  sha256 TEXT NOT NULL,\n  gitCommit TEXT\n) STRICT;\n\nCREATE INDEX artifactRefs_workItemId ON artifactRefs(workItemId);\n\nCREATE TABLE artifactDependencies (\n  artifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),\n  dependsOnArtifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),\n  PRIMARY KEY (artifactRefId, dependsOnArtifactRefId),\n  CHECK (artifactRefId <> dependsOnArtifactRefId)\n) STRICT;\n\nCREATE TABLE approvals (\n  id TEXT PRIMARY KEY,\n  workItemId TEXT NOT NULL REFERENCES workItems(id),\n  baselineCommit TEXT NOT NULL,\n  packageHash TEXT NOT NULL,\n  planArtifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),\n  r3ArtifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),\n  sourceSha256 TEXT NOT NULL,\n  approvedBy TEXT NOT NULL,\n  approvedAt TEXT NOT NULL\n) STRICT;\n\nCREATE UNIQUE INDEX approvals_packageHash ON approvals(packageHash);\n\nCREATE TABLE workItemSources (\n  workItemId TEXT PRIMARY KEY REFERENCES workItems(id),\n  schemaId TEXT NOT NULL,\n  sourcePath TEXT NOT NULL,\n  sourceSha256 TEXT NOT NULL,\n  derivedFromWorkItemId TEXT\n) STRICT;\n\nCREATE TABLE executionTasks (\n  id TEXT PRIMARY KEY,\n  approvalId TEXT NOT NULL REFERENCES approvals(id),\n  planTaskId TEXT NOT NULL,\n  state TEXT NOT NULL,\n  UNIQUE (approvalId, planTaskId)\n) STRICT;\n\nCREATE INDEX executionTasks_state ON executionTasks(state);\n\nCREATE TABLE runs (\n  id TEXT PRIMARY KEY,\n  workItemId TEXT NOT NULL REFERENCES workItems(id),\n  executionTaskId TEXT REFERENCES executionTasks(id),\n  stage TEXT NOT NULL,\n  mode TEXT NOT NULL,\n  role TEXT NOT NULL,\n  triggerEventId TEXT REFERENCES runEvents(id),\n  status TEXT NOT NULL,\n  attempt INTEGER NOT NULL CHECK (attempt >= 1),\n  baselineCommit TEXT NOT NULL,\n  contextHash TEXT NOT NULL,\n  providerSessionId TEXT,\n  terminalClassification TEXT,\n  startedAt TEXT NOT NULL,\n  endedAt TEXT\n) STRICT;\n\nCREATE INDEX runs_workItemId ON runs(workItemId);\nCREATE INDEX runs_executionTaskId ON runs(executionTaskId);\n\nCREATE TABLE runEvents (\n  id TEXT PRIMARY KEY,\n  runId TEXT NOT NULL REFERENCES runs(id),\n  sequence INTEGER NOT NULL CHECK (sequence >= 1),\n  occurredAt TEXT NOT NULL,\n  eventJson TEXT NOT NULL CHECK (json_valid(eventJson)),\n  UNIQUE (runId, sequence)\n) STRICT;\n\nCREATE TABLE candidateReviewEvents (\n  id TEXT PRIMARY KEY,\n  approvalId TEXT NOT NULL REFERENCES approvals(id),\n  sequence INTEGER NOT NULL CHECK (sequence >= 1),\n  occurredAt TEXT NOT NULL,\n  actor TEXT CHECK (actor IS NULL OR length(trim(actor)) > 0),\n  eventJson TEXT NOT NULL CHECK (json_valid(eventJson)),\n  UNIQUE (approvalId, sequence)\n) STRICT;\n\n";
+
 const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
   const script = `
     const fs = await import("node:fs");
@@ -642,18 +672,26 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
       const sha = "sha256:" + crypto.createHash("sha256").update(markdown).digest("hex");
       const db = openOrderDatabase(fixture.stateRoot);
       try {
-        db.exec("DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; PRAGMA user_version = 2;");
+        db.exec("ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; PRAGMA user_version = 2;");
         db.query("INSERT INTO workItems VALUES (?1,'installer-fixture',?2,'Migration fixture','origin',?3,'ACTIVE',NULL,'[]','2026-11-11T03:30:00.000Z')")
           .run(migrationWorkItem, fixture.project, fixture.repositoryNativeV2.activeExecution ? "EXECUTION" : "PLAN");
         db.query("INSERT INTO workItemSources VALUES (?1,'change-v1','legacy.md',?2,NULL)").run(migrationWorkItem, sha);
         db.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT; INSERT INTO sentinel VALUES ('original');");
       } finally { db.close(); }
       if (fixture.databaseSidecars) leaveWal("UPDATE sentinel SET value='original WAL';", "original WAL", 2);
-    } else if (fixture.legacyDatabaseVersion === 3 || fixture.legacyDatabaseVersion === 4) {
+    } else if (fixture.legacyDatabaseVersion === 3 || fixture.legacyDatabaseVersion === 4 || fixture.legacyDatabaseVersion === 5) {
       const { openOrderDatabase } = await import("./src/shell/sqlite.ts");
-      const db = openOrderDatabase(fixture.stateRoot);
+      // The v4 input uses the frozen DDL from 7c686470:src/shell/sqlite.ts, not a downgraded v5 database.
+      const db = fixture.legacyDatabaseVersion === 4
+        ? new Database(databasePath, { create: true, strict: true })
+        : openOrderDatabase(fixture.stateRoot);
       try {
-        if (fixture.legacyDatabaseVersion === 3) db.exec("DROP TABLE candidateReviewEvents; PRAGMA user_version = 3;");
+        if (fixture.legacyDatabaseVersion === 4) {
+          db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
+          db.exec(${JSON.stringify(predecessorV4Schema)});
+          db.exec("PRAGMA user_version = 4;");
+        }
+        if (fixture.legacyDatabaseVersion === 3) db.exec("ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; PRAGMA user_version = 3;");
         db.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT; INSERT INTO sentinel VALUES ('original');");
         db.query("INSERT INTO workItems VALUES (?1,'installer-fixture',?2,'Legacy complete','origin','COMPLETE','COMPLETE','CANDIDATE_DONE','[]',0,'2026-11-11T03:30:00.000Z')").run(migrationWorkItem,fixture.project);
         if (fixture.v3MigrationCorrupt) db.exec("DROP TABLE artifactDependencies;");
@@ -788,14 +826,14 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
                   document: readBytes(path.join(fixture.project, migrationTarget)),
                 };
               } finally { db.close(); }
-              if (fixture.candidateSidecars) leaveWal("UPDATE sentinel SET value='candidate';", "candidate", 4);
+              if (fixture.candidateSidecars) leaveWal("UPDATE sentinel SET value='candidate';", "candidate", 5);
               if (fixture.loseDatabaseArchive) {
                 const name = fs.readdirSync(fixture.stateRoot).find(name => name.startsWith("order.sqlite3.legacy-v2."));
                 if (!name) throw new Error("expected actual v2 database archive");
                 retainedArchive = path.join(fixture.stateRoot, name + ".retained");
                 fs.renameSync(path.join(fixture.stateRoot, name), retainedArchive);
               }
-            } else if (fixture.legacyDatabaseVersion === 3) {
+            } else if (fixture.legacyDatabaseVersion === 3 || fixture.legacyDatabaseVersion === 4) {
               const db = new Database(databasePath, { create: false, readonly: true, strict: true });
               try {
                 migrationObservation = {
@@ -1200,7 +1238,11 @@ const transactionFixture = (): Omit<InstallerTransactionFixture, "readiness"> =>
   home: tempDir("order-transaction-home-"),
   stateRoot: tempDir("order-transaction-state-"),
   project: createProject(),
-  binary: createFakeOpenCode(tempDir("order-transaction-provider-"), {}),
+  binary: createFakeOpenCode(tempDir("order-transaction-provider-"), {
+    accountConnections: [{
+      id: "fixture-account", type: "credential", method: "oauth", label: "Fixture account",
+    }],
+  }),
 });
 
 const nativeV2Predecessor = (
@@ -1420,7 +1462,7 @@ describe("actual IA25 installer transaction", () => {
       const calls = readFileSync(providerRecordPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
       expect(calls.some(call => call.kind === "login")).toBe(true);
       expect(calls.filter(call => call.kind === "serve").length).toBeGreaterThanOrEqual(2);
-      expect(calls.every(call => call.cwd === fixture.project)).toBe(true);
+      expect(calls.every(call => call.cwd === join(fixture.stateRoot, "opencode", "account-control"))).toBe(true);
       expect(outcome.marker).toBe(outcome.sourceCommit + "\n");
       expect(outcome.stdout).toContain("Order installed successfully.");
     }, 120_000);
@@ -1446,7 +1488,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.config).toEqual({ version: 4, model, repositoryRoots: [replacement], referenceRoots: [] });
     const calls = readFileSync(providerRecordPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
     expect(calls.length).toBeGreaterThan(0);
-    expect(calls.every(call => call.cwd === replacement)).toBe(true);
+    expect(calls.every(call => call.cwd === join(fixture.stateRoot, "opencode", "account-control"))).toBe(true);
     expect(outcome.marker).toBe(outcome.sourceCommit + "\n");
   }, 120_000);
 
@@ -1470,7 +1512,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.failure).toContain("configured root identity changed after model selection");
       const calls = readFileSync(providerRecordPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
       expect(calls.some(call => call.kind === "serve")).toBe(true);
-      expect(calls.every(call => call.cwd === fixture.project)).toBe(true);
+      expect(calls.every(call => call.cwd === join(fixture.stateRoot, "opencode", "account-control"))).toBe(true);
       expect(readFileSync(configPath, "utf8")).toBe(original);
       expect(outcome.marker).toBeNull();
       expect(outcome.stdout).not.toContain("Order installed successfully.");
@@ -2245,7 +2287,7 @@ describe("actual IA25 installer transaction", () => {
     "preserves unarchived v4 sidecars and blocks startup on %s", databaseFault => {
       const fixture = transactionFixture();
       createPriorDeployment(fixture);
-      const outcome = runInstallerTransaction({ ...fixture, establishedHistory: "yes", legacyDatabaseVersion: 4,
+      const outcome = runInstallerTransaction({ ...fixture, establishedHistory: "yes", legacyDatabaseVersion: 5,
         databaseSidecars: true, databaseFault, databaseFaultSuffix: "-wal", readiness: { ready: true, blockers: [] } });
       expect(outcome.failure).toContain("unarchived database custody incomplete");
       expect(outcome.restartObservations).toEqual([]);
@@ -2266,7 +2308,7 @@ describe("actual IA25 installer transaction", () => {
   it("blocks v4 prior restart on detectable sidecar replacement during compensation without inventing an archive", () => {
     const fixture = transactionFixture();
     createPriorDeployment(fixture);
-    const outcome = runInstallerTransaction({ ...fixture, establishedHistory: "yes", legacyDatabaseVersion: 4,
+    const outcome = runInstallerTransaction({ ...fixture, establishedHistory: "yes", legacyDatabaseVersion: 5,
       databaseSidecars: true, databaseFault: "candidate-drift", databaseFaultSuffix: "-wal",
       failRestart: true, readiness: { ready: true, blockers: [] } });
     expect(outcome.failure).toContain("injected host failure");
@@ -2298,7 +2340,7 @@ describe("actual IA25 installer transaction", () => {
         expect(outcome.restartObservations.map((entry: { deployment: string }) => entry.deployment)).toEqual(["prior"]);
         expect(existsSync(document)).toBe(false);
       } else {
-        expect(outcome.migrationObservation).toMatchObject({ version: 4, workItem: { stage: "R1", archived: 0 },
+        expect(outcome.migrationObservation).toMatchObject({ version: 5, workItem: { stage: "R1", archived: 0 },
           source: { sourcePath: path }, document: source.toString("base64") });
         expect(readFileSync(document)).toEqual(source);
       }
@@ -2322,16 +2364,37 @@ describe("actual IA25 installer transaction", () => {
       expect(readFileSync(join(legacyRoot, "legacy.md"))).toEqual(source);
     }, 120_000);
 
-  it("does not mutate or archive a current v4 database with WAL/SHM present", () => {
+  it("does not mutate or archive a current v5 database with WAL/SHM present", () => {
     const fixture = transactionFixture();
     createPriorDeployment(fixture);
-    const outcome = runInstallerTransaction({ ...fixture, establishedHistory: "yes", legacyDatabaseVersion: 4,
+    const outcome = runInstallerTransaction({ ...fixture, establishedHistory: "yes", legacyDatabaseVersion: 5,
       databaseSidecars: true, failRestart: true, readiness: { ready: true, blockers: [] } });
     expect(outcome.failure).toContain("injected host failure");
     expect(outcome.databaseNamespace.map((value: string | null, index: number) =>
       value === outcome.originalNamespace[index])).toEqual([true, true, true]);
     expect(outcome.stateEntries.some((name: string) => name.includes(".legacy-v") || name.startsWith(".installer-sqlite-probe."))).toBe(false);
     expect(outcome.activity).toBe("active");
+  }, 120_000);
+
+  it.each(["success", "activation"] as const)("migrates retained v4 database with exact archive custody: %s", scenario => {
+    const fixture = transactionFixture();
+    createPriorDeployment(fixture);
+    const outcome = runInstallerTransaction({ ...fixture, establishedHistory: "yes", legacyDatabaseVersion: 4,
+      databaseSidecars: true, failRestart: scenario === "activation", readiness: { ready: true, blockers: [] } });
+    expect(outcome.migrationObservation).toMatchObject({version:5,
+      workItem:{stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:0},sentinel:"original WAL"});
+    if (scenario === "success") {
+      expect(outcome.failure).toBeNull();
+      for (const [index,suffix] of ["","-wal","-shm"].entries()) {
+        const archive = outcome.stateEntries.find((name:string)=>name.startsWith("order.sqlite3"+suffix+".legacy-v4."));
+        expect(typeof archive).toBe("string");
+        expect(readFileSync(join(fixture.stateRoot,archive)).toString("base64")).toBe(outcome.originalNamespace[index]);
+      }
+    } else {
+      expect(outcome.failure).toContain("injected host failure");
+      expect(outcome.databaseNamespace).toEqual(outcome.originalNamespace);
+      expect(outcome.configBytes).toBe(outcome.originalConfig);
+    }
   }, 120_000);
 
   it.each(["success", "migration", "activation", "readiness", "marker"] as const)(
@@ -2344,7 +2407,7 @@ describe("actual IA25 installer transaction", () => {
         readiness: scenario === "readiness" ? { ready: false, blockers: ["MODEL_INVALID"] } : { ready: true, blockers: [] } });
       expect(outcome.originalNamespace.every((value: string | null) => value !== null)).toBe(true);
       if (scenario !== "migration") {
-        expect(outcome.migrationObservation).toEqual({ version: 4,
+        expect(outcome.migrationObservation).toEqual({ version: 5,
           workItem: { stage: "COMPLETE", status: "COMPLETE", outcome: "CANDIDATE_DONE", archived: 0 },
           reviewCount: 0, sentinel: "original WAL" });
       }

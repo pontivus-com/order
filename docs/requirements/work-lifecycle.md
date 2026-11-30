@@ -2,7 +2,7 @@
 
 **Status:** Design baseline
 **Canonical concern ID:** `GW-DOC-WORK-LIFECYCLE`  
-**Versioned concern ID:** `GW-DOC-WORK-LIFECYCLE-V1`  
+**Versioned concern ID:** `GW-DOC-WORK-LIFECYCLE-V2`  
 
 ## 1. Principle
 
@@ -416,7 +416,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 
 **Required behavior:** every approved execution task is reproducibly derived from exact committed authority, plan, readiness and verification material.
 
-**Acceptance criterion:** the signed package can be reconstructed from stable authority references and exact artifact bytes at one approval baseline, and a material authority/verification change makes the approval stale.
+**Acceptance criterion:** the signed package can be reconstructed from stable authority references, exact project artifact bytes at one project execution baseline, and independently committed, selected Order-owned authority bytes under `GW-DOC-CANONICAL-CONTRACTS`. A material change to either applicable source or verification binding makes the approval stale.
 
 **Failure/negative behavior:** uncommitted material authority, unresolved references, stale material, or duplicated semantic ownership must block sign-off/execution rather than be inferred or copied into a parallel authority model.
 

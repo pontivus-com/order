@@ -130,15 +130,28 @@ const workItemsDirectory = (
   if (!target.startsWith(repository + sep)) {
     throw new TypeError("WorkItem document root escapes repository");
   }
-  if (create && !existsSync(target)) {
-    mkdirSync(target, { recursive: true, mode: 0o755 });
-  }
-  if (!existsSync(target)) return target;
-  const stat = lstatSync(target);
-  if (stat.isSymbolicLink() || !stat.isDirectory()) {
-    throw new TypeError("project WorkItem root must be a regular directory");
+  // Walk every component before discovery or creation. Never follow an
+  // existing or dangling link, including an intermediate directory.
+  let current = repository;
+  for (const segment of relativeRoot.split("/")) {
+    current = join(current, segment);
+    const stat = lstatSync(current, {throwIfNoEntry:false});
+    if (stat === undefined) {
+      if (!create) return target;
+      mkdirSync(current, {mode:0o755});
+    } else if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new TypeError("project WorkItem root must be a regular directory without symlink ancestors");
+    }
   }
   return target;
+};
+
+export const assertWorkItemsDirectory = (
+  repositoryRoot: string,
+  workItemsRoot: RepositoryPath,
+): void => {
+  try { workItemsDirectory(repositoryRoot,workItemsRoot,false); }
+  catch (error) { throw workItemRootAccessFailure(error); }
 };
 
 export const scanLegacyV2WorkItemSourcesForInstall = (

@@ -1,0 +1,103 @@
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { spawnSync } from "node:child_process";
+import { chromium } from "@playwright/test";
+import { captureCandidate, proveRepositoryRoot, resolveHeadCommit } from "../src/shell/repository.ts";
+import { requiredCaseNames, requiredOpenCodeCaseNames, requiredInstallerCaseNames } from "./required-case-inventory.ts";
+import { verifyRequiredReport } from "./required-report.ts";
+
+function requiredEnv(key: string): string {
+  const value = process.env[key];
+  if (!value) throw new Error("Required environment missing: " + key);
+  return value;
+}
+function commandVersion(command: string): string {
+  const result = spawnSync(command, ["--version"], { encoding: "utf8" });
+  if (result.error || result.status !== 0) throw new Error("Cannot identify " + command);
+  return result.stdout.trim();
+}
+function outside(root: string, path: string): string {
+  const actual = realpathSync(path);
+  const rel = relative(root, actual);
+  // Outside means a parent ("..") or an unrelated path; the candidate root and
+  // every descendant are rejected. A parent directory is a valid provisioning
+  // location and must not be mistaken for containment.
+  const within = rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep));
+  if (within) {
+    throw new Error("Certification dependencies and evidence must be outside candidate: " + actual);
+  }
+  return actual;
+}
+function requireVersion(actual: unknown, expected: string, name: string): void {
+  if (actual !== expected) throw new Error(name + " required " + expected + "; got " + String(actual));
+}
+function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+async function main(): Promise<void> {
+  if (process.argv.length !== 2) throw new Error("Required certification accepts no filters or arguments");
+  const root = await proveRepositoryRoot(process.cwd());
+  if (root !== realpathSync(process.cwd())) throw new Error("Run certification from repository root");
+  const reportDir = mkdtempSync(join(outside(root, tmpdir()), "order-required-"));
+  const reportPath = join(reportDir, "vitest.json");
+  const before = await captureCandidate(root);
+  const head = await resolveHeadCommit(root);
+  const identity = { head, patchSha256: before.patchSha256, changedPaths: before.changedPaths };
+  writeFileSync(join(reportDir, "candidate.json"), JSON.stringify(identity, null, 2));
+  const ci = process.env.GITHUB_ACTIONS === "true";
+  if (ci || process.env.ORDER_REQUIRED_CANDIDATE_SHA) {
+    if (requiredEnv("ORDER_REQUIRED_CANDIDATE_SHA") !== head || before.changedPaths.length !== 0) {
+      throw new Error("Certification is not running on the exact clean CI candidate");
+    }
+  }
+  const node = commandVersion("node");
+  const bun = process.versions.bun;
+  const openCode = outside(root, requiredEnv("PONTIVUS_ORDER_OPENCODE_BIN"));
+  const drive = outside(root, requiredEnv("PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT"));
+  const openCodeVersion = commandVersion(openCode);
+  requireVersion(node, "v26.13.0", "Node");
+  requireVersion(bun, "1.4.4", "Bun");
+  requireVersion(openCodeVersion, "opencode v2.2.6", "OpenCode");
+  for (const [name, version] of [["opencode-drive", "2.4.1"], ["effect", "4.0.1"]] as const) {
+    const packagePath = outside(root, join(drive, "node_modules", name, "package.json"));
+    const pkg: unknown = JSON.parse(readFileSync(packagePath, "utf8"));
+    if (pkg === null || typeof pkg !== "object" || !("version" in pkg)) throw new Error("Invalid package manifest: " + name);
+    requireVersion(pkg.version, version, name);
+  }
+  if (!existsSync(chromium.executablePath())) throw new Error("Required pinned Chromium is unavailable");
+  const expected = [...requiredCaseNames(readFileSync(join(root, "docs/architecture/opencode-integration.md"), "utf8")),
+    ...requiredOpenCodeCaseNames, ...requiredInstallerCaseNames];
+  writeFileSync(join(reportDir, "expected.json"), JSON.stringify(expected, null, 2));
+  if (existsSync(reportPath)) throw new Error("Report path must not pre-exist");
+  const started = Date.now();
+  const child = spawnSync("node", [
+    "node_modules/vitest/vitest.mjs", "run",
+    "--reporter=default", "--reporter=json", "--outputFile.json=" + reportPath,
+  ], {
+    cwd: root, stdio: "inherit", env: {
+      ...process.env, PONTIVUS_ORDER_REQUIRE_OPENCODE_DRIVE: "1",
+      PONTIVUS_ORDER_OPENCODE_BIN: openCode, PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: drive,
+    },
+  });
+  const after = await captureCandidate(root);
+  if (await resolveHeadCommit(root) !== head || after.patchSha256 !== before.patchSha256 ||
+      JSON.stringify(after.changedPaths) !== JSON.stringify(before.changedPaths)) {
+    throw new Error("Certification candidate changed during verification");
+  }
+  if (child.error || child.signal || child.status !== 0) {
+    throw new Error("Vitest failed: " + String(child.error ?? child.signal ?? child.status));
+  }
+  const stat = lstatSync(reportPath);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.mtimeMs < started) {
+    throw new Error("Certification report missing, stale or not a regular file");
+  }
+  const bytes = readFileSync(reportPath);
+  const actual = verifyRequiredReport(JSON.parse(bytes.toString("utf8")), root, expected, started);
+  const evidence = { ...identity, reportSha256: sha256(bytes), node, bun, openCodeVersion,
+    driveVersion: "2.4.1", effectVersion: "4.0.1", expected, actual };
+  writeFileSync(join(reportDir, "certification.json"), JSON.stringify(evidence, null, 2));
+  console.log(JSON.stringify(evidence));
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

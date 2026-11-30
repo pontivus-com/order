@@ -34,8 +34,9 @@ export const directlyEditableArtifactRoles = [
 
 export const artifactDirectEditIsAllowed = (
   workItem: Pick<WorkItem, "stage" | "status">,
-  artifact: Pick<ArtifactRef, "role" | "authorityLayer">,
+  artifact: Pick<ArtifactRef, "role" | "authorityLayer" | "orderSource">,
 ): boolean => {
+  if (artifact.orderSource !== undefined) return false;
   if (workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || workItem.stage === "COMPLETE") return false;
   if (!directlyEditableArtifactRoles.includes(
     artifact.role as (typeof directlyEditableArtifactRoles)[number],

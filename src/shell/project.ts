@@ -14,10 +14,12 @@ import {
   type ProjectManifest,
   type RepositoryPath,
   type RepositoryPattern,
+  type Sha256,
 } from "../core/contracts.ts";
 import { resolveConcernIds } from "../core/governance.ts";
-import { sha256Text } from "./runtime.ts";
-import { proveRepositoryRoot } from "./repository.ts";
+import { sha256, sha256Text } from "./runtime.ts";
+import { proveRepositoryRoot, readWorkingTreeFile } from "./repository.ts";
+import { assertWorkItemsDirectory } from "./work-item-source.ts";
 
 const authorityLayers = ["p1", "p2", "p3", "p4", "p5", "p6"] as const;
 
@@ -32,10 +34,27 @@ const parseToml = (text: string): unknown => {
 export const parseProjectManifestText = (text: string): ProjectManifest =>
   ProjectManifestSchema.parse(parseToml(text));
 
-export const readProjectManifest = (repositoryRoot: string): ProjectManifest => {
-  const text = readFileSync(join(repositoryRoot, "pontivus-order.toml"), "utf8");
-  return parseProjectManifestText(text);
+// The predecessor manifest filename and its presence law are owned here. Other
+// shells (Settings Add eligibility) consume this predicate instead of repeating
+// the predecessor filename as independent knowledge.
+const legacyProjectManifestFilename = "gateweft.toml";
+
+export const legacyProjectManifestPresent = (repositoryRoot: string): boolean =>
+  lstatSync(join(repositoryRoot, legacyProjectManifestFilename), { throwIfNoEntry: false }) !== undefined;
+
+export const readProjectManifestSnapshot = (
+  repositoryRoot: string,
+): Readonly<{ manifest: ProjectManifest; sha256: Sha256 }> => {
+  if (legacyProjectManifestPresent(repositoryRoot))
+    throw new TypeError("legacy or conflicting project manifest requires explicit repository recovery");
+  const bytes = readWorkingTreeFile(repositoryRoot, "pontivus-order.toml");
+  const manifest = parseProjectManifestText(new TextDecoder("utf-8", {fatal:true,ignoreBOM:true}).decode(bytes));
+  assertWorkItemsDirectory(repositoryRoot,manifest.workItems.root);
+  return {manifest,sha256:sha256(bytes)};
 };
+
+export const readProjectManifest = (repositoryRoot: string): ProjectManifest =>
+  readProjectManifestSnapshot(repositoryRoot).manifest;
 
 export const repositoryPatternMatches = (
   pattern: RepositoryPattern,
@@ -172,10 +191,11 @@ export const loadValidatedProjectManifest = async (
 export const readValidatedProjectManifestSnapshot = async (
   repositoryRoot: string,
 ): Promise<Readonly<{ manifest: ProjectManifest; sha256: import("../core/contracts.ts").Sha256 }>> => {
-  const text = readFileSync(join(repositoryRoot, "pontivus-order.toml"), "utf8");
-  const manifest = parseProjectManifestText(text);
-  await validateProjectManifestResolution(repositoryRoot, manifest);
-  return { manifest, sha256: sha256Text(text) };
+  const snapshot = readProjectManifestSnapshot(repositoryRoot);
+  await validateProjectManifestResolution(repositoryRoot, snapshot.manifest);
+  if (readProjectManifestSnapshot(repositoryRoot).sha256 !== snapshot.sha256)
+    throw new TypeError("project manifest changed during observation");
+  return snapshot;
 };
 
 const bootstrapProjectId = (repositoryRoot: string): string => {
@@ -206,6 +226,22 @@ const bootstrapProjectManifestText = (repositoryRoot: string): string => {
     "p6 = []",
     "",
   ].join("\n");
+};
+
+export const inspectProjectManifestBootstrap = async (repositoryRoot: string): Promise<Readonly<{
+  manifest: ProjectManifest; sha256: Sha256;
+}>> => {
+  if (await proveRepositoryRoot(repositoryRoot) !== repositoryRoot)
+    throw new TypeError("bootstrap requires exact Git root");
+  for (const filename of ["pontivus-order.toml", "gateweft.toml"]) {
+    if (lstatSync(join(repositoryRoot, filename), {throwIfNoEntry:false}) !== undefined)
+      throw new TypeError("bootstrap requires absence of both canonical and legacy manifest");
+  }
+  const text = bootstrapProjectManifestText(repositoryRoot);
+  const manifest = parseProjectManifestText(text);
+  assertWorkItemsDirectory(repositoryRoot,manifest.workItems.root);
+  await validateProjectManifestResolution(repositoryRoot, manifest);
+  return {manifest,sha256:sha256Text(text)};
 };
 
 type ManifestRootIdentity = Readonly<{ device: bigint; inode: bigint; mode: bigint; uid: bigint }>;
@@ -323,6 +359,7 @@ export const prepareProjectRootForInstall = async (
   candidate: string,
   onCustody: (custody: InstallerManifestCustody) => void,
   effects: InstallerManifestEffects = manifestEffects,
+  expectedBootstrapSha256?: Sha256,
 ): Promise<readonly [repositoryRoot: string, createdManifestPath: string | null] | null> => {
   let repositoryRoot: string;
   try {
@@ -335,13 +372,13 @@ export const prepareProjectRootForInstall = async (
   const manifestPath = join(repositoryRoot, "pontivus-order.toml");
   const existing = lstatSync(manifestPath, { throwIfNoEntry: false });
   if (existing !== undefined) {
+    if (expectedBootstrapSha256 !== undefined) throw new TypeError("consented absent project manifest now exists");
     if (!existing.isFile()) throw new TypeError("project manifest is not a regular file: " + manifestPath);
-    await loadValidatedProjectManifest(repositoryRoot);
+    readProjectManifest(repositoryRoot);
     return [repositoryRoot, null];
   }
 
-  const legacyManifestPath = join(repositoryRoot, "gateweft.toml");
-  if (lstatSync(legacyManifestPath, { throwIfNoEntry: false }) !== undefined) {
+  if (legacyProjectManifestPresent(repositoryRoot)) {
     throw new TypeError(
       "target repository uses legacy gateweft.toml; adopt pontivus-order.toml under the target repository's own authority before continuing",
     );
@@ -349,6 +386,8 @@ export const prepareProjectRootForInstall = async (
 
   const text = bootstrapProjectManifestText(repositoryRoot);
   parseProjectManifestText(text);
+  if (expectedBootstrapSha256 !== undefined && sha256Text(text) !== expectedBootstrapSha256)
+    throw new TypeError("consented bootstrap manifest bytes changed");
   const bytes = Buffer.from(text, "utf8");
   let custody: InstallerManifestCustody = {
     path: manifestPath, root: repositoryRoot, rootIdentity: manifestRootIdentity(repositoryRoot), identity: null,
@@ -495,7 +534,9 @@ export const loadConfiguredProjects = async (
     }
     return {
       repositoryRoot,
-      manifest: await loadValidatedProjectManifest(repositoryRoot),
+      // Catalog membership is structural; productive authority is re-resolved
+      // by the owning stage/Approval/task boundary, not by discovery.
+      manifest: readProjectManifest(repositoryRoot),
     } satisfies ConfiguredProject;
   }));
   const ids = projects.map((project) => project.manifest.projectId);

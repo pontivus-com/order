@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, matchesGlob, relative, resolve } from "node:path";
 
@@ -114,6 +114,7 @@ const verifyCampaignReviewedInputs = (
   campaignPlanPath: string,
   inputBlob: string,
   allGatesPass: boolean,
+  remediation?: Readonly<{ historicalCandidate: string; allowedPaths: ReadonlySet<string> }>,
 ): void => {
   const hashBlob = (bytes: Buffer): string =>
     createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex");
@@ -137,33 +138,35 @@ const verifyCampaignReviewedInputs = (
     execFileSync("git", [...args], {
       cwd: root, encoding: "utf8", maxBuffer: 8 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
     });
-  const readCommitInputs = (commit: string): ReadonlyMap<string, string> => {
+  const readCommitInputs = (commit: string, includeExcluded = false): ReadonlyMap<string, string> => {
     const entries = new Map<string, string>();
     for (const entry of git(["ls-tree", "-r", "-z", commit]).split("\0").filter(Boolean)) {
       const match = entry.match(/^(100644|100755|120000) blob ([0-9a-f]{40})\t([^\t\r\n]+)$/);
       if (!match?.[1] || !match[2] || !match[3]) throw new Error("unsupported tracked baseline entry");
       const [, mode, sha, path] = match;
-      if (!excluded.has(path)) entries.set(path, mode + "\t" + sha);
+      if (includeExcluded || !excluded.has(path)) entries.set(path, mode + "\t" + sha);
     }
     return entries;
   };
-  const readLiveInputs = (): ReadonlyMap<string, string> => {
+  const readLiveInputs = (includeExcluded = false, source: "working" | "index" = "working"): ReadonlyMap<string, string> => {
     const entries = new Map<string, string>();
     for (const entry of git(["ls-files", "--stage", "-z"]).split("\0").filter(Boolean)) {
-      const match = entry.match(/^(100644|100755|120000) [0-9a-f]{40} 0\t([^\t\r\n]+)$/);
-      if (!match?.[1] || !match[2]) throw new Error("unmerged or unsupported tracked input");
-      const [, mode, path] = match;
-      if (excluded.has(path)) continue;
-      const bytes = mode === "120000"
-        ? Buffer.from(readlinkSync(join(root, path)), "utf8")
-        : readFileSync(join(root, path));
-      // Also reject unstaged executable-bit drift, not merely index modes.
-      if (mode !== "120000") {
-        const actualMode = (statSync(join(root, path)).mode & 0o111) !== 0 ? "100755" : "100644";
-        entries.set(path, actualMode + "\t" + hashBlob(bytes));
-      } else {
-        entries.set(path, mode + "\t" + hashBlob(bytes));
+      const match = entry.match(/^(100644|100755|120000) ([0-9a-f]{40}) 0\t([^\t\r\n]+)$/);
+      if (!match?.[1] || !match[2] || !match[3]) throw new Error("unmerged or unsupported tracked input");
+      const [, mode, sha, path] = match;
+      if (!includeExcluded && excluded.has(path)) continue;
+      if (source === "index") {
+        entries.set(path, mode + "\t" + sha);
+        continue;
       }
+      // Compare the actual filesystem entry, not the index's file kind or
+      // stat() through a substituted symlink. Reject unsupported file types.
+      const target = join(root, path);
+      const actual = lstatSync(target);
+      if (!actual.isFile() && !actual.isSymbolicLink()) throw new Error("unsupported working input: " + path);
+      const actualMode = actual.isSymbolicLink() ? "120000" : (actual.mode & 0o111) !== 0 ? "100755" : "100644";
+      const bytes = actual.isSymbolicLink() ? Buffer.from(readlinkSync(target), "utf8") : readFileSync(target);
+      entries.set(path, actualMode + "\t" + hashBlob(bytes));
     }
     return entries;
   };
@@ -178,6 +181,32 @@ const verifyCampaignReviewedInputs = (
   const normal = normalLine === "T1 only";
   const bounded = boundedLine === "IA27/IA28 only";
   if (normal && bounded) throw new Error("normal and bounded authorization cannot coexist");
+  if (remediation !== undefined) {
+    if (!normal || bounded || !/^[0-9a-f]{40}$/.test(remediation.historicalCandidate)) {
+      throw new Error("remediation requires an exact historical T1 candidate");
+    }
+    git(["merge-base", "--is-ancestor", remediation.historicalCandidate, "HEAD"]);
+    const historical = readCommitInputs(remediation.historicalCandidate, true);
+    const live = readLiveInputs(true);
+    const index = readLiveInputs(true, "index");
+    const drift = [...new Set([
+      ...campaignInputDifferences(historical, live, remediation.allowedPaths),
+      ...campaignInputDifferences(historical, index, remediation.allowedPaths),
+    ])].sort();
+    if (drift.length !== 0) throw new Error("remediation changed out-of-scope inputs: " + drift.join(", "));
+    const protectedPaths = [campaignPlanPath, readinessPath, ...[
+      "research.md", "requirements.md", "solution-design.md", "implementation-plan.md",
+      "0.6.0-concern-coverage-ledger.md",
+    ].map(path => join(campaignDirectory, path))];
+    if (protectedPaths.some(path =>
+        remediation.allowedPaths.has(path) || historical.get(path) === undefined ||
+        historical.get(path) !== live.get(path) || historical.get(path) !== index.get(path))) {
+      throw new Error("remediation must preserve original campaign control and signed artifacts");
+    }
+    if (git(["ls-files", "--others", "--exclude-standard"]).trim() !== "") {
+      throw new Error("remediation candidate contains untracked inputs");
+    }
+  }
   const normalDetails = /^\*\*Authorized (?:baseline commit|R3 blob|operator decision):/gm;
   const boundedDetails = /^\*\*Authorized (?:baseline commit|R3 blob|operator decision|bounded paths):/gm;
   if ((!normal && normalDetails.test(gateSection)) || (!bounded && boundedDetails.test(boundedSection))) {
@@ -267,7 +296,7 @@ const verifyCampaignReviewedInputs = (
           if (!/^[0-9a-f]{40}$/.test(commit)) continue;
           const subject = git(["show", "-s", "--format=%s", commit]).trim();
           if (!/(?:^|[^0-9])#83(?:[^0-9]|$)/.test(subject)) continue;
-          git(["merge-base", "--is-ancestor", commit, "HEAD"]);
+          git(["merge-base", "--is-ancestor", commit, remediation?.historicalCandidate ?? "HEAD"]);
           if (git(["show", commit + ":" + campaignPlanPath]) !== source ||
               git(["rev-parse", commit + ":" + readinessPath]).trim() !== r3Blob) continue;
           integratedCommit = commit;
@@ -281,7 +310,7 @@ const verifyCampaignReviewedInputs = (
     if (integratedCommit !== undefined) {
       proveCandidate(readCommitInputs(integratedCommit), integratedCommit);
     } else {
-      git(["merge-base", "--is-ancestor", baselineCommit, "HEAD"]);
+      git(["merge-base", "--is-ancestor", baselineCommit, remediation?.historicalCandidate ?? "HEAD"]);
       if (hashBlob(Buffer.from(campaignSnapshotBytes(readCommitInputs(baselineCommit)), "utf8")) !== inputBlob) {
         throw new Error("authorized baseline tree does not match frozen review inputs");
       }
@@ -292,7 +321,8 @@ const verifyCampaignReviewedInputs = (
       if (baselineCampaign !== stripAuthorization(source)) {
         throw new Error("candidate changed frozen campaign control or authorization baseline");
       }
-      proveCandidate(readLiveInputs());
+      if (remediation === undefined) proveCandidate(readLiveInputs());
+      else proveCandidate(readCommitInputs(remediation.historicalCandidate), remediation.historicalCandidate);
     }
   }
 };
@@ -387,7 +417,10 @@ describe("architecture fitness", () => {
         scope: ["a.ts", "CHANGELOG.md", ...Array.from({ length: 60 }, (_, i) => "scope-" + i)],
         exclusions: ["protected.md", ...Array.from({ length: 57 }, (_, i) => "excluded-" + i)],
       }] }) + "\n\x60\x60\x60\n";
+      const retainedNames = ["research.md", "requirements.md", "solution-design.md", "0.6.0-concern-coverage-ledger.md"];
+      const retainedEntries = retainedNames.map(name => [ "item/" + name, "100644\t" + blob(name + "\n") ] as const);
       const baselineInputs = new Map([
+        ...retainedEntries,
         ["a.ts", "100644\t" + blob("old\n")],
         ["protected.md", "100644\t" + blob("protected\n")],
         [planPath, "100644\t" + blob(plan)],
@@ -405,6 +438,7 @@ describe("architecture fitness", () => {
       write("protected.md", "protected\n");
       write("CHANGELOG.md", "old changelog\n");
       write(planPath, plan);
+      for (const name of retainedNames) write("item/" + name, name + "\n");
       write(readinessPath, ready);
       write(campaignPath, campaign);
       git("add", ".");
@@ -441,6 +475,48 @@ describe("architecture fitness", () => {
       write(campaignPath, signed);
       git("add", ".");
       git("commit", "-m", "synthetic authorized candidate");
+      const historicalCandidate = git("rev-parse", "HEAD");
+      const remediation = { historicalCandidate, allowedPaths: new Set(["a.ts", "CHANGELOG.md", "uat.md"]) };
+      const checkRemediation = (): void => verifyCampaignReviewedInputs(root, campaignPath, digest, true, remediation);
+      write("a.ts", "separately authorized UAT correction\n");
+      write("uat.md", "UAT evidence\n");
+      git("add", "a.ts", "uat.md");
+      expect(() => check()).toThrow("out-of-scope inputs: uat.md");
+      expect(() => checkRemediation()).not.toThrow();
+      write("protected.md", "unauthorized UAT correction\n");
+      expect(() => checkRemediation()).toThrow("remediation changed out-of-scope inputs: protected.md");
+      write("protected.md", "protected\n");
+      // A restored working file must not conceal an unauthorized staged blob.
+      write("protected.md", "staged unauthorized\n");
+      git("add", "protected.md");
+      write("protected.md", "protected\n");
+      expect(() => checkRemediation()).toThrow("remediation changed out-of-scope inputs: protected.md");
+      git("reset", "HEAD", "--", "protected.md");
+      chmodSync(join(root, "protected.md"), 0o755);
+      expect(() => checkRemediation()).toThrow("remediation changed out-of-scope inputs: protected.md");
+      chmodSync(join(root, "protected.md"), 0o644);
+      // Identical dereferenced bytes are not identical Git entries.
+      write("uat.md", "protected\n");
+      rmSync(join(root, "protected.md"));
+      symlinkSync("uat.md", join(root, "protected.md"));
+      expect(() => checkRemediation()).toThrow("remediation changed out-of-scope inputs: protected.md");
+      rmSync(join(root, "protected.md"));
+      write("protected.md", "protected\n");
+      write("uat.md", "UAT evidence\n");
+      write("unexpected.md", "untracked\n");
+      expect(() => checkRemediation()).toThrow("remediation candidate contains untracked inputs");
+      rmSync(join(root, "unexpected.md"));
+      for (const path of [campaignPath, readinessPath, planPath, ...retainedNames.map(name => "item/" + name)]) {
+        expect(() => verifyCampaignReviewedInputs(root, campaignPath, digest, true, {
+          ...remediation, allowedPaths: new Set([...remediation.allowedPaths, path]),
+        })).toThrow("remediation must preserve original campaign control and signed artifacts");
+      }
+      expect(() => checkRemediation()).not.toThrow();
+      write(readinessPath, "changed historical R3\n");
+      expect(() => checkRemediation()).toThrow();
+      write(readinessPath, ready);
+      expect(() => verifyCampaignReviewedInputs(root, campaignPath, digest, true, { ...remediation, historicalCandidate: baseline })).toThrow();
+      git("reset", "--hard", historicalCandidate);
 
       // Bounded authorization is distinct and does not permit changelog or
       // another T1 path unless that exact path is granted within its maximum.
@@ -543,10 +619,19 @@ describe("architecture fitness", () => {
             importSpecifiers(sourceText(sourcePath)).filter(candidate =>
               resolvedRepositoryImport(sourcePath, candidate) === targetPath).length === 1 &&
             /^import\s+\{\s*linkedRemediationIsAllowed\s*\}\s+from\s+"\.\.\/\.\.\/src\/core\/work-item-source\.ts";$/m.test(sourceText(sourcePath));
+          const exactMarkdownProposalImport =
+            targetPath === "src/core/markdown-proposal.ts" &&
+            specifier === "../../src/core/markdown-proposal.ts" &&
+            importSpecifiers(sourceText(sourcePath)).filter(candidate =>
+              resolvedRepositoryImport(sourcePath, candidate) === targetPath).length === 1 &&
+            ((sourcePath === "ui/src/ProposalReview.tsx" &&
+              /^import \{ interpretMarkdownProposal \} from "\.\.\/\.\.\/src\/core\/markdown-proposal\.ts";$/m.test(sourceText(sourcePath))) ||
+             (sourcePath === "ui/src/DocumentChangeView.tsx" &&
+              /^import type \{ MarkdownProposalInterpretation \} from "\.\.\/\.\.\/src\/core\/markdown-proposal\.ts";$/m.test(sourceText(sourcePath))));
           if (
             targetLayer === "core" &&
             !["src/core/contracts.ts", "src/core/lifecycle.ts"].includes(targetPath) &&
-            !exactPlanParserImport && !exactLinkedRemediationImport
+            !exactPlanParserImport && !exactLinkedRemediationImport && !exactMarkdownProposalImport
           ) {
             violations.push(
               `${sourcePath} -> ${targetPath}: UI may import only browser-safe canonical contracts or lifecycle policy from core`,
@@ -741,6 +826,8 @@ describe("architecture fitness", () => {
       "src/core/lifecycle.ts": ["src/core/contracts.ts", "src/core/canonical.ts"],
       "src/core/work-item-source.ts": ["src/core/contracts.ts"],
       "src/core/execution.ts": ["src/core/contracts.ts"],
+      "src/core/markdown-proposal.ts": ["src/core/contracts.ts"],
+      "src/core/authority-selection.ts": ["src/core/contracts.ts"],
     };
 
     const daemonAllowed: Readonly<Record<string, readonly string[]>> = {
@@ -914,10 +1001,20 @@ describe("architecture fitness", () => {
       )
       .sort();
     expect(fileWriteConsumers).toEqual([
+      "src/shell/authority-bytes.ts",
+      "src/shell/authority-catalog.ts",
       "src/shell/repository.ts",
       "src/shell/work-item-source.ts",
     ]);
 
+    for (const path of ["src/shell/authority-bytes.ts", "src/shell/authority-catalog.ts"]) {
+      const consumer = sourceText(path);
+      expect(consumer).toContain("import { createRegularFileExclusive } from \"./file-write.ts\";");
+      expect(consumer).not.toContain("replaceRegularFileExpectedHash");
+    }
+    const catalog = sourceText("src/shell/authority-catalog.ts");
+    expect(catalog).toContain("parseProjectManifestText(");
+    expect(catalog).toContain("repositoryPatternMatches(");
     const guardedWriter = sourceText("src/shell/file-write.ts");
     for (const requiredMechanic of [
       "O_EXCL",
@@ -941,6 +1038,10 @@ describe("architecture fitness", () => {
         );
       }
     }
+    const manifestShell = sourceText("src/shell/project.ts");
+    if (!manifestShell.includes('import { assertWorkItemsDirectory } from "./work-item-source.ts";')) {
+      violations.push("manifest shell must delegate structural WorkItem root proof to its existing filesystem owner");
+    }
     const repositoryShell = sourceText("src/shell/repository.ts");
     if (!repositoryShell.includes("replaceRegularFileExpectedHash")) {
       violations.push(
@@ -949,7 +1050,10 @@ describe("architecture fitness", () => {
     }
 
     const requiredShellOwners: Readonly<Record<string, readonly string[]>> = {
+      "src/shell/project.ts": ["src/shell/repository.ts", "src/shell/runtime.ts", "src/shell/work-item-source.ts"],
       "src/shell/file-write.ts": ["src/shell/runtime.ts"],
+      "src/shell/authority-bytes.ts": ["src/shell/file-write.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],
+      "src/shell/authority-catalog.ts": ["src/shell/file-write.ts", "src/shell/project.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],
       "src/shell/work-item-source.ts": [
         "src/shell/file-write.ts",
         "src/shell/runtime.ts",
@@ -1222,7 +1326,13 @@ describe("architecture fitness", () => {
       "@codemirror/language",
       "@codemirror/state",
       "@lezer/highlight",
+      "@lezer/markdown",
     ]);
+    // SD-02C admits exactly one additional presentation-only edge: the change
+    // canvas classifies already reconstructed runs with the pinned Markdown
+    // language parser. Every editor/view/command/state package stays isolated to
+    // the Markdown source editor.
+    const admittedMarkdownParserOwner = "ui/src/DocumentChangeView.tsx";
 
     for (const sourcePath of uiFiles) {
       const source = sourceText(sourcePath);
@@ -1274,7 +1384,8 @@ describe("architecture fitness", () => {
         }
         if (
           codeMirrorPackages.has(specifier) &&
-          sourcePath !== "ui/src/MarkdownSourceEditor.tsx"
+          sourcePath !== "ui/src/MarkdownSourceEditor.tsx" &&
+          !(sourcePath === admittedMarkdownParserOwner && specifier === "@codemirror/lang-markdown")
         ) {
           violations.push(
             sourcePath + ": CodeMirror production imports must remain isolated to ui/src/MarkdownSourceEditor.tsx: " + specifier,
@@ -2088,6 +2199,70 @@ describe("architecture fitness", () => {
   });
 
 
+  it("enforces the admitted implementation batch ownership partition", () => {
+    const remediationPath =
+      "docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-specification.md";
+    if (!existsSync(join(repositoryRoot, remediationPath))) return;
+    const source = sourceText(remediationPath);
+    const envelope = [...source.matchAll(/^~~~uat-remediation-paths\r?\n([\s\S]*?)^~~~$/gm)];
+    const ownership = [...source.matchAll(/^~~~uat-batch-ownership\r?\n([\s\S]*?)^~~~$/gm)];
+    if (envelope.length !== 1 || ownership.length !== 1) {
+      throw new Error("exactly one envelope and one batch ownership block are required");
+    }
+    const admitted = new Set(envelope[0]![1]!.trimEnd().split("\n"));
+    const declared = new Set(
+      [...source.matchAll(/^\| (B-[A-Z]+) \|/gm)].map(match => match[1]!),
+    );
+    const owner = new Map<string, string>();
+    for (const line of ownership[0]![1]!.trimEnd().split("\n")) {
+      const match = /^(B-[A-Z]+)\t([^\t]+)$/.exec(line);
+      if (!match?.[1] || !match[2]) throw new Error("malformed batch ownership row: " + line);
+      const [, batch, path] = match;
+      if (!declared.has(batch)) throw new Error("undeclared batch in ownership register: " + batch);
+      if (!admitted.has(path)) throw new Error("batch owns an unadmitted path: " + path);
+      const previous = owner.get(path);
+      if (previous !== undefined) {
+        throw new Error("path owned by two batches: " + path + " (" + previous + ", " + batch + ")");
+      }
+      owner.set(path, batch);
+    }
+    const unowned = [...admitted].filter(path => !owner.has(path)).sort();
+    if (unowned.length !== 0) throw new Error("admitted paths without a batch owner: " + unowned.join(", "));
+    // Every batch in the human-readable table must own at least one path.
+    for (const batch of declared) {
+      if (![...owner.values()].includes(batch)) throw new Error("declared batch owns no path: " + batch);
+    }
+  });
+
+  it("enforces the registered verification level for every test owner", () => {
+    const remediationPath =
+      "docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-specification.md";
+    if (!existsSync(join(repositoryRoot, remediationPath))) return;
+    const source = sourceText(remediationPath);
+    const blocks = [...source.matchAll(/^~~~uat-test-levels\r?\n([\s\S]*?)^~~~$/gm)];
+    if (blocks.length !== 1) throw new Error("exactly one verification level registry is required");
+    const registered = new Map<string, string>();
+    for (const line of blocks[0]![1]!.trimEnd().split("\n")) {
+      const match = /^(L[0-4])\t(tests\/[^\t]+)$/.exec(line);
+      if (!match?.[1] || !match[2]) throw new Error("malformed verification level row: " + line);
+      const [, level, path] = match;
+      if (registered.has(path)) throw new Error("test owner registered twice: " + path);
+      registered.set(path, level);
+    }
+    const owners = [
+      ...readdirSync(join(repositoryRoot, "tests"), { withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".test.ts"))
+        .map((entry) => "tests/" + entry.name),
+      "tests/browser.spec.ts",
+      "tests/run-required-verification.ts",
+      "tests/run-required-gate.ts",
+    ].sort();
+    const unregistered = owners.filter((path) => !registered.has(path));
+    const missing = [...registered.keys()].filter((path) => !owners.includes(path)).sort();
+    if (unregistered.length !== 0) throw new Error("test owners without a registered level: " + unregistered.join(", "));
+    if (missing.length !== 0) throw new Error("registered test owners that no longer exist: " + missing.join(", "));
+  });
+
   it("enforces single-owned campaign state and pre-delivery foundation ancestry", () => {
     const campaignPlanPath =
       "docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/0.6.0-design-campaign-plan.md";
@@ -2101,7 +2276,33 @@ describe("architecture fitness", () => {
     if (!source.startsWith("# Order 0.6.0 design campaign plan\n")) {
       violations.push("campaign must retain its canonical H1 as the first line");
     }
+    const hashBlob = (bytes: Buffer): string =>
+      createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex");
+    const remediationPath = join(campaignDirectory, "uat-remediation-specification.md");
+    const remediation = existsSync(join(repositoryRoot, remediationPath)) ? (() => {
+      const sections = [...sourceText(remediationPath).matchAll(/^~~~uat-remediation-paths\r?\n([\s\S]*?)^~~~$/gm)];
+      const bytes = sections[0]?.[1];
+      // This pin is the exact admitted remediation envelope. Extending the
+      // envelope is a governed change: update the document and this hash in the
+      // same commit so the current-tree comparison below stays authoritative.
+      if (sections.length !== 1 || bytes === undefined ||
+          hashBlob(Buffer.from(bytes, "utf8")) !== "194ce439b3c6a939108ddf270517bf6cc3e2b717") {
+        throw new Error("missing or changed exact UAT remediation path admission");
+      }
+      const paths = bytes.trimEnd().split("\n");
+      if (paths.some((path, index) => !path || (index > 0 && paths[index - 1]! >= path))) {
+        throw new Error("remediation scope must contain sorted unique exact paths");
+      }
+      return { historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231", allowedPaths: new Set(paths) };
+    })() : undefined;
     const gitBlobSha = (path: string): string => {
+      if (remediation !== undefined) {
+        const historicalBlob = execFileSync("git", ["rev-parse", remediation.historicalCandidate + ":" + path], {
+          cwd: repositoryRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+        }).trim();
+        if (!/^[0-9a-f]{40}$/.test(historicalBlob)) throw new Error("unresolved historical proof material: " + path);
+        return historicalBlob;
+      }
       const bytes = readFileSync(join(repositoryRoot, path));
       return createHash("sha1")
         .update("blob " + bytes.length + "\0")
@@ -2280,8 +2481,6 @@ describe("architecture fitness", () => {
       const end = auditSource.indexOf(endToken, start + startToken.length);
       return start >= 0 && end >= 0 ? auditSource.slice(start, end + endToken.length) : null;
     };
-    const hashBlob = (bytes: Buffer): string =>
-      createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex");
     const hasCurrentAuthorization = /^\*\*Current (?:normal authorization: T1 only|bounded authorization: IA27\/IA28 only)\.\*\*$/m.test(source);
     if (reuseSection === "" && (hasCurrentAuthorization || gates.get("G6")?.status === "PASS")) {
       violations.push("current readiness/authorization requires exact reviewed input and audit binding");
@@ -2328,7 +2527,7 @@ describe("architecture fitness", () => {
       try {
         if (!inputBlob) throw new Error("missing exact reviewed input digest");
         verifyCampaignReviewedInputs(repositoryRoot, campaignPlanPath, inputBlob,
-          campaignGateOrder.every((id) => gates.get(id)?.status === "PASS"));
+          campaignGateOrder.every((id) => gates.get(id)?.status === "PASS"), remediation);
       } catch (error) {
         bindingErrors.push("cannot establish exact reviewed baseline/candidate fitness: " + String(error));
       }

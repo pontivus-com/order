@@ -467,7 +467,10 @@ describe("Order cross-boundary certification", () => {
     expect(toolbar).toContain('className="order-workbench-toolbar-theme"');
     const identity = read("ui/src/primitives/WorkbenchIdentity.tsx");
     expect(identity).toContain('aria-label="Selected work item"');
-    expect(identity).toContain('aria-label="Work item navigation"');
+    expect(identity).not.toContain('aria-label="Work item navigation"');
+    expect(read("ui/src/WorkItemWorkspace.tsx")).not.toContain("Back to queue");
+    expect(toolbar).toContain('data-testid="project-queue-link"');
+    expect(toolbar).toContain('label="Switch project"');
     expect(identity).toContain('aria-label="Work item actions"');
     expect(toolbar).not.toContain("WorkbenchToolbarGroup");
     expect(toolbar).not.toContain("WorkbenchToolbarSearch");
@@ -510,7 +513,13 @@ describe("Order cross-boundary certification", () => {
     expect(theme).not.toContain(".order-brand");
     expect(theme).not.toContain(".order-theme-control");
     expect(theme).not.toContain(".order-workbench-app-destination");
-    expect(theme).toContain("--order-toolbar-height: 3.25rem");
+    expect(theme).toContain("--order-toolbar-height: 3rem");
+    expect(toolbar).toContain('data-testid="project-queue-link"');
+    expect(toolbar).toContain('label="Switch project"');
+    expect(toolbar).toContain('aria-current="page"');
+    expect(toolbar).toContain('from "@astryxdesign/core/DropdownMenu"');
+    expect(toolbar).not.toContain('from "@astryxdesign/core/Selector"');
+    expect(theme).not.toContain(".order-workbench-project-context");
     const kindRule = theme.match(/\.order-workitem-kind\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(kindRule).not.toContain("--radius-full");
     expect(kindRule).not.toContain("background:");
@@ -1021,7 +1030,11 @@ describe("Order cross-boundary certification", () => {
     expect(proposalReview).not.toContain("order-proposal-facts");
     expect(documentChangeView).toContain("Proposed document");
     expect(documentChangeView).toContain('data-testid="document-change-region"');
-    expect(documentChangeView).toContain("removedBefore");
+    expect(documentChangeView).toContain('data-change={run.kind}');
+    expect(documentChangeView).toContain('run.text');
+    expect(documentChangeView).not.toContain('applyUnifiedDiff');
+    expect(proposalReview).toContain('interpretMarkdownProposal');
+    expect(proposalReview).toContain('interpretation?.kind !== "success"');
     expect(documentChangeView).toContain('label="View exact diff"');
     expect(documentChangeView).toContain("<CodeBlock");
     expect(documentChangeView.indexOf("order-document-change-content"))
@@ -1719,8 +1732,9 @@ describe("Order cross-boundary certification", () => {
     for (const mechanic of [
       "GIT_INDEX_FILE",
       '"read-tree", "HEAD"',
-      '"add", "--intent-to-add", "--all"',
+      '"add", "--all"',
       '"diff"',
+      '"--cached"',
       '"--binary"',
       '"--full-index"',
       "materializeStageInspectionWorkspace",
@@ -2371,10 +2385,12 @@ materialRefs = []
           runtime, retainedWork, "R1",
         );
         const currentPrompt = await stage.stagePrompt(
-          currentWork, "R1", current.context, [], [],
+          currentWork, "R1", current.context, [], [], undefined, undefined,
+          undefined, undefined, stateRoot,
         );
         const retainedPrompt = await stage.stagePrompt(
-          retainedWork, "R1", retained.context, [], [],
+          retainedWork, "R1", retained.context, [], [], undefined, undefined,
+          undefined, undefined, stateRoot,
         );
         const p2 = reachable.layers.find(
           (entry) => entry.layer === "p2",
@@ -2391,6 +2407,14 @@ materialRefs = []
         const materialP3 = (context) => context.artifacts
           .filter((artifact) => artifact.authorityLayer === "P3")
           .map((artifact) => artifact.repositoryPath);
+        const boundP3 = (context) => context.artifacts
+          .filter((artifact) => artifact.authorityLayer === "P3")
+          .map((artifact) => ({
+            repositoryPath: artifact.repositoryPath,
+            ref: artifact.orderSource?.ref ?? null,
+            ownerVersion: artifact.orderSource?.ownerVersion ?? null,
+            gitCommit: artifact.orderSource === undefined ? null : artifact.gitCommit,
+          }));
         const materialP2 = current.context.artifacts
           .filter((artifact) => artifact.authorityLayer === "P2")
           .map((artifact) => artifact.repositoryPath);
@@ -2399,21 +2423,29 @@ materialRefs = []
           .map((artifact) => artifact.repositoryPath);
 
         const manifestPath = repositoryRoot + "/pontivus-order.toml";
-        fs.writeFileSync(
-          manifestPath,
-          fs.readFileSync(manifestPath, "utf8").replace(
-            'GW-DOC-LIFECYCLE-CONTEXT-V2 = "docs/lifecycle-context-current.md"\\n',
-            "",
-          ),
+        const withoutProjectMapping = fs.readFileSync(manifestPath, "utf8").replace(
+          'GW-DOC-LIFECYCLE-CONTEXT-V2 = "docs/lifecycle-context-current.md"\\n',
+          "",
         );
-        let blockedBeforeProvider = false;
-        let rejection = "";
-        try {
-          await coord.startStageRun(runtime, currentCreated.id, "INTERACTIVE");
-        } catch (error) {
-          rejection = error instanceof Error ? error.message : String(error);
-          blockedBeforeProvider = coord.listRuns(runtime, currentCreated.id).length === 0;
-        }
+        if (withoutProjectMapping === fs.readFileSync(manifestPath, "utf8"))
+          throw new TypeError("fixture did not remove the project mapping");
+        fs.writeFileSync(manifestPath, withoutProjectMapping);
+        const afterRemoval = await authority.resolveStageContextState(
+          runtime,
+          coord.getWorkItem(runtime, currentCreated.id),
+          "R1",
+        );
+        const started = await coord.startStageRun(
+          runtime,
+          currentCreated.id,
+          "INTERACTIVE",
+        );
+        await Promise.all(
+          [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
+        );
+        const startedRun = coord.getRun(runtime, started.id);
+        const startedEvents = coord.listRunEvents(runtime, started.id);
+        const startedWorkItem = coord.getWorkItem(runtime, currentCreated.id);
         console.log(JSON.stringify({
           p2,
           p3,
@@ -2423,6 +2455,10 @@ materialRefs = []
           retainedMaterialP3,
           currentP3: materialP3(current.context),
           retainedP3: materialP3(retained.context),
+          currentP3Bindings: boundP3(current.context),
+          retainedP3Bindings: boundP3(retained.context),
+          afterRemovalStale: afterRemoval.staleStage,
+          currentP3AfterRemoval: materialP3(afterRemoval.context),
           currentAuthorityRefs: current.context.authority.authorityRefs,
           retainedAuthorityRefs: retained.context.authority.authorityRefs,
           inherited: current.context.authority.inheritedDefaultRuleIds,
@@ -2431,15 +2467,24 @@ materialRefs = []
             currentPrompt.includes("Resolved project authority projection:"),
           retainedPromptHasProjection:
             retainedPrompt.includes("Resolved project authority projection:"),
-          blockedBeforeProvider,
-          rejection,
+          startedStage: startedWorkItem.stage,
+          startedRunStatus: startedRun.status,
+          startedRunClassification: startedRun.terminalClassification,
+          startedFailureDetails: startedEvents
+            .flatMap((event) =>
+              event.event.tag === "PRODUCTIVE_INVOCATION_FAILED" ||
+              event.event.tag === "PROVIDER_FAILED"
+                ? [event.event.detail] : []),
         }));
         database.close();
       `;
       const result = spawnSync("bun", ["-e", script], {
         cwd: root,
         encoding: "utf8",
-        env: process.env,
+        env: {
+          ...process.env,
+          PONTIVUS_ORDER_OPENCODE_BIN: join(state, "missing-opencode"),
+        },
       });
       if (result.status !== 0) {
         throw new Error(`production authority certification failed: ${result.stderr}`);
@@ -2453,14 +2498,30 @@ materialRefs = []
         retainedMaterialP3: { layer: string; sources: string[]; precedence: string[] };
         currentP3: string[];
         retainedP3: string[];
+        currentP3Bindings: Array<{
+          repositoryPath: string;
+          ref: string | null;
+          ownerVersion: string | null;
+          gitCommit: string | null;
+        }>;
+        retainedP3Bindings: Array<{
+          repositoryPath: string;
+          ref: string | null;
+          ownerVersion: string | null;
+          gitCommit: string | null;
+        }>;
+        afterRemovalStale: string | null;
+        currentP3AfterRemoval: string[];
         currentAuthorityRefs: Array<[string, string]>;
         retainedAuthorityRefs: Array<[string, string]>;
         inherited: string[];
         fitness: string[];
         currentPromptHasProjection: boolean;
         retainedPromptHasProjection: boolean;
-        blockedBeforeProvider: boolean;
-        rejection: string;
+        startedStage: string;
+        startedRunStatus: string;
+        startedRunClassification: string | null;
+        startedFailureDetails: string[];
       };
       expect(output.p2).toEqual({
         layer: "p2",
@@ -2482,60 +2543,110 @@ materialRefs = []
       });
       expect(output.materialP2).toEqual(["docs/product-b.md", "docs/product-a.md"]);
       expect(output.retainedP2).toEqual([]);
+      // Project p3 declarations remain reachable for governance, but they are
+      // not materialized: mandatory Order pins resolve from the installed
+      // catalog (SD-03H), and a same-spelled project binding never substitutes.
       expect(output.currentMaterialP3).toEqual({
         layer: "p3",
-        sources: [
-          "docs/lifecycle-context-current.md",
-          "docs/work-lifecycle.md",
-        ],
-        precedence: [
-          "docs/lifecycle-context-current.md",
-          "docs/work-lifecycle.md",
-        ],
+        sources: [],
+        precedence: [],
       });
       expect(output.retainedMaterialP3).toEqual({
         layer: "p3",
-        sources: [
-          "docs/lifecycle-context-v1.md",
-          "docs/work-lifecycle.md",
-        ],
-        precedence: [
-          "docs/lifecycle-context-v1.md",
-          "docs/work-lifecycle.md",
-        ],
+        sources: [],
+        precedence: [],
       });
-      expect(output.currentAuthorityRefs).toContainEqual([
-        "GW-DOC-LIFECYCLE-CONTEXT-V2",
-        "docs/lifecycle-context-current.md",
+      const bindings = (
+        value: typeof output.currentP3Bindings,
+      ) => value.map(({ repositoryPath, ref, ownerVersion }) => ({
+        repositoryPath, ref, ownerVersion,
+      }));
+      expect(bindings(output.currentP3Bindings)).toEqual([
+        {
+          repositoryPath: "docs/requirements/lifecycle-context.v2.md",
+          ref: "GW-DOC-LIFECYCLE-CONTEXT-V2",
+          ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V2",
+        },
+        {
+          repositoryPath: "docs/requirements/lifecycle-context.md",
+          ref: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+          ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+        },
+        {
+          repositoryPath: "docs/requirements/work-lifecycle.v1.md",
+          ref: "GW-DOC-WORK-LIFECYCLE-V1",
+          ownerVersion: "GW-DOC-WORK-LIFECYCLE-V1",
+        },
       ]);
-      expect(output.currentAuthorityRefs).not.toContainEqual([
-        "GW-DOC-LIFECYCLE-CONTEXT-V1",
-        "docs/lifecycle-context-v1.md",
-      ]);
-      expect(output.retainedAuthorityRefs).toContainEqual([
-        "GW-DOC-LIFECYCLE-CONTEXT-V1",
-        "docs/lifecycle-context-v1.md",
-      ]);
-      expect(output.retainedAuthorityRefs).not.toContainEqual([
-        "GW-DOC-LIFECYCLE-CONTEXT-V2",
-        "docs/lifecycle-context-current.md",
+      expect(bindings(output.retainedP3Bindings)).toEqual([
+        {
+          repositoryPath: "docs/requirements/lifecycle-context.v1.md",
+          ref: "GW-DOC-LIFECYCLE-CONTEXT-V1",
+          ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V1",
+        },
+        {
+          repositoryPath: "docs/requirements/lifecycle-context.md",
+          ref: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+          ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+        },
+        {
+          repositoryPath: "docs/requirements/work-lifecycle.v1.md",
+          ref: "GW-DOC-WORK-LIFECYCLE-V1",
+          ownerVersion: "GW-DOC-WORK-LIFECYCLE-V1",
+        },
       ]);
       expect(output.currentP3).toEqual([
-        "docs/lifecycle-context-current.md",
-        "docs/work-lifecycle.md",
+        "docs/requirements/lifecycle-context.v2.md",
+        "docs/requirements/lifecycle-context.md",
+        "docs/requirements/work-lifecycle.v1.md",
       ]);
       expect(output.retainedP3).toEqual([
-        "docs/lifecycle-context-v1.md",
-        "docs/work-lifecycle.md",
+        "docs/requirements/lifecycle-context.v1.md",
+        "docs/requirements/lifecycle-context.md",
+        "docs/requirements/work-lifecycle.v1.md",
+      ]);
+      expect(output.currentP3Bindings.every((value) =>
+        value.ref !== null &&
+        value.ownerVersion !== null &&
+        /^[0-9a-f]{40}$/.test(value.gitCommit ?? "")
+      )).toBe(true);
+      expect(output.retainedP3Bindings.every((value) =>
+        value.ref !== null &&
+        value.ownerVersion !== null &&
+        /^[0-9a-f]{40}$/.test(value.gitCommit ?? "")
+      )).toBe(true);
+      expect(new Set(
+        [...output.currentP3Bindings, ...output.retainedP3Bindings]
+          .map((value) => value.gitCommit),
+      ).size).toBe(1);
+      expect(output.currentP3).not.toContain("docs/lifecycle-context-current.md");
+      expect(output.retainedP3).not.toContain("docs/lifecycle-context-v1.md");
+      // The material authority projection carries only project-sourced
+      // material; no project GW-DOC-* binding substitutes for a catalog pin.
+      expect(output.currentAuthorityRefs).toEqual([
+        ["P1-FCIS-EXT", "AGENTS.md"],
+        ["P1-STRICT", "docs/principles.md"],
+        ["PRODUCT-A", "docs/product-a.md"],
+        ["PRODUCT-B", "docs/product-b.md"],
+      ]);
+      expect(output.retainedAuthorityRefs).toEqual([
+        ["P1-FCIS-EXT", "AGENTS.md"],
+        ["P1-STRICT", "docs/principles.md"],
       ]);
       expect(output.inherited).toContain("GW-P1-FCIS");
       expect(output.inherited).not.toContain("GW-P1-STRICT-TYPING");
       expect(output.fitness).toEqual(["architecture", "test"]);
       expect(output.currentPromptHasProjection).toBe(true);
       expect(output.retainedPromptHasProjection).toBe(true);
-      expect(output.blockedBeforeProvider).toBe(true);
-      expect(output.rejection).toContain(
-        "stage template AuthorityRef is not reachable in R1 context: GW-DOC-LIFECYCLE-CONTEXT-V2",
+      // Removing the tolerated project mapping neither refuses Start Research
+      // nor changes the catalog-backed material.
+      expect(output.afterRemovalStale).toBeNull();
+      expect(output.currentP3AfterRemoval).toEqual(output.currentP3);
+      expect(output.startedStage).toBe("R1");
+      expect(output.startedRunStatus).toBe("FAILED");
+      expect(output.startedFailureDetails.length).toBeGreaterThan(0);
+      expect(output.startedFailureDetails.join("\n")).not.toMatch(
+        /AuthorityRef|mandatory Order authority|authority is unavailable/,
       );
     } finally {
       rmSync(repository, { recursive: true, force: true });
@@ -2559,7 +2670,8 @@ materialRefs = []
       authority.indexOf("export type StageContextResolution"),
     );
     expect(stageAuthority).toContain("resolveAuthoritySources");
-    expect(stageAuthority).toContain("resolveProjectAuthority(manifest, sources)");
+    expect(stageAuthority).toContain("resolveProjectAuthority(manifest, sources,");
+    expect(stageAuthority).toContain("orderSource.ref");
     const materiality = authority.slice(
       authority.indexOf("const applicableAuthorityPaths"),
       authority.indexOf("export type StageContextResolution"),
@@ -2624,7 +2736,7 @@ describe("0.6.0 composed closure certification", () => {
     expect(setup).toContain("publication !== undefined && established");
     expect(setup).toContain("readInstallerConfigForUpgrade(stateRoot, publication.snapshot)");
     expect(setup).toContain("writeOrderConfig(stateRoot, retained, publication)");
-    expect(setup.indexOf("publication !== undefined && established")).toBeLessThan(setup.indexOf("let models = existing === null"));
+    expect(setup.indexOf("publication !== undefined && established")).toBeLessThan(setup.indexOf("const models = await observeModels()"));
     const installer = read("src/installer.ts");
     expect(installer).toContain("await confirmInstallationHistory(historyRoot, question)");
     expect(installer).toContain("if (!established) await configuredSetup.setupModule.requireFreshInstallerReadiness");
@@ -2960,8 +3072,9 @@ describe("public release delivery certification", () => {
     expect(browser).not.toContain("huxPriorityCaptureIds");
     expect(
       [...ci.matchAll(/^\s*uses:\s*(\S+)\s*$/gm)].map((match) => match[1]),
-    ).toEqual(Array.from({ length: signedPhases.length + 3 },
+    ).toEqual(Array.from({ length: signedPhases.length + 4 },
       () => "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"));
+    expect(ci).toContain("name: Upload required certification evidence");
 
     expect(release).toContain("name: Release");
     expect(release).toContain("scripts/verify-release.ts --mode release-commit");
@@ -2981,7 +3094,11 @@ describe("public release delivery certification", () => {
     expect(release).not.toContain('test "$(git rev-parse refs/remotes/origin/master)" = "${TARGET_SHA}"');
     expect(release).toContain('Accept: application/octet-stream');
     expect(release).toContain('cmp -s "release/${asset}" "${existing_asset}"');
-    expect(release).not.toContain("uses:");
+    // Release provisioning is raw git/curl; the only admitted action is the
+    // pinned certification-evidence upload, and it must be exactly that one.
+    expect(
+      [...release.matchAll(/^\s*uses:\s*(\S+)\s*$/gm)].map((match) => match[1]),
+    ).toEqual(["actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"]);
 
     const browserHarness = read("tests/e2e-server.ts");
     expect(browserHarness).toContain('providerID: "opencode", id: "glm-5.3-flash-free"');

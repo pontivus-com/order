@@ -23,11 +23,12 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
     env:
       CI: "1"
       PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state
       PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
+      PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: /tmp/pontivus-order-opencode-drive
       REQUESTED_TARGET_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.commit || github.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -39,6 +40,8 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --tags --force origin "+refs/heads/master:refs/remotes/origin/master"
 
+          test "${GITHUB_REF}" = "refs/heads/master"
+          git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/master
           target_sha="${REQUESTED_TARGET_SHA}"
           release_retry=false
           if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
@@ -86,6 +89,40 @@ jobs:
           test "$(node --version)" = "v26.13.0"
           test "$(bun --version)" = "1.4.4"
 
+      - name: Bind target to trusted master manifest test policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun -e '
+            const run = (...argv) => {
+              const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" });
+              if (r.exitCode !== 0) throw Error("policy Git observation failed: " + argv.join(" "));
+              return Buffer.from(r.stdout);
+            };
+            const master = process.env.GITHUB_SHA, target = process.env.TARGET_SHA;
+            if (!master || !target || process.env.GITHUB_REF !== "refs/heads/master") throw Error("untrusted release origin");
+            const gate = sha => {
+              const v = Bun.TOML.parse(run("git","show",sha+":pontivus-order.toml").toString("utf8")).verification?.test;
+              if (!v || !Array.isArray(v.argv) || !v.argv.length || v.argv.some(a=>typeof a!=="string") ||
+                typeof v.cwd!=="string" || !Number.isInteger(v.timeoutSeconds) || v.timeoutSeconds<=0 ||
+                !Array.isArray(v.inheritEnv) || v.inheritEnv.some(a=>typeof a!=="string") ||
+                !Array.isArray(v.materialRefs) || !v.materialRefs.length ||
+                v.materialRefs.some(p=>typeof p!=="string" || !/^[A-Za-z0-9_.@/-]+$/.test(p) ||
+                  p.split("/").some(x=>!x||x==="."||x==="..")) ||
+                new Set(v.materialRefs).size!==v.materialRefs.length) throw Error("invalid trusted test policy");
+              return {argv:v.argv,cwd:v.cwd,timeoutSeconds:v.timeoutSeconds,inheritEnv:[...v.inheritEnv].sort(),materialRefs:[...v.materialRefs].sort()};
+            };
+            const current=gate(master), historical=gate(target);
+            if (JSON.stringify(current)!==JSON.stringify(historical)) throw Error("release target manifest test policy differs");
+            for(const path of current.materialRefs){
+              for(const sha of [master,target]){
+                const listing=run("git","ls-tree",sha,"--",path).toString("utf8").trim();
+                if(!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(listing)||listing.split("\t")[1]!==path)throw Error("nonregular or untracked policy material: "+path);
+              }
+              if(!run("git","show",master+":"+path).equals(run("git","show",target+":"+path)))throw Error("release target policy material differs: "+path);
+            }
+          '
+
       - name: Install exact OpenCode
         shell: bash
         run: |
@@ -93,6 +130,18 @@ jobs:
           rm -rf /tmp/pontivus-order-opencode
           BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.2.6
           test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.2.6"
+
+      - name: Install exact OpenCode Drive verification tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          mkdir -p "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          cd "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          printf '{"private":true,"type":"module"}\n' > package.json
+          bun add --exact opencode-drive@2.4.1 effect@4.0.1
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/opencode-drive/package.json').version")" = "2.4.1"
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/effect/package.json').version")" = "4.0.1"
 
       - name: Detect release version change
         id: release-change
@@ -131,8 +180,20 @@ jobs:
         run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
 
       - name: test
+        id: required_verification
         if: steps.release-change.outputs.changed == 'true'
-        run: node node_modules/vitest/vitest.mjs run
+        env:
+          ORDER_REQUIRED_CANDIDATE_SHA: ${{ env.TARGET_SHA }}
+        run: bun tests/run-required-gate.ts
+
+      - name: Upload required certification evidence
+        if: ${{ always() && (steps.required_verification.outputs.report_dir != '' || steps.required_verification.outputs.diagnostic_dir != '') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: required-certification
+          path: ${{ steps.required_verification.outputs.report_dir || steps.required_verification.outputs.diagnostic_dir }}
+          if-no-files-found: error
+          retention-days: 14
 
       - name: build
         if: steps.release-change.outputs.changed == 'true'

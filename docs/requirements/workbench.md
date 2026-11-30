@@ -1247,7 +1247,7 @@ current lifecycle position
 = one coherent operator-visible workflow condition
 ```
 
-The canonical cross-step lifecycle transition relation is owned by `GW-DOC-WORK-LIFECYCLE-V1 §2.1-§2.3`. This section owns the Workbench consequence inside and around those transitions.
+The canonical cross-step lifecycle transition relation is owned by `GW-DOC-WORK-LIFECYCLE §2.1-§2.3`. This section owns the Workbench consequence inside and around those transitions.
 
 ### 21.1 Pre-signoff step interaction statechart
 
@@ -1472,7 +1472,7 @@ EXECUTION / BLOCKED
                                                                blocked task becomes eligible
 ```
 
-The classified upstream-return mapping is owned by `GW-DOC-WORK-LIFECYCLE-V1 §2.2` together with `GW-DOC-VALIDATION-STANDARD-V1`. Historical task/Run selection never changes the current execution owner.
+The classified upstream-return mapping is owned by `GW-DOC-WORK-LIFECYCLE §2.2` together with `GW-DOC-VALIDATION-STANDARD-V1`. Historical task/Run selection never changes the current execution owner.
 
 Automatic/background scheduling is mandatory for normal signed progression, including successor tasks and admitted QA submissions; scoped manual start is optional and never a serial approval. The task-local manual Workbench action must carry and honor the current WorkItem/task owner rather than invoking an unscoped global scheduler action.
 
@@ -1723,7 +1723,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-228-FUNCTIONAL-STATE-TRANSITION-CLOSURE
 
-**Required behavior:** every accepted workflow event maps one valid functional state to exactly one admitted resulting state under §21 and `GW-DOC-WORK-LIFECYCLE-V1 §2.1-§2.3`; events not admitted by those models are rejected without an implicit lifecycle transition.
+**Required behavior:** every accepted workflow event maps one valid functional state to exactly one admitted resulting state under §21 and `GW-DOC-WORK-LIFECYCLE §2.1-§2.3`; events not admitted by those models are rejected without an implicit lifecycle transition.
 
 **Acceptance:** P4/P6 can enumerate the complete transition relation without inventing a state, priority rule or recovery route not present in P3.
 
@@ -1869,7 +1869,7 @@ GW-DOC-TECHNICAL-ARCHITECTURE and GW-DOC-CANONICAL-CONTRACTS must be re-evaluate
 
 The technical investigation must determine, without changing the behavior above:
 
-- the technical representation that realizes the complete P3 transition relation in §21 and `GW-DOC-WORK-LIFECYCLE-V1 §2.1-§2.3`;
+- the technical representation that realizes the complete P3 transition relation in §21 and `GW-DOC-WORK-LIFECYCLE §2.1-§2.3`;
 - the single authoritative transition function(s);
 - how WorkItem lifecycle, Run lifecycle, turn occupancy, proposal adoption, currentness, recovery, observation coherence, current attention, execution ownership/validation boundary and reach history are represented or derived through one closed state language;
 - how the workflow rail is derived as a one-way summary projection from that language without becoming a state/admission owner;
@@ -1890,7 +1890,7 @@ The technical investigation must determine, without changing the behavior above:
 - how component parity and specialist-renderer theme coverage are proven across System/Light/Dark;
 - how permanent state-transition, visual-language, theming and geometry fitness tests are expressed.
 
-The binding P4/P6 realization must include a transition-coverage proof mapping every functional transition in §21 and `GW-DOC-WORK-LIFECYCLE-V1 §2.1-§2.3` to one pure policy decision and one authorized imperative-shell mutation path. `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` owns that realization. No implementation task may invent those semantics locally.
+The binding P4/P6 realization must include a transition-coverage proof mapping every functional transition in §21 and `GW-DOC-WORK-LIFECYCLE §2.1-§2.3` to one pure policy decision and one authorized imperative-shell mutation path. `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` owns that realization. No implementation task may invent those semantics locally.
 
 
 ## 25. Non-goals

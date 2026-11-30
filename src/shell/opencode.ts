@@ -96,6 +96,9 @@ export type OpenCodeServer = Readonly<{
   model: OpenCodeModelRef;
   workspace: string;
   diagnosticStderr: DiagnosticStderrCapture;
+  startupDeadline: number;
+  // Exact permissions and session identity returned by shared admission.
+  binding: Readonly<{ sessionId: string; permissions: readonly PermissionRule[]; mcpServerNames: readonly string[] }> | null;
 }>;
 
 const concatBytes = (
@@ -500,6 +503,32 @@ export type OpenCodeProviderProcess = Readonly<{
   diagnosticStderr: DiagnosticStderrCapture;
 }>;
 
+/** Pure request rule for the pinned provider control API. */
+export const providerControlRequestHeaders = (
+  pathname: string,
+  original?: HeadersInit,
+): Headers => {
+  const headers = new Headers(original);
+  // The pinned provider advertises Brotli on JSON control endpoints that the
+  // pinned Bun client cannot reconstruct. Event streams are excluded because
+  // forcing identity on them breaks the provider's live event bus.
+  if (pathname !== "/api/event") headers.set("Accept-Encoding", "identity");
+  return headers;
+};
+
+export const providerControlFetch = (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> => {
+  const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input);
+  if (url.pathname === "/api/event") return globalThis.fetch(input, init);
+  const headers = providerControlRequestHeaders(
+    url.pathname,
+    init?.headers ?? (input instanceof Request ? input.headers : undefined),
+  );
+  return globalThis.fetch(input, { ...init, headers });
+};
+
 const startOpenCodeProviderProcess = async (
   stateRoot: string,
   workspace: string,
@@ -548,9 +577,16 @@ const startOpenCodeProviderProcess = async (
     ]).finally(() => {
       if (startupTimer !== undefined) clearTimeout(startupTimer);
     });
+    // The pinned OpenCode server may advertise Brotli on its control API; the
+    // pinned Bun fetch client cannot reconstruct that encoding on every
+    // response. Request identity encoding explicitly so canonical control
+    // responses are read as the exact bytes the server produced.
+    const controlFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      providerControlFetch(input, init)) as typeof globalThis.fetch;
     const client = OpenCode.make({
       baseUrl: endpoint,
       headers: { Authorization: basicAuthorization(password) },
+      fetch: controlFetch,
     });
     await waitForServerInfo(client, deadline);
     if (processRoot === undefined) {
@@ -600,7 +636,7 @@ const accountControlWorkspace = (stateRoot: string): string => {
   return workspace;
 };
 
-const waitForOpenCodeAccountIntegration = async (
+const waitForOpenCodeLocationIntegration = async (
   control: OpenCodeProviderProcess,
 ): Promise<void> => {
   let lastError: unknown = null;
@@ -637,7 +673,7 @@ export const startOpenCodeAccountControl = async (
     sourceEnvironment,
   );
   try {
-    await waitForOpenCodeAccountIntegration(control);
+    await waitForOpenCodeLocationIntegration(control);
     return control;
   } catch (error) {
     await control.process.terminate().catch(() => undefined);
@@ -664,11 +700,12 @@ const accountStatus = (
 
 export const listOpenCodeAccounts = async (
   control: OpenCodeProviderProcess,
+  signal?: AbortSignal,
 ): Promise<readonly OpenCodeAccount[]> => {
   const result = await control.client.integration.get({
     integrationID: openCodeAccountIntegrationId,
     location: { directory: control.workspace },
-  });
+  }, signal === undefined ? undefined : { signal });
   const first = result.data.connections[0];
   const activeCredentialId = first?.type === "credential" ? first.id : null;
   return result.data.connections
@@ -686,6 +723,21 @@ export const listOpenCodeAccounts = async (
       left.label.localeCompare(right.label) ||
       left.id.localeCompare(right.id)
     );
+};
+
+export const usableActiveOpenCodeAccount = (accounts: readonly OpenCodeAccount[]): OpenCodeAccount | undefined =>
+  accounts.find(account => account.active && account.status.status === "READY");
+
+export const observeSavedOpenCodeAccounts = async (
+  stateRoot: string,
+  sourceEnvironment: NodeJS.ProcessEnv = process.env,
+): Promise<readonly OpenCodeAccount[]> => {
+  const control = await startOpenCodeAccountControl(stateRoot, sourceEnvironment);
+  try {
+    return await listOpenCodeAccounts(control, withDeadlineSignal(control.deadline, startupTimeoutMillis));
+  } finally {
+    await stopOpenCodeAccountControl(control);
+  }
 };
 
 export const activateOpenCodeAccount = async (
@@ -778,17 +830,13 @@ export const cancelOpenCodeAccountOAuth = async (
 
 export const listAvailableOpenCodeModels = async (
   stateRoot: string,
-  workspace: string,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
 ): Promise<readonly OpenCodeModelRef[]> => {
-  const provider = await startOpenCodeProviderProcess(
-    stateRoot,
-    workspace,
-    sourceEnvironment,
-  );
+  // Model discovery is installation-owned control, not productive project work.
+  const provider = await startOpenCodeAccountControl(stateRoot, sourceEnvironment);
   try {
     const result = await provider.client.model.list(
-      { location: { directory: workspace } },
+      { location: { directory: provider.workspace } },
       { signal: withDeadlineSignal(provider.deadline, Math.max(1, provider.deadline - Date.now())) },
     );
     const models = new Map<string, OpenCodeModelRef>();
@@ -804,7 +852,7 @@ export const listAvailableOpenCodeModels = async (
       (left.providerID + "/" + left.id).localeCompare(right.providerID + "/" + right.id)
     );
   } finally {
-    await provider.process.terminate();
+    await stopOpenCodeAccountControl(provider);
   }
 };
 
@@ -823,6 +871,7 @@ export const startOpenCodeServer = async (
     productiveConfig,
   );
   try {
+    await waitForOpenCodeLocationIntegration(provider);
     await requireConfiguredModel(
       provider.client,
       workspace,
@@ -835,6 +884,8 @@ export const startOpenCodeServer = async (
       model: configuredModel,
       workspace,
       diagnosticStderr: provider.diagnosticStderr,
+      startupDeadline: provider.deadline,
+      binding: null,
     };
   } catch (error) {
     await provider.process.terminate().catch(() => undefined);
@@ -934,9 +985,14 @@ export const openCodePermissionRules = (
   for (const skillId of [...new Set(skillIds)].sort()) {
     rules.push({ action: "skill", resource: skillId, effect: "allow" });
   }
-  for (const serverName of [...new Set(mcpServerNames)].sort()) {
+  const namespaces = [...new Set(mcpServerNames)].map(normalizeOpenCodeMcpNamespace).sort();
+  for (let i = 0; i < namespaces.length; i++) {
+    const namespace = namespaces[i]!;
+    if (namespace.length === 0 || namespaces.slice(i+1).some(other => other === namespace || other.startsWith(namespace + "_"))) {
+      throw new TypeError("ambiguous OpenCode MCP action namespace");
+    }
     rules.push({
-      action: normalizeOpenCodeMcpNamespace(serverName) + "_*",
+      action: namespace + "_*",
       resource: "*",
       effect: "allow",
     });
@@ -957,14 +1013,14 @@ export const assertAgentInstructionsResolved = async (
   proveWorkspaceEscapeConstraints(workspace, task?.changeSurface ?? []);
   const instructions = await enumerateAgentInstructions(workspace);
   const actual = new Set(instructions);
-  const resolved = new Map(
-    resolvedArtifacts
-      .filter((artifact) =>
-        artifact.authorityLayer === "P1" &&
-        repositoryPathNamesAgentInstruction(artifact.repositoryPath)
-      )
-      .map((artifact) => [artifact.repositoryPath, artifact] as const),
-  );
+  const resolved = new Map<RepositoryPath, ArtifactRef>();
+  for (const artifact of resolvedArtifacts) {
+    if (artifact.orderSource !== undefined || artifact.authorityLayer !== "P1" ||
+        !repositoryPathNamesAgentInstruction(artifact.repositoryPath)) continue;
+    if (resolved.has(artifact.repositoryPath))
+      throw new TypeError("ambiguous resolved P1 repository instruction: " + artifact.repositoryPath);
+    resolved.set(artifact.repositoryPath, artifact);
+  }
   for (const path of instructions) {
     const artifact = resolved.get(path);
     if (artifact === undefined) {
@@ -1041,26 +1097,24 @@ const productiveIntegrationAdmission = async (
   skillIds: readonly string[];
   mcpServerNames: readonly string[];
 }>> => {
-  const [accounts, skills, mcps] = await Promise.all([
-    listOpenCodeAccounts({
-      client: server.client,
-      process: server.process,
-      workspace: server.workspace,
-      deadline: Date.now() + startupTimeoutMillis,
-      diagnosticStderr: server.diagnosticStderr,
-    }),
-    server.client.skill.list({ location: { directory: server.workspace } }),
-    server.client.mcp.list({ location: { directory: server.workspace } }),
-  ]);
-  const active = accounts.find((account) =>
-    account.active && account.status.status === "READY"
-  );
+  const deadline = server.startupDeadline;
+  const signal = withDeadlineSignal(deadline, startupTimeoutMillis);
+  const accounts = await listOpenCodeAccounts({
+    client: server.client,
+    process: server.process,
+    workspace: server.workspace,
+    deadline,
+    diagnosticStderr: server.diagnosticStderr,
+  }, signal);
+  const active = usableActiveOpenCodeAccount(accounts);
   if (active === undefined) {
     throw productiveInvocationFailure(
       "ENVIRONMENT_BLOCKED",
       new TypeError("productive OpenCode admission requires a usable active Console account"),
     );
   }
+  const skills = await server.client.skill.list({ location: { directory: server.workspace } }, { signal });
+  const mcps = await server.client.mcp.list({ location: { directory: server.workspace } }, { signal });
   return {
     trustedAccountId: active.id,
     skillIds: [...new Set(skills.data.map((skill) => skill.id))].sort(),
@@ -1072,18 +1126,19 @@ const createBoundOpenCodeSession = async (
   server: OpenCodeServer,
   permissions: readonly PermissionRule[],
 ): Promise<string> => {
+  const signal = withDeadlineSignal(server.startupDeadline, startupTimeoutMillis);
   const created = await server.client.session.create({
     location: { directory: server.workspace },
-  });
+  }, { signal });
   await server.client.session.switchModel({
     sessionID: created.id,
     model: server.model,
-  });
+  }, { signal });
   await server.client.session.update({
     sessionID: created.id,
     permissions,
-  });
-  const rebound = await server.client.session.get({ sessionID: created.id });
+  }, { signal });
+  const rebound = await server.client.session.get({ sessionID: created.id }, { signal });
   requireSessionBinding(rebound, server.model, permissions);
   return created.id;
 };
@@ -1146,7 +1201,11 @@ export const admitProductiveOpenCode = async (
     ];
     const sessionId = await createBoundOpenCodeSession(server, permissions);
     return {
-      server,
+      server: {
+        ...server,
+        binding: Object.freeze({sessionId, permissions: Object.freeze(permissions.map(rule=>Object.freeze({...rule}))),
+          mcpServerNames: Object.freeze([...integration.mcpServerNames])}),
+      },
       sessionId,
       trustedAccountId: integration.trustedAccountId,
     };
@@ -1595,7 +1654,7 @@ export const runOpenCodeTurn = async (
   ) => void | Promise<void>,
   onActivity: AgentActivitySink = () => undefined,
 ): Promise<readonly RunEventPayload[]> => {
-  const productivePermissions = openCodePermissionRules(role, task, referenceRoots);
+  const requiredPermissions = openCodePermissionRules(role, task, referenceRoots);
   const promptId = openCodePromptId(run, triggeringRunEventId);
   const startedAt = nowIsoDateTime();
   server.diagnosticStderr.reset();
@@ -1606,6 +1665,28 @@ export const runOpenCodeTurn = async (
   let formatRepairSucceeded: boolean | null = null;
 
   try {
+    // Provider readback must equal the immutable envelope admitted for this
+    // session; an unexpectedly broadened live profile is not a restoration source.
+    const binding = server.binding;
+    if (binding === null || binding.sessionId !== sessionID ||
+        requiredPermissions.some(rule =>
+          !binding.permissions.some(actual => canonicalJson(actual) === canonicalJson(rule)))) {
+      throw providerTurnFailure("FAILED", "ADMISSION", new TypeError("OpenCode session has no matching admitted permissions"));
+    }
+    const productivePermissions = binding.permissions;
+    try {
+      const observed = await server.client.mcp.list({ location: { directory: server.workspace } },
+        { signal: AbortSignal.timeout(startupTimeoutMillis) });
+      const names = [...new Set(observed.data.map(value => value.name))].sort();
+      if (canonicalJson(names) !== canonicalJson(binding.mcpServerNames)) {
+        throw new TypeError("OpenCode MCP server names changed after admission");
+      }
+      requireSessionBinding(await server.client.session.get({sessionID},
+        { signal: AbortSignal.timeout(startupTimeoutMillis) }), server.model, productivePermissions);
+    } catch (error) {
+      await stopOpenCodeServer(server).catch(() => undefined);
+      throw providerTurnFailure("FAILED", "ADMISSION", error);
+    }
     const text = await runPromptToText(
       server.client,
       sessionID,
@@ -1625,6 +1706,7 @@ export const runOpenCodeTurn = async (
           sessionID,
           permissions: [denyAllRule()],
         });
+        requireSessionBinding(await server.client.session.get({sessionID}), server.model, [denyAllRule()]);
       } catch (error) {
         throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
       }
@@ -1722,13 +1804,13 @@ export const runOpenCodeTurn = async (
 
 export const loginOpenCodeProviderInteractive = async (
   stateRoot: string,
-  cwd: string,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
   cancellationSignal?: AbortSignal,
 ): Promise<TerminalProcessResult> => {
   assertNoOpenCodeSystemConfig();
   const binary = resolveOpenCodeBinary(sourceEnvironment);
   const environment = buildOpenCodeEnvironment(stateRoot, sourceEnvironment);
+  const cwd = accountControlWorkspace(stateRoot);
   await assertOpenCodeBinaryVersion(binary, cwd, environment);
   return runTerminalProcess(
     [binary, "--standalone", "auth", "login"],
@@ -1739,7 +1821,6 @@ export const loginOpenCodeProviderInteractive = async (
 };
 export const loginOpenCodeProvider = async (
   stateRoot: string,
-  cwd: string,
   provider: string,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
   cancellationSignal?: AbortSignal,
@@ -1748,6 +1829,7 @@ export const loginOpenCodeProvider = async (
   const canonicalProvider = requireNonEmpty("provider", provider);
   const binary = resolveOpenCodeBinary(sourceEnvironment);
   const environment = buildOpenCodeEnvironment(stateRoot, sourceEnvironment);
+  const cwd = accountControlWorkspace(stateRoot);
   await assertOpenCodeBinaryVersion(binary, cwd, environment);
   return runTerminalProcess(
     [binary, "--standalone", "auth", "login", canonicalProvider],

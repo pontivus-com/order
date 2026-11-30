@@ -54,6 +54,7 @@ import {
   captureCandidate,
   materializeStageInspectionWorkspace,
   readWorkingTreeFile,
+  readProposalBase,
   verifyProposalPatchAdoption,
   resolveHeadCommit,
 } from "../shell/repository.ts";
@@ -70,7 +71,7 @@ import {
   nowIsoDateTime,
   sha256,
   sha256Text,
-  workspacePathForRun,
+  freshStageWorkspacePath,
 } from "../shell/runtime.ts";
 import {
   loadWorkItems,
@@ -253,6 +254,7 @@ export const stagePrompt = async (
   completionArtifacts: readonly ArtifactRef[] = currentStageDrafts,
   decisionEvidence: readonly RunEvent[] = [],
   adoptedDecisionArtifacts: readonly ArtifactRef[] = [],
+  stateRoot?: string,
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const expectedOutputPath = workItemDocumentPath(
@@ -311,7 +313,7 @@ export const stagePrompt = async (
         ].join("\n")
       : [
           "Current stage draft for review (own-stage output, not higher authority):",
-          await renderArtifacts(workItem, reviewArtifacts),
+          await renderArtifacts(workItem, reviewArtifacts, stateRoot),
           "Coordinator-owned completion bindings: " + canonicalJson(completionBindings),
           completionBindings.length === 0
             ? "Completion is not yet admissible: no exact current completion binding exists."
@@ -338,7 +340,7 @@ export const stagePrompt = async (
           "These locations may be inspected only as evidence. They are not project authority unless adopted through the governed artifact/authority flow.",
         ].join("\n"),
     "Resolved canonical sources:",
-    await renderArtifacts(workItem, context.artifacts),
+    await renderArtifacts(workItem, context.artifacts, stateRoot),
   ].filter((value) => value.length > 0).join("\n\n");
 };
 
@@ -750,9 +752,10 @@ export const runStageTurn = async (
           new TypeError("a configured OpenCode model is required for productive stage work"),
         );
       }
-      const workspace = workspacePathForRun(runtime.stateRoot, run.id);
+      let workspace: string;
       let currentProjectDeltaSha256: Sha256;
       try {
+        workspace = freshStageWorkspacePath(runtime.stateRoot,run.id);
         currentProjectDeltaSha256 = await materializeStageInspectionWorkspace(
           workItem.repositoryRoot,
           workspace,
@@ -787,7 +790,14 @@ export const runStageTurn = async (
       };
       runtime.activeProviders.set(run.id, active);
     } else {
-      const sourceHead = await resolveHeadCommit(workItem.repositoryRoot);
+      let sourceHead: Run["baselineCommit"];
+      let currentProjectDeltaSha256: Sha256;
+      try {
+        sourceHead=await resolveHeadCommit(workItem.repositoryRoot);
+        currentProjectDeltaSha256=(await captureCandidate(workItem.repositoryRoot)).patchSha256;
+      } catch(error) {
+        throw productiveInvocationFailure("PRECONDITION_FAILED",error);
+      }
       if (sourceHead !== run.baselineCommit) {
         await stopActiveProvider(runtime, run.id);
         return failRunForProductiveInvocation(
@@ -799,7 +809,6 @@ export const runStageTurn = async (
           ),
         );
       }
-      const currentProjectDeltaSha256 = (await captureCandidate(workItem.repositoryRoot)).patchSha256;
       const currentIdentity = stageMaterialIdentity(run, currentProjectDeltaSha256);
       if (active.stageMaterialIdentity !== currentIdentity) {
         await stopActiveProvider(runtime, run.id);
@@ -814,6 +823,12 @@ export const runStageTurn = async (
       }
     }
 
+    const latestContext=await resolveStageContextState(runtime,workItem,runStage,false);
+    if(latestContext.staleStage!==null||latestContext.context.contextHash!==run.contextHash){
+      await stopActiveProvider(runtime,run.id);
+      return failRunForProductiveInvocation(runtime,run.id,"PRECONDITION_FAILED",
+        new TypeError("STAGE context changed before the productive prompt; retry after re-resolution"));
+    }
     const decisionEvidence = stageDecisionEvidence(runtime, workItem, run.stage);
     const adoptedDecisionArtifacts = decisionEvidence.flatMap((event) => {
       const payload = event.event;
@@ -838,6 +853,7 @@ export const runStageTurn = async (
         currentStageCompletionArtifacts(runtime, workItem, run.stage),
         decisionEvidence,
         adoptedDecisionArtifacts,
+        runtime.stateRoot,
       ),
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(
@@ -1049,16 +1065,14 @@ const submitRunInputUnlocked = async (
 
   const workItem = getWorkItem(runtime, run.workItemId);
   const contextState = await resolveStageContextState(runtime, workItem, run.stage);
-  if (contextState.staleStage !== null) {
-    await stopActiveProvider(runtime, run.id);
-    throw new TypeError(
-      `current upstream conformance is missing or stale: ${contextState.staleStage}`,
-    );
-  }
   const context = contextState.context;
-  const contextChanged = context.contextHash !== run.contextHash;
-  if (contextChanged) {
-    await stopActiveProvider(runtime, run.id);
+  if(contextState.staleStage!==null||context.contextHash!==run.contextHash){
+    await stopActiveProvider(runtime,run.id);
+    const detail=contextState.staleStage===null
+      ? "STAGE canonical context changed; retry after re-resolution"
+      : "current upstream conformance is missing or stale: "+contextState.staleStage;
+    failRunForProductiveInvocation(runtime,run.id,"PRECONDITION_FAILED",new TypeError(detail));
+    throw new TypeError(detail);
   }
 
   const received = withTransaction(runtime.database, () => {
@@ -1088,12 +1102,6 @@ const submitRunInputUnlocked = async (
     }
     if (currentRun.status === "WAITING_FOR_INPUT") {
       updateRun(runtime, currentRun.id, { status: "RUNNING" });
-    }
-    if (contextChanged) {
-      updateRun(runtime, currentRun.id, {
-        contextHash: context.contextHash,
-        providerSessionId: null,
-      });
     }
     return appendRunEvent(runtime, currentRun.id, {
       tag: "HUMAN_INPUT_RECEIVED",
@@ -1197,19 +1205,10 @@ export const readArtifactProposalTarget = (
   if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
     throw new TypeError("proposalEventId does not identify an artifact proposal");
   }
-  if (proposal.event.baseSha256 === null) {
-    return new Uint8Array();
-  }
   const run = getRun(runtime, proposal.runId);
   const workItem = getWorkItem(runtime, run.workItemId);
-  const bytes = readWorkingTreeFile(
-    workItem.repositoryRoot,
-    proposal.event.targetPath,
-  );
-  if (sha256(bytes) !== proposal.event.baseSha256) {
-    throw new TypeError("artifact proposal baseSha256 is stale");
-  }
-  return bytes;
+  return readProposalBase(workItem.repositoryRoot, proposal.event.targetPath,
+    proposal.event.baseSha256) ?? new Uint8Array();
 };
 
 const adoptArtifactProposalUnlocked = async (

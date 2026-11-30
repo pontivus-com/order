@@ -1,10 +1,15 @@
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
+import { Icon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { Link } from "@astryxdesign/core/Link";
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@astryxdesign/core/SegmentedControl";
-import { Selector } from "@astryxdesign/core/Selector";
 
+import { WorkbenchIcon } from "./WorkbenchIcon.tsx";
 import { WorkbenchUtilityLink } from "./WorkbenchUtilityLink.tsx";
+import { useWorkbenchResponsiveClass } from "./workbench-responsive.ts";
 
 type WorkbenchToolbarTone = "neutral" | "success" | "warning" | "danger";
 type WorkbenchThemePreference = "system" | "light" | "dark";
@@ -15,9 +20,16 @@ const navigate = (
   onNavigate === undefined
     ? undefined
     : (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       onNavigate();
     };
+
+const themes = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+] as const;
 
 export const WorkbenchToolbar = ({
   orientation,
@@ -33,7 +45,9 @@ export const WorkbenchToolbar = ({
   projectContext?: Readonly<{
     value: string;
     options: readonly string[];
-    onChange?: (projectId: string) => void;
+    href: string;
+    onNavigate: () => void;
+    onChange: (projectId: string) => void;
   }>;
   account?: Readonly<{
     label: string;
@@ -45,7 +59,7 @@ export const WorkbenchToolbar = ({
     onNavigate?: () => void;
   }>;
   navigation: Readonly<{
-    label: "Settings" | "Work queue";
+    label: "Settings";
     href: string;
     onNavigate?: () => void;
   }>;
@@ -54,37 +68,47 @@ export const WorkbenchToolbar = ({
     onChange: (value: string) => void;
   }>;
 }>) => {
-  const projectSwitchable =
-    projectContext !== undefined &&
-    projectContext.options.length > 1 &&
-    projectContext.onChange !== undefined;
+  const compact = useWorkbenchResponsiveClass() === "narrow";
+  const selectedTheme = themes.find((item) => item.value === theme.value)?.label ?? "System";
 
   return (
     <header className="order-workbench-toolbar" data-testid="workbench-toolbar"
       aria-label="Order application toolbar">
-      <div className="order-workbench-toolbar-main">
-        <div className="order-application-orientation" aria-label="Current application destination">
-          <strong>{orientation.productLabel}</strong>
-          <span className="order-workbench-destination-label">{orientation.destinationLabel}</span>
-        </div>
-        {projectContext === undefined ? null : (
-          <div className="order-workbench-toolbar-project">
-            {projectSwitchable ? (
-              <Selector label="Project"
-                options={projectContext.options.map((projectId) => ({ value: projectId, label: projectId }))}
-                value={projectContext.value} onChange={projectContext.onChange} width="100%" />
-            ) : (
-              <div className="order-workbench-project-context" aria-label="Current Project">
-                <span>Project:</span><strong title={projectContext.value}>{projectContext.value}</strong>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      <nav className="order-workbench-toolbar-main" aria-label="Current application destination">
+        <ol className="order-application-orientation">
+          <li className="order-workbench-product-label">{orientation.productLabel}</li>
+          {projectContext === undefined ? null : (
+            <li className="order-workbench-toolbar-project">
+              <Icon icon="chevronRight" size="sm" color="secondary" />
+              <Link href={projectContext.href} onClick={navigate(projectContext.onNavigate)}
+                color="secondary" isStandalone size="sm" maxLines={1}
+                data-testid="project-queue-link">
+                {projectContext.value}
+              </Link>
+              {projectContext.options.length <= 1 ? null : (
+                <DropdownMenu presentation="adaptive" menuWidth="max-content"
+                  renderTrigger={(props) => (
+                    <IconButton {...props} label="Switch project" variant="ghost" size="sm"
+                      icon={<Icon icon="chevronDown" size="sm" />} />
+                  )}
+                  items={projectContext.options.filter((id) => id !== projectContext.value).map((id) => ({
+                    id, label: id, onClick: () => projectContext.onChange(id),
+                  }))} />
+              )}
+            </li>
+          )}
+          <li className="order-workbench-current-destination" aria-current="page">
+            <Icon icon="chevronRight" size="sm" color="secondary" />
+            <span className="order-workbench-destination-label" title={orientation.destinationLabel}>
+              {orientation.destinationLabel}
+            </span>
+          </li>
+        </ol>
+      </nav>
       <nav className="order-workbench-toolbar-utilities" data-testid="workbench-utilities"
         aria-label="Application utilities">
         {account === undefined ? null : (
-          <div className="order-workbench-toolbar-account">
+          <div className="order-workbench-toolbar-account" title={account.label}>
             <WorkbenchUtilityLink label="OpenCode"
               detail={
                 <span className="order-workbench-account-detail">
@@ -100,14 +124,32 @@ export const WorkbenchToolbar = ({
               onNavigate={navigate(account.onNavigate)} />
           </div>
         )}
-        <WorkbenchUtilityLink label={navigation.label} href={navigation.href}
-          onNavigate={navigate(navigation.onNavigate)} />
+        {compact ? (
+          <Link label={navigation.label} href={navigation.href} isStandalone color="secondary"
+            onClick={navigate(navigation.onNavigate)}>
+            <Icon icon="wrench" size="md" />
+          </Link>
+        ) : (
+          <WorkbenchUtilityLink label={navigation.label} href={navigation.href}
+            onNavigate={navigate(navigation.onNavigate)} />
+        )}
         <div className="order-workbench-toolbar-theme">
-          <SegmentedControl label="Theme" value={theme.value} onChange={theme.onChange} size="sm">
-            <SegmentedControlItem value="system" label="System" />
-            <SegmentedControlItem value="light" label="Light" />
-            <SegmentedControlItem value="dark" label="Dark" />
-          </SegmentedControl>
+          {compact ? (
+            <DropdownMenu presentation="adaptive"
+              renderTrigger={(props) => (
+                <IconButton {...props} label={"Theme: " + selectedTheme} variant="ghost" size="sm"
+                  icon={<WorkbenchIcon name={theme.value} />} />
+              )}
+              items={themes.map((item) => ({
+                id: item.value, label: item.label,
+                icon: item.value === theme.value ? "check" : undefined,
+                onClick: () => theme.onChange(item.value),
+              }))} />
+          ) : (
+            <SegmentedControl label="Theme" value={theme.value} onChange={theme.onChange} size="sm">
+              {themes.map((item) => <SegmentedControlItem key={item.value} value={item.value} label={item.label} />)}
+            </SegmentedControl>
+          )}
         </div>
       </nav>
     </header>

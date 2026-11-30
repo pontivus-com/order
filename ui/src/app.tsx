@@ -85,36 +85,52 @@ const selectedIdFromUrl = (): WorkItemId | null => {
 type ApplicationDestination = Readonly<{
   workItemId: WorkItemId | null;
   settingsSection: SettingsSection | null;
+  projectId: string;
+}>;
+
+type PendingDestination = Readonly<{
+  destination: ApplicationDestination;
+  historyIndex?: number;
 }>;
 
 const destinationFromUrl = (): ApplicationDestination => ({
   workItemId: selectedIdFromUrl(),
   settingsSection: settingsSectionFromUrl(),
+  projectId: new URL(window.location.href).searchParams.get("project") ?? "",
 });
+
+const destinationHref = (destination: ApplicationDestination): string => {
+  const params = new URLSearchParams();
+  if (destination.settingsSection === null && destination.workItemId !== null) {
+    params.set("workItem", destination.workItemId);
+  }
+  if (destination.projectId.length > 0) params.set("project", destination.projectId);
+  const path = destination.settingsSection === null ? "/" : `/settings/${destination.settingsSection}`;
+  return params.size === 0 ? path : path + "?" + params.toString();
+};
+
+const readHistoryIndex = (): number | null => {
+  const state: unknown = window.history.state;
+  if (typeof state !== "object" || state === null || !("orderDestinationIndex" in state)) return null;
+  const index = state.orderDestinationIndex;
+  return typeof index === "number" && Number.isSafeInteger(index) ? index : null;
+};
 
 const updateDestinationUrl = (
   destination: ApplicationDestination,
-  mode: "push" | "replace" = "push",
+  mode: "push" | "replace",
+  historyIndex: number,
 ): void => {
-  const url = new URL(window.location.href);
-  url.pathname = destination.settingsSection === null
-    ? "/"
-    : `/settings/${destination.settingsSection}`;
-  if (destination.settingsSection !== null || destination.workItemId === null) {
-    url.searchParams.delete("workItem");
-  } else {
-    url.searchParams.set("workItem", destination.workItemId);
-  }
-  if (mode === "replace") window.history.replaceState(null, "", url);
-  else window.history.pushState(null, "", url);
+  const state = { orderDestinationIndex: historyIndex };
+  if (mode === "replace") window.history.replaceState(state, "", destinationHref(destination));
+  else window.history.pushState(state, "", destinationHref(destination));
 };
 
 export const App = () => {
   const queryClient = useQueryClient();
   const openCodeAccount = useOpenCodeAccountControl();
-  const [selectedWorkItemId, setSelectedWorkItemId] = useState<WorkItemId | null>(selectedIdFromUrl);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(settingsSectionFromUrl);
-  const [queueProjectId, setQueueProjectId] = useState("");
+  const [applicationRoute, setApplicationRoute] = useState<ApplicationDestination>(destinationFromUrl);
+  const { workItemId: selectedWorkItemId, settingsSection, projectId: queueProjectId } = applicationRoute;
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [themePreference, setThemePreference] = useState<ThemePreference>(savedThemePreference);
@@ -130,9 +146,11 @@ export const App = () => {
   const [concernIds, setConcernIds] = useState<readonly string[]>([]);
   const [derivedFromWorkItemId, setDerivedFromWorkItemId] = useState<WorkItemId | null>(null);
   const [workspaceDirty, setWorkspaceDirty] = useState(false);
-  const [pendingDestination, setPendingDestination] = useState<ApplicationDestination | undefined>(undefined);
+  const [pendingDestination, setPendingDestination] = useState<PendingDestination | undefined>(undefined);
   const originatingRowId = useRef<WorkItemId | null>(null);
-  const queueProjectInitialized = useRef(false);
+  const historyIndex = useRef(readHistoryIndex() ?? 0);
+  const restoringHistory = useRef<PendingDestination | null>(null);
+  const approvedHistoryIndex = useRef<number | null>(null);
 
   const workItemsQuery = useQuery({ queryKey: workbenchQueryKeys.workItems, queryFn: api.listWorkItems });
   const archivedWorkItemsQuery = useQuery({
@@ -190,15 +208,29 @@ export const App = () => {
       ? selectedWorkItem
       : workItems.find((item) => item.id === derivedFromWorkItemId) ?? null;
 
+  const activeProjectId = selectedWorkItemId === null
+    ? queueProjectId
+    : selectedWorkItem?.projectId ?? "";
+
   useEffect(() => {
-    if (!projectsQuery.data?.length) return;
-    const first = firstProjectId(projectsQuery.data);
-    if (projectId.length === 0) setProjectId(first);
-    if (!queueProjectInitialized.current) {
-      queueProjectInitialized.current = true;
-      setQueueProjectId((current) => current.length === 0 ? first : current);
+    if (readHistoryIndex() === null) {
+      updateDestinationUrl(destinationFromUrl(), "replace", historyIndex.current);
     }
-  }, [projectId, projectsQuery.data]);
+  }, []);
+
+  useEffect(() => {
+    if (projectsQuery.data === undefined) return;
+    const configured = projectsQuery.data.some((project) => project.projectId === queueProjectId);
+    const nextProjectId = selectedWorkItemId !== null
+      ? selectedWorkItem?.projectId ?? queueProjectId
+      : configured ? queueProjectId : firstProjectId(projectsQuery.data);
+    if (nextProjectId !== queueProjectId) {
+      const next = { ...applicationRoute, projectId: nextProjectId };
+      setApplicationRoute(next);
+      updateDestinationUrl(next, "replace", historyIndex.current);
+    }
+    if (projectId.length === 0 && nextProjectId.length > 0) setProjectId(nextProjectId);
+  }, [applicationRoute, queueProjectId, selectedWorkItemId, selectedWorkItem, projectId, projectsQuery.data]);
 
   useEffect(() => {
     if (derivedFromWorkItemId === null && schemaId === "" && schemasQuery.data) {
@@ -208,34 +240,17 @@ export const App = () => {
   }, [derivedFromWorkItemId, schemaId, schemasQuery.data]);
 
   useEffect(() => {
-    const onPopState = (): void => {
-      const next = destinationFromUrl();
-      if (workspaceDirty) {
-        updateDestinationUrl({
-          workItemId: selectedWorkItemId,
-          settingsSection,
-        }, "replace");
-        setPendingDestination(next);
-      } else {
-        setSelectedWorkItemId(next.workItemId);
-        setSettingsSection(next.settingsSection);
-      }
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [selectedWorkItemId, settingsSection, workspaceDirty]);
-
-  useEffect(() => {
     if (
       selectedWorkItemId !== null &&
       selectedWorkItemQuery.isError &&
       api.isOrderHttpRequestFailure(selectedWorkItemQuery.error) &&
       selectedWorkItemQuery.error.status === 404
     ) {
-      setSelectedWorkItemId(null);
-      updateDestinationUrl({ workItemId: null, settingsSection: null }, "replace");
+      const next = { workItemId: null, settingsSection: null, projectId: queueProjectId };
+      setApplicationRoute(next);
+      updateDestinationUrl(next, "replace", historyIndex.current);
     }
-  }, [selectedWorkItemId, selectedWorkItemQuery.error, selectedWorkItemQuery.isError]);
+  }, [queueProjectId, selectedWorkItemId, selectedWorkItemQuery.error, selectedWorkItemQuery.isError]);
 
   const selectedProject =
     (projectsQuery.data ?? []).find((project) => project.projectId === projectId) ?? null;
@@ -246,46 +261,99 @@ export const App = () => {
       current.filter((id) => availableConcernIds.includes(id)));
   }, [projectId, availableConcernIds.join("\0")]);
 
-  const commitDestination = (destination: ApplicationDestination): void => {
-    const returningFrom =
-      destination.workItemId === null && destination.settingsSection === null
-        ? selectedWorkItemId
-        : null;
+  const commitDestination = useCallback((
+    destination: ApplicationDestination,
+    poppedIndex?: number,
+  ): void => {
+    const returningToQueue = destination.workItemId === null && destination.settingsSection === null;
+    const sameProject = destination.projectId === activeProjectId;
+    const returningFrom = returningToQueue && sameProject ? selectedWorkItemId : null;
+    if (!sameProject) originatingRowId.current = null;
     if (destination.workItemId !== null) originatingRowId.current = destination.workItemId;
-    setSelectedWorkItemId(destination.workItemId);
-    setSettingsSection(destination.settingsSection);
+    setApplicationRoute(destination);
+    if (destination.projectId.length > 0) setProjectId(destination.projectId);
     setWorkspaceDirty(false);
     setContextOpen(false);
     setContextStep(null);
     setContextMaterial(null);
     setContextDocument(null);
-    updateDestinationUrl(destination);
-    if (returningFrom !== null || (
-      destination.workItemId === null && destination.settingsSection === null
-    )) {
+    if (poppedIndex === undefined) {
+      historyIndex.current += 1;
+      updateDestinationUrl(destination, "push", historyIndex.current);
+    } else {
+      historyIndex.current = poppedIndex;
+    }
+    if (returningToQueue) {
       window.requestAnimationFrame(() => {
         const targetId = returningFrom ?? originatingRowId.current;
         const row = targetId === null
           ? null
           : document.querySelector<HTMLElement>('[data-testid="work-item-row-' + targetId + '"]');
-        (row ?? document.querySelector<HTMLElement>('[aria-label="Search work items"]'))?.focus();
+        (row ?? document.querySelector<HTMLElement>('[data-testid="workbench-search"] input'))?.focus();
       });
     }
-  };
+  }, [activeProjectId, selectedWorkItemId]);
+
+  useEffect(() => {
+    const onPopState = (): void => {
+      const next = destinationFromUrl();
+      const index = readHistoryIndex();
+      if (restoringHistory.current !== null && index === historyIndex.current) {
+        const pending = restoringHistory.current;
+        restoringHistory.current = null;
+        setPendingDestination(pending);
+        return;
+      }
+      if (index !== null && index === approvedHistoryIndex.current) {
+        approvedHistoryIndex.current = null;
+        commitDestination(next, index);
+        return;
+      }
+      if (workspaceDirty) {
+        if (index !== null && index !== historyIndex.current) {
+          restoringHistory.current = { destination: next, historyIndex: index };
+          window.history.go(historyIndex.current - index);
+        } else {
+          // An entry not created by this application has no reliable relative
+          // position. Preserve the dirty route and request an ordinary guarded push.
+          updateDestinationUrl(applicationRoute, "replace", historyIndex.current);
+          setPendingDestination({ destination: next });
+        }
+        return;
+      }
+      if (index === null) {
+        updateDestinationUrl(next, "replace", historyIndex.current);
+      }
+      commitDestination(next, index ?? historyIndex.current);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [applicationRoute, commitDestination, workspaceDirty]);
 
   const requestDestination = (destination: ApplicationDestination): void => {
-    if (workspaceDirty) setPendingDestination(destination);
+    if (destinationHref(destination) === destinationHref(applicationRoute)) return;
+    if (workspaceDirty) setPendingDestination({ destination });
     else commitDestination(destination);
   };
 
-  const commitSelection = (id: WorkItemId | null): void =>
-    commitDestination({ workItemId: id, settingsSection: null });
+  const queueDestination = (nextProjectId = activeProjectId): ApplicationDestination =>
+    ({ workItemId: null, settingsSection: null, projectId: nextProjectId });
 
-  const requestSelection = (id: WorkItemId | null): void =>
-    requestDestination({ workItemId: id, settingsSection: null });
+  const requestSelection = (id: WorkItemId | null): void => {
+    const item = id === null ? undefined : workItems.find((candidate) => candidate.id === id)
+      ?? archivedWorkItemsQuery.data?.find((candidate) => candidate.id === id);
+    requestDestination({
+      workItemId: id,
+      settingsSection: null,
+      projectId: item?.projectId ?? activeProjectId,
+    });
+  };
+
+  const settingsDestination = (section: SettingsSection): ApplicationDestination =>
+    ({ workItemId: null, settingsSection: section, projectId: activeProjectId });
 
   const navigateSettings = (section: SettingsSection): void =>
-    requestDestination({ workItemId: null, settingsSection: section });
+    requestDestination(settingsDestination(section));
 
   const resetCreate = (): void => {
     setTitle("");
@@ -312,7 +380,7 @@ export const App = () => {
       ]);
       resetCreate();
       setCreateOpen(false);
-      commitSelection(created.id);
+      commitDestination({ workItemId: created.id, settingsSection: null, projectId: created.projectId });
     },
   });
 
@@ -368,24 +436,21 @@ export const App = () => {
     }
   };
 
-  const pendingDestinationLabel=pendingDestination===undefined?"":pendingDestination.settingsSection!==null
-    ? "Settings / "+({repositories:"Repositories",opencode:"OpenCode",model:"Model"} as const)[pendingDestination.settingsSection]
-    : pendingDestination.workItemId===null?"Work queue"
-      : workItems.find(item=>item.id===pendingDestination.workItemId)?.title??
-        (selectedWorkItem?.id===pendingDestination.workItemId?selectedWorkItem.title:"Selected WorkItem");
-  const applicationDestination =
-    settingsSection !== null
-      ? "Settings"
-      : selectedWorkItem
-        ? "Work item"
-        : "Work queue";
+  const pendingRoute = pendingDestination?.destination;
+  const pendingDestinationLabel = pendingRoute === undefined ? "" : pendingRoute.settingsSection !== null
+    ? "Settings / " + ({ repositories: "Repositories", opencode: "OpenCode", model: "Model" } as const)[pendingRoute.settingsSection]
+    : pendingRoute.workItemId === null
+      ? (pendingRoute.projectId.length > 0 ? pendingRoute.projectId + " / Work queue" : "Work queue")
+      : workItems.find((item) => item.id === pendingRoute.workItemId)?.title ?? "Selected WorkItem";
+  const applicationDestination = settingsSection !== null
+    ? "Settings"
+    : selectedWorkItem?.title ?? (selectedWorkItemId === null ? "Work queue" : "Work item");
 
-  const projectOptions = (projectsQuery.data ?? []).map(
-    (project) => project.projectId,
-  );
-  const toolbarProjectId =
-    selectedWorkItem?.projectId ??
-    (queueProjectId.length > 0 ? queueProjectId : null);
+  const projectOptions = (projectsQuery.data ?? []).map((project) => project.projectId);
+  const toolbarProjectId = projectOptions.includes(activeProjectId) ? activeProjectId : null;
+  const switchProject = (nextProjectId: string): void => {
+    if (projectOptions.includes(nextProjectId)) requestDestination(queueDestination(nextProjectId));
+  };
   const toolbar = (
     <WorkbenchToolbar
       orientation={{
@@ -397,32 +462,21 @@ export const App = () => {
         : {
           value: toolbarProjectId,
           options: projectOptions,
-          ...(selectedWorkItem === null && projectOptions.length > 1
-            ? {
-              onChange: (nextProjectId: string) => {
-                setProjectId(nextProjectId);
-                setQueueProjectId(nextProjectId);
-              },
-            }
-            : {}),
+          href: destinationHref(queueDestination(toolbarProjectId)),
+          onNavigate: () => requestDestination(queueDestination(toolbarProjectId)),
+          onChange: switchProject,
         }}
       account={{
         label: openCodeAccount.label,
         readiness: openCodeAccount.readiness,
-        href: "/settings/opencode",
+        href: destinationHref(settingsDestination("opencode")),
         onNavigate: () => navigateSettings("opencode"),
       }}
-      navigation={settingsSection === null
-        ? {
-          label: "Settings",
-          href: "/settings/repositories",
-          onNavigate: () => navigateSettings("repositories"),
-        }
-        : {
-          label: "Work queue",
-          href: "/",
-          onNavigate: () => requestSelection(null),
-        }}
+      navigation={{
+        label: "Settings",
+        href: destinationHref(settingsDestination("repositories")),
+        onNavigate: () => navigateSettings("repositories"),
+      }}
       theme={{
         value: themePreference,
         onChange: selectTheme,
@@ -464,11 +518,7 @@ export const App = () => {
       <SettingsWorkspace
         section={settingsSection}
         onNavigate={navigateSettings}
-        queueProjectId={queueProjectId}
-        onQueueProjectChange={(nextProjectId) => {
-          setQueueProjectId(nextProjectId);
-          if (nextProjectId.length > 0) setProjectId(nextProjectId);
-        }}
+        hrefForSection={(section) => destinationHref(settingsDestination(section))}
       />
     </Suspense>
   ) : selectedWorkItem ? (
@@ -520,7 +570,7 @@ export const App = () => {
               const destination = section === "repositories" ? "Repositories" : section === "opencode" ? "OpenCode accounts" : "Model & runtime";
               return <div className="order-app-readiness-item" key={blocker}>
                 <div><strong>{installationReadinessBlockerText(blocker)}</strong><span>Required before productive work</span></div>
-                <Link href={"/settings/" + section} isStandalone onClick={(event) => { event.preventDefault(); navigateSettings(section); }}>{"Open " + destination}</Link>
+                <Link href={destinationHref(settingsDestination(section))} isStandalone onClick={(event) => { event.preventDefault(); navigateSettings(section); }}>{"Open " + destination}</Link>
               </div>;
             })}
           </div>
@@ -628,7 +678,12 @@ export const App = () => {
         onConfirm={() => {
           const next = pendingDestination;
           setPendingDestination(undefined);
-          if (next !== undefined) commitDestination(next);
+          if (next === undefined) return;
+          if (next.historyIndex === undefined) commitDestination(next.destination);
+          else {
+            approvedHistoryIndex.current = next.historyIndex;
+            window.history.go(next.historyIndex - historyIndex.current);
+          }
         }}
       />
     </Theme>

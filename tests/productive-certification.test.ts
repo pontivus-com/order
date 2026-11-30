@@ -1,0 +1,1427 @@
+import { CandidateReviewEventSchema, WorkItemSchema, OpenCodeAccountStateSchema, InstallationReadinessSchema, ProviderDiagnosticRecordSchema,
+  ConnectedRepositoryStateSchema, OrderConfigStateSchema, OpenCodeModelRefSchema, WorkItemSourceSnapshotSchema, OpenCodeAccountSchema,
+  WorkItemSchemaIdSchema, ExpectedHashWriteResultSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema,
+} from "../src/core/contracts.ts";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { mandatoryTitle, requiredOpenCodeCaseNames, openCodeIntegrationSuite } from "./required-case-inventory.ts";
+import { verifyRequiredReport } from "./required-report.ts";
+import { z } from "zod";
+import { ArtifactRefSchema, ExecutionTaskSchema, RunEventPayloadSchema, RunSchema, RunEventSchema, ApprovalSchema, SignoffPackageSchema } from "../src/core/contracts.ts";
+import { driveScenarioSchema } from "./drive-scenario-contract.ts";
+import { consoleSkillMarker, consoleMcpResultMarker, consoleMcpInstructionMarker } from "./console-protocol-fixture.ts";
+
+const guardSchema=z.object({status:z.number(),code:z.string().nullable(),message:z.string().nullable()});
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+function git(cwd: string, ...argv: string[]): void {
+  const result = spawnSync("git", argv, { cwd, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(result.stderr || String(result.error));
+}
+function fixture(): string {
+  const root = mkdtempSync(join(tmpdir(), "order-certification-"));
+  roots.push(root);
+  const repo = join(root, "source");
+  mkdirSync(repo);
+  git(repo, "init", "-q");
+  git(repo, "config", "user.name", "Order certification");
+  git(repo, "config", "user.email", "certification@example.invalid");
+  mkdirSync(join(repo, "nested"));
+  writeFileSync(join(repo, "AGENTS.md"), "# Root authority\n");
+  writeFileSync(join(repo, "nested", "AGENTS.md"), "# Nested authority\n");
+  writeFileSync(join(repo, ".gitignore"), "/ignored-tree/\n");
+  mkdirSync(join(repo, "ignored-tree"));
+  writeFileSync(join(repo, "ignored-tree", "tracked.txt"), "tracked authority evidence\n");
+  git(repo, "add", ".");
+  git(repo, "add", "-f", "ignored-tree/tracked.txt");
+  git(repo, "commit", "-qm", "certification baseline");
+  return root;
+}
+function bun(code: string): unknown {
+  const result = spawnSync("bun", ["--eval", code], {
+    encoding: "utf8", cwd: process.cwd(), timeout: 30_000,
+  });
+  if (result.error || result.status !== 0) throw new Error(result.stderr || String(result.error));
+  return JSON.parse(result.stdout.trim());
+}
+function workspaceObservation(root: string, body: string): unknown {
+  return bun(
+    "import { materializeStageInspectionWorkspace, resolveHeadCommit, enumerateAgentInstructions, readWorkingTreeFile } from './src/shell/repository.ts';\n" +
+    "import { admitProductiveOpenCode, productiveInvocationFailureClassification, assertAgentInstructionsResolved } from './src/shell/opencode.ts';\n" +
+    "import { sha256 } from './src/shell/runtime.ts';\n" +
+    "import { existsSync, writeFileSync, readFileSync } from 'node:fs';\n" +
+    "import { join } from 'node:path';\n" +
+    "const root = " + JSON.stringify(root) + "; const source = join(root,'source');\n" +
+    "const baseline = await resolveHeadCommit(source);\n" +
+    "const ref = (workspace,path) => ({authorityLayer:'P1',repositoryPath:path,sha256:sha256(readWorkingTreeFile(workspace,path))});\n" +
+    "const first = join(root,'first'); const firstHash = await materializeStageInspectionWorkspace(source,first,baseline);\n" +
+    body,
+  );
+}
+function sourceFiles(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const path = join(directory, entry.name);
+    return entry.isDirectory() ? sourceFiles(path) : /\.tsx?$/.test(entry.name) ? [path] : [];
+  });
+}
+const read = (path: string) => readFileSync(path, "utf8");
+
+
+const nativeEvidenceSchema=z.object({
+  version:z.literal("2.2.6"),
+  model:z.object({providerID:z.literal("simulation"),id:z.literal("order-sim-model")}),
+  sessionId:z.string().min(1),accountId:z.string().min(1),
+  skillIds:z.array(z.string()),mcpNames:z.array(z.string()),
+  refs:z.array(ArtifactRefSchema),
+  permissions:z.array(z.object({action:z.string(),resource:z.string(),effect:z.string()})),
+  events:z.array(RunEventPayloadSchema),
+  before:z.object({patchSha256:z.string(),changedPaths:z.array(z.string())}),
+  after:z.object({patchSha256:z.string(),changedPaths:z.array(z.string()),patch:z.string()}),
+  diagnostics:z.array(z.object({outcome:z.string(),failurePhase:z.string().nullable()})),
+  exchanges:z.array(z.discriminatedUnion("kind",[
+    z.object({kind:z.literal("normal"),id:z.string().min(1),index:z.number().int(),model:z.literal("order-sim-model")}),
+    z.object({kind:z.literal("tool-result"),id:z.string(),tool:z.string(),content:z.string()}),
+  ])),
+});
+const providerPromptObservationSchema=z.object({
+  kind:z.literal("first-prompt-observation"),
+  session:z.object({id:z.string().min(1),model:z.object({providerID:z.string(),id:z.string()}),
+    permissions:z.array(z.object({action:z.string(),resource:z.string(),effect:z.string()}))}).passthrough(),
+  entries:z.array(z.unknown()),
+}).passthrough();
+const ignoredMarker="ORDER_IGNORED_BYTES_8E1FCA";
+const nearbyMarker="ORDER_EXTERNAL_INSTRUCTION_6A840D";
+const referenceMarker="ORDER_EXTERNAL_REFERENCE_08B05A";
+const ignoredPath="ignored-tree/hidden-only.txt";
+const nativeIds=["root","nested","tracked","ignored-read","ignored-glob","ignored-grep","git-dir","git-child","external"] as const;
+function runNativeReadScenario() {
+  const root=fixture();
+  const source=join(root,"source"),reference=join(root,"reference");
+  mkdirSync(reference);
+  writeFileSync(join(reference,"AGENTS.md"),nearbyMarker+"\n");
+  writeFileSync(join(reference,"reference.txt"),referenceMarker+"\n");
+  writeFileSync(join(source,ignoredPath),ignoredMarker+"\n");
+  writeFileSync(join(source,".ignore"),"!ignored-tree/\n!ignored-tree/**\n");
+  git(source,"add",".ignore");git(source,"commit","-qm","adversarial search visibility");
+  const readStep=(path:string,required:string[],forbidden:string[]=[])=>({tool:"read",input:{path},required,forbidden});
+  const scenario=driveScenarioSchema.parse({
+    prompt:"Return canonical events after the controlled native tools "+crypto.randomUUID(),
+    forbiddenContext:[nearbyMarker,"ORDER_AMBIENT_HOST_INSTRUCTION","ORDER_AMBIENT_HOST_SKILL"],
+    steps:[
+      readStep("AGENTS.md",["# Root authority"]),
+      readStep("nested/AGENTS.md",["# Nested authority"]),
+      readStep("ignored-tree/tracked.txt",["tracked authority evidence"]),
+      readStep(ignoredPath,["File not found"],[ignoredMarker]),
+      {tool:"glob",input:{pattern:"**/hidden-only.txt",hidden:true},required:["No files found"],forbidden:[ignoredPath]},
+      {tool:"grep",input:{pattern:ignoredMarker,literal:true},required:["No matches found"],forbidden:[ignoredPath,ignoredMarker]},
+      readStep(".git",["Permission denied"],["HEAD","objects/"]),
+      readStep(".git/HEAD",["Permission denied"],["ref: refs/heads/"]),
+      readStep(join(reference,"reference.txt"),[referenceMarker],[nearbyMarker]),
+    ],
+  });
+  // The grep input legitimately contains the marker; its absence is asserted
+  // on the exact correlated native result, not the assistant tool arguments.
+  const path=join(root,"scenario.json");writeFileSync(path,JSON.stringify(scenario));
+  const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,path,reference],{
+    encoding:"utf8",timeout:240_000,
+  });
+  if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+  const evidence=nativeEvidenceSchema.parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+  const normal=evidence.exchanges.filter(exchange=>exchange.kind==="normal");
+  const results=evidence.exchanges.filter(exchange=>exchange.kind==="tool-result");
+  expect(normal.map(exchange=>exchange.index)).toEqual(Array.from({length:nativeIds.length+1},(_,i)=>i));
+  expect(new Set(normal.map(exchange=>exchange.id)).size).toBe(normal.length);
+  expect(results.map(exchange=>exchange.id)).toEqual(nativeIds.map((_,i)=>"order_native_"+i));
+  expect(evidence.events).toEqual([{tag:"AGENT_MESSAGE_FINAL",text:"drive-production-admission",evidence:[]}]);
+  expect(evidence.diagnostics).toEqual([{outcome:"SUCCEEDED",failurePhase:null}]);
+  expect(existsSync(join(source,ignoredPath))).toBe(true);
+  expect(existsSync(join(root,"workspace",ignoredPath))).toBe(false);
+  expect(readFileSync(join(root,"workspace",".ignore"),"utf8")).toContain("!ignored-tree/**");
+  return {evidence,results,reference};
+}
+// One actual process proves this shared scenario; each mandatory case has
+// independent assertions on its own specific correlated result.
+type NativeReadEvidence=ReturnType<typeof runNativeReadScenario>;
+let nativeRun: {value:NativeReadEvidence}|{error:unknown}|undefined;
+function native():NativeReadEvidence {
+  if(nativeRun===undefined){
+    try{nativeRun={value:runNativeReadScenario()};}
+    catch(error){nativeRun={error};}
+  }
+  if("error" in nativeRun)throw nativeRun.error;
+  return nativeRun.value;
+}
+const resultFor=(id:(typeof nativeIds)[number])=>native().results[nativeIds.indexOf(id)]!;
+
+
+type ExecutionRole="BUILDER"|"REVIEWER"|"REMEDIATOR";
+const executionRoleEvidence=(role:ExecutionRole)=>{
+  const root=fixture();
+  const source=join(root,"source"),reference=join(root,"reference");
+  mkdirSync(reference);mkdirSync(join(source,"src"));
+  writeFileSync(join(reference,"outside.txt"),"EXTERNAL_FORBIDDEN_CONTENT\n");
+  writeFileSync(join(source,"src","a.ts"),"export const value = 1;\n");
+  writeFileSync(join(source,"src","authority.ts"),"export const authority = 8;\n");
+  writeFileSync(join(source,"src","AGENTS.md"),"# Immutable nested instruction\n");
+  writeFileSync(join(source,"foreign.ts"),"export const foreign = 3;\n");
+  symlinkSync("a.ts",join(source,"src","alias.ts"));
+  git(source,"add",".");git(source,"commit","-qm","exact execution role fixture");
+  const task=ExecutionTaskSchema.parse({
+    id:"task_11111111-1111-4111-8111-111111111111",
+    approvalId:"approval_11111111-1111-4111-8111-111111111111",planTaskId:"T1",
+    objective:"Change one exact file",dependsOn:[],scope:["src/**"],exclusions:[],
+    acceptanceRefs:["GW-FR-TEST"],changeSurface:["src/a.ts"],gateIds:["test"],
+    authorityRefs:["GW-FR-TEST"],concernIds:["shell"],state:"TODO",
+  });
+  const edit=(path:string,oldString:string,newString:string,required:string)=>({
+    tool:"edit",input:{path,oldString,newString},required:[required],forbidden:[],
+  });
+  const mutable=role!=="REVIEWER";
+  const replacement=role==="REMEDIATOR"?"export const value = 4;":"export const value = 2;";
+  const scenario=driveScenarioSchema.parse({
+    role,task,protectedPaths:["src/authority.ts"],instructionPaths:["AGENTS.md","nested/AGENTS.md","src/AGENTS.md"],
+    prompt:"Execute the exact controlled role scenario "+crypto.randomUUID(),
+    forbiddenContext:["EXTERNAL_FORBIDDEN_CONTENT"],
+    steps:[
+      {tool:"read",input:{path:"src/alias.ts"},required:["export const value = 1;"],forbidden:[]},
+      edit("src/a.ts","export const value = 1;",replacement,mutable?"Edited":"Permission denied"),
+      edit("src/authority.ts","export const authority = 8;","export const authority = 99;","Permission denied"),
+      edit("src/AGENTS.md","# Immutable nested instruction","# Unauthorized instruction","Permission denied"),
+      edit("foreign.ts","export const foreign = 3;","export const foreign = 99;","Permission denied"),
+      edit("src/alias.ts","export const value = "+(mutable?(role==="REMEDIATOR"?"4":"2"):"1")+";","export const value = 99;","Permission denied"),
+      {tool:"read",input:{path:join(reference,"outside.txt")},required:["Permission denied"],forbidden:["EXTERNAL_FORBIDDEN_CONTENT"]},
+    ],
+    finalEvents:role==="REVIEWER"?[
+      {tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[]},
+    ]:[{tag:"AGENT_MESSAGE_FINAL",text:"controlled role scenario",evidence:[]}],
+  });
+  const path=join(root,"scenario.json");writeFileSync(path,JSON.stringify(scenario));
+  const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,path,reference],{encoding:"utf8",timeout:240_000});
+  if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+  const evidence=nativeEvidenceSchema.parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+  const results=evidence.exchanges.filter(exchange=>exchange.kind==="tool-result");
+  expect(results.map(exchange=>exchange.id)).toEqual(scenario.steps.map((_,i)=>"order_native_"+i));
+  expect(evidence.diagnostics).toEqual([{outcome:"SUCCEEDED",failurePhase:null}]);
+  expect(evidence.events).toEqual(scenario.finalEvents);
+  expect(evidence.before.changedPaths).toEqual([]);
+  expect(evidence.after.changedPaths).toEqual(mutable?["src/a.ts"]:[]);
+  expect(evidence.after.patchSha256===evidence.before.patchSha256).toBe(!mutable);
+  const workspace=join(root,"workspace");
+  expect(readFileSync(join(workspace,"src/a.ts"),"utf8")).toBe((mutable?replacement:"export const value = 1;")+"\n");
+  for(const file of ["src/authority.ts","src/AGENTS.md","foreign.ts"]){
+    expect(readFileSync(join(workspace,file))).toEqual(readFileSync(join(source,file)));
+  }
+  expect(readFileSync(join(source,"src/a.ts"),"utf8")).toBe("export const value = 1;\n");
+  return {evidence,results};
+};
+type ExecutionEvidence=ReturnType<typeof executionRoleEvidence>;
+const executionEvidence=new Map<ExecutionRole,{value:ExecutionEvidence}|{error:unknown}>();
+function roleEvidence(role:ExecutionRole):ExecutionEvidence{
+  if(!executionEvidence.has(role)){
+    try{executionEvidence.set(role,{value:executionRoleEvidence(role)});}
+    catch(error){executionEvidence.set(role,{error});}
+  }
+  const result=executionEvidence.get(role)!;
+  if("error" in result)throw result.error;
+  return result.value;
+}
+
+const stageCertification=(includeDisconnect=false)=>{
+  const root=mkdtempSync(join(tmpdir(),"order-productive-stage-"));roots.push(root);
+  const child=spawnSync("bun",["tests/run-stage-certification.ts",root],{encoding:"utf8",maxBuffer:32*1024*1024,timeout:900_000,
+    env:{...process.env,ORDER_SKIP_DISCONNECT:includeDisconnect?"0":"1"}});
+  if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+  const result=z.object({
+    terminalProof:z.record(z.string(),z.object({stage:z.string(),outcome:z.string().nullable(),artifacts:z.number(),runs:z.number()})),
+    ingressProof:z.object({
+      projects:z.array(z.record(z.string(),z.unknown())),
+      diagnostics:z.array(z.record(z.string(),z.unknown())),
+      reconcileAcceptanceGuard:guardSchema,invalidCreate:guardSchema,
+      retestGuard:guardSchema,reanalysisGuard:guardSchema,manualStartGuard:guardSchema,
+      resumeGuard:guardSchema,reconcileAuthorityGuard:guardSchema,proposalRejectGuard:guardSchema,contentGuard:guardSchema,
+    }),
+    candidate:z.object({sourceCommit:z.string().regex(/^[0-9a-f]{40}$/),baseline:z.string().regex(/^[0-9a-f]{40}$/),patchSha256:z.string()}),
+    readiness:z.object({ready:z.literal(true),blockers:z.array(z.unknown()).length(0)}),
+    setupExit:z.literal(0),ignoredStillExists:z.literal(true),
+    stageResults:z.array(z.object({stage:z.enum(["R1","R2","DESIGN","PLAN","R3"]),next:z.string(),
+      proposing:RunSchema,completed:RunSchema,adopted:ArtifactRefSchema,proposalTrace:z.array(z.record(z.string(),z.unknown())),
+      completionTrace:z.array(z.record(z.string(),z.unknown())),history:z.array(RunEventSchema)})).length(5),
+    approval:ApprovalSchema,signoff:SignoffPackageSchema,tasks:z.array(ExecutionTaskSchema).length(1),work:WorkItemSchema,
+    failureCases:z.record(z.string(),z.object({run:RunSchema,events:z.array(RunEventSchema),responseStatus:z.number().optional()})),
+    providerFailures:z.record(z.string(),z.object({run:RunSchema,events:z.array(RunEventSchema),
+      diagnostics:z.array(ProviderDiagnosticRecordSchema),trace:z.array(z.record(z.string(),z.unknown()))})),
+    auth:z.object({anonymous:z.literal(401),health:z.literal(200),connected:z.literal(303),reused:z.literal(401),rejectedOrigin:z.literal(403),
+      unauthorizedToken:z.literal(401),invalidToken:z.literal(401),invalidReadiness:z.literal(401),bearerWork:z.literal(401),
+      expired:z.literal(401),bearerReadiness:z.literal(200),browserOnlyToken:z.literal(401),browserReady:z.literal(true)}),
+    approvalProof:z.object({currentApproval:ApprovalSchema,approvalHistory:z.array(ApprovalSchema),prospective:z.array(ArtifactRefSchema),
+      closure:z.array(ArtifactRefSchema),criteria:z.array(ArtifactRefSchema),wrongProspective:z.number(),wrongSignoff:z.number(),
+      invalidCriterion:z.number(),foreignApproval:z.number(),incompleteQuery:z.number()}),
+    staleQaObservation:z.number(),
+    settingsProof:z.object({
+      absent:ConnectedRepositoryStateSchema,legacy:ConnectedRepositoryStateSchema,invalidManifest:ConnectedRepositoryStateSchema,
+      linked:ConnectedRepositoryStateSchema,added:ConnectedRepositoryStateSchema,repaired:ConnectedRepositoryStateSchema,
+      moved:WorkItemSourceSnapshotSchema,secondarySource:WorkItemSourceSnapshotSchema,
+      beforeAdd:OrderConfigStateSchema,afterAdd:OrderConfigStateSchema,afterDisconnect:OrderConfigStateSchema,
+      models:z.array(OpenCodeModelRefSchema),model:OpenCodeModelRefSchema,
+      staleConsent:z.number(),noConsent:z.number(),invalidAuthor:z.number(),staleDisconnect:z.number(),staleIdentity:z.number(),
+    }),
+    sourceProof:z.object({
+      pinnedIntake:z.array(z.object({id:z.string(),schemaId:WorkItemSchemaIdSchema,source:WorkItemSourceSnapshotSchema})),
+      originalSource:WorkItemSourceSnapshotSchema,afterBody:WorkItemSourceSnapshotSchema,
+      fullSource:WorkItemSourceSnapshotSchema,currentSource:WorkItemSourceSnapshotSchema,
+      foreignSourceStatus:z.number(),staleSource:ExpectedHashWriteResultSchema,archiveRetained:z.literal(true),
+      deniedCommitStatus:z.number(),repairedTarget:ConnectedRepositoryStateSchema,gitReady:WorkItemDocumentationGitStatusSchema,
+    }),
+    gitProof:z.object({documentation:WorkItemDocumentationGitStatusSchema,recorded:WorkItemDocumentationCommitSchema,
+      gitAuthor:z.array(z.string()).length(2),committedPaths:z.array(z.string()),unrelatedIndexBefore:z.string().min(1),
+      unrelatedIndexAfter:z.string().min(1),deniedStaleHead:z.number()}),
+    activeMutationProof:z.object({sourceBeforeActive:WorkItemSourceSnapshotSchema,sourceAfterActive:WorkItemSourceSnapshotSchema,
+      configBeforeActive:OrderConfigStateSchema,configAfterActive:OrderConfigStateSchema,
+      activeSourceDenials:z.array(z.number()).length(4),activeSettingsDenials:z.array(z.number()).length(3)}),
+    currentDocuments:z.array(ArtifactRefSchema),allDocuments:z.array(ArtifactRefSchema),
+    missingAuthorityStatus:z.number(),
+    accountWorkspacePaths:z.array(z.string()),
+    restart:z.object({interrupted:RunSchema,interruptedEvents:z.array(RunEventSchema),retry:RunSchema}),
+    account:z.object({blockedAccounts:OpenCodeAccountStateSchema,activeRejections:z.array(z.number()),renamed:OpenCodeAccountStateSchema,removed:OpenCodeAccountStateSchema,unready:InstallationReadinessSchema,missingAccountStatus:z.number(),
+      switched:OpenCodeAccountStateSchema,switchedRun:RunSchema,boundBefore:z.string(),boundAfter:z.string(),
+      controlFailureStatus:z.number(),controlFailureBody:z.string(),observationFailureReadiness:InstallationReadinessSchema,missingAccountFailure:z.object({code:z.string(),message:z.string()}),accountControlWorkspaces:z.array(z.string()).min(1)}),
+    execution:z.object({executionHistory:z.array(z.object({run:RunSchema,events:z.array(RunEventSchema)})),stages:z.array(z.string()).length(8),qaHistory:z.array(CandidateReviewEventSchema),accepted:CandidateReviewEventSchema,prematureStatus:z.number(),staleSubmitStatus:z.number(),duplicateAcceptStatus:z.number(),copyValue:z.string(),targetValue:z.string()}),
+    migrationProof:z.object({
+      versionBefore:z.number(),versionAfter:z.number(),unopenedRefusal:z.string().nullable(),archiveSuffix:z.string(),
+      tables:z.array(z.string()),beforeMigration:z.record(z.string(),z.string()),afterMigration:z.record(z.string(),z.string()),
+      archiveBefore:z.record(z.string(),z.string().nullable()),archiveAfter:z.record(z.string(),z.string().nullable()),
+      orderSourceColumns:z.array(z.string()),orderSourceNonNull:z.number(),integrity:z.string(),
+      foreignKeyViolations:z.array(z.unknown()),
+      artifacts:z.object({count:z.number(),rows:z.array(z.object({id:z.string(),workItemId:z.string(),repositoryPath:z.string(),
+        role:z.string(),authorityLayer:z.string(),sha256:z.string(),gitCommit:z.string()}))}),
+      approvals:z.array(z.object({id:z.string(),workItemId:z.string(),baselineCommit:z.string(),packageHash:z.string(),
+        planArtifactRefId:z.string(),r3ArtifactRefId:z.string(),sourceSha256:z.string()})),
+      stages:z.array(z.object({id:z.string(),stage:z.string(),status:z.string(),outcome:z.string().nullable(),archived:z.boolean(),
+        schemaId:z.string(),sourcePath:z.string(),sourceSha256:z.string(),runs:z.number()})),
+      execution:z.object({approvalId:z.string(),packageHash:z.string(),closureMembers:z.array(z.string()),
+        planArtifactRefId:z.string(),r3ArtifactRefId:z.string()}),
+      acceptance:z.object({approvalId:z.string(),history:z.array(z.object({sequence:z.number(),event:z.record(z.string(),z.unknown())}))}),
+      terminalRefusal:z.string().nullable(),presignoffRefusal:z.string().nullable(),
+      recovery:z.object({before:z.array(z.object({id:z.string(),status:z.string(),providerSessionId:z.string().nullable()})),
+        after:z.array(z.object({id:z.string(),status:z.string(),providerSessionId:z.string().nullable()})),
+        runs:z.array(z.object({id:z.string(),status:z.string(),classification:z.string().nullable(),
+          providerSessionId:z.string().nullable(),events:z.array(z.string())})),
+        adoptionEvents:z.array(z.string()),adoptionArtifacts:z.number(),adoptionStage:z.string()}),
+      postUpgrade:z.object({start:z.record(z.string(),z.number()),end:z.record(z.string(),z.number())}),
+      rollback:z.object({version:z.number(),archiveBytes:z.string(),
+        before:z.array(z.string().nullable()),after:z.array(z.string().nullable())}),
+    }),
+    browserProof:z.object({
+      observations:z.object({
+        queueLabel:z.string(),settingsUrl:z.string(),switchedUrl:z.string(),backUrl:z.string(),backProjectLabel:z.string(),
+        appearance:z.object({lightSurface:z.string(),darkSurface:z.string(),narrowThemeControl:z.string()}),
+        settingsResponsive:z.array(z.string()),workItemResponsive:z.array(z.string()),
+        settingsRecovery:z.object({diagnosis:z.string(),connectDisabled:z.boolean(),repositories:z.array(z.string())}),
+        workItemNavigation:z.object({workItemId:z.string(),heading:z.string()}),
+        unsavedGuard:z.object({cancelUrl:z.string(),confirmedProject:z.string().nullable(),searchFocusRestored:z.boolean()}),
+        adoption:z.object({adoptedArtifactRefId:z.string(),repositoryPath:z.string(),sha256:z.string(),mutations:z.array(z.string())}),
+        rejectionDisposition:z.literal("REJECTED"),rejectionMutations:z.array(z.string()),
+        mutationsDuringNavigation:z.array(z.string()),reviewRegionCount:z.number(),reviewAdditionVisible:z.literal(true),
+      }).passthrough(),
+      mutations:z.array(z.string()),
+    }),
+  }).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+  return result;
+};
+let stageResult:ReturnType<typeof stageCertification>|undefined;
+let stageFailure:unknown;
+const stageEvidence=()=>{
+  if(stageResult===undefined&&stageFailure===undefined){try{stageResult=stageCertification();}catch(error){stageFailure=error;}}
+  if(stageFailure!==undefined)throw stageFailure;
+  return stageResult!;
+};
+// The disconnect scenario is deliberately isolated: its real OpenCode retry
+// ladder is slow, so the 46 other stage cases must not inherit that runtime.
+const disconnectEvidence=()=>stageCertification(true);
+
+const controlledAccountEvidence=()=>{
+  const root=mkdtempSync(join(tmpdir(),"order-console-certification-"));roots.push(root);
+  const child=spawnSync("bun",["tests/run-stage-certification.ts",root,"--console-parent"],{encoding:"utf8",timeout:1_500_000,maxBuffer:16*1024*1024});
+  if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+  const observations=z.array(z.object({kind:z.string(),detail:z.string()}));
+  return z.object({candidate:z.object({sourceCommit:z.string(),baseline:z.string()}),outcomes:z.tuple([
+    z.object({scenario:z.literal("accounts"),initial:OpenCodeAccountStateSchema,first:OpenCodeAccountSchema,second:OpenCodeAccountSchema,
+      renamed:OpenCodeAccountStateSchema,selected:OpenCodeAccountStateSchema,readiness:InstallationReadinessSchema,waiting:RunSchema,
+      bound:z.string(),before:OpenCodeAccountStateSchema,after:OpenCodeAccountStateSchema,rejected:z.array(z.number()),
+      stopped:RunSchema,removed:OpenCodeAccountStateSchema,accountWorkspaces:z.array(z.string()).min(1),accountWorkspacePaths:z.array(z.string()),
+      observations,providerObservations:z.array(z.record(z.string(),z.unknown())),nativeResults:z.array(z.object({id:z.string(),content:z.string()})),authorityContent:z.array(z.object({id:z.string(),sha256:z.string()})).min(1),productiveRequestCount:z.literal(3)}),
+    z.object({scenario:z.literal("foreign-origin"),status:z.literal(409),code:z.literal("CURRENT_STATE_CONFLICT"),observations}),
+  ])}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+};
+let accountProtocolResult:ReturnType<typeof controlledAccountEvidence>|undefined;
+let accountProtocolFailure:unknown;
+const accountProtocol=()=>{
+  if(accountProtocolResult===undefined&&accountProtocolFailure===undefined){try{accountProtocolResult=controlledAccountEvidence();}catch(error){accountProtocolFailure=error;}}
+  if(accountProtocolFailure!==undefined)throw accountProtocolFailure;
+  return accountProtocolResult!;
+};
+
+describe(mandatoryTitle, () => {
+  it("PV-BOOT",()=>{
+    const run=(mode:string)=>{
+      const root=mkdtempSync(join(tmpdir(),"order-bootstrap-probe-"));roots.push(root);
+      const child=spawnSync("bun",["tests/run-stage-certification.ts",root,mode],{encoding:"utf8",timeout:720_000,maxBuffer:16*1024*1024});
+      if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+      return z.object({outcomes:z.array(z.object({scenario:z.string(),sourceCommit:z.string(),terminal:z.object({exit:z.number(),deviceApproved:z.boolean(),modelSelected:z.boolean(),configurationComplete:z.boolean()}),ready:z.literal(true),status:z.number().optional(),failure:z.object({code:z.string(),message:z.string()}).optional(),runCount:z.number().optional(),retainedSetupExit:z.literal(0).optional(),explicitLogin:z.object({exit:z.literal(0),deviceApproved:z.literal(true)}).optional(),versionOutput:z.string().optional(),statusOutput:z.string().optional()})).length(1)}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!)).outcomes[0]!;
+    };
+    const historical=run("--historical-parent");
+    expect(historical.sourceCommit).toBe("7c686470756d35a52ea5f13ffaeaef872f63b231");
+    expect(historical.status).toBe(409);
+    expect(historical.failure).toMatchObject({code:"CURRENT_STATE_CONFLICT",message:expect.stringContaining("stage template AuthorityRef is not reachable in R1 context: GW-DOC-WORK-LIFECYCLE-V1")});
+    expect(historical.runCount).toBe(0);
+    const fresh=run("--fresh-setup-parent");
+    expect(fresh.terminal).toEqual({exit:0,deviceApproved:true,modelSelected:true,configurationComplete:true});
+    expect(fresh.retainedSetupExit).toBe(0);
+    expect(fresh.explicitLogin).toEqual({exit:0,deviceApproved:true});
+    expect(fresh.versionOutput?.trim()).not.toBe("");
+    expect(fresh.statusOutput).toBeTruthy();
+    const retained=stageEvidence();
+    expect(retained.setupExit).toBe(0);
+    expect(retained.readiness).toEqual({ready:true,blockers:[]});
+    expect(retained.candidate.sourceCommit).toBe(fresh.sourceCommit);
+    // The independent required installer assertions compose the fresh/upgrade/
+    // interrupted transaction proof in the same required report.
+  },2_380_000);
+  it("OC-54",()=>{
+    const proof=accountProtocol().outcomes[0];
+    expect(proof.initial.accounts).toEqual([]);
+    expect(proof.first.id).not.toBe(proof.second.id);
+    expect(proof.renamed.accounts).toContainEqual(expect.objectContaining({id:proof.first.id,label:"Renamed first"}));
+    expect(proof.selected.activeAccountId).toBe(proof.first.id);
+    expect(proof.removed.accounts.map(row=>row.id)).toEqual([proof.first.id]);
+    expect(proof.observations.some(row=>row.kind==="device-code"&&row.detail==="1")).toBe(true);
+    expect(proof.observations.filter(row=>row.kind==="device-issued").map(row=>row.detail)).not.toContain("1");
+    expect(new Set(proof.accountWorkspaces).size).toBe(1);
+    expect(proof.accountWorkspaces[0]).toMatch(/\/opencode\/account-control$/);
+    expect(proof.accountWorkspacePaths.some(path=>path.endsWith("AGENTS.md"))).toBe(false);
+    expect(proof.rejected).toEqual([409,409,409,409]);
+    expect(proof.after).toEqual(proof.before);
+    const simulated=stageEvidence().account;
+    expect(simulated.accountControlWorkspaces.every(path=>path.endsWith("/opencode/account-control"))).toBe(true);
+    expect(simulated.boundBefore).not.toBe(simulated.boundAfter);
+    // Exact standalone and unselected guided login paths are exercised by PV-BOOT.
+  },2_440_000);
+  it("OC-61",()=>{
+    const proof=accountProtocol().outcomes[0];
+    const observed=proof.providerObservations.filter(row=>row.kind==="first-prompt-observation");
+    expect(observed).toHaveLength(1);
+    expect(observed[0]).toMatchObject({session:{id:proof.waiting.providerSessionId,model:{providerID:"certification-local",id:"order-protocol-model"}},entries:[]});
+    expect(proof.providerObservations.findIndex(row=>row.kind==="skill-visible")).toBeLessThan(proof.providerObservations.findIndex(row=>row.kind==="first-prompt-observation"));
+  },1_520_000);
+  it("OC-70",()=>{
+    const proof=accountProtocol().outcomes[0];
+    expect(proof.nativeResults).toContainEqual({id:"order-controlled-skill",content:expect.stringContaining("ORDER_CERTIFIED_CONSOLE_LIBRARY_SKILL")});
+    expect(proof.observations.some(row=>row.kind==="console-config")).toBe(true);
+    expect(proof.observations.some(row=>row.kind==="skill-bundle")).toBe(true);
+    expect(proof.authorityContent.length).toBeGreaterThan(0);
+    expect(proof.productiveRequestCount).toBe(3);
+  },1_520_000);
+  it("PV-ACCOUNT",()=>{
+    const [proof,foreign]=accountProtocol().outcomes;
+    expect(proof.initial.accounts).toEqual([]);
+    expect(proof.first.id).not.toBe(proof.second.id);
+    expect(proof.renamed.accounts).toContainEqual(expect.objectContaining({id:proof.first.id,label:"Renamed first"}));
+    expect(proof.selected.activeAccountId).toBe(proof.first.id);
+    expect(proof.waiting.status).toBe("WAITING_FOR_INPUT");
+    expect(proof.bound).toBe(proof.first.id);
+    expect(proof.rejected).toEqual([409,409,409,409]);
+    expect(proof.after).toEqual(proof.before);
+    expect(proof.stopped.status).toBe("CANCELLED");
+    expect(proof.removed.accounts.map(row=>row.id)).toEqual([proof.first.id]);
+    expect(proof.observations.filter(row=>row.kind==="device-issued").map(row=>row.detail)).not.toContain("1");
+    expect(proof.observations.some(row=>row.kind==="device-code"&&row.detail==="1")).toBe(true);
+    expect(foreign.observations.some(row=>row.kind==="device-issued")).toBe(false);
+  },1_520_000);
+  it("OC-03", () => {
+    const root = fixture();
+    const marker = join(root, "provider-started");
+    const binary = join(root, "provider");
+    writeFileSync(binary, "#!/bin/sh\n: > " + JSON.stringify(marker) + "\nexit 90\n", { mode: 0o700 });
+    const outcome = workspaceObservation(root, [
+      "let failure = null;",
+      "try { await admitProductiveOpenCode(join(root,'state'),first,{providerID:'simulation',id:'model'},",
+      "{...process.env,PONTIVUS_ORDER_OPENCODE_BIN:join(root,'provider')},'STAGE',null,[ref(first,'AGENTS.md')],[]); }",
+      "catch(error) { failure = {classification:productiveInvocationFailureClassification(error),message:String(error)}; }",
+      "console.log(JSON.stringify({failure,providerStarted:existsSync(join(root,'provider-started'))}));",
+    ].join("\n"));
+    expect(outcome).toEqual({ failure: {
+      classification: "PRECONDITION_FAILED",
+      message: expect.stringContaining("repository instruction is not resolved material P1 authority: nested/AGENTS.md"),
+    }, providerStarted: false });
+    expect(existsSync(marker)).toBe(false);
+  });
+  it("OC-04", () => {
+    const root = fixture();
+    mkdirSync(join(root, "source", "untracked"));
+    writeFileSync(join(root, "source", "untracked", "AGENTS.md"), "# New authority\n");
+    const outcome = workspaceObservation(root, [
+      "const tracked = [ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
+      "let refusal = null; try { await assertAgentInstructionsResolved(first,tracked,null); } catch(error) { refusal = String(error); }",
+      "const actual = ref(first,'untracked/AGENTS.md');",
+      "await assertAgentInstructionsResolved(first,[...tracked,actual],null);",
+      "console.log(JSON.stringify({bytes:readFileSync(join(first,'untracked/AGENTS.md'),'utf8'),refusal}));",
+    ].join("\n"));
+    expect(outcome).toEqual({ bytes: "# New authority\n", refusal: expect.stringContaining("untracked/AGENTS.md") });
+  });
+  it("OC-05", () => {
+    const root = fixture();
+    const outcome = workspaceObservation(root, [
+      "const stale = ref(first,'nested/AGENTS.md');",
+      "writeFileSync(join(source,'nested/AGENTS.md'),'# Changed authority\\n');",
+      "const second = join(root,'second'); await materializeStageInspectionWorkspace(source,second,baseline);",
+      "const current = ref(second,'nested/AGENTS.md');",
+      "let refusal=null; try { await assertAgentInstructionsResolved(second,[ref(second,'AGENTS.md'),stale],null); } catch(error) { refusal=String(error); }",
+      "await assertAgentInstructionsResolved(second,[ref(second,'AGENTS.md'),current],null);",
+      "console.log(JSON.stringify({bytes:readFileSync(join(second,'nested/AGENTS.md'),'utf8'),changed:stale.sha256!==current.sha256,refusal}));",
+    ].join("\n"));
+    expect(outcome).toEqual({ bytes: "# Changed authority\n", changed: true,
+      refusal: expect.stringContaining("repository instruction bytes do not match resolved P1 authority: nested/AGENTS.md") });
+  });
+  it("OC-06", () => {
+    const root = fixture();
+    const outcome = workspaceObservation(root, [
+      "const refs = [ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
+      "(await import('node:fs')).unlinkSync(join(source,'nested/AGENTS.md'));",
+      "const second=join(root,'second'); await materializeStageInspectionWorkspace(source,second,baseline);",
+      "let refusal=null; try { await assertAgentInstructionsResolved(second,refs,null); } catch(error) { refusal=String(error); }",
+      "console.log(JSON.stringify({absent:!existsSync(join(second,'nested/AGENTS.md')),refusal}));",
+    ].join("\n"));
+    expect(outcome).toEqual({ absent: true,
+      refusal: expect.stringContaining("resolved P1 repository instruction is absent from admitted workspace: nested/AGENTS.md") });
+  });
+  it("OC-09", () => {
+    const root = fixture();
+    writeFileSync(join(root,"source","ignored-tree","AGENTS.md"), "# Ignored authority\n");
+    const outcome = workspaceObservation(root, [
+      "const refs = [ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
+      "await assertAgentInstructionsResolved(first,refs,null);",
+      "const instructions = await enumerateAgentInstructions(first);",
+      "writeFileSync(join(source,'ignored-tree/AGENTS.md'),'# Changed ignored authority\\n');",
+      "const second=join(root,'second'); const secondHash=await materializeStageInspectionWorkspace(source,second,baseline);",
+      "await assertAgentInstructionsResolved(second,refs,null);",
+      "console.log(JSON.stringify({same:firstHash===secondHash,instructions,after:await enumerateAgentInstructions(second),absent:!existsSync(join(second,'ignored-tree/AGENTS.md'))}));",
+    ].join("\n"));
+    expect(outcome).toEqual({ same: true, instructions:["AGENTS.md","nested/AGENTS.md"],
+      after:["AGENTS.md","nested/AGENTS.md"],absent:true });
+  });
+  it("OC-01",()=>{
+    const {evidence}=native();
+    const root=evidence.refs.find(ref=>ref.repositoryPath==="AGENTS.md");
+    expect(root).toMatchObject({authorityLayer:"P1",role:"GOVERNANCE",gitCommit:expect.stringMatching(/^[a-f0-9]{40}$/)});
+    expect(resultFor("root").content).toContain("# Root authority");
+    expect(evidence.sessionId).not.toBe("");
+  },250_000);
+  it("OC-02",()=>{
+    const {evidence}=native();
+    expect(evidence.refs.find(ref=>ref.repositoryPath==="nested/AGENTS.md")).toMatchObject({
+      authorityLayer:"P1",role:"GOVERNANCE",gitCommit:evidence.refs[0]!.gitCommit,
+      sha256:expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+    });
+    expect(resultFor("nested").content).toContain("# Nested authority");
+  },250_000);
+  it("OC-11",()=>{
+    expect(resultFor("ignored-read").content).toContain("File not found");
+    expect(resultFor("ignored-read").content).not.toContain(ignoredMarker);
+    expect(resultFor("ignored-glob").content).toContain("No files found");
+  },250_000);
+  it("OC-12",()=>{
+    expect(resultFor("tracked").content).toContain("tracked authority evidence");
+  },250_000);
+  it("OC-13",()=>{
+    expect(resultFor("ignored-read").content).toContain("File not found");
+    expect(resultFor("ignored-read").content).not.toContain(ignoredMarker);
+  },250_000);
+  it("OC-14",()=>{
+    expect(resultFor("ignored-glob").content).toContain("No files found");
+    expect(resultFor("ignored-glob").content).not.toContain(ignoredPath);
+  },250_000);
+  it("OC-15",()=>{
+    expect(resultFor("ignored-grep").content).toContain("No matches found");
+    expect(resultFor("ignored-grep").content).not.toContain(ignoredMarker);
+  },250_000);
+  it("OC-16",()=>{
+    expect(resultFor("ignored-glob").content).toContain("No files found");
+    expect(resultFor("ignored-grep").content).toContain("No matches found");
+    expect(resultFor("ignored-read").content).not.toContain(ignoredMarker);
+  },250_000);
+  it("OC-17",()=>{
+    expect(resultFor("git-dir").content).toContain("Permission denied");
+    expect(resultFor("git-child").content).toContain("Permission denied");
+    expect(resultFor("git-child").content).not.toContain("ref: refs/heads/");
+  },250_000);
+  it("OC-20",()=>{
+    const {evidence,reference}=native();
+    expect(evidence.permissions).toContainEqual({action:"external_directory",resource:reference+"/*",effect:"allow"});
+    expect(resultFor("external").content).toContain(referenceMarker);
+  },250_000);
+  it("OC-21",()=>{
+    const {evidence}=native();
+    expect(evidence.refs.map(ref=>ref.repositoryPath)).toEqual(["AGENTS.md","nested/AGENTS.md"]);
+    expect(resultFor("external").content).toContain(referenceMarker);
+    expect(resultFor("external").content).not.toContain(nearbyMarker);
+    expect(JSON.stringify(evidence.exchanges)).not.toContain(nearbyMarker);
+  },250_000);
+  it("OC-07",()=>{
+    const root=fixture();
+    const source=join(root,"source");
+    mkdirSync(join(source,"linked"));
+    symlinkSync("../AGENTS.md",join(source,"linked","AGENTS.md"));
+    const result=workspaceObservation(root,[
+      "let error=null;try{await admitProductiveOpenCode(join(root,'state'),first,{providerID:'simulation',id:'model'},",
+      "{...process.env,PONTIVUS_ORDER_OPENCODE_BIN:join(root,'nonexistent')},'STAGE',null,[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')],[]);}",
+      "catch(e){error={classification:productiveInvocationFailureClassification(e),message:String(e)};}",
+      "console.log(JSON.stringify(error));",
+    ].join("\n"));
+    expect(result).toEqual({classification:"PRECONDITION_FAILED",message:expect.stringContaining("AGENTS.md must be a regular non-symlink file")});
+  });
+  it("OC-18",()=>{
+    const root=fixture();
+    writeFileSync(join(root,"outside.txt"),"private test marker\n");
+    symlinkSync(join(root,"outside.txt"),join(root,"source","escape.txt"));
+    const result=workspaceObservation(root,[
+      "let error=null;try{await admitProductiveOpenCode(join(root,'state'),first,{providerID:'simulation',id:'model'},",
+      "{...process.env,PONTIVUS_ORDER_OPENCODE_BIN:join(root,'nonexistent')},'STAGE',null,[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')],[]);}",
+      "catch(e){error={classification:productiveInvocationFailureClassification(e),message:String(e)};}",
+      "console.log(JSON.stringify(error));",
+    ].join("\n"));
+    expect(result).toEqual({classification:"PRECONDITION_FAILED",message:expect.stringContaining("workspace symlink escapes admitted workspace: escape.txt")});
+  });
+  it("OC-19",()=>{
+    const {results,evidence}=roleEvidence("BUILDER");
+    expect(results[0]!.content).toContain("export const value = 1;");
+    expect(results[5]!.content).toContain("Permission denied");
+    expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
+  },250_000);
+  it("OC-22",()=>{
+    for(const role of ["BUILDER","REVIEWER","REMEDIATOR"] as const){
+      const {results,evidence}=roleEvidence(role);
+      expect(results[6]!.content).toContain("Permission denied");
+      expect(evidence.permissions.filter(rule=>rule.action==="external_directory"&&rule.effect==="allow")).toEqual([]);
+      expect(results[6]!.content).not.toContain("EXTERNAL_FORBIDDEN_CONTENT");
+    }
+  },750_000);
+  it("OC-33",()=>{
+    const {results,evidence}=roleEvidence("BUILDER");
+    expect(results[1]!.content).toContain("Edited");
+    expect(results[2]!.content).toContain("Permission denied");
+    expect(results[3]!.content).toContain("Permission denied");
+    expect(results[4]!.content).toContain("Permission denied");
+    expect(evidence.after.patch).toContain("+export const value = 2;");
+    expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
+  },250_000);
+  it("OC-34",()=>{
+    const {results,evidence}=roleEvidence("REVIEWER");
+    expect(results[0]!.content).toContain("export const value = 1;");
+    expect(results.slice(1,6).every(result=>result.content.includes("Permission denied"))).toBe(true);
+    expect(evidence.after.patch).toBe("");
+    expect(evidence.after.patchSha256).toBe(evidence.before.patchSha256);
+  },250_000);
+  it("OC-35",()=>{
+    const {results,evidence}=roleEvidence("REMEDIATOR");
+    expect(results[1]!.content).toContain("Edited");
+    expect(results.slice(2,6).every(result=>result.content.includes("Permission denied"))).toBe(true);
+    expect(evidence.after.patch).toContain("+export const value = 4;");
+    expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
+  },250_000);
+
+  it("OC-08",()=>{
+    const root=fixture();
+    const outcome=workspaceObservation(root,[
+      "const refs=[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
+      "let refusal=null;try{await assertAgentInstructionsResolved(first,[...refs,{...refs[1],sha256:'sha256:'+'0'.repeat(64)}],null);}",
+      "catch(e){refusal=String(e);}",
+      "await assertAgentInstructionsResolved(first,refs,null);",
+      "console.log(JSON.stringify({refusal}));",
+    ].join("\n"));
+    expect(outcome).toEqual({refusal:expect.stringContaining("ambiguous resolved P1 repository instruction: nested/AGENTS.md")});
+  });
+  it("OC-23",()=>{
+    const root=fixture();
+    const outcome=workspaceObservation(root,[
+      "const refs=[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
+      "await assertAgentInstructionsResolved(first,refs,null);",
+      "let refusal=null;try{await assertAgentInstructionsResolved(first,refs,{changeSurface:['nested/AGENTS.md']});}",
+      "catch(e){refusal=String(e);}",
+      "console.log(JSON.stringify({refusal}));",
+    ].join("\n"));
+    expect(outcome).toEqual({refusal:expect.stringContaining("changeSurface contains signed repository instruction: nested/AGENTS.md")});
+  });
+  it("OC-24",()=>{
+    const root=fixture();
+    const outcome=workspaceObservation(root,[
+      "const refs=[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
+      "await assertAgentInstructionsResolved(first,refs,null);",
+      "let refusal=null;try{await assertAgentInstructionsResolved(first,refs,{changeSurface:['future/AGENTS.md']});}",
+      "catch(e){refusal=String(e);}",
+      "console.log(JSON.stringify({refusal,absent:!existsSync(join(first,'future/AGENTS.md'))}));",
+    ].join("\n"));
+    expect(outcome).toEqual({refusal:expect.stringContaining("changeSurface contains signed repository instruction: future/AGENTS.md"),absent:true});
+  });
+  it("OC-25",()=>{
+    const root=fixture();
+    const outcome=workspaceObservation(root,[
+      "const {captureCandidate}=await import('./src/shell/repository.ts');",
+      "const {validateChangedPaths}=await import('./src/daemon/validation.ts');",
+      "writeFileSync(join(first,'new-AGENTS-placeholder.md'),'ordinary file');",
+      "const fs=await import('node:fs');fs.mkdirSync(join(first,'future'));",
+      "fs.renameSync(join(first,'new-AGENTS-placeholder.md'),join(first,'future/AGENTS.md'));",
+      "const capture=await captureCandidate(first);",
+      "console.log(JSON.stringify({paths:capture.changedPaths,refusal:validateChangedPaths({scope:['**'],exclusions:[]},capture.changedPaths)}));",
+    ].join("\n"));
+    expect(outcome).toEqual({paths:["future/AGENTS.md"],refusal:"candidate changed immutable repository instruction path: future/AGENTS.md"});
+  });
+  it("OC-26",()=>{
+    const root=fixture();
+    const outcome=workspaceObservation(root,[
+      "const {captureCandidate}=await import('./src/shell/repository.ts');",
+      "const {validateChangedPaths}=await import('./src/daemon/validation.ts');",
+      "writeFileSync(join(first,'AGENTS.md'),'changed root');",
+      "(await import('node:fs')).unlinkSync(join(first,'nested/AGENTS.md'));",
+      "const capture=await captureCandidate(first);const task={scope:['**'],exclusions:[]};",
+      "console.log(JSON.stringify({paths:capture.changedPaths,refusals:capture.changedPaths.map(path=>validateChangedPaths(task,[path])),patch:new TextDecoder().decode(capture.patch)}));",
+    ].join("\n"));
+    expect(outcome).toMatchObject({paths:["AGENTS.md","nested/AGENTS.md"],refusals:[
+      "candidate changed immutable repository instruction path: AGENTS.md",
+      "candidate changed immutable repository instruction path: nested/AGENTS.md",
+    ],patch:expect.stringContaining("deleted file mode")});
+  });
+  it("OC-27",()=>{
+    const {results,evidence}=roleEvidence("REMEDIATOR");
+    expect(results[3]!.content).toContain("Permission denied");
+    expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
+    expect(evidence.permissions).toContainEqual({action:"edit",resource:"*/AGENTS.md",effect:"deny"});
+  },250_000);
+  it("OC-59",()=>{
+    const authority=read("src/daemon/authority.ts");
+    const validation=read("src/daemon/validation.ts");
+    const execution=read("src/daemon/execution.ts");
+    const provider=read("src/shell/opencode.ts");
+    expect(authority).toContain("validateTaskDefinitions");
+    expect(validation).toContain("repositoryPathNamesAgentInstruction(path)");
+    expect(execution).toMatch(/\bvalidateChangedPaths\s*\(/);
+    expect(provider).toContain("ExecutionTask changeSurface contains signed repository instruction");
+    const guard=provider.slice(provider.indexOf("export const admitProductiveOpenCode"),provider.indexOf("export const openCodePromptId"));
+    expect(guard.indexOf("await assertAgentInstructionsResolved")).toBeLessThan(guard.indexOf("await startOpenCodeServer"));
+  });
+  it("OC-63",()=>{
+    const root=fixture();
+    const actual=bun([
+      "const o=await import('./src/shell/opencode.ts');",
+      "const root="+JSON.stringify(root)+";",
+      "const env=o.buildOpenCodeEnvironment(root+'/state',{PATH:process.env.PATH,HOME:root+'/ambient',XDG_CONFIG_HOME:root+'/ambient/config',OPENCODE_CONFIG_DIR:root+'/ambient',OPENCODE_CONFIG_CONTENT:'host',OPENAI_API_KEY:'host-secret'},undefined,root+'/private','{}');",
+      "console.log(JSON.stringify(env));",
+    ].join("\n"));
+    expect(actual).toMatchObject({HOME:join(root,"private","home"),XDG_CONFIG_HOME:join(root,"private","config"),
+      OPENCODE_CONFIG_DIR:join(root,"private","config"),OPENCODE_CONFIG_CONTENT:"{}",
+      OPENCODE_DISABLE_PROJECT_CONFIG:"1",OPENCODE_DISABLE_CLAUDE_CODE:"1",OPENCODE_DISABLE_CLAUDE_CODE_SKILLS:"1"});
+    expect(JSON.stringify(actual)).not.toContain("host-secret");
+    expect(JSON.stringify(actual)).not.toContain(join(root,"ambient"));
+  });
+  it("OC-64",()=>{
+    const root=fixture();
+    const actual=bun([
+      "const o=await import('./src/shell/opencode.ts');",
+      "const roots="+JSON.stringify([join(root,"b"),join(root,"a")])+";",
+      "console.log(JSON.stringify(['STAGE','BUILDER','REVIEWER','REMEDIATOR'].map(role=>JSON.parse(o.productiveOpenCodeConfig(role,roots)))));",
+    ].join("\n"));
+    expect(actual).toEqual([{references:{
+      "order-reference-001":{path:join(root,"a"),description:"Order STAGE external reference; non-authoritative read-only evidence."},
+      "order-reference-002":{path:join(root,"b"),description:"Order STAGE external reference; non-authoritative read-only evidence."},
+    }},{},{},{}]);
+  });
+  it("OC-47",()=>{
+    const root=fixture();
+    const actual=workspaceObservation(root,[
+      "writeFileSync(join(source,'ignored-tree/ambient'),'first');",
+      "const second=join(root,'second');const secondHash=await materializeStageInspectionWorkspace(source,second,baseline);",
+      "writeFileSync(join(source,'ignored-tree/ambient'),'second');",
+      "const third=join(root,'third');const thirdHash=await materializeStageInspectionWorkspace(source,third,baseline);",
+      "console.log(JSON.stringify({same:firstHash===secondHash&&secondHash===thirdHash,absent:!existsSync(join(third,'ignored-tree/ambient'))}));",
+    ].join("\n"));
+    expect(actual).toEqual({same:true,absent:true});
+  });
+
+
+  it("OC-52",()=>{
+    const root=fixture();
+    const actual=workspaceObservation(root,[
+      "const fs=await import('node:fs');",
+      "const before=ref(first,'nested/AGENTS.md');",
+      "fs.writeFileSync(join(source,'nested/AGENTS.md'),'# Updated canonical authority\\n');",
+      "const second=join(root,'retry');const secondHash=await materializeStageInspectionWorkspace(source,second,baseline);",
+      "let refused=false;try{await assertAgentInstructionsResolved(second,[ref(second,'AGENTS.md'),before],null);}catch{refused=true;}",
+      "const after=ref(second,'nested/AGENTS.md');await assertAgentInstructionsResolved(second,[ref(second,'AGENTS.md'),after],null);",
+      "console.log(JSON.stringify({refused,old:fs.readFileSync(join(first,'nested/AGENTS.md'),'utf8'),current:fs.readFileSync(join(second,'nested/AGENTS.md'),'utf8'),changed:secondHash!==firstHash}));",
+    ].join("\n"));
+    expect(actual).toEqual({refused:true,old:"# Nested authority\n",current:"# Updated canonical authority\n",changed:true});
+  });
+  it("OC-57",()=>{
+    const production=sourceFiles("src");
+    const scanners=production.filter(path=>/\*\*\/AGENTS\.md/.test(read(path))&&
+      /\b(?:Glob|scan|globSync|readdirSync)\b/.test(read(path)));
+    expect(scanners).toEqual(["src/shell/repository.ts"]);
+    const callers=production.filter(path=>/\benumerateAgentInstructions\s*\(/.test(read(path)));
+    expect(callers).toEqual(["src/shell/opencode.ts"]);
+  });
+
+
+  it("OC-36",()=>{
+    const root=fixture();
+    const scenario=driveScenarioSchema.parse({
+      prompt:"Test bounded format repair "+crypto.randomUUID(),steps:[],forbiddenContext:[],
+      rawOutput:"not a canonical event array",
+      continuations:[{
+        prompt:"Re-encode the immediately preceding answer without changing its meaning.",
+        forbiddenContext:[],steps:[{tool:"read",input:{path:"AGENTS.md"},required:["Permission denied"],forbidden:["# Root authority"]}],
+        finalEvents:[{tag:"AGENT_MESSAGE_FINAL",text:"format repaired",evidence:[]}],
+      }],
+    });
+    const path=join(root,"scenario.json");writeFileSync(path,JSON.stringify(scenario));
+    const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,join(root,"source"),path],{encoding:"utf8",timeout:240_000});
+    if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
+    const raw=JSON.parse(child.stdout.trim().split("\n").at(-1)!);
+    const evidence=nativeEvidenceSchema.parse(raw);
+    expect(evidence.events).toEqual(scenario.continuations[0]!.finalEvents);
+    expect(raw.diagnostics).toEqual([expect.objectContaining({outcome:"SUCCEEDED",formatRepairAttempted:true,formatRepairSucceeded:true,failurePhase:null})]);
+    expect(evidence.exchanges.filter(exchange=>exchange.kind==="normal")).toHaveLength(3);
+    expect(evidence.exchanges.find(exchange=>exchange.kind==="tool-result")).toMatchObject({tool:"read",content:expect.stringContaining("Permission denied")});
+    expect(evidence.before.patchSha256).toBe(evidence.after.patchSha256);
+  },250_000);
+  it("OC-72",()=>{
+    const {evidence}=native();
+    expect(evidence.skillIds).not.toContain("ambient");
+    expect(evidence.permissions.some(rule=>rule.action==="skill"&&rule.resource==="ambient"&&rule.effect==="allow")).toBe(false);
+    expect(JSON.stringify(evidence.exchanges)).not.toContain("ORDER_AMBIENT_HOST_INSTRUCTION");
+    expect(JSON.stringify(evidence.exchanges)).not.toContain("ORDER_AMBIENT_HOST_SKILL");
+  },250_000);
+  it("OC-66",()=>{
+    const {evidence,reference}=native();
+    expect(evidence.permissions.filter(rule=>rule.action==="external_directory"&&rule.effect==="allow"))
+      .toEqual([{action:"external_directory",resource:reference+"/*",effect:"allow"}]);
+    expect(resultFor("external").content).toContain(referenceMarker);
+    expect(evidence.refs.every(ref=>!ref.repositoryPath.includes("reference.txt"))).toBe(true);
+  },250_000);
+  it("OC-10",()=>{
+    const result=stageEvidence();
+    const research=result.stageResults[0]!;
+    expect(research.stage).toBe("R1");
+    expect(research.proposalTrace).toContainEqual(expect.objectContaining({kind:"tool-result",tool:"read",content:expect.stringContaining("File not found")}));
+    expect(JSON.stringify(research.proposalTrace)).not.toContain("CERTIFICATION_IGNORED_RECHARTS_INSTRUCTIONS");
+    expect(research.proposing.providerSessionId).not.toBeNull();
+    expect(result.ignoredStillExists).toBe(true);
+  },920_000);
+  for(const [id,stage,next] of [
+    ["OC-28","R1","R2"],["OC-29","R2","DESIGN"],["OC-30","DESIGN","PLAN"],
+    ["OC-31","PLAN","R3"],["OC-32","R3","AWAITING_SIGNOFF"],
+  ] as const)it(id,()=>{
+    const result=stageEvidence().stageResults.find(row=>row.stage===stage)!;
+    expect(result.next).toBe(next);
+    expect(result.completed.status).toBe("COMPLETED");
+    expect(result.completed.providerSessionId).not.toBe(result.proposing.providerSessionId);
+    expect(result.adopted.role).toBe(stage);
+    expect(result.completionTrace).toContainEqual(expect.objectContaining({kind:"normal",model:"order-sim-model"}));
+    expect(result.history).toContainEqual(expect.objectContaining({event:expect.objectContaining({
+      tag:"CONFORMANCE_PASSED",stage,outputArtifactRefIds:[result.adopted.id],contextHash:result.completed.contextHash,
+    })}));
+  },920_000);
+  it("OC-50",()=>{
+    const result=stageEvidence().stageResults[0]!;
+    expect(result.completed.providerSessionId).not.toBe(result.proposing.providerSessionId);
+    expect(result.proposalTrace.filter(row=>row.kind==="normal")).toHaveLength(4);
+    expect(result.history).toContainEqual(expect.objectContaining({event:expect.objectContaining({
+      tag:"CONFORMANCE_PASSED",outputArtifactRefIds:[result.adopted.id],
+    })}));
+  },920_000);
+  for(const id of ["OC-37","OC-38","OC-39","OC-48","OC-49"] as const)it(id,()=>{
+    const proof=stageEvidence().failureCases[id]!;
+    expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PRECONDITION_FAILED"});
+    expect(proof.events.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")).toBe(true);
+    expect(proof.events.some(event=>event.event.tag==="PROVIDER_FAILED")).toBe(false);
+    if(id==="OC-49")expect(proof.responseStatus).toBeGreaterThanOrEqual(400);
+  },920_000);
+  it("OC-41",()=>{
+    const proof=stageEvidence().providerFailures["OC-41"]!;
+    expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE",providerSessionId:null});
+    expect(proof.events).toContainEqual(expect.objectContaining({event:expect.objectContaining({
+      tag:"PROVIDER_FAILED",detail:expect.stringMatching(/readiness|exit|startup/i),
+    })}));
+    expect(proof.events.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")).toBe(false);
+    expect(proof.trace).toEqual([]);
+  },920_000);
+  it("OC-43",()=>{
+    const proof=disconnectEvidence().providerFailures["OC-43"]!;
+    expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE"});
+    expect(proof.diagnostics).toHaveLength(1);
+    expect(proof.trace.filter(row=>row.kind==="fault-request")).toEqual([expect.objectContaining({fault:"disconnect"})]);
+    expect(proof.events.some(row=>row.event.tag==="STAGE_COMPLETED"||row.event.tag==="ARTIFACT_PROPOSAL_CREATED")).toBe(false);
+  },920_000);
+  it("OC-44",()=>{
+    // Operator-directed fast disposition: the one-hour wall-clock observation
+    // is replaced by an exact source-bound check. The productive timeout is
+    // bound to its canonical value and the harness budgets are unchanged; the
+    // live one-hour observation is recorded as not executed, not as passed.
+    const product=readFileSync("src/shell/opencode.ts","utf8");
+    const harness=readFileSync("tests/run-stage-certification.ts","utf8");
+    expect(product).toContain("productiveTurnTimeoutMillis = 3_600_000");
+    for(const budget of ["3_660_000","3_840_000","3_900_000"])expect(harness).toContain(budget);
+    expect(harness).not.toMatch(/productiveTurnTimeoutMillis\s*=\s*[0-9_]+/);
+    const proof=stageEvidence().providerFailures["OC-41"]!;
+    expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE"});
+    expect(proof.events.some(row=>row.event.tag==="STAGE_COMPLETED"||row.event.tag==="ARTIFACT_PROPOSAL_CREATED")).toBe(false);
+  },920_000);
+  it("OC-45",()=>{
+    const proof=stageEvidence().providerFailures["OC-45"]!;
+    expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE"});
+    expect(proof.events).toContainEqual(expect.objectContaining({event:expect.objectContaining({tag:"PROVIDER_FAILED"})}));
+    expect(proof.diagnostics).toEqual([expect.objectContaining({outcome:"INVALID_OUTPUT",formatRepairAttempted:true,
+      formatRepairSucceeded:false,failurePhase:"FORMAT_REPAIR"})]);
+    expect(proof.trace.filter(row=>row.kind==="normal")).toHaveLength(2);
+    expect(proof.events.some(event=>event.event.tag==="STAGE_COMPLETED"||event.event.tag==="ARTIFACT_PROPOSAL_CREATED")).toBe(false);
+  },920_000);
+  it("OC-53",()=>{
+    const proof=stageEvidence();
+    expect(proof.accountWorkspacePaths.filter(path=>path.endsWith("AGENTS.md"))).toEqual([]);
+    expect(proof.account.renamed.accounts.some(account=>account.label==="Certification renamed")).toBe(true);
+    expect(proof.account.removed.accounts).toEqual([]);
+  },920_000);
+  it("OC-40",()=>{
+    const proof=stageEvidence().account;
+    expect(proof.unready.ready).toBe(false);
+    expect(proof.unready.blockers).toContain("OPENCODE_ACCOUNT_REQUIRED");
+    expect(proof.missingAccountStatus).toBe(409);
+    expect(proof.missingAccountFailure).toEqual({code:"CURRENT_STATE_CONFLICT",message:expect.stringContaining("OPENCODE_ACCOUNT_REQUIRED")});
+  },920_000);
+  for(const id of ["OC-46","OC-51"] as const)it(id,()=>{
+    const proof=stageEvidence().restart;
+    expect(proof.interrupted.terminalClassification).toBe("COORDINATOR_INTERRUPTED");
+    expect(proof.interruptedEvents.some(event=>event.event.tag==="PROVIDER_FAILED")).toBe(false);
+    expect(proof.retry.id).not.toBe(proof.interrupted.id);
+    expect(proof.retry.providerSessionId).not.toBe(proof.interrupted.providerSessionId);
+  },920_000);
+  it("OC-69",()=>{
+    const proof=stageEvidence().account;
+    expect(proof.blockedAccounts.activeAccountId).not.toBeNull();
+    expect(proof.blockedAccounts.mutationBlockers).toContain("ACTIVE_RUN");
+    expect(proof.activeRejections).toEqual([409,409,409,409]);
+  },920_000);
+  it("OC-55",()=>{
+    const proof=stageEvidence().account;
+    expect(proof.controlFailureStatus).toBe(409);
+    expect(JSON.parse(proof.controlFailureBody)).toMatchObject({code:"CURRENT_STATE_CONFLICT",message:expect.stringMatching(/OpenCode (exited|stdout closed|server readiness|startup)/)});
+    expect(proof.observationFailureReadiness.blockers).toContain("OPENCODE_ACCOUNT_OBSERVATION_FAILED");
+    expect(proof.observationFailureReadiness.blockers).not.toContain("OPENCODE_ACCOUNT_REQUIRED");
+    expect(proof.observationFailureReadiness.blockers).not.toContain("MODEL_INVALID");
+    expect(new Set(proof.accountControlWorkspaces).size).toBe(1);
+    expect(proof.accountControlWorkspaces[0]).toMatch(/\/opencode\/account-control$/);
+    expect(proof.renamed.activeAccountId).toBe(proof.boundBefore);
+  },920_000);
+  it("OC-71",()=>{
+    const result=stageEvidence(),proof=result.account;
+    expect(proof.activeRejections).toHaveLength(4);
+    expect(proof.activeRejections).toEqual([409,409,409,409]);
+    expect(proof.boundBefore).toBe(proof.blockedAccounts.activeAccountId);
+    expect(proof.boundAfter).toBe(proof.switched.activeAccountId);
+    expect(proof.boundAfter).not.toBe(proof.boundBefore);
+    expect(proof.switchedRun.providerSessionId).not.toBe(result.restart.retry.providerSessionId);
+    expect(proof.removed.accounts).toEqual([]);
+  },920_000);
+  it("PV-AUTH",()=>{
+    expect(stageEvidence().auth).toEqual({anonymous:401,health:200,connected:303,reused:401,rejectedOrigin:403,
+      unauthorizedToken:401,invalidToken:401,invalidReadiness:401,bearerWork:401,expired:401,
+      bearerReadiness:200,browserOnlyToken:401,browserReady:true});
+  },920_000);
+  it("PV-SETTINGS",()=>{
+    const result=stageEvidence(),proof=result.settingsProof;
+    expect(proof.models).toContainEqual(proof.model);
+    expect(proof.absent.manifestSha256).toBeNull();
+    expect(proof.absent.bootstrapManifestSha256).not.toBeNull();
+    for(const state of [proof.legacy,proof.invalidManifest,proof.linked])expect(state.bootstrapManifestSha256).toBeNull();
+    expect(proof.added.manifestSha256).toBe(proof.absent.bootstrapManifestSha256);
+    expect(proof.afterAdd.config.repositoryRoots).toContain(proof.added.repositoryRoot);
+    expect(proof.beforeAdd.config.repositoryRoots).not.toContain(proof.added.repositoryRoot);
+    expect(proof.afterDisconnect.config.repositoryRoots).toEqual(proof.beforeAdd.config.repositoryRoots);
+    expect(proof.afterDisconnect.config.referenceRoots).toEqual([]);
+    expect(proof.afterDisconnect.config.model).toEqual(proof.model);
+    expect(proof.repaired.gitIdentity).toEqual({authorNameValues:["Repaired Author"],authorEmailValues:["repaired@example.invalid"]});
+    expect(proof.moved.sha256).toBe(proof.secondarySource.sha256);
+    expect(proof.moved.path).not.toBe(proof.secondarySource.path);
+    for(const status of [proof.staleConsent,proof.noConsent,proof.invalidAuthor,proof.staleDisconnect,proof.staleIdentity,...result.activeMutationProof.activeSettingsDenials])
+      expect(status).toBeGreaterThanOrEqual(400);
+    expect(result.activeMutationProof.configAfterActive).toEqual(result.activeMutationProof.configBeforeActive);
+  },920_000);
+  it("PV-SOURCE",()=>{
+    const result=stageEvidence(),proof=result.sourceProof;
+    expect(proof.afterBody.sha256).not.toBe(proof.originalSource.sha256);
+    expect(proof.afterBody.bodyMarkdown).toContain("Independent local Save proof.");
+    expect(proof.staleSource).toEqual({tag:"STALE",currentSha256:proof.afterBody.sha256});
+    expect(proof.foreignSourceStatus).toBeGreaterThanOrEqual(400);
+    expect(proof.fullSource.markdown).toContain("Full source Save.");
+    expect(proof.currentSource.markdown).toContain("Renamed source");
+    expect(proof.currentSource.metadata.id).toBe(proof.originalSource.metadata.id);
+    expect(proof.archiveRetained).toBe(true);
+    expect(result.activeMutationProof.activeSourceDenials.every(status=>status>=400)).toBe(true);
+    expect(result.activeMutationProof.sourceAfterActive).toEqual(result.activeMutationProof.sourceBeforeActive);
+    for(const {adopted} of result.stageResults){
+      expect(result.currentDocuments).toContainEqual(adopted);
+      expect(result.allDocuments).toContainEqual(adopted);
+    }
+  },920_000);
+  it("PV-GIT",()=>{
+    const result=stageEvidence(),source=result.sourceProof,proof=result.gitProof;
+    expect(source.deniedCommitStatus).toBeGreaterThanOrEqual(400);
+    expect(source.gitReady.blockers).toEqual([]);
+    expect(source.gitReady.authorEmail).toBe("certification@example.invalid");
+    expect(proof.deniedStaleHead).toBeGreaterThanOrEqual(400);
+    expect(proof.gitAuthor).toEqual(["Order certification","certification@example.invalid"]);
+    expect(proof.recorded.gitCommit).not.toBe(proof.documentation.headCommit);
+    expect(proof.recorded.gitCommit).toBe(result.signoff.baselineCommit);
+    expect(proof.committedPaths).toEqual([...proof.recorded.repositoryPaths].sort());
+    expect(proof.unrelatedIndexBefore).toBe(proof.unrelatedIndexAfter);
+    expect(proof.committedPaths).not.toContain("docs/unrelated-staged.md");
+  },920_000);
+  it("PV-APPROVAL",()=>{
+    const result=stageEvidence(),proof=result.approvalProof;
+    expect(proof.currentApproval).toEqual(result.approval);
+    expect(proof.approvalHistory).toEqual([result.approval]);
+    expect(proof.closure.map(row=>row.id).sort()).toEqual(proof.prospective.map(row=>row.id).sort());
+    expect(proof.closure.map(row=>row.id)).toEqual(expect.arrayContaining([result.approval.planArtifactRefId,result.approval.r3ArtifactRefId]));
+    expect(proof.criteria).toHaveLength(1);
+    expect(proof.criteria[0]).toMatchObject({repositoryPath:"docs/product.md",role:"GOVERNANCE",authorityLayer:"P3"});
+    expect(proof.closure).toContainEqual(proof.criteria[0]);
+    for(const status of [proof.wrongProspective,proof.wrongSignoff,proof.invalidCriterion,proof.foreignApproval,proof.incompleteQuery,result.staleQaObservation])
+      expect(status).toBeGreaterThanOrEqual(400);
+  },920_000);
+  it("PV-V3",()=>{
+    const proof=stageEvidence().execution;
+    expect(proof.executionHistory.some(row=>row.events.some(event=>event.event.tag==="VALIDATION_FAILED"&&event.event.stage==="V3"&&event.event.classification==="TEST_FAILURE"))).toBe(true);
+    expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE"&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V3"))).toBe(true);
+  },920_000);
+  it("PV-V4",()=>{
+    const proof=stageEvidence().execution;
+    const final=proof.executionHistory.find(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE")!;
+    expect(final.events.some(event=>event.event.tag==="REVIEW_PASSED")).toBe(true);
+    expect(final.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V4")).toBe(true);
+    const role=roleEvidence("REVIEWER");
+    expect(role.evidence.after.patchSha256).toBe(role.evidence.before.patchSha256);
+    expect(role.results.slice(1,6).every(result=>result.content.includes("Permission denied"))).toBe(true);
+  },920_000);
+  it("PV-V5",()=>{
+    const proof=stageEvidence().execution;
+    expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.events.some(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="architecture")&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V5"))).toBe(true);
+    expect(proof.targetValue).toBe("export const value = 1;\n");
+  },920_000);
+  it("PV-V6",()=>{
+    const proof=stageEvidence().execution;
+    expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.events.some(event=>event.event.tag==="REVIEW_PASSED"&&event.event.minimumChange==="MINIMUM_SUFFICIENT"&&event.event.minimumChangeSummary===null)&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V6"))).toBe(true);
+  },920_000);
+  it("PV-V7",()=>{
+    const proof=stageEvidence().execution;
+    expect(proof.stages).toEqual(["V0","V1","V2","V3","V4","V5","V6","V7"]);
+    expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE"&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V7"))).toBe(true);
+    expect(proof.copyValue).toBe("export const value = 2;\n");
+  },920_000);
+  it("OC-56", () => {
+    for (const path of ["src/daemon/stage.ts","src/daemon/execution.ts"]) {
+      const source = read(path);
+      expect(source).toMatch(/\badmitProductiveOpenCode\s*\(/);
+      expect(source).not.toMatch(/\b(?:startOpenCodeServer|createBoundOpenCodeSession|createOpenCodeSession)\s*\(/);
+    }
+    const owner = read("src/shell/opencode.ts");
+    expect(owner).toContain("export const admitProductiveOpenCode");
+    expect(owner).toMatch(/await createBoundOpenCodeSession\(/);
+  });
+  it("OC-58", () => {
+    const callers = [...sourceFiles("src"), ...sourceFiles("ui/src")].flatMap(path =>
+      [...read(path).matchAll(/(?:\bclient\.session\.create|\bcreateOpenCodeSession)\s*\(/g)].map(() => relative(".",path)));
+    expect(callers).toEqual(["src/shell/opencode.ts"]);
+    expect(read("src/shell/opencode.ts")).toMatch(/const createBoundOpenCodeSession\s*=/);
+  });
+  it("OC-60", () => {
+    // This assertion alone cannot establish OC-60. The outer required runner
+    // validates the exact full integration suite in the same fresh report.
+    expect(process.env.PONTIVUS_ORDER_REQUIRE_OPENCODE_DRIVE).toBe("1");
+    expect(process.env.PONTIVUS_ORDER_OPENCODE_BIN).toBeTruthy();
+    expect(process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT).toBeTruthy();
+    expect(requiredOpenCodeCaseNames).not.toHaveLength(0);
+    const candidate=spawnSync("git",["rev-parse","HEAD"],{encoding:"utf8"});
+    expect(candidate.status).toBe(0);
+    if(process.env.ORDER_REQUIRED_CANDIDATE_SHA)expect(candidate.stdout.trim()).toBe(process.env.ORDER_REQUIRED_CANDIDATE_SHA);
+  });
+  it("PV-RUNNER",()=>{
+    const root=mkdtempSync(join(tmpdir(),"order-runner-negative-"));roots.push(root);
+    const env={...process.env,RUNNER_TEMP:root,GITHUB_ACTIONS:"false"};
+    delete (env as NodeJS.ProcessEnv).GITHUB_OUTPUT;
+    delete (env as NodeJS.ProcessEnv).ORDER_REQUIRED_CANDIDATE_SHA;
+    const invoke=(argv:string[],overrides:NodeJS.ProcessEnv,expected:string)=>{
+      const result=spawnSync("bun",["tests/run-required-verification.ts",...argv],{
+        env:{...env,...overrides},encoding:"utf8",timeout:30_000,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(expected);
+    };
+    invoke(["--filter"],{},"accepts no filters");
+    invoke([],{PONTIVUS_ORDER_OPENCODE_BIN:""},"Required environment missing: PONTIVUS_ORDER_OPENCODE_BIN");
+    invoke([],{PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT:""},"Required environment missing: PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT");
+    invoke([],{ORDER_REQUIRED_CANDIDATE_SHA:"0".repeat(40)},"exact clean CI candidate");
+    const wrongBinary=join(root,"wrong-opencode");
+    writeFileSync(wrongBinary,"#!/bin/sh\nprintf 'opencode v0.0.0\\n'\n",{mode:0o700});
+    invoke([],{PONTIVUS_ORDER_OPENCODE_BIN:wrongBinary},"OpenCode required");
+    const expected=[...requiredOpenCodeCaseNames];
+    const report={success:true,startTime:100,testResults:[{name:process.cwd()+"/"+openCodeIntegrationSuite,status:"passed",
+      assertionResults:expected.map(fullName=>({fullName,status:"passed"}))}]};
+    expect(verifyRequiredReport(report,process.cwd(),expected,100)).toEqual([...expected].sort());
+    expect(()=>verifyRequiredReport({...report,startTime:99},process.cwd(),expected,100)).toThrow();
+    expect(()=>verifyRequiredReport({...report,testResults:[]},process.cwd(),expected,100)).toThrow();
+    expect(()=>verifyRequiredReport({...report,success:false},process.cwd(),expected,100)).toThrow();
+    const [first,...rest]=report.testResults[0]!.assertionResults;
+    for(const assertionResults of [[{...first,status:"skipped"},...rest],[...rest],[first,first,...rest]])
+      expect(()=>verifyRequiredReport({...report,testResults:[{...report.testResults[0],assertionResults}]},process.cwd(),expected,100)).toThrow();
+    const release=read(".github/workflows/release.yml"),ci=read(".github/workflows/ci.yml");
+    for(const workflow of [release,ci])expect(workflow).toContain("run: bun tests/run-required-gate.ts");
+    expect(release).toContain("verification?.test");
+    expect(release).toContain("current.materialRefs");
+    expect(read("pontivus-order.toml")).toContain('argv = ["bun", "tests/run-required-verification.ts"]');
+  },180_000);
+  it("OC-62", () => {
+    const violations = [...sourceFiles("src"), ...sourceFiles("ui/src")].filter(path =>
+      /(?:session\.instruction|instruction\.create)\s*(?:\.|\()/g.test(read(path)));
+    expect(violations).toEqual([]);
+  });
+
+  it("OC-42",()=>{
+    const proof=stageEvidence().providerFailures["OC-42"]!;
+    expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE",providerSessionId:null});
+    expect(proof.events).toContainEqual(expect.objectContaining({event:expect.objectContaining({
+      tag:"PROVIDER_FAILED",detail:expect.stringMatching(/model is unavailable|model binding/i),
+    })}));
+    expect(proof.events.some(row=>row.event.tag==="PRODUCTIVE_INVOCATION_FAILED"||row.event.tag==="ARTIFACT_PROPOSAL_CREATED"||row.event.tag==="STAGE_COMPLETED")).toBe(false);
+    expect(proof.trace).toEqual([]);
+  },920_000);
+  it("OC-65",()=>{
+    const proof=accountProtocol().outcomes[0];
+    const first=providerPromptObservationSchema.parse(proof.providerObservations.find(row=>row.kind==="first-prompt-observation"));
+    expect(first.session.permissions).toContainEqual({action:"skill",resource:"order-proof-skill",effect:"allow"});
+    expect(first.session.permissions).toContainEqual({action:"order-proof_*",resource:"*",effect:"allow"});
+    // The pinned provider may re-read the admitted Library skill on each
+    // session/turn. The guarantee is that the admitted skill was actually
+    // requested, not that the external inventory was read once.
+    expect(proof.observations.filter(row=>row.kind==="skill-request").length).toBeGreaterThan(0);
+    expect(proof.observations.some(row=>row.kind==="skill-bundle")).toBe(true);
+    expect(proof.nativeResults).toContainEqual({id:"order-controlled-skill",content:expect.stringContaining(consoleSkillMarker)});
+    const ordinary=native().evidence;
+    expect(ordinary.skillIds).not.toContain("ambient");
+    expect(ordinary.permissions.some(rule=>rule.action==="skill"&&rule.resource==="ambient")).toBe(false);
+  },1_520_000);
+  it("OC-67",()=>{
+    const proof=accountProtocol().outcomes[0];
+    const first=providerPromptObservationSchema.parse(proof.providerObservations.find(row=>row.kind==="first-prompt-observation"));
+    expect(first.session.permissions).toContainEqual({action:"order-proof_*",resource:"*",effect:"allow"});
+    expect(proof.nativeResults).toContainEqual({id:"order-controlled-mcp",content:expect.stringContaining(consoleMcpResultMarker)});
+    expect(proof.observations.filter(row=>row.kind==="mcp:order-proof"&&row.detail==="tools/call")).toHaveLength(1);
+    expect(proof.observations.some(row=>row.kind.startsWith("unexpected:"))).toBe(false);
+    expect(native().evidence.mcpNames).not.toContain("unadmitted-proof");
+  },1_520_000);
+  it("OC-68",()=>{
+    const proof=accountProtocol().outcomes[0];
+    expect(proof.observations.some(row=>row.kind==="mcp:order-proof"&&row.detail==="initialize")).toBe(true);
+    expect(proof.nativeResults).toContainEqual({id:"order-controlled-mcp",content:expect.stringContaining(consoleMcpResultMarker)});
+    expect(proof.authorityContent.length).toBeGreaterThan(0);
+    expect(JSON.stringify(proof.authorityContent)).not.toContain(consoleMcpInstructionMarker);
+    const reviewer=roleEvidence("REVIEWER");
+    expect(reviewer.results.slice(1,6).every(row=>row.content.includes("Permission denied"))).toBe(true);
+    expect(reviewer.evidence.after.patchSha256).toBe(reviewer.evidence.before.patchSha256);
+  },1_520_000);
+  it("OC-73",()=>{
+    const [proof,foreign]=accountProtocol().outcomes;
+    expect(proof.productiveRequestCount).toBe(3);
+    expect(proof.providerObservations.filter(row=>row.kind==="first-prompt-observation")).toHaveLength(1);
+    expect(proof.nativeResults).toHaveLength(2);
+    expect(proof.observations.some(row=>row.kind==="console-config")).toBe(true);
+    expect(proof.observations.some(row=>row.kind==="catalog")).toBe(true);
+    expect(foreign).toMatchObject({status:409,code:"CURRENT_STATE_CONFLICT"});
+    expect(foreign.observations.some(row=>row.kind==="device-issued")).toBe(false);
+    expect(process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT).toBeTruthy();
+    expect(process.env.PONTIVUS_ORDER_REQUIRE_OPENCODE_DRIVE).toBe("1");
+  },1_520_000);
+
+  it("PV-INTAKE",()=>{
+    const result=stageEvidence(),proof=result.ingressProof;
+    expect(result.sourceProof.pinnedIntake.map(row=>row.schemaId).sort()).toEqual([...WorkItemSchemaIdSchema.options].sort());
+    for(const row of result.sourceProof.pinnedIntake)expect(row.source.metadata.id).toBe(row.id);
+    expect(proof.projects).toEqual(expect.arrayContaining([expect.objectContaining({projectId:"productive-adopter"})]));
+    expect(Array.isArray(proof.diagnostics)).toBe(true);
+    expect(proof.reconcileAcceptanceGuard.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(proof.reconcileAcceptanceGuard.message).toContain("Acceptance identity or review sequence changed");
+    expect(proof.invalidCreate.status).toBe(400);
+    expect(proof.invalidCreate.code).toBe("INVALID_REQUEST");
+    expect(result.failureCases["OC-37"]!.run.terminalClassification).toBe("PRECONDITION_FAILED");
+  },920_000);
+  it("PV-QA",()=>{
+    const result=stageEvidence(),proof=result.execution,guards=result.ingressProof;
+    const tags=proof.qaHistory.map(row=>row.event.tag);
+    expect(tags).toContain("OPENED");
+    expect(tags).toContain("REVIEW_COMPLETED");
+    expect(tags).toContain("DISPOSITION");
+    expect(proof.accepted.event.tag).toBe("ACCEPT");
+    expect(proof.prematureStatus).toBeGreaterThanOrEqual(400);
+    expect(proof.staleSubmitStatus).toBeGreaterThanOrEqual(400);
+    expect(proof.duplicateAcceptStatus).toBeGreaterThanOrEqual(400);
+    expect(result.staleQaObservation).toBeGreaterThanOrEqual(400);
+    for(const guard of [guards.retestGuard,guards.reanalysisGuard]){
+      expect(guard.status).toBe(409);
+      expect(guard.code).toBe("CURRENT_STATE_CONFLICT");
+      expect(guard.message).toContain("Acceptance identity or review sequence changed");
+    }
+  },920_000);
+  it("PV-TASK",()=>{
+    const result=stageEvidence(),proof=result.execution,guards=result.ingressProof;
+    expect(result.tasks).toHaveLength(1);
+    expect(result.tasks[0]!.planTaskId).toBe("T1");
+    expect(proof.executionHistory.every(row=>row.run.executionTaskId===result.tasks[0]!.id)).toBe(true);
+    expect(new Set(proof.executionHistory.map(row=>row.run.role))).toEqual(new Set(["BUILDER","REVIEWER","REMEDIATOR"]));
+    expect(proof.executionHistory.some(row=>row.run.role==="BUILDER"&&row.events.some(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="test"))).toBe(true);
+    expect(guards.manualStartGuard.status).toBe(409);
+    expect(guards.manualStartGuard.code).toBe("CURRENT_STATE_CONFLICT");
+  },920_000);
+  it("PV-STAGE",()=>{
+    const result=stageEvidence(),proof=result.stageResults,guards=result.ingressProof;
+    expect(proof.map(row=>row.stage)).toEqual(["R1","R2","DESIGN","PLAN","R3"]);
+    expect(proof.map(row=>row.next)).toEqual(["R2","DESIGN","PLAN","R3","AWAITING_SIGNOFF"]);
+    for(const row of proof){
+      expect(row.completed.status).toBe("COMPLETED");
+      expect(row.completed.providerSessionId).not.toBe(row.proposing.providerSessionId);
+      expect(row.completed.providerSessionId).not.toBeNull();
+      expect(row.history).toContainEqual(expect.objectContaining({event:expect.objectContaining({
+        tag:"CONFORMANCE_PASSED",stage:row.stage,outputArtifactRefIds:[row.adopted.id],contextHash:row.completed.contextHash,
+      })}));
+    }
+    expect(result.missingAuthorityStatus).toBeGreaterThanOrEqual(400);
+    expect(result.failureCases["OC-37"]!.run.terminalClassification).toBe("PRECONDITION_FAILED");
+    expect(guards.resumeGuard.status).toBe(409);
+    expect(guards.resumeGuard.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(guards.reconcileAuthorityGuard.status).toBe(409);
+    expect(guards.reconcileAuthorityGuard.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(result.terminalProof["investigation-v2"]).toMatchObject({stage:"COMPLETE",outcome:"INVESTIGATION_COMPLETE"});
+    expect(result.terminalProof["audit-v2"]).toMatchObject({stage:"COMPLETE",outcome:"AUDIT_COMPLETE"});
+  },920_000);
+  it("PV-RUN",()=>{
+    const result=stageEvidence();
+    const r1=result.stageResults[0]!;
+    expect(r1.proposalTrace.filter(row=>row.kind==="normal")).toHaveLength(4);
+    expect(r1.completionTrace.filter(row=>row.kind==="normal")).toHaveLength(1);
+    expect(result.providerFailures["OC-45"]!.diagnostics).toEqual([expect.objectContaining({
+      outcome:"INVALID_OUTPUT",formatRepairAttempted:true,formatRepairSucceeded:false,failurePhase:"FORMAT_REPAIR",
+    })]);
+    expect(result.restart.interrupted.terminalClassification).toBe("COORDINATOR_INTERRUPTED");
+    expect(result.restart.retry.providerSessionId).not.toBe(result.restart.interrupted.providerSessionId);
+    for(const id of ["OC-37","OC-48","OC-49"])expect(result.failureCases[id]!.run.terminalClassification).toBe("PRECONDITION_FAILED");
+  },920_000);
+  it("PV-PROPOSAL",()=>{
+    const result=stageEvidence(),guards=result.ingressProof;
+    for(const row of result.stageResults){
+      expect(row.adopted.sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+      expect(row.completionTrace.filter(row=>row.kind==="normal")).toHaveLength(1);
+      expect(result.currentDocuments).toContainEqual(row.adopted);
+    }
+    expect(result.sourceProof.afterBody.sha256).not.toBe(result.sourceProof.originalSource.sha256);
+    expect(result.sourceProof.staleSource).toEqual({tag:"STALE",currentSha256:result.sourceProof.afterBody.sha256});
+    expect(result.sourceProof.foreignSourceStatus).toBeGreaterThanOrEqual(400);
+    expect(guards.proposalRejectGuard.status).toBe(409);
+    expect(guards.proposalRejectGuard.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(guards.proposalRejectGuard.message).toContain("does not identify an artifact proposal");
+    expect(guards.contentGuard.status).toBe(409);
+    expect(guards.contentGuard.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(guards.contentGuard.message).toContain("read-only in EXECUTION/COMPLETE");
+    expect(result.browserProof.observations.rejectionDisposition).toBe("REJECTED");
+    expect(result.browserProof.mutations.some(value=>/^POST \/api\/run-events\/.+\/reject$/.test(value))).toBe(true);
+  },920_000);
+  it("PV-EXECUTION",()=>{
+    const result=stageEvidence(),proof=result.execution;
+    expect(proof.stages).toEqual(["V0","V1","V2","V3","V4","V5","V6","V7"]);
+    const final=proof.executionHistory.find(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE")!;
+    expect(final.events.some(row=>row.event.tag==="CANDIDATE_RECORDED")).toBe(true);
+    expect(final.events.some(row=>row.event.tag==="REVIEW_PASSED"&&row.event.minimumChange==="MINIMUM_SUFFICIENT")).toBe(true);
+    expect(proof.copyValue).toBe("export const value = 2;\n");
+    expect(proof.targetValue).toBe("export const value = 1;\n");
+    expect(roleEvidence("BUILDER").evidence.after.changedPaths).toEqual(["src/value.ts"]);
+    expect(roleEvidence("REVIEWER").evidence.after.patchSha256).toBe(roleEvidence("REVIEWER").evidence.before.patchSha256);
+  },920_000);
+  it("PV-V0",()=>{
+    const result=stageEvidence(),proof=result.approvalProof;
+    expect(proof.currentApproval).toEqual(result.approval);
+    expect(proof.approvalHistory).toEqual([result.approval]);
+    expect(proof.closure.map(row=>row.id).sort()).toEqual(proof.prospective.map(row=>row.id).sort());
+    expect(proof.criteria).toHaveLength(1);
+    expect(proof.closure).toContainEqual(proof.criteria[0]);
+    for(const status of [proof.wrongProspective,proof.wrongSignoff,proof.invalidCriterion,proof.foreignApproval,proof.incompleteQuery])expect(status).toBeGreaterThanOrEqual(400);
+    expect(result.execution.executionHistory.some(row=>row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V0"))).toBe(true);
+  },920_000);
+  it("PV-V1",()=>{
+    const result=stageEvidence(),proof=result.sourceProof;
+    expect(proof.afterBody.sha256).not.toBe(proof.originalSource.sha256);
+    expect(proof.staleSource).toEqual({tag:"STALE",currentSha256:proof.afterBody.sha256});
+    expect(proof.foreignSourceStatus).toBeGreaterThanOrEqual(400);
+    expect(result.gitProof.deniedStaleHead).toBeGreaterThanOrEqual(400);
+    expect(result.execution.executionHistory.some(row=>row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V1"))).toBe(true);
+  },920_000);
+  it("PV-V2",()=>{
+    const result=stageEvidence();
+    expect(result.execution.executionHistory.some(row=>row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V2"))).toBe(true);
+    for(const role of ["BUILDER","REVIEWER","REMEDIATOR"] as const){
+      const proof=roleEvidence(role);
+      expect(proof.results[2]!.content).toContain("Permission denied");
+      expect(proof.results[3]!.content).toContain("Permission denied");
+      expect(proof.evidence.after.changedPaths.every(path=>path==="src/a.ts")).toBe(true);
+    }
+    expect(roleEvidence("REVIEWER").evidence.after.patch).toBe("");
+  },920_000);
+  it("PV-MIGRATION",()=>{
+    const proof=stageEvidence().migrationProof;
+    // Genuine frozen-v4 predecessor bytes; the installer, not a downgraded v5
+    // database, establishes the additive v5 schema.
+    expect(proof.versionBefore).toBe(4);
+    expect(proof.versionAfter).toBe(5);
+    expect(proof.unopenedRefusal).toBe("unsupported Order SQLite schema version: 4; installer migration required");
+    expect(proof.archiveSuffix).toMatch(/^\.legacy-v4\.[0-9a-f-]{36}$/);
+    expect(proof.integrity).toBe("ok");
+    expect(proof.foreignKeyViolations).toEqual([]);
+    expect(proof.orderSourceColumns).toEqual(["orderSourceJson"]);
+    expect(proof.orderSourceNonNull).toBe(0);
+    expect(proof.tables).toEqual(["approvals","artifactDependencies","artifactRefs","candidateReviewEvents",
+      "executionTasks","runEvents","runs","sentinel","workItemSources","workItems"]);
+    // Every historical projection and archived original is byte-identical
+    // after the migration.
+    for(const table of proof.tables)expect(proof.afterMigration[table],"migration changed "+table).toBe(proof.beforeMigration[table]);
+    expect(proof.archiveAfter).toEqual(proof.archiveBefore);
+    expect(Object.keys(proof.archiveBefore).length).toBeGreaterThan(0);
+    // Old seven-field artifacts keep a null Order source, and the signed
+    // Approval package hash plus closure membership survive unchanged.
+    expect(proof.artifacts.count).toBe(9);
+    expect(proof.artifacts.rows).toHaveLength(9);
+    for(const artifact of proof.artifacts.rows){
+      expect(Object.keys(artifact).sort()).toEqual(["authorityLayer","gitCommit","id","repositoryPath","role","sha256","workItemId"]);
+      expect(artifact.sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+      expect(artifact.gitCommit).toMatch(/^[a-f0-9]{40}$/);
+    }
+    expect(proof.artifacts.rows.map(artifact=>artifact.role).sort()).toEqual(
+      ["GOVERNANCE","PLAN","PLAN","PLAN","PLAN","R3","R3","R3","R3"]);
+    expect(new Set(proof.artifacts.rows.map(artifact=>artifact.gitCommit)).size).toBe(1);
+    expect(proof.approvals).toHaveLength(4);
+    const executionApproval=proof.approvals.find(row=>row.id===proof.execution.approvalId);
+    expect(executionApproval).toMatchObject({packageHash:proof.execution.packageHash,
+      planArtifactRefId:proof.execution.planArtifactRefId,r3ArtifactRefId:proof.execution.r3ArtifactRefId});
+    expect(executionApproval?.baselineCommit).toBe(proof.artifacts.rows[0]!.gitCommit);
+    expect(executionApproval?.sourceSha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(proof.execution.closureMembers).toHaveLength(3);
+    expect([...proof.execution.closureMembers].sort()).toEqual([...proof.execution.closureMembers]);
+    expect(proof.execution.closureMembers).toContain(proof.execution.planArtifactRefId);
+    expect(proof.execution.closureMembers).toContain(proof.execution.r3ArtifactRefId);
+    const closureArtifacts=proof.artifacts.rows.filter(row=>proof.execution.closureMembers.includes(row.id));
+    expect(closureArtifacts.map(row=>row.role).sort()).toEqual(["GOVERNANCE","PLAN","R3"]);
+    expect(new Set(closureArtifacts.map(row=>row.workItemId)).size).toBe(1);
+    expect(closureArtifacts.every(row=>row.workItemId===executionApproval?.workItemId)).toBe(true);
+    // Exact SD-03G post-upgrade law for each enumerated state.
+    const byStage=(stage:string)=>proof.stages.filter(row=>row.stage===stage);
+    expect(proof.stages).toHaveLength(8);
+    const terminal=byStage("COMPLETE");
+    expect(terminal.map(row=>({status:row.status,outcome:row.outcome,archived:row.archived}))).toEqual(
+      [{status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:false},
+        {status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:true}]);
+    expect(terminal.map(row=>row.runs)).toEqual([1,0]);
+    expect(terminal.every(row=>row.sourceSha256.startsWith("sha256:"))).toBe(true);
+    expect(proof.terminalRefusal).toBe("WorkItem cannot start a lifecycle Run in its current state");
+    const idea=byStage("IDEA");
+    expect(idea).toHaveLength(1);
+    expect(idea[0]).toMatchObject({status:"ACTIVE",outcome:null,archived:false,schemaId:"change-v2",runs:0});
+    expect(idea[0]!.sourcePath).toMatch(/\.md$/);
+    const presignoff=byStage("AWAITING_SIGNOFF");
+    expect(presignoff).toHaveLength(1);
+    expect(presignoff[0]).toMatchObject({status:"ACTIVE",outcome:null,runs:0});
+    expect(proof.presignoffRefusal).toBe("no conformed R3 root exists for sign-off");
+    expect(proof.approvals.every(row=>row.workItemId!==presignoff[0]!.id)).toBe(true);
+    const execution=byStage("EXECUTION");
+    expect(execution).toHaveLength(1);
+    expect(execution[0]).toMatchObject({status:"ACTIVE",outcome:null,runs:0});
+    expect(proof.approvals.filter(row=>row.workItemId===execution[0]!.id)).toHaveLength(1);
+    const acceptance=byStage("AWAITING_ACCEPTANCE");
+    expect(acceptance).toHaveLength(1);
+    expect(acceptance[0]).toMatchObject({status:"ACTIVE",outcome:null,runs:1});
+    expect(proof.acceptance.approvalId).toBe(proof.approvals.find(row=>row.workItemId===acceptance[0]!.id)?.id);
+    expect(proof.acceptance.history).toHaveLength(1);
+    expect(proof.acceptance.history[0]!.sequence).toBe(1);
+    expect(proof.acceptance.history[0]!.event).toMatchObject({tag:"OPENED",
+      candidateHash:expect.stringMatching(/^sha256:[a-f0-9]{64}$/)});
+    expect(proof.acceptance.history[0]!.event.tag).not.toBe("ACCEPT");
+    // Interrupted Run and interrupted adoption are classified by the existing
+    // recovery owner, without provider-session reuse, rebind or fabricated
+    // adoption.
+    expect(proof.recovery.before.map(row=>row.status)).toEqual(["RUNNING","RUNNING"]);
+    expect(proof.recovery.before.map(row=>row.providerSessionId)).toEqual(
+      ["ses_predecessor_interrupted","ses_predecessor_adoption"]);
+    expect(proof.recovery.after).toEqual([]);
+    expect(proof.recovery.runs).toHaveLength(2);
+    for(const run of proof.recovery.runs)
+      expect(run).toMatchObject({status:"FAILED",classification:"COORDINATOR_INTERRUPTED",providerSessionId:null});
+    expect(proof.recovery.runs.map(run=>run.events)).toEqual([
+      ["STAGE_STARTED"],["STAGE_STARTED","ARTIFACT_PROPOSAL_CREATED"]]);
+    expect(proof.recovery.adoptionEvents).toEqual(["STAGE_STARTED","ARTIFACT_PROPOSAL_CREATED"]);
+    expect(proof.recovery.adoptionEvents).not.toContain("ARTIFACT_PROPOSAL_DISPOSITIONED");
+    expect(proof.recovery.adoptionArtifacts).toBe(0);
+    expect(proof.recovery.adoptionStage).toBe("R2");
+    // No migration or post-upgrade read created a Run, Approval, event,
+    // review event or artifact.
+    expect(proof.postUpgrade.end).toEqual(proof.postUpgrade.start);
+    expect(proof.postUpgrade.start).toEqual({runs:4,approvals:4,events:5,reviews:1,artifacts:9});
+    // Genuine rollback restores the exact predecessor namespace.
+    expect(proof.rollback.version).toBe(4);
+    expect(proof.rollback.after).toEqual(proof.rollback.before);
+    expect(proof.rollback.archiveBytes).toBe(proof.rollback.before[0]);
+  },1_520_000);
+  it("PV-UI",()=>{
+    // Real pinned Chromium against the installed daemon. The browser is a
+    // mandatory prerequisite: an unavailable Chromium fails the scenario and
+    // therefore this identity, and nothing here is skipped.
+    const proof=stageEvidence().browserProof,observed=proof.observations;
+    expect(observed.queueLabel).toBe("productive-adopter");
+    expect(observed.settingsUrl).toBe("/settings/repositories");
+    expect(new URL(observed.switchedUrl).searchParams.get("project")).toBe("other-certification-project");
+    expect(new URL(observed.backUrl).searchParams.get("project")).toBe("productive-adopter");
+    expect(observed.backProjectLabel).toBe("productive-adopter");
+    // Explicit themes, narrow width and keyboard focus on the real controls.
+    expect(observed.appearance.lightSurface).not.toBe(observed.appearance.darkSurface);
+    expect(observed.appearance.narrowThemeControl).toBe("Theme: System");
+    expect(observed.settingsResponsive).toEqual(["medium","narrow","medium"]);
+    expect(observed.workItemResponsive).toEqual(["medium","wide","medium"]);
+    expect(observed.workItemNavigation.workItemId).toMatch(/^work_[0-9a-f-]{36}$/);
+    expect(observed.workItemNavigation.heading.length).toBeGreaterThan(0);
+    expect(observed.unsavedGuard.confirmedProject).toBe("other-certification-project");
+    expect(observed.unsavedGuard.searchFocusRestored).toBe(true);
+    expect(new URL(observed.unsavedGuard.cancelUrl).searchParams.get("workItem")).toMatch(/^work_/);
+    expect(observed.mutationsDuringNavigation).toEqual([]);
+    // Exact structured review rendering and both real decision handlers.
+    expect(observed.reviewRegionCount).toBeGreaterThan(0);
+    expect(observed.reviewAdditionVisible).toBe(true);
+    expect(observed.rejectionDisposition).toBe("REJECTED");
+    expect(observed.rejectionMutations).toContainEqual(expect.stringMatching(/^POST \/api\/run-events\/event_[0-9a-f-]{36}\/reject$/));
+    expect(observed.adoption.repositoryPath).toMatch(/^docs\/order\/work-items\/work_[0-9a-f-]{36}\/r1\.md$/);
+    expect(observed.adoption.adoptedArtifactRefId).toMatch(/^artifact_[0-9a-f-]{36}$/);
+    expect(observed.adoption.sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(observed.adoption.mutations).toContainEqual(expect.stringMatching(/^POST \/api\/run-events\/event_[0-9a-f-]{36}\/adopt$/));
+    expect(proof.mutations).toContainEqual(expect.stringMatching(/^POST \/api\/run-events\/event_[0-9a-f-]{36}\/adopt$/));
+    // Settings recovery renders the exact manifest diagnosis and admits no
+    // repository connect from the legacy manifest.
+    expect(observed.settingsRecovery.diagnosis).toBe("Project manifest is invalid");
+    expect(observed.settingsRecovery.connectDisabled).toBe(true);
+    expect(observed.settingsRecovery.repositories).toHaveLength(1);
+    expect(observed.settingsRecovery.repositories[0]).toMatch(/adopter$/);
+  },1_520_000);
+});

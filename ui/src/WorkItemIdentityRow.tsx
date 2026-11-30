@@ -2,9 +2,8 @@ import type { ReactNode, Ref } from "react";
 import { WorkbenchIdentity } from "./primitives/WorkbenchIdentity.tsx";
 
 export const WorkItemIdentityRow = ({
-  navigation, title, kind, headingRef, editing, detail, utilities,
+  title, kind, headingRef, editing, detail, utilities,
 }: Readonly<{
-  navigation: ReactNode;
   title: string;
   kind: string;
   headingRef: Ref<HTMLHeadingElement>;
@@ -13,7 +12,6 @@ export const WorkItemIdentityRow = ({
   utilities: ReactNode;
 }>) => (
   <WorkbenchIdentity
-    navigation={navigation}
     identity={
       <div className="order-workitem-identity-copy">
         {editing === undefined ? (

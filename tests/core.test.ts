@@ -57,6 +57,8 @@ import {
   resolveConcernIds,
   resolveProjectAuthority,
   resolveAuthorityRefClosure,
+  resolveSourceAwareAuthorityRefs,
+  selectSignedAuthorityMember,
 } from "../src/core/governance.ts";
 import {
   admittedTerminalR1Artifact,
@@ -995,14 +997,19 @@ describe("functional lifecycle and execution policy", () => {
       .toThrow("unresolved AuthorityRef");
     for (const invalid of [
       { stageAuthorityRefs: { EXECUTION: ["CURRENT"] } },
-      { stageAuthorityRefs: { R2: ["MISSING"] } },
       { stageAuthorityRefs: { R2: ["CURRENT", "CURRENT"] } },
-      { refDependencies: { MISSING: ["CURRENT"] } },
-      { refDependencies: { CURRENT: ["MISSING"] } },
       { refDependencies: { CURRENT: ["B", "B"] } },
     ]) {
       expect(ProjectManifestSchema.safeParse({ ...input, ...invalid }).success).toBe(false);
     }
+    // Stage/dependency refs that are absent from the project refs index are
+    // structurally admissible: they may resolve to an exact Order catalog
+    // concern. Reachability is owned by the combined admitted resolution and
+    // the exact closure below, never by project-only lookup.
+    expect(ProjectManifestSchema.safeParse({ ...input, stageAuthorityRefs: { R2: ["MISSING"] } }).success)
+      .toBe(true);
+    expect(ProjectManifestSchema.safeParse({ ...input, refDependencies: { CURRENT: ["MISSING"] } }).success)
+      .toBe(true);
     expect(() => resolveProjectAuthority(manifest, { ...sources, p3: ["docs/b.md", "docs/c.md"] }))
       .toThrow("source is not selected");
     expect(() => resolveProjectAuthority({
@@ -3717,5 +3724,39 @@ describe("native Acceptance preparation", () => {
     expect(qaReviewAssessmentsAreAdmitted(result.review.event,[submitted.id])).toBe(true);
     expect(qaReviewAssessmentsAreAdmitted(result.review.event,[other.id])).toBe(false);
     expect(qaReviewAssessmentsAreAdmitted(result.review.event,null)).toBe(false);
+  });
+});
+
+describe("source-aware material purpose and legacy identity", () => {
+  it("does not collapse mandatory Order and explicit project bindings of the same logical reference", () => {
+    const shared="GW-DOC-LIFECYCLE-CONTEXT-V3";
+    const authority={authorityRefs:[[shared,"docs/project.md"],["PROJECT-ONLY","docs/only.md"]] as const};
+    expect(resolveSourceAwareAuthorityRefs(authority,[shared,"ORDER-ONLY"],{},[shared],[shared,"ORDER-ONLY"],["PROJECT-ONLY"]))
+      .toEqual({projectRefs:[shared,"PROJECT-ONLY"].sort(),orderRefs:[shared,"ORDER-ONLY"].sort()});
+    expect(()=>resolveSourceAwareAuthorityRefs(authority,[],{},[shared],[],[])).toThrow("mandatory Order authority is unavailable");
+    expect(()=>resolveSourceAwareAuthorityRefs(authority,[shared],{},[],[],["MISSING-PROJECT"])).toThrow("project-owned AuthorityRef is unavailable");
+    expect(resolveSourceAwareAuthorityRefs(authority,[shared,"ORDER-ONLY"],{[shared]:["ORDER-ONLY"]},[shared],[],[]))
+      .toEqual({projectRefs:[],orderRefs:[shared,"ORDER-ONLY"].sort()});
+  });
+  it("selects exact signed project or Order membership without current catalog fallback", () => {
+    const project = ArtifactRefSchema.parse({
+      id:"artifact_11111111-1111-4111-8111-111111111111",
+      workItemId:"work_11111111-1111-4111-8111-111111111111",
+      repositoryPath:"docs/project.md",role:"GOVERNANCE",authorityLayer:"P3",
+      sha256:"sha256:"+"a".repeat(64),gitCommit:"a".repeat(40),
+    });
+    const order = ArtifactRefSchema.parse({...project,
+      id:"artifact_22222222-2222-4222-8222-222222222222",
+      sha256:"sha256:"+"b".repeat(64),gitCommit:"b".repeat(40),
+      orderSource:{ref:"SHARED",ownerVersion:"GW-DOC-WORK-LIFECYCLE-V2",ranges:[[0,5]]},
+    });
+    expect(selectSignedAuthorityMember("SHARED",project.repositoryPath,["P3"],[order,project])).toBe(project);
+    expect(selectSignedAuthorityMember("SHARED",undefined,[],[project,order])).toBe(order);
+    expect(()=>selectSignedAuthorityMember("SHARED",project.repositoryPath,["P3"],[order])).toThrow("exact authority ArtifactRef");
+    expect(()=>selectSignedAuthorityMember("SHARED",project.repositoryPath,["P4"],[project,order])).toThrow("exact authority ArtifactRef");
+    expect(()=>selectSignedAuthorityMember("SHARED",project.repositoryPath,["P3"],[project,project,order])).toThrow("exact authority ArtifactRef");
+    expect(()=>selectSignedAuthorityMember("SHARED",undefined,[],[order,order])).toThrow("exact authority ArtifactRef");
+    expect(()=>selectSignedAuthorityMember("MISSING",undefined,[],[project,order])).toThrow("unresolved explicit AuthorityRef");
+    expect(selectSignedAuthorityMember("LEGACY",project.repositoryPath,["P3"],[project])).toBe(project);
   });
 });

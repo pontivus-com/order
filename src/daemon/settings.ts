@@ -1,8 +1,14 @@
-import { existsSync } from "node:fs";
+import { isWorkItemRootAccessFailure } from "../shell/work-item-source.ts";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  AbsoluteDirectoryPathSchema,
+  ConnectRepositorySchema,
   InstallationReadinessSchema,
+  UpdateRepositoryGitIdentitySchema,
+  admittedGitIdentityValue,
+  type UpdateRepositoryGitIdentity,
   MigrateWorkItemDocumentRootSchema,
   OrderConfigSchema,
   type ConnectedRepositoryState,
@@ -17,6 +23,7 @@ import {
   type UpdateReferenceRoots,
   type WorkItemId,
 } from "../core/contracts.ts";
+import { readCurrentOrderAuthorityCatalog } from "../shell/authority-catalog.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
 import {
   proveConfiguredDirectoryRoots,
@@ -25,9 +32,15 @@ import {
 } from "../shell/config.ts";
 import {
   listAvailableOpenCodeModels,
+  usableActiveOpenCodeAccount,
 } from "../shell/opencode.ts";
 import {
-  readValidatedProjectManifestSnapshot,
+  readProjectManifestSnapshot,
+  inspectProjectManifestBootstrap,
+  prepareProjectRootForInstall,
+  restoreInstallerManifest,
+  legacyProjectManifestPresent,
+  type InstallerManifestCustody,
 } from "../shell/project.ts";
 import {
   activateWorkItemsRootManifest,
@@ -38,7 +51,7 @@ import {
   verifyWorkItemsRootMigration,
   type StagedWorkItemsRootMigration,
 } from "../shell/project-config.ts";
-import { proveRepositoryRoot } from "../shell/repository.ts";
+import { proveRepositoryRoot, repositoryLocalIdentity, repairRepositoryLocalIdentity, restoreRepositoryLocalIdentity } from "../shell/repository.ts";
 import {
   loadRunsForWorkItem,
   loadWorkItems,
@@ -100,7 +113,9 @@ const executionWorkItemExistsForRepository = (
 
 const repositoryState = async (
   repositoryRoot: string,
+  inspectCandidate = false,
 ): Promise<ConnectedRepositoryState> => {
+  let gitIdentity: ConnectedRepositoryState["gitIdentity"] = null;
   if (!existsSync(repositoryRoot)) {
     return {
       repositoryRoot,
@@ -108,6 +123,8 @@ const repositoryState = async (
       projectId: null,
       workItemsRoot: null,
       manifestSha256: null,
+      gitIdentity,
+      bootstrapManifestSha256: null,
       attention: ["REPOSITORY_UNAVAILABLE"],
     };
   }
@@ -121,6 +138,8 @@ const repositoryState = async (
         projectId: null,
         workItemsRoot: null,
         manifestSha256: null,
+      gitIdentity,
+      bootstrapManifestSha256: null,
         attention: ["REPOSITORY_IDENTITY_INVALID"],
       };
     }
@@ -131,34 +150,48 @@ const repositoryState = async (
       projectId: null,
       workItemsRoot: null,
       manifestSha256: null,
+      gitIdentity,
+      bootstrapManifestSha256: null,
       attention: ["REPOSITORY_IDENTITY_INVALID"],
     };
   }
 
+  try { gitIdentity = await repositoryLocalIdentity(repositoryRoot); } catch { /* unavailable observation, not structural failure */ }
   const manifestPath = join(repositoryRoot, "pontivus-order.toml");
-  if (!existsSync(manifestPath)) {
+  const manifest = lstatSync(manifestPath,{throwIfNoEntry:false});
+  const legacy = legacyProjectManifestPresent(repositoryRoot) ? {} : undefined;
+  if (manifest === undefined && legacy === undefined) {
+    let bootstrap: Awaited<ReturnType<typeof inspectProjectManifestBootstrap>> | null = null;
+    if (inspectCandidate) {
+      try { bootstrap = await inspectProjectManifestBootstrap(repositoryRoot); } catch { /* no eligible bootstrap */ }
+    }
     return {
-      repositoryRoot,
-      status: "ATTENTION",
-      projectId: null,
-      workItemsRoot: null,
-      manifestSha256: null,
-      attention: ["PROJECT_MANIFEST_MISSING"],
+      repositoryRoot, status:"ATTENTION",
+      projectId:bootstrap?.manifest.projectId ?? null,
+      workItemsRoot:bootstrap?.manifest.workItems.root ?? null,
+      manifestSha256:null, gitIdentity, bootstrapManifestSha256:bootstrap?.sha256 ?? null,
+      attention:["PROJECT_MANIFEST_MISSING"],
     };
+  }
+  if (manifest?.isFile() !== true || legacy !== undefined) {
+    return {repositoryRoot,status:"ATTENTION",projectId:null,workItemsRoot:null,
+      manifestSha256:null,gitIdentity,bootstrapManifestSha256:null,attention:["PROJECT_MANIFEST_INVALID"]};
   }
 
   try {
-    const snapshot = await readValidatedProjectManifestSnapshot(repositoryRoot);
+    const snapshot = readProjectManifestSnapshot(repositoryRoot);
     return {
       repositoryRoot,
       status: "READY",
       projectId: snapshot.manifest.projectId,
       workItemsRoot: snapshot.manifest.workItems.root,
       manifestSha256: snapshot.sha256,
+      gitIdentity,
+      bootstrapManifestSha256: null,
       attention: [],
     };
   } catch (error) {
-    const workItemsRootInvalid =
+    const workItemsRootInvalid = isWorkItemRootAccessFailure(error) ||
       typeof error === "object" &&
       error !== null &&
       "issues" in error &&
@@ -172,15 +205,20 @@ const repositoryState = async (
       projectId: null,
       workItemsRoot: null,
       manifestSha256: null,
+      gitIdentity,
+      bootstrapManifestSha256: null,
       attention: [workItemsRootInvalid ? "WORKITEM_ROOT_INVALID" : "PROJECT_MANIFEST_INVALID"],
     };
   }
 };
 
+export const inspectRepositoryCandidate = async (root: string): Promise<ConnectedRepositoryState> =>
+  repositoryState(AbsoluteDirectoryPathSchema.parse(root),true);
+
 export const connectedRepositoryStates = async (
   config: OrderConfig,
 ): Promise<readonly ConnectedRepositoryState[]> => {
-  const states = await Promise.all(config.repositoryRoots.map(repositoryState));
+  const states = await Promise.all(config.repositoryRoots.map(root => repositoryState(root)));
   const counts = new Map<string, number>();
   for (const state of states) {
     if (state.status === "READY" && state.projectId !== null) {
@@ -197,6 +235,8 @@ export const connectedRepositoryStates = async (
           projectId: null,
           workItemsRoot: null,
           manifestSha256: null,
+          gitIdentity: state.gitIdentity,
+          bootstrapManifestSha256: null,
           attention: ["PROJECT_MANIFEST_INVALID" as const],
         }
       : state
@@ -220,36 +260,25 @@ const referenceRootsAreReady = (config: OrderConfig): boolean => {
   }
 };
 
-const modelWorkspace = (
-  runtime: CoordinatorRuntime,
-  readyRoots: readonly string[],
-): string => readyRoots[0] ?? runtime.stateRoot;
-
 export const availableOpenCodeModels = async (
   owner: CoordinatorRuntimeOwner,
 ): Promise<readonly OpenCodeModelRef[]> => {
   const runtime = owner.current;
-  const roots = await readyRepositoryRoots(runtime.config);
-  return listAvailableOpenCodeModels(
-    runtime.stateRoot,
-    modelWorkspace(runtime, roots),
-    runtime.environment,
-  );
+  return listAvailableOpenCodeModels(runtime.stateRoot, runtime.environment);
 };
 
 const providerReadinessBlockers = async (
   owner: CoordinatorRuntimeOwner,
-  readyRoots: readonly string[],
 ): Promise<readonly InstallationReadiness["blockers"][number][]> => {
   const runtime = owner.current;
   const blockers: InstallationReadiness["blockers"][number][] = [];
-  const accounts = await openCodeAccountState(runtime);
-  const active = accounts.activeAccountId === null
-    ? null
-    : accounts.accounts.find((account) => account.id === accounts.activeAccountId) ?? null;
-  const usableAccount = active?.status.status === "READY";
+  const accounts = await openCodeAccountState(runtime).catch(()=>null);
+  const usableAccount = accounts !== null &&
+    usableActiveOpenCodeAccount(accounts.accounts)?.id === accounts.activeAccountId && accounts.activeAccountId !== null;
 
-  if (!usableAccount) {
+  if (accounts === null) {
+    blockers.push("OPENCODE_ACCOUNT_OBSERVATION_FAILED");
+  } else if (!usableAccount) {
     blockers.push("OPENCODE_ACCOUNT_REQUIRED");
   }
 
@@ -259,7 +288,6 @@ const providerReadinessBlockers = async (
     try {
       const models = await listAvailableOpenCodeModels(
         runtime.stateRoot,
-        modelWorkspace(runtime, readyRoots),
         runtime.environment,
       );
       if (!models.some((model) =>
@@ -269,21 +297,21 @@ const providerReadinessBlockers = async (
         blockers.push("MODEL_INVALID");
       }
     } catch {
-      blockers.push("MODEL_INVALID");
+      blockers.push("OPENCODE_MODEL_OBSERVATION_FAILED");
     }
   }
 
   return blockers;
 };
 
+const orderAuthorityAvailable = async (): Promise<boolean> =>
+  readCurrentOrderAuthorityCatalog().then(()=>true,()=>false);
+
 export const installationReadiness = async (
   owner: CoordinatorRuntimeOwner,
 ): Promise<InstallationReadiness> => {
   const runtime = owner.current;
   const repositories = await connectedRepositoryStates(runtime.config);
-  const readyRoots = repositories
-    .filter((state) => state.status === "READY")
-    .map((state) => state.repositoryRoot);
   const blockers: InstallationReadiness["blockers"][number][] = [];
 
   if (runtime.config.repositoryRoots.length === 0) {
@@ -292,11 +320,19 @@ export const installationReadiness = async (
     blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
   }
 
+  if (repositories.some(state => state.status === "READY" &&
+      (state.gitIdentity === null ||
+       admittedGitIdentityValue(state.gitIdentity.authorNameValues) === null ||
+       admittedGitIdentityValue(state.gitIdentity.authorEmailValues) === null))) {
+    blockers.push("REPOSITORY_GIT_IDENTITY_REQUIRED");
+  }
+
+  if (!await orderAuthorityAvailable()) blockers.push("ORDER_AUTHORITY_REQUIRED");
   if (!referenceRootsAreReady(runtime.config)) {
     blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
 
-  blockers.push(...await providerReadinessBlockers(owner, readyRoots));
+  blockers.push(...await providerReadinessBlockers(owner));
 
   return InstallationReadinessSchema.parse({
     ready: blockers.length === 0,
@@ -314,16 +350,17 @@ const affectedProductiveBlockers = async (
   if (!runtime.config.repositoryRoots.includes(repositoryRoot)) {
     blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
   } else {
-    const state = await repositoryState(repositoryRoot);
-    if (state.status !== "READY") {
+    const state = (await connectedRepositoryStates(runtime.config))
+      .find(candidate => candidate.repositoryRoot === repositoryRoot);
+    if (state?.status !== "READY") {
       blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
     }
   }
+  if (!await orderAuthorityAvailable()) blockers.push("ORDER_AUTHORITY_REQUIRED");
   if (includeReferenceRoots && !referenceRootsAreReady(runtime.config)) {
     blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
-  const readyRoots = await readyRepositoryRoots(runtime.config);
-  blockers.push(...await providerReadinessBlockers(owner, readyRoots));
+  blockers.push(...await providerReadinessBlockers(owner));
   return [...new Set(blockers)];
 };
 
@@ -352,8 +389,9 @@ export const requireStageRunReadiness = async (
 export const executionReadyRepositoryRoots = async (
   owner: CoordinatorRuntimeOwner,
 ): Promise<readonly string[]> => {
+  if (!await orderAuthorityAvailable()) return [];
   const readyRoots = await readyRepositoryRoots(owner.current.config);
-  const providerBlockers = await providerReadinessBlockers(owner, readyRoots);
+  const providerBlockers = await providerReadinessBlockers(owner);
   return providerBlockers.length === 0 ? readyRoots : [];
 };
 
@@ -437,6 +475,29 @@ const beginSettingsMutation = (
   return runtime;
 };
 
+export const updateRepositoryGitIdentity = async (
+  owner: CoordinatorRuntimeOwner, input: UpdateRepositoryGitIdentity,
+): Promise<ConnectedRepositoryState> => {
+  const command = UpdateRepositoryGitIdentitySchema.parse(input);
+  const runtime = beginSettingsMutation(owner);
+  try {
+    const current = readOrderConfigState(runtime.stateRoot);
+    if (current.sha256 !== command.expectedConfigSha256 ||
+        JSON.stringify(current.config) !== JSON.stringify(runtime.config))
+      throw new TypeError("Order configuration changed since it was loaded");
+    if (!current.config.repositoryRoots.includes(command.repositoryRoot))
+      throw new TypeError("configured repository does not exist");
+    const observed = await repairRepositoryLocalIdentity(command.repositoryRoot,
+      command.expectedGitIdentity, command.authorName, command.authorEmail);
+    const state = await repositoryState(command.repositoryRoot);
+    if (JSON.stringify(state.gitIdentity) !== JSON.stringify(observed))
+      throw new TypeError("Git identity changed after repair; inspect repository Settings");
+    return state;
+  } finally {
+    owner.settingsMutationActive = false;
+  }
+};
+
 const proposedRuntime = (
   current: CoordinatorRuntime,
   config: OrderConfig,
@@ -456,12 +517,13 @@ export type SettingsActivationResult = Readonly<{
   readiness: InstallationReadiness;
 }>;
 
-const activateConfiguration = async (
+const activateConfigurationUnlocked = async (
   owner: CoordinatorRuntimeOwner,
+  oldRuntime: CoordinatorRuntime,
   expectedConfigSha256: OrderConfigState["sha256"],
   proposed: OrderConfig,
+  requireCandidate: () => Promise<void> = async () => {},
 ): Promise<SettingsActivationResult> => {
-  const oldRuntime = beginSettingsMutation(owner);
   const oldSchedulerStopped = oldRuntime.schedulerStopped;
   const oldState = readOrderConfigState(oldRuntime.stateRoot);
   let candidate: CoordinatorRuntime | null = null;
@@ -485,7 +547,9 @@ const activateConfiguration = async (
     await stopCoordinatorScheduler(oldRuntime);
     candidate = proposedRuntime(oldRuntime, canonical);
     candidate.schedulerStopped = true;
+    await requireCandidate();
     await reconcileSources(candidate, candidateRoots);
+    await requireCandidate();
 
     const write = writeOrderConfigExpected(
       oldRuntime.stateRoot,
@@ -499,6 +563,7 @@ const activateConfiguration = async (
     owner.current = candidate;
 
     const readiness = await installationReadiness(owner);
+    await requireCandidate();
     await startCoordinatorScheduler(
       candidate,
       () => runReadyCoordinatorTick(owner),
@@ -535,36 +600,92 @@ const activateConfiguration = async (
       ).catch(() => undefined);
     }
     throw error;
-  } finally {
-    owner.settingsMutationActive = false;
   }
+};
+
+const activateConfiguration = async (
+  owner: CoordinatorRuntimeOwner,
+  expectedConfigSha256: OrderConfigState["sha256"],
+  proposed: OrderConfig,
+): Promise<SettingsActivationResult> => {
+  const runtime = beginSettingsMutation(owner);
+  try { return await activateConfigurationUnlocked(owner,runtime,expectedConfigSha256,proposed); }
+  finally { owner.settingsMutationActive = false; }
 };
 
 export const connectRepository = async (
   owner: CoordinatorRuntimeOwner,
   input: ConnectRepository,
 ): Promise<SettingsActivationResult> => {
-  const current = orderConfigState(owner);
-  if (current.sha256 !== input.expectedConfigSha256) {
-    throw new TypeError("Order configuration changed since it was loaded");
-  }
-  const proven = await proveRepositoryRoot(input.repositoryRoot);
-  if (proven !== input.repositoryRoot) {
-    throw new TypeError("connected repository must be supplied as its exact canonical Git root");
-  }
-  await readValidatedProjectManifestSnapshot(proven);
-  if (current.config.repositoryRoots.includes(proven)) {
-    throw new TypeError("repository is already connected");
-  }
-  assertNoOverlap([...current.config.repositoryRoots, proven], current.config.referenceRoots);
-  return activateConfiguration(
-    owner,
-    input.expectedConfigSha256,
-    OrderConfigSchema.parse({
-      ...current.config,
-      repositoryRoots: [...current.config.repositoryRoots, proven],
-    }),
-  );
+  const runtime = beginSettingsMutation(owner);
+  let manifestCustody: InstallerManifestCustody | null = null;
+  let writtenIdentity: ConnectedRepositoryState["gitIdentity"] = null;
+  try {
+    const command = ConnectRepositorySchema.parse(input);
+    const current = readOrderConfigState(runtime.stateRoot);
+    if (current.sha256 !== command.expectedConfigSha256 ||
+        JSON.stringify(current.config) !== JSON.stringify(runtime.config))
+      throw new TypeError("Order configuration changed since it was loaded");
+    const root = command.repositoryRoot;
+    if (await proveRepositoryRoot(root) !== root)
+      throw new TypeError("connected repository must be supplied as its exact canonical Git root");
+    if (current.config.repositoryRoots.includes(root)) throw new TypeError("repository is already connected");
+    for (const other of [runtime.stateRoot,...current.config.repositoryRoots,...current.config.referenceRoots])
+      if (canonicalAbsolutePathIsWithinRoot(root,other) || canonicalAbsolutePathIsWithinRoot(other,root))
+        throw new TypeError("repository roots must remain path-disjoint");
+    const before = await inspectRepositoryCandidate(root);
+    if (before.projectId === null || before.gitIdentity === null ||
+        JSON.stringify(before.gitIdentity) !== JSON.stringify(command.expectedGitIdentity) ||
+        before.manifestSha256 !== command.expectedManifestSha256 ||
+        before.bootstrapManifestSha256 !== command.createManifestSha256)
+      throw new TypeError("repository manifest or Git identity changed since consent; inspect again");
+    const connected = await connectedRepositoryStates(current.config);
+    if (connected.some(state => state.projectId === before.projectId))
+      throw new TypeError("projectId is already connected");
+    if (command.createManifestSha256 !== null) {
+      const prepared = await prepareProjectRootForInstall(root,custody=>{manifestCustody=custody;},
+        undefined,command.createManifestSha256);
+      if (prepared === null || prepared[1] === null) throw new TypeError("consented manifest was not created");
+    }
+    const admitted = readProjectManifestSnapshot(root);
+    if (admitted.sha256 !== (command.expectedManifestSha256 ?? command.createManifestSha256) ||
+        admitted.manifest.projectId !== before.projectId)
+      throw new TypeError("repository manifest changed before activation");
+    writtenIdentity = await repairRepositoryLocalIdentity(root,command.expectedGitIdentity,command.authorName,command.authorEmail);
+    const proposed = OrderConfigSchema.parse({...current.config,repositoryRoots:[...current.config.repositoryRoots,root]});
+    const requireCandidate = async (): Promise<void> => {
+      const observed = (await connectedRepositoryStates(proposed))
+        .find(state=>state.repositoryRoot===root);
+      if (observed?.status !== "READY" || observed.projectId !== admitted.manifest.projectId ||
+          observed.manifestSha256 !== admitted.sha256 ||
+          JSON.stringify(observed.gitIdentity) !== JSON.stringify(writtenIdentity))
+        throw new TypeError("repository setup drifted before configuration activation");
+    };
+    await requireCandidate();
+    return await activateConfigurationUnlocked(owner,runtime,command.expectedConfigSha256,proposed,requireCandidate);
+  } catch (error) {
+    const recovery: unknown[] = [];
+    let canRestore = false;
+    try {
+      const persisted = readOrderConfigState(runtime.stateRoot);
+      canRestore = owner.current === runtime && persisted.sha256 === input.expectedConfigSha256 &&
+        !persisted.config.repositoryRoots.includes(input.repositoryRoot);
+    } catch (failure) { recovery.push(failure); }
+    if ((writtenIdentity !== null || manifestCustody !== null) && !canRestore)
+      recovery.push(new TypeError("configuration activation state is uncertain; retained setup effects for explicit recovery"));
+    if (canRestore) {
+      if (writtenIdentity !== null) {
+        try { await restoreRepositoryLocalIdentity(input.repositoryRoot,input.expectedGitIdentity,writtenIdentity); }
+        catch (failure) { recovery.push(failure); }
+      }
+      if (manifestCustody !== null) {
+        try { restoreInstallerManifest(manifestCustody); } catch (failure) { recovery.push(failure); }
+      }
+    }
+    if (recovery.length > 0) throw new AggregateError([error,...recovery],
+      "repository setup recovery incomplete: "+recovery.map(String).join("; "));
+    throw error;
+  } finally { owner.settingsMutationActive = false; }
 };
 
 export const disconnectRepository = async (

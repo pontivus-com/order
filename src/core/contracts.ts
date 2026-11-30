@@ -212,12 +212,32 @@ export const OrderConfigStateSchema = z.strictObject({
   sha256: Sha256Schema,
 });
 
+export const RepositoryGitIdentitySchema = z.strictObject({
+  authorNameValues: z.array(z.string()).readonly(),
+  authorEmailValues: z.array(z.string()).readonly(),
+});
+export type RepositoryGitIdentity = Readonly<z.infer<typeof RepositoryGitIdentitySchema>>;
+export const GitIdentityValueSchema = z.string().min(1).refine(
+  value => value === value.trim() && !/[\u0000-\u001f\u007f-\u009f]/.test(value),
+  "Git identity requires a nonempty trimmed value without control characters",
+);
+export const gitIdentityValueStatus = (values: readonly string[]): "MISSING" | "VALID" | "INVALID" | "AMBIGUOUS" =>
+  values.length > 1 ? "AMBIGUOUS" :
+  values.length === 0 ? "MISSING" :
+  /[\u0000-\u001f\u007f-\u009f]/.test(values[0]!) ? "INVALID" :
+  values[0]!.trim().length === 0 ? "MISSING" :
+  !GitIdentityValueSchema.safeParse(values[0]!.trim()).success ? "INVALID" : "VALID";
+export const admittedGitIdentityValue = (values: readonly string[]): string | null =>
+  gitIdentityValueStatus(values) === "VALID" ? values[0]!.trim() : null;
+
 export const ConnectedRepositoryStateSchema = z.strictObject({
   repositoryRoot: AbsoluteDirectoryPathSchema,
   status: z.enum(["READY", "ATTENTION"]),
   projectId: ProjectIdSchema.nullable(),
   workItemsRoot: RepositoryPathSchema.nullable(),
   manifestSha256: Sha256Schema.nullable(),
+  gitIdentity: RepositoryGitIdentitySchema.nullable(),
+  bootstrapManifestSha256: Sha256Schema.nullable(),
   attention: z.array(z.enum([
     "REPOSITORY_UNAVAILABLE",
     "REPOSITORY_IDENTITY_INVALID",
@@ -230,9 +250,13 @@ export const ConnectedRepositoryStateSchema = z.strictObject({
 export const InstallationReadinessBlockerSchema = z.enum([
   "REPOSITORY_REQUIRED",
   "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
+  "REPOSITORY_GIT_IDENTITY_REQUIRED",
+  "ORDER_AUTHORITY_REQUIRED",
   "MODEL_INVALID",
   "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
   "OPENCODE_ACCOUNT_REQUIRED",
+  "OPENCODE_ACCOUNT_OBSERVATION_FAILED",
+  "OPENCODE_MODEL_OBSERVATION_FAILED",
 ]);
 
 export const InstallationReadinessSchema = z.strictObject({
@@ -247,7 +271,22 @@ export const InstallationReadinessSchema = z.strictObject({
 export const ConnectRepositorySchema = z.strictObject({
   expectedConfigSha256: Sha256Schema,
   repositoryRoot: AbsoluteDirectoryPathSchema,
+  expectedManifestSha256: Sha256Schema.nullable(),
+  createManifestSha256: Sha256Schema.nullable(),
+  expectedGitIdentity: RepositoryGitIdentitySchema,
+  authorName: GitIdentityValueSchema,
+  authorEmail: GitIdentityValueSchema,
+}).refine(value => (value.expectedManifestSha256 === null) !== (value.createManifestSha256 === null),
+  "connect requires exactly one existing or explicitly consented bootstrap manifest hash");
+
+export const UpdateRepositoryGitIdentitySchema = z.strictObject({
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  expectedConfigSha256: Sha256Schema,
+  expectedGitIdentity: RepositoryGitIdentitySchema,
+  authorName: GitIdentityValueSchema,
+  authorEmail: GitIdentityValueSchema,
 });
+export type UpdateRepositoryGitIdentity = Readonly<z.infer<typeof UpdateRepositoryGitIdentitySchema>>;
 
 export const DisconnectRepositorySchema = z.strictObject({
   expectedConfigSha256: Sha256Schema,
@@ -674,6 +713,36 @@ export const ArtifactRoleSchema = z.enum([
   "VERIFICATION_MATERIAL",
 ]);
 
+// Immutable installed Order material has a distinct semantic origin but
+// remains part of the existing ArtifactRef contract.
+export const OrderAuthoritySourceSchema = z.strictObject({
+  ref: AuthorityRefSchema.min(1),
+  ownerVersion: AuthorityRefSchema.regex(/^GW-DOC-.+-V[1-9]\d*$/),
+  ranges: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().positive()]).readonly())
+    .min(1).readonly().refine(ranges => ranges.every(([start, end], index) =>
+      Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end &&
+      (index === 0 || ranges[index - 1]![1] < start)),
+      "Order authority ranges must be sorted, nonempty and coalesced"),
+});
+
+// Derived distribution catalog; the semantic carrier remains ArtifactRef.
+export const OrderAuthorityCatalogSchema = z.strictObject({
+  version: z.literal(1),
+  gitCommit: GitCommitSchema,
+  entries: z.array(z.strictObject({
+    repositoryPath: RepositoryPathSchema,
+    authorityLayer: z.enum(["P1","P3","P4","P6"]),
+    sha256: Sha256Schema,
+    orderSource: OrderAuthoritySourceSchema,
+    conditional: z.array(z.strictObject({
+      requiresDefaults: z.array(z.enum(defaultRuleIds)).min(1).readonly(),
+      ranges: OrderAuthoritySourceSchema.shape.ranges,
+    })).readonly(),
+  })).min(1).readonly(),
+}).refine(catalog => unique(catalog.entries.map(entry=>entry.orderSource.ref)),
+  "duplicate Order catalog reference");
+export type OrderAuthorityCatalog = Readonly<z.infer<typeof OrderAuthorityCatalogSchema>>;
+
 export const ArtifactRefSchema = z.strictObject({
   id: ArtifactRefIdSchema,
   workItemId: WorkItemIdSchema,
@@ -682,6 +751,16 @@ export const ArtifactRefSchema = z.strictObject({
   authorityLayer: AuthorityLayerSchema.nullable(),
   sha256: Sha256Schema,
   gitCommit: GitCommitSchema.nullable(),
+  orderSource: OrderAuthoritySourceSchema.optional(),
+}).superRefine((artifact, ctx) => {
+  if (Object.hasOwn(artifact, "orderSource") && artifact.orderSource === undefined) {
+    ctx.addIssue({ code: "custom", message: "absent Order source must be omitted" });
+  }
+  if (artifact.orderSource !== undefined &&
+      (artifact.role !== "GOVERNANCE" || artifact.gitCommit === null ||
+       artifact.authorityLayer === null || !["P1", "P3", "P4", "P6"].includes(artifact.authorityLayer))) {
+    ctx.addIssue({ code: "custom", message: "Order authority requires governance role, source commit and admitted layer" });
+  }
 });
 
 export type AuthorityLayer = z.infer<typeof AuthorityLayerSchema>;
@@ -1391,23 +1470,8 @@ export const ProjectManifestSchema = z
       .default({ root: "docs/order/work-items" }),
   })
   .superRefine((value, ctx) => {
-    for (const [stage, refs] of Object.entries(value.stageAuthorityRefs)) {
-      for (const ref of refs ?? []) {
-        if (!Object.hasOwn(value.refs, ref)) {
-          ctx.addIssue({ code: "custom", path: ["stageAuthorityRefs", stage], message: `unresolved AuthorityRef: ${ref}` });
-        }
-      }
-    }
-    for (const [ref, dependencies] of Object.entries(value.refDependencies)) {
-      if (!Object.hasOwn(value.refs, ref)) {
-        ctx.addIssue({ code: "custom", path: ["refDependencies", ref], message: `unresolved AuthorityRef: ${ref}` });
-      }
-      for (const dependency of dependencies) {
-        if (!Object.hasOwn(value.refs, dependency)) {
-          ctx.addIssue({ code: "custom", path: ["refDependencies", ref], message: `unresolved AuthorityRef: ${dependency}` });
-        }
-      }
-    }
+    // Existence of stage/dependency refs is resolved against the admitted
+    // combined sources at productive admission, never by the structural grammar.
     const overrideIds = value.governance.overrides.map((rule) => rule.defaultRuleId);
     if (!unique(overrideIds)) {
       ctx.addIssue({ code: "custom", message: "duplicate governance override defaultRuleId" });
