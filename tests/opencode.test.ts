@@ -997,6 +997,7 @@ describe("OpenCode shell", () => {
       "diagnosticStderr",
       "model",
       "process",
+      "startupDeadline",
       "workspace",
     ]);
   });
@@ -1761,5 +1762,31 @@ materialRefs = ["AGENTS.md"]
     expect(recordValue.XDG_CACHE_HOME).toBe(join(state, "opencode", "cache"));
     expect(recordValue.OPENCODE_DB).toBe(join(state, "opencode", "opencode.db"));
     expect(recordValue.OPENAI_API_KEY).toBeNull();
+  });
+
+  it("requests identity encoding on control JSON without touching the event stream", () => {
+    const output = bunEval(`
+      const { providerControlRequestHeaders } = await import("./src/shell/opencode.ts");
+      const json = providerControlRequestHeaders("/api/skill", { Authorization: "Basic abc" });
+      const events = providerControlRequestHeaders("/api/event", { Accept: "text/event-stream" });
+      console.log(JSON.stringify({
+        jsonEncoding: json.get("accept-encoding"),
+        jsonAuthorization: json.get("authorization"),
+        eventEncoding: events.get("accept-encoding"),
+        eventAccept: events.get("accept"),
+      }));
+    `) as {
+      jsonEncoding: string | null;
+      jsonAuthorization: string | null;
+      eventEncoding: string | null;
+      eventAccept: string | null;
+    };
+
+    expect(output).toEqual({
+      jsonEncoding: "identity",
+      jsonAuthorization: "Basic abc",
+      eventEncoding: null,
+      eventAccept: "text/event-stream",
+    });
   });
 });

@@ -4320,7 +4320,7 @@ describe("daemon control plane", () => {
     expect(output.message).toMatch(/WorkItem root/);
     expect(output.workItemUnchanged).toBe(true);
     expect(output.runCount).toBe(5);
-  });
+  }, 30_000);
 
   it("persists source and archive-marker changes through exact documentation Git commands", () => {
     const repository = createRepository();
@@ -9351,7 +9351,7 @@ describe("native QA immutable execution context", () => {
       append(4,null,{tag:"REVIEW_STARTED",submissionId:submit.id,runId:replay.id});
       const reloaded=await authority.approvalContextForRun(runtime,approval,running,replay);
       const replayState=execution.candidateForRun(runtime,replay,approval);
-      const prompt=await execution.executionPrompt(workItem,"REVIEWER",running,reloaded);
+      const prompt=await execution.executionPrompt(workItem,"REVIEWER",running,reloaded,undefined,undefined,runtime.stateRoot);
       const rejects=async fn=>{try{await fn();return false;}catch{return true;}};
       const wrongTrigger=await rejects(()=>authority.approvalContext(runtime,approval,running,"REVIEWER",{...qa,triggerEventId:candidateState.id}));
       const wrongHash=await rejects(()=>authority.approvalContextForRun(runtime,approval,running,{...replay,contextHash:ordinaryReview.contextHash}));

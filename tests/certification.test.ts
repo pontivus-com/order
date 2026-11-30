@@ -1732,8 +1732,9 @@ describe("Order cross-boundary certification", () => {
     for (const mechanic of [
       "GIT_INDEX_FILE",
       '"read-tree", "HEAD"',
-      '"add", "--intent-to-add", "--all"',
+      '"add", "--all"',
       '"diff"',
+      '"--cached"',
       '"--binary"',
       '"--full-index"',
       "materializeStageInspectionWorkspace",

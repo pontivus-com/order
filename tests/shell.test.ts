@@ -648,6 +648,26 @@ describe("repository shell", () => {
     expect(parsed.patchSha256).toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 
+  it("captures tracked deletions in the exact candidate patch", () => {
+    const root = tempDir("order-deletion-capture-");
+    initGitRepo(root);
+    rmSync(join(root, "nested", "AGENTS.md"));
+    writeFileSync(join(root, "file.txt"), "changed\n");
+
+    const result = JSON.parse(bunEval(`
+      const repo = await import("./src/shell/repository.ts");
+      const capture = await repo.captureCandidate(${JSON.stringify(root)});
+      console.log(JSON.stringify({
+        changedPaths: capture.changedPaths,
+        patch: new TextDecoder().decode(capture.patch),
+      }));
+    `, process.cwd())) as { changedPaths: string[]; patch: string };
+
+    expect(result.changedPaths).toEqual(["file.txt", "nested/AGENTS.md"]);
+    expect(result.patch).toContain("deleted file mode 100644");
+    expect(result.patch).toContain("b/nested/AGENTS.md");
+  });
+
   it("captures outer-repository files without traversing an untracked nested repository", () => {
     const root = tempDir("order-nested-repository-");
     initGitRepo(root);
