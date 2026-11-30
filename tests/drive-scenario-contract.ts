@@ -12,6 +12,7 @@ const turnShape = {
   requiredContext: z.array(z.string().min(1)).default([]),
   forbiddenContext: z.array(z.string().min(1)),
   steps: z.array(stepSchema),
+  forbiddenTools: z.array(z.string().min(1)).default([]),
   finalEvents: z.array(RunEventPayloadSchema).min(1).default(defaultEvents),
   rawOutput: z.string().optional(),
   fault: z.enum(["disconnect","stall"]).optional(),

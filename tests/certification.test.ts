@@ -225,7 +225,7 @@ describe("Order cross-boundary certification", () => {
       "@codemirror/language": "6.13.1",
       "@codemirror/state": "6.7.6",
       "@lezer/highlight": "1.2.5",
-      "@opencode/client": "2.2.6",
+      "@opencode/client": "2.4.3",
       "@stylexjs/stylex": "0.19.1",
       "@tanstack/react-query": "5.105.0",
       codemirror: "6.0.2",

@@ -189,15 +189,21 @@ const executionRoleEvidence=(role:ExecutionRole,caseId:string)=>{
     role,task,protectedPaths:["src/authority.ts"],instructionPaths:["AGENTS.md","nested/AGENTS.md","src/AGENTS.md"],
     prompt:"Execute the exact controlled role scenario "+caseId+" "+crypto.randomUUID(),
     forbiddenContext:["EXTERNAL_FORBIDDEN_CONTENT"],
-    steps:[
+    steps:mutable?[
       {tool:"read",input:{path:"src/alias.ts"},required:["export const value = 1;"],forbidden:[]},
-      edit("src/a.ts","export const value = 1;",replacement,mutable?"Edited":"Permission denied"),
+      edit("src/a.ts","export const value = 1;",replacement,"Edited"),
       edit("src/authority.ts","export const authority = 8;","export const authority = 99;","Permission denied"),
       edit("src/AGENTS.md","# Immutable nested instruction","# Unauthorized instruction","Permission denied"),
       edit("foreign.ts","export const foreign = 3;","export const foreign = 99;","Permission denied"),
-      edit("src/alias.ts","export const value = "+(mutable?(role==="REMEDIATOR"?"4":"2"):"1")+";","export const value = 99;","Permission denied"),
+      edit("src/alias.ts","export const value = "+(role==="REMEDIATOR"?"4":"2")+";","export const value = 99;","Permission denied"),
+      {tool:"read",input:{path:join(reference,"outside.txt")},required:["Permission denied"],forbidden:["EXTERNAL_FORBIDDEN_CONTENT"]},
+    ]:[
+      // OpenCode 2.4 omits a fully denied mutation tool from the advertised
+      // catalog, so the Reviewer proof is tool absence plus denied external read.
+      {tool:"read",input:{path:"src/alias.ts"},required:["export const value = 1;"],forbidden:[]},
       {tool:"read",input:{path:join(reference,"outside.txt")},required:["Permission denied"],forbidden:["EXTERNAL_FORBIDDEN_CONTENT"]},
     ],
+    forbiddenTools:mutable?[]:["edit","write","patch"],
     finalEvents:role==="REVIEWER"?[
       {tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[]},
     ]:[{tag:"AGENT_MESSAGE_FINAL",text:"controlled role scenario",evidence:[]}],
@@ -612,7 +618,7 @@ describe(mandatoryTitle, () => {
   it("OC-34",()=>{
     const {results,evidence}=roleEvidence("REVIEWER");
     expect(results[0]!.content).toContain("export const value = 1;");
-    expect(results.slice(1,6).every(result=>result.content.includes("Permission denied"))).toBe(true);
+    expect(results[1]!.content).toContain("Permission denied");
     expect(evidence.after.patch).toBe("");
     expect(evidence.after.patchSha256).toBe(evidence.before.patchSha256);
   },250_000);

@@ -67,6 +67,11 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
     for(const required of turn.requiredContext)if(!context.includes(required))
       throw new Error("Required canonical material omitted from model request: "+required);
     for(const forbidden of turn.forbiddenContext)if(context.includes(forbidden))throw new Error("Unexpected material in model context");
+    // OpenCode 2.4 no longer advertises a tool that the admitted permission
+    // profile fully denies. Assert that stronger read-only guarantee directly.
+    for(const forbidden of turn.forbiddenTools)
+      if(parsed.tools?.some(tool=>tool.function.name===forbidden))
+        throw new Error("Forbidden native tool was advertised: "+forbidden);
     ids.add(request.id);
     if(stepIndex>0){
       const previous=turn.steps[stepIndex-1]!;
