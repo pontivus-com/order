@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Share exact explicit-reference origin selection and signed authority membership across current stage resolution, task admission and criterion observation. Reject wrong-layer, ambiguous or missing signed members without falling back to the installed catalog. Final verification remains outstanding.
+
 - Implement bounded source-aware authority selectors, conditional inherited P1 clauses, stage-specific current P6 applicability and independent installed authoring pin closure. Extend exact projection/custody test source; execution remains outstanding.
 
 - Separate the current P6 source-binding, authority-decision, productive-admission, signed-execution and Acceptance clauses at their existing canonical owner; declare the five explicit concern references and reconcile the current v5 database contract. Selector and final verification closure remain outstanding.

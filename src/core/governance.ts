@@ -163,6 +163,43 @@ export const resolveAuthorityRefClosure = (
   return [...visited].sort();
 };
 
+// Explicit references use an exact project binding when declared. Only its
+// absence permits an admitted Order binding. Mandatory Order selection is
+// deliberately separate; the same spelling may independently select both.
+export const explicitAuthorityOrigin = (
+  ref: AuthorityRef,
+  projectPath: RepositoryPath | undefined,
+  admittedOrderRefs: readonly AuthorityRef[],
+): "PROJECT" | "ORDER" => {
+  if (projectPath !== undefined) return "PROJECT";
+  if (admittedOrderRefs.includes(ref)) return "ORDER";
+  throw new TypeError("unresolved explicit AuthorityRef: " + ref);
+};
+
+// Signed selection consumes only the signed manifest and original member
+// set. The caller supplies the exact project layers admitted by that
+// manifest's repository-pattern law; no current source lookup is permitted.
+export const selectSignedAuthorityMember = (
+  ref: AuthorityRef,
+  projectPath: RepositoryPath | undefined,
+  projectLayers: readonly NonNullable<ArtifactRef["authorityLayer"]>[],
+  signed: readonly ArtifactRef[],
+): ArtifactRef => {
+  const governance = signed.filter(member =>
+    member.role === "GOVERNANCE" && member.authorityLayer !== null);
+  const orderRefs = governance.flatMap(member =>
+    member.orderSource === undefined ? [] : [member.orderSource.ref]);
+  const origin = explicitAuthorityOrigin(ref, projectPath, orderRefs);
+  const matches = governance.filter(member =>
+    origin === "PROJECT"
+      ? member.orderSource === undefined && member.repositoryPath === projectPath &&
+        member.authorityLayer !== null && projectLayers.includes(member.authorityLayer)
+      : member.orderSource?.ref === ref);
+  if (matches.length !== 1)
+    throw new TypeError("signed reference does not resolve to an exact authority ArtifactRef: " + ref);
+  return matches[0]!;
+};
+
 // Resolve by declared selection purpose before deduplicating any ref spelling.
 export const resolveSourceAwareAuthorityRefs = (
   authority: Pick<ResolvedProjectAuthority,"authorityRefs">,
@@ -172,7 +209,7 @@ export const resolveSourceAwareAuthorityRefs = (
   explicit: readonly AuthorityRef[],
   projectOnly: readonly AuthorityRef[],
 ): Readonly<{projectRefs:readonly AuthorityRef[];orderRefs:readonly AuthorityRef[]}> => {
-  const project=new Set(authority.authorityRefs.map(([ref])=>ref));
+  const project=new Map(authority.authorityRefs);
   const order=new Set(catalogRefs);
   const projectRefs=new Set<AuthorityRef>();
   const orderRefs=new Set<AuthorityRef>();
@@ -187,9 +224,8 @@ export const resolveSourceAwareAuthorityRefs = (
   const mandatoryDependencies=mandatoryOrder.flatMap(ref=>dependencies[ref]??[]);
   const closure=resolveAuthorityRefClosure(authority,dependencies,[...explicit,...projectOnly,...mandatoryDependencies],catalogRefs);
   for(const ref of closure){
-    if(project.has(ref))projectRefs.add(ref);
-    else if(order.has(ref))orderRefs.add(ref);
-    else throw new TypeError("unresolved explicit AuthorityRef: "+ref);
+    if(explicitAuthorityOrigin(ref,project.get(ref),catalogRefs)==="PROJECT")projectRefs.add(ref);
+    else orderRefs.add(ref);
   }
   return {projectRefs:[...projectRefs].sort(),orderRefs:[...orderRefs].sort()};
 };

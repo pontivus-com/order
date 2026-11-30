@@ -56,6 +56,7 @@ import {
   projectAuthorityForSources,
   resolveProjectAuthority,
   resolveSourceAwareAuthorityRefs,
+  selectSignedAuthorityMember,
   type PreSignoffStage,
   type ResolvedProjectAuthority,
   priorStagesForStage,
@@ -241,6 +242,19 @@ export const observeApprovalHistory = (
   return loadApprovalsForWorkItem(runtime.database, workItemId);
 };
 
+// Resolve explicit signed membership with the immutable manifest's actual
+// pattern/layer law, not a current manifest, working tree or catalog.
+const signedAuthorityMember = (
+  manifest: ProjectManifest, signed: readonly ArtifactRef[], ref: AuthorityRef,
+): ArtifactRef => {
+  const path = manifest.refs[ref];
+  const layers = path === undefined ? [] :
+    (["p1","p2","p3","p4","p5","p6"] as const)
+      .filter(layer => manifest.authority[layer].some(pattern => repositoryPatternMatches(pattern,path)))
+      .map(authorityLayerForManifestLayer);
+  return selectSignedAuthorityMember(ref,path,layers,signed);
+};
+
 const signedCriterionResolver = async (
   runtime: CoordinatorRuntime,
   approval: Approval,
@@ -258,14 +272,7 @@ const signedCriterionResolver = async (
   } catch (error) {
     throw new TypeError("signed project manifest is invalid", { cause: error });
   }
-  return (ref) => {
-    const path = manifest.refs[ref];
-    const matches = signed.filter(value => value.role === "GOVERNANCE" &&
-      (path === undefined ? value.orderSource?.ref === ref :
-        value.orderSource === undefined && value.repositoryPath === path));
-    if (matches.length !== 1) throw new TypeError("signed criterion does not resolve to an exact authority ArtifactRef");
-    return matches[0]!;
-  };
+  return ref => signedAuthorityMember(manifest,signed,ref);
 };
 
 export const observeApprovalArtifacts = async (
@@ -1275,11 +1282,7 @@ export const validateTaskDefinitions = async (
       }
     }
     for (const authorityRef of [...task.acceptanceRefs, ...task.authorityRefs]) {
-      const path = manifest.refs[authorityRef];
-      const matches = closureArtifacts.filter(artifact=>artifact.role==="GOVERNANCE" &&
-        (path===undefined ? artifact.orderSource?.ref===authorityRef :
-          artifact.orderSource===undefined && artifact.repositoryPath===path));
-      if (matches.length!==1) throw new TypeError("signed task references unresolved material authority: "+authorityRef);
+      signedAuthorityMember(manifest,closureArtifacts,authorityRef);
     }
     for (const path of task.changeSurface) {
       if (!task.scope.some((pattern) => repositoryPatternMatches(pattern, path))) {
