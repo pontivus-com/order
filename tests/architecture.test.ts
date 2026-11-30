@@ -2234,6 +2234,35 @@ describe("architecture fitness", () => {
     }
   });
 
+  it("enforces the registered verification level for every test owner", () => {
+    const remediationPath =
+      "docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-specification.md";
+    if (!existsSync(join(repositoryRoot, remediationPath))) return;
+    const source = sourceText(remediationPath);
+    const blocks = [...source.matchAll(/^~~~uat-test-levels\r?\n([\s\S]*?)^~~~$/gm)];
+    if (blocks.length !== 1) throw new Error("exactly one verification level registry is required");
+    const registered = new Map<string, string>();
+    for (const line of blocks[0]![1]!.trimEnd().split("\n")) {
+      const match = /^(L[0-4])\t(tests\/[^\t]+)$/.exec(line);
+      if (!match?.[1] || !match[2]) throw new Error("malformed verification level row: " + line);
+      const [, level, path] = match;
+      if (registered.has(path)) throw new Error("test owner registered twice: " + path);
+      registered.set(path, level);
+    }
+    const owners = [
+      ...readdirSync(join(repositoryRoot, "tests"), { withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".test.ts"))
+        .map((entry) => "tests/" + entry.name),
+      "tests/browser.spec.ts",
+      "tests/run-required-verification.ts",
+      "tests/run-required-gate.ts",
+    ].sort();
+    const unregistered = owners.filter((path) => !registered.has(path));
+    const missing = [...registered.keys()].filter((path) => !owners.includes(path)).sort();
+    if (unregistered.length !== 0) throw new Error("test owners without a registered level: " + unregistered.join(", "));
+    if (missing.length !== 0) throw new Error("registered test owners that no longer exist: " + missing.join(", "));
+  });
+
   it("enforces single-owned campaign state and pre-delivery foundation ancestry", () => {
     const campaignPlanPath =
       "docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/0.6.0-design-campaign-plan.md";
