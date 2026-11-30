@@ -1,7 +1,7 @@
 // Test-only outer evidence boundary. The manifest-owned test gate is invoked
 // once through the production shell; no recursive/full-suite second run.
 import { createHash } from "node:crypto";
-import { appendFileSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { canonicalJson } from "../src/core/canonical.ts";
@@ -31,6 +31,9 @@ async function main():Promise<void>{
   const rel=relative(root,temp);
   if(!rel||(!isAbsolute(rel)&&rel!==".."&&!rel.startsWith(".."+sep)))throw new Error("gate scratch must be outside candidate");
   const scratch=mkdtempSync(join(temp,"order-required-gate-"));
+  // Publish the invocation-owned directory before any gate effect, so even
+  // a thrown startup error or timeout leaves diagnostic evidence uploadable.
+  if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,"report_dir="+scratch+"\n");
   const manifest=await loadValidatedProjectManifest(root);
   const gate=manifest.verification.test;
   if(!gate||canonicalJson(gate.argv)!==canonicalJson(["bun","tests/run-required-verification.ts"])||
@@ -39,6 +42,9 @@ async function main():Promise<void>{
     ...requiredOpenCodeCaseNames,...requiredInstallerCaseNames];
   const started=Date.now();
   const result=await runVerificationGate(root,manifest,"test",{...process.env,TMPDIR:scratch});
+  writeFileSync(join(scratch,"gate-result.json"),JSON.stringify({head,exitCode:result.exitCode,timedOut:result.timedOut,cancelled:result.cancelled},null,2));
+  writeFileSync(join(scratch,"gate-stdout.txt"),result.stdout);
+  writeFileSync(join(scratch,"gate-stderr.txt"),result.stderr);
   process.stdout.write(result.stdout);
   process.stderr.write(result.stderr);
   const after=await captureCandidate(root);
@@ -60,7 +66,7 @@ async function main():Promise<void>{
   const required={...identity,reportSha256:createHash("sha256").update(bytes).digest("hex"),
     node:"v26.13.0",bun:"1.4.4",openCodeVersion:"opencode v2.2.6",driveVersion:"2.4.1",effectVersion:"4.0.1",expected,actual};
   if(canonicalJson(certification)!==canonicalJson(required))throw new Error("inner certification evidence mismatch");
-  if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,"report_dir="+reportDir+"\n");
+  // Successful certification remains inside the same invocation-owned directory.
   console.log(JSON.stringify({gate:"test",reportDir,head,exitCode:result.exitCode,reportSha256:required.reportSha256}));
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

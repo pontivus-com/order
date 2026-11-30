@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Correct the frozen v4 fixture source syntax, preserve required-gate failure diagnostics in the outer invocation directory, inherit exact candidate and browser environment, and align the current SQLite initialization version.
+
 - Invoke the mandatory certification command exactly once through the manifest test gate in PR/release, bind the inner report independently, provision Chromium before the mandatory test and compare release retry policy using trusted manifest material. Set the approved 7200-second test and 180-minute workflow budgets.
 
 - Reject colliding normalized MCP action namespaces and bind the admitted server-name set to the transient provider session; reobserve the exact set before productive prompts and retire failed/drifted bindings.

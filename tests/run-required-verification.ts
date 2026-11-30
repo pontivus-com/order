@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -36,9 +36,8 @@ async function main(): Promise<void> {
   if (process.argv.length !== 2) throw new Error("Required certification accepts no filters or arguments");
   const root = await proveRepositoryRoot(process.cwd());
   if (root !== realpathSync(process.cwd())) throw new Error("Run certification from repository root");
-  const reportDir = mkdtempSync(join(outside(root, process.env.RUNNER_TEMP || tmpdir()), "order-required-"));
+  const reportDir = mkdtempSync(join(outside(root, tmpdir()), "order-required-"));
   const reportPath = join(reportDir, "vitest.json");
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "report_dir=" + reportDir + "\n");
   const before = await captureCandidate(root);
   const head = await resolveHeadCommit(root);
   const identity = { head, patchSha256: before.patchSha256, changedPaths: before.changedPaths };
