@@ -223,8 +223,10 @@ Rules:
 1. **During implementation, run L0 plus the one L1/L2 file that owns the change.** Nothing else. This is the default and the expectation.
 2. **A batch gate selects only the owning rows.** It does not run L3 or L4. Integration evidence is produced once, at completion, on the exact final candidate.
 3. **L3/L4 are never used to discover whether an edit works.** If an edit can only be judged by L3, the bounded proof is missing and that is the defect to fix.
-4. **Two-minute rule**: any run expected to exceed two minutes names the file, the purpose and the budget before it starts.
-5. **Agents receive a file whitelist and a wall-clock budget.** "Run the tests" is a briefing defect; the coordinator must issue the selected file(s).
+4. **Thirty-second rule**: no implementation-loop run may exceed 30 seconds. Anything slower is a completion activity, not a check. A run that exceeds the rule is stopped, not awaited.
+4a. **A failing test burns its timeout budget.** Sweeping an area that contains known failures multiplies the timeout by the failure count and is therefore forbidden: an area sweep is only admissible when the area is known green, which is established by the single-test checks that fixed it.
+5. **Agents receive a file whitelist and a wall-clock budget.** "Run the tests" is a briefing defect; the coordinator must issue the selected file(s). The coordinator also forbids named commands outright for the duration of a batch.
+5a. **Named forbidden commands during implementation**: `tests/daemon.test.ts` without a name filter, `tests/installer.test.ts`, `tests/opencode.test.ts`, `tests/browser.spec.ts`, `tests/productive-certification.test.ts`, `tests/run-required-verification.ts`, `tests/run-required-gate.ts`, and any multi-file ordinary-suite invocation.
 6. **No whole-suite invocation during implementation.** The ordinary suite in one command exists for candidate verification and for the required runner, not for iteration.
 7. **A new test is registered at its level in this section in the same change.** An unregistered test file, or one registered twice, fails the architecture sensor.
 8. **Level is a property of what the test owns, not of its filename.** A test that must stand up the daemon, an installer transaction or a browser is L2/L3 even if it checks one assertion.
