@@ -6,6 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Require holistic documentation consolidation and complete pre-commit change-set audit, including atomic Git Data API editing for remote-only agent work.
 - Keep native keyboard focus within the visible workflow-rail scrollport at constrained widths using the existing rail stylesheet; preserve cell geometry, manual scrolling and historical/current selection semantics.
 - Keep Dialogue supporting material actions compact with the existing named icon-action primitive; preserve readable identity and exact inspection/return behavior.
 - Distinguish read, split, dirty and canonical-conflict document reference states and actual Dialogue transcript/action roles, including the Research return after source drift and viewport-contained composer.
