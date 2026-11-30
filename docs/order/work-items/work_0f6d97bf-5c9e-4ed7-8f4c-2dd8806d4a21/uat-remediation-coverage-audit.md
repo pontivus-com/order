@@ -689,3 +689,51 @@ Source ingress cross-check: `src/daemon/server.ts` retains the H4 command/observ
 Historical probe definition (T04.2 source, final execution only): immutable `7c686470756d35a52ea5f13ffaeaef872f63b231` has no distribution authority catalog generation, and its `src/core/work-item-source.ts` change-r1-v2 pin includes GW-DOC-WORK-LIFECYCLE-V1 and GW-DOC-LIFECYCLE-CONTEXT-V2. Package exactly that checkout with its own package script; assert RELEASE.json source identity without requiring a later catalog. Use the existing adopter fixture with valid project manifest/AGENTS/concern and no fabricated Order refs. Exercise historical guided setup with the isolated actual pinned provider first; record exit, model/account observation and first real divergence. If setup blocks before R1, independently admit only the valid preconfigured diagnostic through the historical config owner, recording that setup did not succeed. Authenticate through the historical daemon, create a change-v2 WorkItem and call its real runs endpoint; assert the precise historical missing-ref diagnostic, unchanged IDEA state and no Run/provider effect. An earlier failure is not a reproduced authority failure. Never credit historical probe as corrected-candidate evidence.
 
 This closes only the source mapping/definition obligation of T04.1; T04.2 mechanisms, T04.3 runner and T08/T09 full bodies and executable evidence remain outstanding. No test or verification command executed.
+
+### T05.1 current P6 source preparation — 2026-11-30
+
+Applied SD-03H.1 current-owner clause splits and five exact concern mappings in the existing P6 owner and root manifest. Historical versions and signed artifacts unchanged. The following source anchors refer to the current canonical-contracts.md bytes in this commit, not generated range proof or a second selector registry. T05.2 must implement and bind the exact selectors, apply the existing reviewed retained-owner exclusions and default conditions, and author range/byte/applicability tests.
+
+- `Absence of 'orderSource'` — line 208
+- `Approval query realization:` — line 244
+- `Before sign-off rematerialize` — line 248
+- `Every 'changeSurface' value` — line 342
+- `- it is not project-origin` — line 347
+- `- optional 'refs':` — line 777
+- `- each 'refs.<AuthorityRef>'` — line 778
+- `- 'refs' is an identity-to-source index` — line 779
+- `- optional 'stageAuthorityRefs':` — line 780
+- `- optional 'refDependencies':` — line 781
+- `- canonical documentation concern references` — line 782
+- `- explicit stage/task refs resolve` — line 783
+- `- current-v2 lifecycle Markdown uses` — line 784
+- `- a referenced source becomes material` — line 785
+- `### 36.1 ` — line 3413
+- `Before a resumed productive STAGE turn` — line 3443
+- `### 36.3 ` — line 3445
+- `### 36.4 ` — line 3458
+- `### 36.5 ` — line 3462
+- `### 36.7 ` — line 3495
+- `#### Productive admission implementation realization` — line 3515
+- `### 37.1 ` — line 3526
+- `### 37.2 ` — line 3542
+- `### 37.3 ` — line 3557
+- `### 37.4 ` — line 3567
+- `### 37.5 ` — line 3586
+- `### 37.6 ` — line 3592
+- `### 37.7 ` — line 3611
+- `Provider-specific permission realization:` — line 3630
+- `### 37.8 ` — line 3634
+- `### 38.1 ` — line 3646
+- `### 38.2 ` — line 3658
+- `#### Acceptance event storage realization` — line 3673
+- `### 38.3 ` — line 3682
+- `Original REPORT identity` — line 3684
+- `#### Acceptance observation and admission law` — line 3686
+- `#### Acceptance transport and presentation realization` — line 3690
+- `#### Acceptance reanalysis and source invalidation law` — line 3694
+- `'QaFindingAssessment' is` — line 3698
+- `### 38.4 ` — line 3700
+- `## 39.` — line 3717
+
+No selector execution, migration proof, build, or verification run. T05.2–4 and final reconciliation remain open.

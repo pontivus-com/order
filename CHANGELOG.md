@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Separate the current P6 source-binding, authority-decision, productive-admission, signed-execution and Acceptance clauses at their existing canonical owner; declare the five explicit concern references and reconcile the current v5 database contract. Selector and final verification closure remain outstanding.
+
 - Reobserve all guided-setup Git identities before configuration admission, and extend retained setup source tests to prove ambiguous and invalid direct-local values are never silently overwritten. Final verification remains outstanding.
 
 - Route bare setup with a valid retained model through the existing repository-local Git attribution transaction rather than returning before identity admission; retain existing configuration choices and cover missing values and cancelled consent in guided setup tests. Final verification remains outstanding.
