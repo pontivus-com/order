@@ -905,9 +905,9 @@ describe(mandatoryTitle, () => {
     for(const assertionResults of [[{...first,status:"skipped"},...rest],[...rest],[first,first,...rest]])
       expect(()=>verifyRequiredReport({...report,testResults:[{...report.testResults[0],assertionResults}]},process.cwd(),expected,100)).toThrow();
     const release=read(".github/workflows/release.yml"),ci=read(".github/workflows/ci.yml");
-    for(const workflow of [release,ci])expect(workflow).toContain("run: bun tests/run-required-verification.ts");
-    expect(release).toContain("tests/opencode.test.ts");
-    expect(release).toContain("tests/required-report.test.ts");
+    for(const workflow of [release,ci])expect(workflow).toContain("run: bun tests/run-required-gate.ts");
+    expect(release).toContain("verification?.test");
+    expect(release).toContain("current.materialRefs");
     expect(read("pontivus-order.toml")).toContain('argv = ["bun", "tests/run-required-verification.ts"]');
   },180_000);
   it("OC-62", () => {

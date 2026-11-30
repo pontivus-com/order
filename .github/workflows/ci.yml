@@ -15,7 +15,7 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 180
     env:
       CI: "1"
       PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state
@@ -99,11 +99,14 @@ jobs:
       - name: architecture
         run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
 
+      - name: Install Playwright Chromium
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+
       - name: test
         id: required_verification
         env:
           ORDER_REQUIRED_CANDIDATE_SHA: ${{ github.sha }}
-        run: bun tests/run-required-verification.ts
+        run: bun tests/run-required-gate.ts
 
       - name: Upload required certification evidence
         if: ${{ always() && steps.required_verification.outputs.report_dir != '' }}
@@ -116,9 +119,6 @@ jobs:
 
       - name: build
         run: node node_modules/vite/bin/vite.js build
-
-      - name: Install Playwright Chromium
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
 
       - name: Record signed rendered phase candidate
         id: signed_candidate

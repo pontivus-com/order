@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
+import { chromium } from "@playwright/test";
 import { captureCandidate, proveRepositoryRoot, resolveHeadCommit } from "../src/shell/repository.ts";
 import { requiredCaseNames, requiredOpenCodeCaseNames, requiredInstallerCaseNames } from "./required-case-inventory.ts";
 import { verifyRequiredReport } from "./required-report.ts";
@@ -62,6 +63,7 @@ async function main(): Promise<void> {
     if (pkg === null || typeof pkg !== "object" || !("version" in pkg)) throw new Error("Invalid package manifest: " + name);
     requireVersion(pkg.version, version, name);
   }
+  if (!existsSync(chromium.executablePath())) throw new Error("Required pinned Chromium is unavailable");
   const expected = [...requiredCaseNames(readFileSync(join(root, "docs/architecture/opencode-integration.md"), "utf8")),
     ...requiredOpenCodeCaseNames, ...requiredInstallerCaseNames];
   writeFileSync(join(reportDir, "expected.json"), JSON.stringify(expected, null, 2));
