@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Narrow the separate 0.6.0 parallel execution addendum to four functional deltas grounded in existing task/Run, approval, workspace, context, lifecycle and Workbench owners; remove speculative dependency composition, scheduling/persistence and UI expansion. Retain conditional integration-impact assessment and post-UAT design admission.
+
 - Add substantive preparatory research, functional requirements, candidate solution design and implementation work-package/verification drafts for the separate 0.6.0 parallel implementation addendum, including explicit producer/carrier/consumer integration closure and complete Workbench scope. Final design admission and exact signed PLAN remain blocked on the accepted post-UAT baseline; no implementation or executable proof implied.
 
 - Establish a separately governed 0.6.0 parallel, context-efficient implementation addendum as a mandatory product acceptance prerequisite after verified UAT remediation; require independent functional design, solution design, implementation specification, complete Workbench integration and efficiency certification. Intake only; no runtime change or approval implied.
