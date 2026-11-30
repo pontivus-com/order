@@ -84,9 +84,9 @@ export type SettingsDestination = "repositories" | "opencode" | "model";
 export const settingsDestinationForReadinessBlocker = (
   blocker: InstallationReadinessBlocker,
 ): SettingsDestination =>
-  blocker === "OPENCODE_ACCOUNT_REQUIRED"
+  blocker === "OPENCODE_ACCOUNT_REQUIRED" || blocker === "OPENCODE_ACCOUNT_OBSERVATION_FAILED"
     ? "opencode"
-    : blocker === "MODEL_INVALID"
+    : blocker === "MODEL_INVALID" || blocker === "OPENCODE_MODEL_OBSERVATION_FAILED"
       ? "model"
       : "repositories";
 
@@ -108,6 +108,10 @@ export const installationReadinessBlockerText = (
       return "Reference-root configuration needs attention";
     case "OPENCODE_ACCOUNT_REQUIRED":
       return "OpenCode account required";
+    case "OPENCODE_ACCOUNT_OBSERVATION_FAILED":
+      return "OpenCode account status could not be observed; retry or repair provider startup";
+    case "OPENCODE_MODEL_OBSERVATION_FAILED":
+      return "OpenCode model catalog could not be observed; retry or repair provider startup";
   }
 };
 

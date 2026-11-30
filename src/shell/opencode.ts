@@ -96,6 +96,7 @@ export type OpenCodeServer = Readonly<{
   model: OpenCodeModelRef;
   workspace: string;
   diagnosticStderr: DiagnosticStderrCapture;
+  startupDeadline: number;
   // Exact permissions and session identity returned by shared admission.
   binding: Readonly<{ sessionId: string; permissions: readonly PermissionRule[] }> | null;
 }>;
@@ -602,7 +603,7 @@ const accountControlWorkspace = (stateRoot: string): string => {
   return workspace;
 };
 
-const waitForOpenCodeAccountIntegration = async (
+const waitForOpenCodeLocationIntegration = async (
   control: OpenCodeProviderProcess,
 ): Promise<void> => {
   let lastError: unknown = null;
@@ -639,7 +640,7 @@ export const startOpenCodeAccountControl = async (
     sourceEnvironment,
   );
   try {
-    await waitForOpenCodeAccountIntegration(control);
+    await waitForOpenCodeLocationIntegration(control);
     return control;
   } catch (error) {
     await control.process.terminate().catch(() => undefined);
@@ -666,11 +667,12 @@ const accountStatus = (
 
 export const listOpenCodeAccounts = async (
   control: OpenCodeProviderProcess,
+  signal?: AbortSignal,
 ): Promise<readonly OpenCodeAccount[]> => {
   const result = await control.client.integration.get({
     integrationID: openCodeAccountIntegrationId,
     location: { directory: control.workspace },
-  });
+  }, signal === undefined ? undefined : { signal });
   const first = result.data.connections[0];
   const activeCredentialId = first?.type === "credential" ? first.id : null;
   return result.data.connections
@@ -821,6 +823,7 @@ export const startOpenCodeServer = async (
     productiveConfig,
   );
   try {
+    await waitForOpenCodeLocationIntegration(provider);
     await requireConfiguredModel(
       provider.client,
       workspace,
@@ -833,6 +836,7 @@ export const startOpenCodeServer = async (
       model: configuredModel,
       workspace,
       diagnosticStderr: provider.diagnosticStderr,
+      startupDeadline: provider.deadline,
       binding: null,
     };
   } catch (error) {
@@ -1040,17 +1044,15 @@ const productiveIntegrationAdmission = async (
   skillIds: readonly string[];
   mcpServerNames: readonly string[];
 }>> => {
-  const [accounts, skills, mcps] = await Promise.all([
-    listOpenCodeAccounts({
-      client: server.client,
-      process: server.process,
-      workspace: server.workspace,
-      deadline: Date.now() + startupTimeoutMillis,
-      diagnosticStderr: server.diagnosticStderr,
-    }),
-    server.client.skill.list({ location: { directory: server.workspace } }),
-    server.client.mcp.list({ location: { directory: server.workspace } }),
-  ]);
+  const deadline = server.startupDeadline;
+  const signal = withDeadlineSignal(deadline, startupTimeoutMillis);
+  const accounts = await listOpenCodeAccounts({
+    client: server.client,
+    process: server.process,
+    workspace: server.workspace,
+    deadline,
+    diagnosticStderr: server.diagnosticStderr,
+  }, signal);
   const active = accounts.find((account) =>
     account.active && account.status.status === "READY"
   );
@@ -1060,6 +1062,8 @@ const productiveIntegrationAdmission = async (
       new TypeError("productive OpenCode admission requires a usable active Console account"),
     );
   }
+  const skills = await server.client.skill.list({ location: { directory: server.workspace } }, { signal });
+  const mcps = await server.client.mcp.list({ location: { directory: server.workspace } }, { signal });
   return {
     trustedAccountId: active.id,
     skillIds: [...new Set(skills.data.map((skill) => skill.id))].sort(),
@@ -1071,18 +1075,19 @@ const createBoundOpenCodeSession = async (
   server: OpenCodeServer,
   permissions: readonly PermissionRule[],
 ): Promise<string> => {
+  const signal = withDeadlineSignal(server.startupDeadline, startupTimeoutMillis);
   const created = await server.client.session.create({
     location: { directory: server.workspace },
-  });
+  }, { signal });
   await server.client.session.switchModel({
     sessionID: created.id,
     model: server.model,
-  });
+  }, { signal });
   await server.client.session.update({
     sessionID: created.id,
     permissions,
-  });
-  const rebound = await server.client.session.get({ sessionID: created.id });
+  }, { signal });
+  const rebound = await server.client.session.get({ sessionID: created.id }, { signal });
   requireSessionBinding(rebound, server.model, permissions);
   return created.id;
 };

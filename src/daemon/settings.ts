@@ -276,7 +276,9 @@ const providerReadinessBlockers = async (
     : accounts.accounts.find((account) => account.id === accounts.activeAccountId) ?? null;
   const usableAccount = active?.status.status === "READY";
 
-  if (!usableAccount) {
+  if (accounts === null) {
+    blockers.push("OPENCODE_ACCOUNT_OBSERVATION_FAILED");
+  } else if (!usableAccount) {
     blockers.push("OPENCODE_ACCOUNT_REQUIRED");
   }
 
@@ -295,7 +297,7 @@ const providerReadinessBlockers = async (
         blockers.push("MODEL_INVALID");
       }
     } catch {
-      blockers.push("MODEL_INVALID");
+      blockers.push("OPENCODE_MODEL_OBSERVATION_FAILED");
     }
   }
 

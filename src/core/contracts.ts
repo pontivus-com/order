@@ -255,6 +255,8 @@ export const InstallationReadinessBlockerSchema = z.enum([
   "MODEL_INVALID",
   "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
   "OPENCODE_ACCOUNT_REQUIRED",
+  "OPENCODE_ACCOUNT_OBSERVATION_FAILED",
+  "OPENCODE_MODEL_OBSERVATION_FAILED",
 ]);
 
 export const InstallationReadinessSchema = z.strictObject({
