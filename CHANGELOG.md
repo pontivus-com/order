@@ -6,6 +6,10 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Reconcile the current canonical implementation-contract P7 boundary from the SQLite v4 schema to the productive v5 schema; retained v1–v4 owners and historical sections are unchanged. Source documentation only; no executable verification performed.
+
+- Complete a source-level T11.1 review of the remaining current canonical owners against the implemented source-aware authority, per-operation readiness and v5 custody delta. Corrected the one concrete contradiction and left owners without a contradiction unchanged. Record the outstanding required-certification identities, stale daemon expectations, open project-refs decision and absence of final technical/install/QA execution in the coverage audit. No verification or acceptance claim.
+
 - Accept a parent provisioning directory as outside the certified candidate in the required runner and manifest-gate evidence boundary; a repository rooted beneath the scratch or toolchain parent is a valid layout. Fail-closed containment of the candidate root and every descendant is unchanged.
 
 - Render complete independently renderable Markdown units inside the primary proposal review while preserving exact pre-wrapped source for tables, raw HTML, reference definitions, footnotes and any construct that crosses a change-run boundary; unchanged context must delimit the same complete block in the original and the postimage. The exact interpreter, Adopt/Reject admission and independent Git application are unchanged. Source implementation and authored tests only; no executable verification performed.

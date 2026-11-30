@@ -60,6 +60,8 @@ Source milestones proceed in the binding implementation order below. All outstan
 
 Binding operating rule for this remediation. This section is the sole current-state owner of "which agent may write which admitted path". No branch convention, PR comment, verbal instruction or prior model output creates or changes a write claim outside this register.
 
+**Delegation contract.** Work is delegated by implementation task, never by activity. A delegation names exactly: the batch and therefore the owned paths; the specification task/milestone of §4/§4.1 it implements; the deliverable files; the admitted design sections that decide its behaviour; the permitted proof of §4.4; and the exit condition. A delegation that names a test run, a verification phase or a QA activity as its task is invalid — those are phases, not tasks — and the coordinator must reject it. An agent returns a change list plus an evidence list; the coordinator admits or returns the batch.
+
 **Every batch is an implementation batch.** A batch exists to change admitted source, tests, harness or documentation and to prove that change with the permitted L0/L1 owners of §4.4. A batch does not run, require, or wait for integrated, installed or acceptance execution, and no batch exit is conditioned on one. Integrated and acceptance execution is the separate final QA phase below, executed only when the operator directs it.
 
 1. **One writer per path.** Every admitted envelope path belongs to exactly one batch. The register below is the complete partition and the architecture fitness sensor enforces it mechanically; a path in no batch, in two batches, or outside the envelope fails the candidate.

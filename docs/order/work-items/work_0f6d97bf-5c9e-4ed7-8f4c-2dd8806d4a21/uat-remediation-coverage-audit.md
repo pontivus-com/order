@@ -809,3 +809,32 @@ The 20 `tests/daemon.test.ts` failures found on the current candidate are not on
 Consequence: closing the daemon-suite reconciliation is a B-TEST body rewrite across many tests, and each rewrite must be confirmed against the actual run. That run is L2 and is prohibited without operator instruction under §4.4. Until it is authorized, the daemon suite cannot be declared reconciled, and a completion claim is not possible. Inspection-only rewriting is possible but carries materially higher risk of encoding a wrong expectation, so it is not proposed as the default.
 
 Requested decision: name the point at which the daemon suite (and later the integrated tiers) may be executed, so the reconciliation can be completed and proven rather than inferred.
+
+## W. T11.1 canonical reconciliation at source level — 2026-11-30
+
+Reviewed the implemented delta on branch `docs/0.6.0-uat-remediation` at head `fed78b9255127f90ad65a1cd4edd851d231484cc` against the §6/§9.3 owner list. No test, typecheck, build, installer, browser suite, CI dispatch or other executable verification was run for this work; every statement below is source evidence or an explicitly open status, not an executed PASS.
+
+### W1. Concrete contradiction corrected
+
+- `docs/contracts/canonical-contracts.md` §30 named the "current SQLite schema-v4 contract" as an immutable P7 boundary. The implemented `src/shell/sqlite.ts` initializes productive databases at `user_version = 5` and rejects any other productive version (sqlite.ts:274–288, 879), and current §§15/16/38.4/39 already bind the productive schema to v5 with v4 retained only as the installer-migrated predecessor. Corrected that one current-owner reference to "current SQLite schema-v5 contract". No retained v1/v2/v3/v4 document or historical section was modified.
+
+### W2. Current owners reviewed without a text change
+
+Each owner below was checked against the implemented source for a concrete contradiction; none was found, so no implementation prose was copied into it. The consequence is stated once at the canonical owner cited in plan §6 (principally `GW-DOC-CANONICAL-CONTRACTS` §§5–6/36–39 and `GW-DOC-TECHNICAL-ARCHITECTURE`), which already carries it.
+
+| Owner | Source-level review disposition |
+|---|---|
+| `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` (`docs/governance/systems-governance.md`) | Kernel/default/override and canonical-reference law is version-agnostic; no text asserts a superseded source resolution or SQLite version. Selector paragraphs are exact-selected runtime material and were not altered. |
+| `GW-DOC-PROJECT-GOVERNANCE-INTEGRATION` (`docs/requirements/project-governance-integration.md`) | GW-FR-099–105 state provider containment, instruction closure, failure-origin classification and certification coverage at requirement level; consistent with the implemented shared admission. No contradictory owner claim. |
+| `GW-DOC-WORKBENCH-THEME-V1` (`docs/architecture/workbench-theme.md`) | Already reconciled to the 0.6.0 composition; §10 "Orientation, Project context and global utilities remain one compact row" matches the implemented single-row header. No change needed. |
+| `GW-DOC-VALIDATION-STANDARD-V1` (`docs/requirements/validation-standard.md`) | V0/V1/V2/V5/V7 law is stated as invariant source/freshness and project-only scope; no conflicting schema version or readiness claim. |
+| `GW-DOC-OPENCODE-INTEGRATION-V1` (`docs/architecture/opencode-integration.md`) | §14 instruction/channel and permission boundaries stay project-local; nothing admits Order-source material into project permissions or `changeSurface`, so the implemented exclusion is not contradicted. |
+| `GW-DOC-SPECIFICATION-STANDARD` (`docs/requirements/specification-standard.md`) | Reference resolution, R2 disposition and topology/traceability law is version-agnostic and consistent with the source-aware selectors. |
+| `GW-DOC-INSTALLATION-READINESS` (`docs/requirements/installation-readiness.md`) | §2 already blocks only the productive behavior that depends on missing readiness and forbids a false READY; consistent with per-operation readiness. No global-READY claim to remove. |
+
+### W3. Outstanding execution status (not verified)
+
+- **17 required identities remain unimplemented in the harness worker.** `tests/productive-certification.test.ts` still has no registered assertion body for OC-42, OC-65, OC-67, OC-68, OC-73, PV-INTAKE, PV-QA, PV-TASK, PV-STAGE, PV-RUN, PV-PROPOSAL, PV-EXECUTION, PV-MIGRATION, PV-UI, PV-V0, PV-V1 and PV-V2 (§U). They were not added as partial or smoke assertions; closing them still requires the actual scenario source and constituent evidence named in SD-07F.3 and §T1.
+- **Stale daemon expectations are being reconciled, not proven.** The failures sampled in §V.4 encode the pre-remediation contract (activation rollback on a missing provider under SD-04D, project-path mandatory pins under SD-03H, and the Wave 1 certification case). Closing them is a B-TEST body rewrite confirmed against an actual run, which is L2 and prohibited without operator instruction under §4.4. An unrelated uncommitted working-tree change to `tests/daemon.test.ts` exists at review time and was not touched by this documentation batch.
+- **Open SD-03H project-refs decision.** A project `refs` entry for a mandatory Order concern is currently inert (§V.1): diagnose with an exact rejection, or tolerate as explicitly non-binding. Undecided; it blocks rewriting the Wave 1 certification body and any production change for that question. No weakening of assertions or silent design choice was made.
+- **No final technical verification, installation or QA was performed.** No required certification identity, installer transaction, pinned provider, rendered browser tier, required gate, post-reconciliation candidate proof or T11.2 independent QA has executed on the reconciled candidate. Earlier focused runs in §§M–S are historical evidence on superseded heads and are not current for changed material. No AC-01–14/10A closure, task exit, T11.1 technical PASS or acceptance is claimed by this section.
