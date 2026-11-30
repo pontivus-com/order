@@ -44,15 +44,15 @@ Earlier inspection found intentional global single-task admission, eligibility-o
 
 ### Functional outcome boundary to resolve in R2
 
-Operator direction (2026-11-30): require concurrent execution, parallel-efficient planning, minimum sufficient agent context and accurate operation through the existing Workbench. Ship application-wide best-practice prompts and independently editable discipline skills for actual workflow responsibilities, including research, requirements, architecture, planning, UX/UI, engineering, DevOps, documentation and QA/QC. Skills and category/step-specific prompts and skill assignments must be independently managed, with one-way references from workflow to skill and actual invocation visibility. Changes apply to future work, not active or historical executions. Reuse existing capabilities and keep the scope minimum-sufficient. [R2](requirements.md) owns the observable requirements and exclusions; [DESIGN](solution-design.md) owns their realization.
+Operator direction (2026-11-30): require application-wide best-practice workflow prompts and independently editable discipline skills for research, requirements, architecture, planning, UX/UI, engineering, DevOps, documentation and QA/QC, alongside concurrent implementation and context efficiency. Preserve independent future-work customization and actual invocation visibility. [R2](requirements.md) owns the observable delta and exclusions; [DESIGN](solution-design.md) owns realization.
 
 ### Required independent document and design outputs
 
-Use the native WorkItem document system and specification standard: [R1](research.md) owns factual evidence and prerequisite findings; [R2](requirements.md) owns functional deltas, REFERENCE/DELTA/LOCAL dispositions and acceptance; [DESIGN](solution-design.md) owns technical decisions and integration; [PLAN](implementation-plan.md) owns exact task allocation, scope, verification and completion evidence. Independent R3 owns readiness and return disposition. Reconcile permanent meaning at the applicable canonical owners before dependent implementation; preserve retained pins and historical evidence.
+Apply `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` and `GW-DOC-SPECIFICATION-STANDARD` to the independent [R1](research.md), [R2](requirements.md), [DESIGN](solution-design.md), [PLAN](implementation-plan.md) and R3. The predecessor boundary above governs their admission and canonical-owner reconciliation.
 
 ## Constraints/non-goals
 
-Apply the existing P0–P8, FCIS, SoC, DRY, strict typing, canonical ownership, minimum-change and architecture fitness rules, including no DTOs or parallel domain models. The UAT and addendum release boundary above remains binding. Do not treat current code, tests or UI as product authority. No production implementation, release or version bump is authorized by this intake. R2 owns functional exclusions; DESIGN owns rejected technical alternatives.
+Apply `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-MINIMUM-CHANGE-V1` within the predecessor/release boundary. This intake grants no implementation, release or version change. R2 owns functional exclusions; DESIGN owns technical alternatives.
 
 ## Evidence/references
 

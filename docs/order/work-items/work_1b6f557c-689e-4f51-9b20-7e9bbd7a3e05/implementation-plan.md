@@ -2,7 +2,7 @@
 
 # 0.6.0 parallel execution and governed instructions — consolidated implementation specification
 
-**Status:** complete candidate work-package definitions against inspected UAT draft `cb7bf7cc957bc34b871ed269a0bd0bebf3d672fd`; not admitted PLAN/P7. PR #92 accepted successor, exact owner adoption, actual feasibility/qualification and R3 remain required. Do not implement against the draft baseline or fabricate signed scope. A01–A05 are the sole implementation package definitions. Requirements F01–F05 and DESIGN D01–D05 own intent and design; this PLAN owns implementation allocation only.
+**Status:** preparatory PLAN against inspected UAT draft `cb7bf7cc957bc34b871ed269a0bd0bebf3d672fd`; not admitted PLAN/P7. R2 F01–F05 and DESIGN D01–D05 own intent and realization. A01–A05 own implementation allocation; the readiness conditions below govern admission.
 
 ## Exact task units/dependencies/objectives
 
@@ -70,7 +70,7 @@ I01–I18 remain integration disposition inventory, not blanket change mandate. 
 
 ## Module ownership/decomposition constraints and architecture-feedback checkpoints
 
-Apply the existing P1 and technical architecture rules, including FCIS, SoC, DRY, strict typing, no DTOs and canonical ownership. A01–A05 own their exact forecasts and checkpoints. Minimum same-layer decomposition only to preserve admitted ownership and architecture fitness; material owner/contract/state/effect/dependency/behavior change returns DESIGN. No worker resolves architecture or authority decisions.
+Apply `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-MINIMUM-CHANGE-V1`. A01–A05 own forecasts/checkpoints; material owner, contract, state, effect, dependency or behavior changes return to DESIGN.
 
 ## Expected production and test/validation surface
 
@@ -78,11 +78,11 @@ The singular forecasts and exact tests are in A01–A05. Current manifest concer
 
 ## Required deletions/replacements
 
-Apply only the replacements in A01–A04 against D01–D05 after admission. Preserve historical bytes, mandatory controls and unrelated paths/tests; R2 owns scope exclusions.
+A01–A04 identify the required replacements; R2 owns exclusions and DESIGN owns preservation.
 
 ## Completion evidence
 
-Each package completion evidence above plus exact integrated candidate verification, installed certification and independent QA/human acceptance. No task complete on narrative, fixture-only success or a green unrelated check. Exact approved baseline, retained owner pins, actual production/test surface and current proof must match.
+A01–A05 own package completion evidence; A05 owns integrated verification, installed proof and independent QA/acceptance against the exact admitted candidate.
 
 ## Minimum-change forecast
 
@@ -90,25 +90,13 @@ The forecast is limited to the actual owners in A01–A05 and necessary D01–D0
 
 ## Verification contract
 
-A01–A05 contain the sole task-level verification obligations; A05 performs integrated proof using the actual manifest gate union and required-case runner. Preserve UAT mandatory proof, unaffected behavior, architecture fitness, scope and independent acceptance.
+Task-level verification is allocated in A01–A05; use the manifest gate union and existing required runner under `GW-DOC-VALIDATION-STANDARD`. Preserve required UAT proof and independent acceptance.
 
-### G01–G11 closure and readiness ledger
+### Readiness conditions
 
-| Finding | Candidate documentary resolution | Owning task/proof |
-|---|---|---|
-| G01 cross-Approval | D01.1 separate candidate/freshness/shared-effect law, no conflict engine | A02/A05 |
-| G02 four slots | R2 F01 and D01.1/D04.2/D02.2 one exact four-task two-Approval proof | A02/A05 |
-| G03 PLAN/R3 | D01.2 and D05.4 mandatory validator/conformance separate from editable prose | A01/A03/A05 |
-| G04 context | D02.1a signed selector, retained semantic pin and exact origin/protection | A03/A05 |
-| G05 comparison | D02.2 separate controlled comparisons and actual usage/time/correctness | A03/A05 |
-| G06 queue | D04.1 existing key/cadence/visibility/request bound | A04/A05 |
-| G07 content | D05.7 exact 12 skills/13 prompts/22 assignments, independently authored | A01/A05; pre-signoff qualification/adoption |
-| G08 selectors | D05.2a stale inactive reference behavior, exact edit and admission law | A03/A04/A05 |
-| G09 legacy QA | D05.3 legacy first admission, exact existing retry/QA and history | A02/A03/A05 |
-| G10 evidence | D05.3a/4a exact binding, prepared/confirmed/unconfirmed, crash/retrieval | A03/A04/A05 |
-| G11 editor | D05.3a full-document expected-hash/captured identity/dirty owner | A03/A04/A05 |
+The prior [G01–G11 review disposition](https://github.com/pontivus-com/order/blob/a2b0139c23a55a5034daa5fd9f4e041e7bcd3a7b/docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/implementation-plan.md#L95-L109) is historical traceability, not another task or status register. The current requirements/design/task mapping above owns coverage.
 
-All identified documentary findings have candidate design/task disposition; no executable proof is asserted. Actual readiness blockers: accepted integrated PR #92 successor and exact ancestry/tree/installed QA proof; verify exact current source/owner/version/gate and installed provider/gate feasibility; actual default quality and exact canonical adoption (original content, no external copying); actual UI feasibility and required proof mapping; exact native P7 scope/exclusions/refs/changeSurface/gates and independent R3. R1 verifies factual prerequisites; DESIGN adopts or minimally corrects decisions on evidence; PLAN binds exact signed scope; R3 rejects any unresolved material decision. This is not READY_FOR_SIGNOFF. No supplemental task definitions.
+Before admission: establish the accepted integrated UAT successor and exact ancestry/tree/installed QA proof under the Work request; reconcile current source/owners/versions/gates and I01–I18; resolve actual provider/gate feasibility (D04.2), default quality and exact original-content adoption (D05.6), actual UI feasibility and proof mapping (D04.1/D05.5). R1 establishes factual prerequisites, DESIGN adopts or minimally corrects decisions, PLAN binds exact native scope/exclusions/refs/changeSurface/gates, and independent R3 resolves readiness or returns the material issue. No signed scope or readiness verdict is inferred.
 
 ## Canonical order-tasks block
 
