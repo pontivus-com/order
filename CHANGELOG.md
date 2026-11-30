@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Route bare setup with a valid retained model through the existing repository-local Git attribution transaction rather than returning before identity admission; retain existing configuration choices and cover missing values and cancelled consent in guided setup tests. Final verification remains outstanding.
+
 - Revalidate UAT implementation readiness and reconcile exact stage authority projection, task/source prerequisites, installer versus packaged proof, controlled-provider teardown and bound MCP continuation. Documentation only; final verification remains outstanding.
 
 - Resolve remaining UAT remediation design-entry decisions: exact current/retained authority projection and per-stage P6 concern binding, selected-account protocol and catalog fixture, deterministic observed contribution cases, full required identity/constituent test bindings and aligned implementation tasks. Documentation only; final verification remains outstanding.

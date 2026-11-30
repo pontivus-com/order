@@ -465,6 +465,49 @@ const runGuidedSetupInternal = async (
     return 0;
   }
 
+  const completeIdentityAdmission = async (
+    config: OrderConfig, publish: () => void | Promise<void>,
+  ): Promise<number> => {
+    // Establish local attribution only after the operator sees the exact root
+    // and the observed/proposed values; established recovery remains nonmutating.
+    const identities: [string,RepositoryGitIdentity,RepositoryGitIdentity][]=[];
+    const restoreIdentities=async()=>{
+      const failures:unknown[]=[];
+      while(identities.length>0){
+        const [root,before,written]=identities.pop()!;
+        try{await restoreRepositoryLocalIdentity(root,before,written);}
+        catch(error){failures.push(error);}
+      }
+      if(failures.length)throw new AggregateError(failures,"Guided setup Git identity restoration incomplete");
+    };
+    try {
+      for (const root of config.repositoryRoots) {
+        const before = await repositoryLocalIdentity(root);
+        const name = admittedGitIdentityValue(before.authorNameValues);
+        const email = admittedGitIdentityValue(before.authorEmailValues);
+        if (name !== null && email !== null) continue;
+        if ([before.authorNameValues, before.authorEmailValues].some(values =>
+          ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values))))
+          throw new TypeError("Repair ambiguous or invalid repository-local Git identity for " + root);
+        const desiredName = name ?? GitIdentityValueSchema.parse((await question("Git author name for " + root + ": ")).trim());
+        const desiredEmail = email ?? GitIdentityValueSchema.parse((await question("Git author email for " + root + ": ")).trim());
+        writeStdout("Repository-local Git identity: " + root + "\nCurrent: " + JSON.stringify(before) +
+          "\nProposed: " + JSON.stringify({ authorName: desiredName, authorEmail: desiredEmail }) + "\n");
+        if ((await question("Confirm repository-local Git identity? [yes/no]: ")).trim().toLowerCase() !== "yes")
+          { await restoreIdentities(); return 130; }
+        const written=await repairRepositoryLocalIdentity(root, before, desiredName, desiredEmail);
+        identities.push([root,before,written]);
+      }
+      await publish();
+      for(const [root,before,written] of identities)identityWritten(root,before,written);
+    } catch(error){
+      try{await restoreIdentities();}
+      catch(recovery){throw new AggregateError([error,recovery],"Guided setup failed; Git identity restoration incomplete");}
+      throw error;
+    }
+    return 0;
+  };
+
   // Fresh or unproven installation must establish exact roots before provider work.
   let installerRoots: Pick<OrderConfig, "repositoryRoots" | "referenceRoots"> | null = null;
   const repairInstallerRoots = async (
@@ -584,9 +627,22 @@ const runGuidedSetupInternal = async (
     existingModelIndex >= 0 &&
     !reconfigure && publication === undefined
   ) {
-    await loadConfiguredProjects(existing.repositoryRoots);
+    const retained = existing;
+    const proveRetainedRoots = async (): Promise<void> => {
+      const exact = buildOrderConfig(retained.model, retained.repositoryRoots, retained.referenceRoots);
+      if (JSON.stringify(exact) !== JSON.stringify(retained))
+        throw new TypeError("Retained setup root identity changed; inspect browser Settings");
+      await loadConfiguredProjects(retained.repositoryRoots);
+    };
+    await proveRetainedRoots();
+    const identityResult = await completeIdentityAdmission(retained, async () => {
+      await proveRetainedRoots();
+      if (JSON.stringify(readOrderConfig(stateRoot)) !== JSON.stringify(retained))
+        throw new TypeError("Retained setup configuration changed; inspect browser Settings");
+      if (upgrading) writeOrderConfig(stateRoot, retained);
+    });
+    if (identityResult !== 0) return identityResult;
     if (upgrading) {
-      writeOrderConfig(stateRoot, existing);
       writeStdout(
         "Order configuration upgraded to version 4; existing provider/model/repository/reference choices retained.\n",
       );
@@ -679,43 +735,10 @@ const runGuidedSetupInternal = async (
     : OrderConfigSchema.parse({
         version: 4, model: selectedModel, repositoryRoots, referenceRoots,
       });
-  // Establish local attribution only after the operator sees the exact root
-  // and the observed/proposed values; established recovery remains nonmutating.
-  const identities: [string,RepositoryGitIdentity,RepositoryGitIdentity][]=[];
-  const restoreIdentities=async()=>{
-    const failures:unknown[]=[];
-    while(identities.length>0){
-      const [root,before,written]=identities.pop()!;
-      try{await restoreRepositoryLocalIdentity(root,before,written);}
-      catch(error){failures.push(error);}
-    }
-    if(failures.length)throw new AggregateError(failures,"Guided setup Git identity restoration incomplete");
-  };
-  try {
-    for (const root of config.repositoryRoots) {
-      const before = await repositoryLocalIdentity(root);
-      const name = admittedGitIdentityValue(before.authorNameValues);
-      const email = admittedGitIdentityValue(before.authorEmailValues);
-      if (name !== null && email !== null) continue;
-      if ([before.authorNameValues, before.authorEmailValues].some(values =>
-        ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values))))
-        throw new TypeError("Repair ambiguous or invalid repository-local Git identity for " + root);
-      const desiredName = name ?? GitIdentityValueSchema.parse((await question("Git author name for " + root + ": ")).trim());
-      const desiredEmail = email ?? GitIdentityValueSchema.parse((await question("Git author email for " + root + ": ")).trim());
-      writeStdout("Repository-local Git identity: " + root + "\nCurrent: " + JSON.stringify(before) +
-        "\nProposed: " + JSON.stringify({ authorName: desiredName, authorEmail: desiredEmail }) + "\n");
-      if ((await question("Confirm repository-local Git identity? [yes/no]: ")).trim().toLowerCase() !== "yes")
-        { await restoreIdentities(); return 130; }
-      const written=await repairRepositoryLocalIdentity(root, before, desiredName, desiredEmail);
-      identities.push([root,before,written]);
-    }
+  const identityResult = await completeIdentityAdmission(config, () => {
     writeOrderConfig(stateRoot, config, publication);
-    for(const [root,before,written] of identities)identityWritten(root,before,written);
-  } catch(error){
-    try{await restoreIdentities();}
-    catch(recovery){throw new AggregateError([error,recovery],"Guided setup failed; Git identity restoration incomplete");}
-    throw error;
-  }
+  });
+  if (identityResult !== 0) return identityResult;
   writeStdout(
     upgrading
       ? "Order configuration upgraded to version 4.\n"

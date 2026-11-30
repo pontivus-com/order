@@ -1295,7 +1295,37 @@ materialRefs = ["AGENTS.md"]
         () => {},
         async () => { throw new Error("valid setup must not prompt"); },
       );
-      console.log(JSON.stringify({ first, second, config, stdout }));
+      const repository = await import("./src/shell/repository.ts");
+      const root = ${JSON.stringify(workspace)};
+      const git = (...args) => {
+        const result = Bun.spawnSync(["git", "-C", root, "config", "--local", ...args]);
+        if (result.exitCode !== 0) throw new Error("fixture Git config mutation failed");
+      };
+      git("--unset-all", "user.email");
+      const repairPrompts = [];
+      const repairAnswers = ["repaired@example.invalid", "yes"];
+      const repaired = await cli.runCli(
+        ["setup"], env, (value) => stdout.push(value), () => {},
+        async (prompt) => { repairPrompts.push(prompt); return repairAnswers.shift() ?? ""; },
+      );
+      const repairedIdentity = await repository.repositoryLocalIdentity(root);
+      git("--unset-all", "user.name");
+      git("--unset-all", "user.email");
+      const cancelAnswers = ["Cancelled Name", "cancelled@example.invalid", "no"];
+      const cancelled = await cli.runCli(
+        ["setup"], env, (value) => stdout.push(value), () => {},
+        async () => cancelAnswers.shift() ?? "",
+      );
+      const cancelledIdentity = await repository.repositoryLocalIdentity(root);
+      const bothAnswers = ["Restored Name", "restored@example.invalid", "yes"];
+      const bothRepaired = await cli.runCli(
+        ["setup"], env, (value) => stdout.push(value), () => {},
+        async () => bothAnswers.shift() ?? "",
+      );
+      const bothIdentity = await repository.repositoryLocalIdentity(root);
+      console.log(JSON.stringify({ first, second, config, stdout, repaired, repairPrompts,
+        repairedIdentity, cancelled, cancelledIdentity, bothRepaired, bothIdentity,
+        retainedConfig: cfg.readOrderConfig(${JSON.stringify(state)}) }));
     `, providerEnvironment(binary)) as {
       first: number;
       second: number;
@@ -1306,10 +1336,33 @@ materialRefs = ["AGENTS.md"]
         referenceRoots: string[];
       };
       stdout: string[];
+      repaired: number;
+      repairPrompts: string[];
+      repairedIdentity: unknown;
+      cancelled: number;
+      cancelledIdentity: unknown;
+      bothRepaired: number;
+      bothIdentity: unknown;
+      retainedConfig: unknown;
     };
 
     expect(output.first).toBe(0);
     expect(output.second).toBe(0);
+    expect(output.repaired).toBe(0);
+    expect(output.repairPrompts).toEqual([
+      "Git author email for " + workspace + ": ",
+      "Confirm repository-local Git identity? [yes/no]: ",
+    ]);
+    expect(output.repairedIdentity).toEqual({
+      authorNameValues: ["Order Test"], authorEmailValues: ["repaired@example.invalid"],
+    });
+    expect(output.cancelled).toBe(130);
+    expect(output.cancelledIdentity).toEqual({ authorNameValues: [], authorEmailValues: [] });
+    expect(output.bothRepaired).toBe(0);
+    expect(output.bothIdentity).toEqual({
+      authorNameValues: ["Restored Name"], authorEmailValues: ["restored@example.invalid"],
+    });
+    expect(output.retainedConfig).toEqual(output.config);
     expect(output.config.model).toEqual({ providerID: "opencode", id: "glm-5.3-flash-free" });
     expect(output.config.version).toBe(4);
     expect(output.config.repositoryRoots).toEqual([workspace]);
