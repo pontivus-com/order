@@ -181,6 +181,31 @@ B-TEST	tests/sqlite.test.ts
 B-TEST	tests/workbench-presentation.test.ts
 ~~~
 
+### 4.3 Coordinator role and batch admission gate
+
+One coordinator manages the batches of §4.2. The coordinator is an operating role for this remediation only: it is not product authority, not an implementation owner, and not the independent final QA of T11.2.
+
+**Authority.** The coordinator is the only role that admits a batch into the remediation candidate or returns it for correction. Admission is a recorded verdict with the criterion that failed, never a general impression.
+
+**Duties.**
+
+1. Register integrity: verify every commit's `Batch: B-<name>` trailer and path set against §4.2; return any cross-batch write.
+2. Batch admission: admit only on the exact batch head, and only when all seven gates hold:
+   - **scope** — every changed path is owned by that batch and inside the admitted envelope;
+   - **architecture** — typecheck and the permanent architecture/governance sensors pass, with no sensor weakened, conditionalized or bypassed;
+   - **functional pyramid** — the batch names the P1–P7 propositions it satisfies, the existing owner it extends, the exact dependency edges it adds, its same-change fitness registration, and an independent record of cohesion, canonical-ownership and minimum-sufficiency review; no DTO/parallel state/OOP family, no shadow owner, no speculative abstraction;
+   - **failure semantics** — every new guard has a negative proof with valid unrelated prerequisites, an exact classification and a durable no-effect assertion;
+   - **test integrity** — assertions bind real effects, no empty or placeholder body, no test-only production path, no reduced required inventory;
+   - **verification status** — each relied-on suite is executed on the batch head or explicitly recorded as not executed; no result is carried from a different head;
+   - **traceability** — requirement → design section → task/milestone → production owner → verification proposition → acceptance criterion is complete for the batch.
+3. Open-defect inventory: maintain the outstanding items per batch; an item leaves only with evidence on the current head.
+4. Serialization: hold the §4.2 verification time lock and refuse a second concurrent required run.
+5. Escalation: a material design or authority contradiction is returned to its existing design owner; the coordinator does not decide it.
+
+**Prohibitions.** The coordinator does not write product source, does not edit a batch's files, does not self-certify T11.2, and does not record anything as verified without an executed result on the exact head.
+
+**Reporting.** Per batch: `ADMITTED` or `RETURNED`, the deciding criterion, the exact evidence inspected, and the remaining items. Coordinator verdicts are admission control; they are not technical PASS and not acceptance.
+
 ### Expected source/test surfaces (forecast, not authorized scope)
 
 - Header: ui/src/app.tsx, ui/src/primitives/WorkbenchToolbar.tsx, WorkbenchAppShell.tsx and WorkbenchUtilityLink.tsx if required by approved composition, theme.css, browser/certification and reference atlas/manifest.
