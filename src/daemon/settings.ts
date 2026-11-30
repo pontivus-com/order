@@ -32,6 +32,7 @@ import {
 } from "../shell/config.ts";
 import {
   listAvailableOpenCodeModels,
+  usableActiveOpenCodeAccount,
 } from "../shell/opencode.ts";
 import {
   readProjectManifestSnapshot,
@@ -271,10 +272,8 @@ const providerReadinessBlockers = async (
   const runtime = owner.current;
   const blockers: InstallationReadiness["blockers"][number][] = [];
   const accounts = await openCodeAccountState(runtime).catch(()=>null);
-  const active = accounts === null || accounts.activeAccountId === null
-    ? null
-    : accounts.accounts.find((account) => account.id === accounts.activeAccountId) ?? null;
-  const usableAccount = active?.status.status === "READY";
+  const usableAccount = accounts !== null &&
+    usableActiveOpenCodeAccount(accounts.accounts)?.id === accounts.activeAccountId && accounts.activeAccountId !== null;
 
   if (accounts === null) {
     blockers.push("OPENCODE_ACCOUNT_OBSERVATION_FAILED");

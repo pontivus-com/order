@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Separate saved-account observation from model discovery in guided setup; preserve local identity repair during retained provider failures, distinguish missing accounts from empty catalogs, and reprove selected account/model and roots before fresh publication.
+
 - Correct the frozen v4 fixture source syntax, preserve required-gate failure diagnostics in the outer invocation directory, inherit exact candidate and browser environment, and align the current SQLite initialization version.
 
 - Invoke the mandatory certification command exactly once through the manifest test gate in PR/release, bind the inner report independently, provision Chromium before the mandatory test and compare release retry policy using trusted manifest material. Set the approved 7200-second test and 180-minute workflow budgets.

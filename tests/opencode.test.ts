@@ -1274,6 +1274,7 @@ materialRefs = ["AGENTS.md"]
     spawnSync("git", ["commit", "-qm", "fixture"], { cwd: workspace });
     const binary = createFakeOpenCode(workspace, {
       models: [{ providerID: "opencode", id: "glm-5.3-flash-free", enabled: true }],
+      accountConnections: [{ type:"credential", id:"cred_setup", label:"Setup account", method:"oauth" }],
     });
 
     const output = bunEval(`
@@ -1454,6 +1455,7 @@ materialRefs = ["AGENTS.md"]
 
     const binary = createFakeOpenCode(workspace, {
       models: [{ providerID: "opencode", id: "glm-5.3-flash-free", enabled: true }],
+      accountConnections: [{ type:"credential", id:"cred_setup", label:"Setup account", method:"oauth" }],
     });
     const configPath = join(state, "config.json");
     writeFileSync(configPath, JSON.stringify({
@@ -1522,6 +1524,7 @@ materialRefs = ["AGENTS.md"]
 
     const binary = createFakeOpenCode(workspace, {
       models: [{ providerID: "opencode", id: "glm-5.3-flash-free", enabled: true }],
+      accountConnections: [{ type:"credential", id:"cred_setup", label:"Setup account", method:"oauth" }],
     });
     const configPath = join(state, "config.json");
     writeFileSync(configPath, JSON.stringify({
@@ -1638,6 +1641,7 @@ materialRefs = ["AGENTS.md"]
 
     const binary = createFakeOpenCode(workspace, {
       models: [{ providerID: "opencode", id: "glm-5.3-flash-free", enabled: true }],
+      accountConnections: [{ type:"credential", id:"cred_setup", label:"Setup account", method:"oauth" }],
     });
     const configPath = join(state, "config.json");
     writeFileSync(configPath, JSON.stringify({

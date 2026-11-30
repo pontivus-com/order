@@ -32,6 +32,8 @@ import {
 import {
   listAvailableOpenCodeModels,
   loginOpenCodeProviderInteractive,
+  observeSavedOpenCodeAccounts,
+  usableActiveOpenCodeAccount,
 } from "./opencode.ts";
 import {
   loadConfiguredProjects,
@@ -615,25 +617,24 @@ const runGuidedSetupInternal = async (
       }
     }
   };
-  let models = existing === null
-    ? []
-    : await providerOperation(() => listAvailableOpenCodeModels(stateRoot, environment));
-  if (installerRoots !== null && models.length > 0) {
-    const choice = (await question("Retain saved OpenCode credentials or login again? [retain/login]: ")).trim().toLowerCase();
-    if (choice === "login") models = [];
-    else if (choice !== "" && choice !== "retain") throw new TypeError("choose retain or login");
-  }
-  const existingModelIndex = existing?.model === null || existing?.model === undefined
-    ? -1
-    : models.findIndex((model) =>
-        model.providerID === existing.model!.providerID && model.id === existing.model!.id
-      );
-
+  const observeAccount = async () => {
+    try {
+      return usableActiveOpenCodeAccount(await providerOperation(() => observeSavedOpenCodeAccounts(stateRoot, environment)));
+    } catch (error) {
+      throw new Error("OPENCODE_ACCOUNT_OBSERVATION_FAILED: retry account observation", {cause:error});
+    }
+  };
+  const observeModels = async () => {
+    try {
+      return await providerOperation(() => listAvailableOpenCodeModels(stateRoot, environment));
+    } catch (error) {
+      throw new Error("OPENCODE_MODEL_OBSERVATION_FAILED: retry model observation", {cause:error});
+    }
+  };
   if (
     existing !== null &&
     existing.model !== null &&
     existing.repositoryRoots.length > 0 &&
-    existingModelIndex >= 0 &&
     !reconfigure && publication === undefined
   ) {
     const retained = existing;
@@ -651,6 +652,23 @@ const runGuidedSetupInternal = async (
       if (upgrading) writeOrderConfig(stateRoot, retained);
     });
     if (identityResult !== 0) return identityResult;
+    // Local identity repair is complete independently of provider availability.
+    // A retained configuration is not a readiness assertion.
+    try {
+      const account = await observeAccount();
+      if (account === undefined) {
+        writeStdout("OPENCODE_ACCOUNT_REQUIRED: retained configuration; complete account recovery in Settings.\n");
+        return 1;
+      }
+      const available = await observeModels();
+      if (!available.some(model => model.providerID === retained.model!.providerID && model.id === retained.model!.id)) {
+        writeStdout("MODEL_INVALID: retained configuration; repair model selection in Settings.\n");
+        return 1;
+      }
+    } catch (error) {
+      writeStdout(String(error) + "\n");
+      return 1;
+    }
     if (upgrading) {
       writeStdout(
         "Order configuration upgraded to version 4; existing provider/model/repository/reference choices retained.\n",
@@ -661,18 +679,22 @@ const runGuidedSetupInternal = async (
     return 0;
   }
 
-  if (models.length === 0) {
-    const login = await providerOperation(() => loginOpenCodeProviderInteractive(
-      stateRoot,
-      environment,
-    ));
+  let account = await observeAccount();
+  let loginRequested = account === undefined;
+  if (installerRoots !== null && account !== undefined) {
+    const choice = (await question("Retain saved OpenCode credentials or login again? [retain/login]: ")).trim().toLowerCase();
+    if (choice === "login") loginRequested = true;
+    else if (choice !== "" && choice !== "retain") throw new TypeError("choose retain or login");
+  }
+  if (loginRequested) {
+    const login = await providerOperation(() => loginOpenCodeProviderInteractive(stateRoot, environment));
     if (login.cancelled) return 130;
     if (login.exitCode !== 0) return login.exitCode;
-    models = await providerOperation(() => listAvailableOpenCodeModels(stateRoot, environment));
+    account = await observeAccount();
+    if (account === undefined) throw new TypeError("OPENCODE_ACCOUNT_REQUIRED: login did not establish a usable active account");
   }
-  if (models.length === 0) {
-    throw new TypeError("no enabled OpenCode models are available after provider authentication");
-  }
+  const models = await observeModels();
+  if (models.length === 0) throw new TypeError("MODEL_INVALID: no enabled OpenCode models are available");
 
   writeStdout("Available OpenCode models:\n");
   models.forEach((model, index) => {
@@ -743,7 +765,19 @@ const runGuidedSetupInternal = async (
     : OrderConfigSchema.parse({
         version: 4, model: selectedModel, repositoryRoots, referenceRoots,
       });
-  const identityResult = await completeIdentityAdmission(config, () => {
+  const identityResult = await completeIdentityAdmission(config, async () => {
+    const currentAccount = await observeAccount();
+    if (currentAccount?.id !== account?.id || currentAccount === undefined)
+      throw new TypeError("OPENCODE_ACCOUNT_REQUIRED: selected account changed during setup");
+    const currentModels = await observeModels();
+    if (!currentModels.some(model => model.providerID === selectedModel.providerID && model.id === selectedModel.id))
+      throw new TypeError("MODEL_INVALID: selected model changed during setup");
+    if (installerRoots !== null && !await reproveInstallerRoots())
+      throw new TypeError("configured roots changed during setup");
+    const exact = buildOrderConfig(config.model, config.repositoryRoots, config.referenceRoots);
+    if (JSON.stringify(exact) !== JSON.stringify(config))
+      throw new TypeError("configured root identity changed during setup");
+    await loadConfiguredProjects(config.repositoryRoots);
     writeOrderConfig(stateRoot, config, publication);
   });
   if (identityResult !== 0) return identityResult;

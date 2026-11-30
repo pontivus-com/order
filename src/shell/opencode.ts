@@ -692,6 +692,21 @@ export const listOpenCodeAccounts = async (
     );
 };
 
+export const usableActiveOpenCodeAccount = (accounts: readonly OpenCodeAccount[]): OpenCodeAccount | undefined =>
+  accounts.find(account => account.active && account.status.status === "READY");
+
+export const observeSavedOpenCodeAccounts = async (
+  stateRoot: string,
+  sourceEnvironment: NodeJS.ProcessEnv = process.env,
+): Promise<readonly OpenCodeAccount[]> => {
+  const control = await startOpenCodeAccountControl(stateRoot, sourceEnvironment);
+  try {
+    return await listOpenCodeAccounts(control, withDeadlineSignal(control.deadline, startupTimeoutMillis));
+  } finally {
+    await stopOpenCodeAccountControl(control);
+  }
+};
+
 export const activateOpenCodeAccount = async (
   control: OpenCodeProviderProcess,
   accountId: OpenCodeAccountId,
@@ -1058,9 +1073,7 @@ const productiveIntegrationAdmission = async (
     deadline,
     diagnosticStderr: server.diagnosticStderr,
   }, signal);
-  const active = accounts.find((account) =>
-    account.active && account.status.status === "READY"
-  );
+  const active = usableActiveOpenCodeAccount(accounts);
   if (active === undefined) {
     throw productiveInvocationFailure(
       "ENVIRONMENT_BLOCKED",
