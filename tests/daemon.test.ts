@@ -7297,6 +7297,7 @@ describe("daemon control plane", () => {
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
       const beforeRelease = {
         tick,
+        taskIds: tasks.map((task) => task.id),
         taskStates: tasks.map((task) => task.state),
         distinctTaskIds: new Set(runs.map((run) => run.executionTaskId)).size,
         roles: runs.map((run) => run.role),
@@ -7331,6 +7332,7 @@ describe("daemon control plane", () => {
     `, providerEnvironment(binary, state), 180_000) as {
       beforeRelease: {
         tick: { result: string; executionTaskId: string | null; runId: string | null };
+        taskIds: string[];
         taskStates: string[];
         distinctTaskIds: number;
         roles: string[];
@@ -7368,7 +7370,7 @@ describe("daemon control plane", () => {
     expect(output.afterCompeting.drives).toBe(2);
     expect(output.afterCompeting.taskStates).toEqual(["RUNNING", "RUNNING"]);
     expect(output.afterCompeting.executionTaskId).not.toBeNull();
-    expect(output.beforeRelease.taskStates).toContain(
+    expect(output.beforeRelease.taskIds).toContain(
       output.afterCompeting.executionTaskId as string,
     );
     expect(output.after.taskStates).toEqual(["ALREADY_SATISFIED", "ALREADY_SATISFIED"]);
@@ -7488,7 +7490,7 @@ describe("daemon control plane", () => {
         ineligibleMessage,
         staleMessage,
         taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
-        runCount: coord.listRuns(runtime, work).length,
+        runCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null).length,
       }));
       database.close();
     `) as {

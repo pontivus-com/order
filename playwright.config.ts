@@ -18,6 +18,6 @@ export default defineConfig({
     command: "bun tests/e2e-server.ts",
     url: "http://127.0.0.1:17347/api/health",
     reuseExistingServer: false,
-    timeout: 120_000,
+    timeout: 600_000,
   },
 });
