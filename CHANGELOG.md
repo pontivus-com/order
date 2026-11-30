@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Screen external discipline skill prior art for F05 and record reuse/adapt/original/reject, licensing, exact provenance, governed capability and matched evaluation obligations. No skill installation or runtime change.
+
 - Clarify F05 loose coupling: independent discipline skill ownership and workflow-owned one-way references, separate Settings management surfaces and immutable invocation inspection. No runtime change.
 
 - Record the operator-directed fifth parallel-execution requirement for application-wide best-practice stage/role instructions and applicable discipline skills, governed editing and exact invocation inspection; investigate reuse of existing prompt, skill, evidence and Workbench owners before design admission. No production change.
