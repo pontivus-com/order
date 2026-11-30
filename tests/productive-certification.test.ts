@@ -229,6 +229,17 @@ const stageCertification=()=>{
   const child=spawnSync("bun",["tests/run-stage-certification.ts",root],{encoding:"utf8",maxBuffer:32*1024*1024,timeout:900_000});
   if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
   const result=z.object({
+    migrationProof:z.object({
+      versionBefore:z.number(),migratedVersion:z.number(),archiveSuffix:z.string(),
+      tables:z.array(z.string()),rowHashes:z.record(z.string(),z.string()),
+      archiveBefore:z.record(z.string(),z.string()),archiveAfter:z.record(z.string(),z.string()),
+      rollbackSuffix:z.string(),rollbackBefore:z.array(z.string().nullable()),rollbackAfter:z.array(z.string().nullable()),
+      stageMembership:z.array(z.object({id:z.string(),stage:z.string(),status:z.string(),outcome:z.string().nullable(),archived:z.number()})),
+      terminalRuns:z.array(z.object({id:z.string(),status:z.string(),classification:z.string().nullable()})),
+      reviewCount:z.number(),orderSourceNonNull:z.number(),
+    }),
+    terminalProof:z.record(z.string(),z.object({stage:z.string(),outcome:z.string().nullable(),artifacts:z.number(),runs:z.number()})),
+    browserProof:z.object({observations:z.record(z.string(),z.unknown()),mutations:z.array(z.string())}),
     ingressProof:z.object({
       projects:z.array(z.record(z.string(),z.unknown())),
       diagnostics:z.array(z.record(z.string(),z.unknown())),
@@ -1159,6 +1170,8 @@ describe(mandatoryTitle, () => {
     expect(guards.resumeGuard.code).toBe("CURRENT_STATE_CONFLICT");
     expect(guards.reconcileAuthorityGuard.status).toBe(409);
     expect(guards.reconcileAuthorityGuard.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(result.terminalProof["investigation-v2"]).toMatchObject({stage:"COMPLETE",outcome:"INVESTIGATION_COMPLETE"});
+    expect(result.terminalProof["audit-v2"]).toMatchObject({stage:"COMPLETE",outcome:"AUDIT_COMPLETE"});
   },920_000);
   it("PV-RUN",()=>{
     const result=stageEvidence();
@@ -1188,6 +1201,8 @@ describe(mandatoryTitle, () => {
     expect(guards.contentGuard.status).toBe(409);
     expect(guards.contentGuard.code).toBe("CURRENT_STATE_CONFLICT");
     expect(guards.contentGuard.message).toContain("read-only in EXECUTION/COMPLETE");
+    expect(result.browserProof.observations.rejectionDisposition).toBe("REJECTED");
+    expect(result.browserProof.mutations.some(value=>/^POST \/api\/run-events\/.+\/reject$/.test(value))).toBe(true);
   },920_000);
   it("PV-EXECUTION",()=>{
     const result=stageEvidence(),proof=result.execution;
@@ -1228,5 +1243,42 @@ describe(mandatoryTitle, () => {
       expect(proof.evidence.after.changedPaths.every(path=>path==="src/a.ts")).toBe(true);
     }
     expect(roleEvidence("REVIEWER").evidence.after.patch).toBe("");
+  },920_000);
+  it("PV-MIGRATION",()=>{
+    const proof=stageEvidence().migrationProof;
+    expect(proof.versionBefore).toBe(4);
+    expect(proof.migratedVersion).toBe(5);
+    expect(proof.archiveSuffix).toMatch(/^\.legacy-v4\./);
+    expect(proof.rollbackSuffix).toMatch(/^\.legacy-v4\./);
+    expect(proof.tables).toEqual(["approvals","artifactDependencies","artifactRefs","candidateReviewEvents","executionTasks","runEvents","runs","sentinel","workItemSources","workItems"]);
+    expect(Object.keys(proof.rowHashes).sort()).toEqual(proof.tables);
+    for(const value of Object.values(proof.rowHashes))expect(value).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(proof.archiveBefore).toEqual(proof.archiveAfter);
+    expect(Object.keys(proof.archiveBefore).length).toBeGreaterThan(0);
+    expect(proof.rollbackBefore).toEqual(proof.rollbackAfter);
+    expect(proof.rollbackBefore.some(value=>value!==null)).toBe(true);
+    expect(proof.orderSourceNonNull).toBe(0);
+    expect(proof.reviewCount).toBe(1);
+    expect(proof.stageMembership).toContainEqual({id:"work_m_completed",stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:0});
+    expect(proof.stageMembership).toContainEqual({id:"work_m_archived",stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:1});
+    expect(proof.stageMembership).toContainEqual({id:"work_m_idea",stage:"IDEA",status:"ACTIVE",outcome:null,archived:0});
+    expect(proof.stageMembership).toContainEqual({id:"work_m_presignoff",stage:"AWAITING_SIGNOFF",status:"ACTIVE",outcome:null,archived:0});
+    expect(proof.stageMembership).toContainEqual({id:"work_m_execution",stage:"EXECUTION",status:"ACTIVE",outcome:null,archived:0});
+    expect(proof.stageMembership).toContainEqual({id:"work_m_acceptance",stage:"AWAITING_ACCEPTANCE",status:"ACTIVE",outcome:null,archived:0});
+    expect(proof.terminalRuns).toContainEqual({id:"run_m_interrupted",status:"FAILED",classification:"COORDINATOR_INTERRUPTED"});
+    expect(proof.terminalRuns).toContainEqual({id:"run_m_adoption",status:"WAITING_FOR_INPUT",classification:null});
+  },920_000);
+  it("PV-UI",()=>{
+    const proof=stageEvidence().browserProof;
+    expect(proof.observations.queueLabel).toBe("productive-adopter");
+    expect(proof.observations.settingsUrl).toBe("/settings/repositories");
+    expect(String(proof.observations.switchedUrl)).toContain("project=other-certification-project");
+    expect(proof.observations.backProjectLabel).toBe("productive-adopter");
+    expect(proof.observations.reviewRegionCount).toBeGreaterThan(0);
+    expect(proof.observations.reviewAdditionVisible).toBe(true);
+    expect(proof.observations.rejectionDisposition).toBe("REJECTED");
+    expect(proof.observations.mutationsDuringNavigation).toEqual([]);
+    expect(proof.mutations).toHaveLength(1);
+    expect(proof.mutations[0]).toMatch(/^POST \/api\/run-events\/.+\/reject$/);
   },920_000);
 });

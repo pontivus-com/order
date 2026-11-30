@@ -9,12 +9,13 @@ import {
   WorkItemSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema, ProviderDiagnosticRecordSchema,
   ConnectedRepositoryStateSchema, OrderConfigStateSchema, OpenCodeModelRefSchema, WorkItemSourceSnapshotSchema,
   ExpectedHashWriteResultSchema, WorkItemSchemaCatalogEntrySchema, WorkItemSchemaIdSchema,
-  SignoffPackageSchema, ExecutionTaskSchema, CandidateReviewEventSchema, StageCompletionSchema, OpenCodeAccountStateSchema, type WorkItem, type Run, type RunEvent, type StageCompletion,
+  SignoffPackageSchema, ExecutionTaskSchema, CandidateReviewEventSchema, StageCompletionSchema, OpenCodeAccountStateSchema, RunEventPayloadSchema, type WorkItem, type Run, type RunEvent, type StageCompletion,
 } from "../src/core/contracts.ts";
 import { command, packageCandidate, packageHistoricalCandidate, historicalSourceCommit } from "./packaged-candidate.ts";
 import { driveScenarioSchema, type DriveScenario } from "./drive-scenario-contract.ts";
 import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
+import { chromium } from "@playwright/test";
 import { consoleModel, consoleInstructionMarker, consoleSkillMarker, consoleMcpInstructionMarker, consoleMcpResultMarker, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, startConsoleProtocolFixture, runConsoleTerminal } from "./console-protocol-fixture.ts";
 
 const root=process.argv[2];
@@ -1104,6 +1105,652 @@ try{
   const missingAccountResponse=await request("POST",workPath(missingAccount.id)+"/runs",{mode:"INTERACTIVE"});
   const missingAccountFailure=z.object({code:z.string(),message:z.string()}).parse(await missingAccountResponse.json());
   assert(missingAccountResponse.status===409&&missingAccountFailure.code==="CURRENT_STATE_CONFLICT"&&missingAccountFailure.message.includes("OPENCODE_ACCOUNT_REQUIRED")&&(await runs(missingAccount)).length===0&&WorkItemSchema.parse(await json("GET",workPath(missingAccount.id))).stage==="IDEA","missing account did not reject through exact readiness owner");
+  // PV-MIGRATION: genuine frozen v4 predecessor database, real installer
+  // custody/migration, and the exact SD-03G post-upgrade law for every
+  // enumerated state. The v4 input is built from the predecessor DDL frozen at
+  // 7c686470:src/shell/sqlite.ts, never from a downgraded v5 database.
+  const migrationSqlite:typeof import("../src/shell/sqlite.ts")=await import(installed("src/shell/sqlite.ts"));
+  const migrationAuthority:typeof import("../src/daemon/authority.ts")=await import(installed("src/daemon/authority.ts"));
+  const migrationStage:typeof import("../src/daemon/stage.ts")=await import(installed("src/daemon/stage.ts"));
+  const migrationCoordinator:typeof import("../src/daemon/coordinator.ts")=await import(installed("src/daemon/coordinator.ts"));
+  const migrationRuntimeModule:typeof import("../src/daemon/runtime.ts")=await import(installed("src/daemon/runtime.ts"));
+  const migrationCanonical:typeof import("../src/core/canonical.ts")=await import(installed("src/core/canonical.ts"));
+  const {Database}=await import("bun:sqlite");
+  const migrationRow=(value:unknown):Record<string,unknown>=>{
+    if(typeof value!=="object"||value===null||Array.isArray(value))throw new Error("predecessor row is not an object");
+    return value as Record<string,unknown>;
+  };
+  const byteHash=(bytes:Uint8Array):string=>"sha256:"+createHash("sha256").update(bytes).digest("hex");
+  const migrationId=(prefix:string,ordinal:number)=>prefix+"_00000000-0000-4000-8000-"+String(ordinal).padStart(12,"0");
+  const predecessorV4Schema=`
+CREATE TABLE workItems (
+  id TEXT PRIMARY KEY, projectId TEXT NOT NULL, repositoryRoot TEXT NOT NULL,
+  title TEXT NOT NULL, origin TEXT NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL,
+  outcome TEXT, concernIdsJson TEXT NOT NULL CHECK (json_valid(concernIdsJson)),
+  archived INTEGER NOT NULL CHECK (archived IN (0, 1)), createdAt TEXT NOT NULL
+) STRICT;
+CREATE TABLE artifactRefs (
+  id TEXT PRIMARY KEY, workItemId TEXT NOT NULL REFERENCES workItems(id),
+  repositoryPath TEXT NOT NULL, role TEXT NOT NULL, authorityLayer TEXT,
+  sha256 TEXT NOT NULL, gitCommit TEXT
+) STRICT;
+CREATE INDEX artifactRefs_workItemId ON artifactRefs(workItemId);
+CREATE TABLE artifactDependencies (
+  artifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),
+  dependsOnArtifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),
+  PRIMARY KEY (artifactRefId, dependsOnArtifactRefId),
+  CHECK (artifactRefId <> dependsOnArtifactRefId)
+) STRICT;
+CREATE TABLE approvals (
+  id TEXT PRIMARY KEY, workItemId TEXT NOT NULL REFERENCES workItems(id),
+  baselineCommit TEXT NOT NULL, packageHash TEXT NOT NULL,
+  planArtifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),
+  r3ArtifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),
+  sourceSha256 TEXT NOT NULL, approvedBy TEXT NOT NULL, approvedAt TEXT NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX approvals_packageHash ON approvals(packageHash);
+CREATE TABLE workItemSources (
+  workItemId TEXT PRIMARY KEY REFERENCES workItems(id), schemaId TEXT NOT NULL,
+  sourcePath TEXT NOT NULL, sourceSha256 TEXT NOT NULL, derivedFromWorkItemId TEXT
+) STRICT;
+CREATE TABLE executionTasks (
+  id TEXT PRIMARY KEY, approvalId TEXT NOT NULL REFERENCES approvals(id),
+  planTaskId TEXT NOT NULL, state TEXT NOT NULL, UNIQUE (approvalId, planTaskId)
+) STRICT;
+CREATE INDEX executionTasks_state ON executionTasks(state);
+CREATE TABLE runs (
+  id TEXT PRIMARY KEY, workItemId TEXT NOT NULL REFERENCES workItems(id),
+  executionTaskId TEXT REFERENCES executionTasks(id), stage TEXT NOT NULL,
+  mode TEXT NOT NULL, role TEXT NOT NULL, triggerEventId TEXT REFERENCES runEvents(id),
+  status TEXT NOT NULL, attempt INTEGER NOT NULL CHECK (attempt >= 1),
+  baselineCommit TEXT NOT NULL, contextHash TEXT NOT NULL, providerSessionId TEXT,
+  terminalClassification TEXT, startedAt TEXT NOT NULL, endedAt TEXT
+) STRICT;
+CREATE INDEX runs_workItemId ON runs(workItemId);
+CREATE INDEX runs_executionTaskId ON runs(executionTaskId);
+CREATE TABLE runEvents (
+  id TEXT PRIMARY KEY, runId TEXT NOT NULL REFERENCES runs(id),
+  sequence INTEGER NOT NULL CHECK (sequence >= 1), occurredAt TEXT NOT NULL,
+  eventJson TEXT NOT NULL CHECK (json_valid(eventJson)), UNIQUE (runId, sequence)
+) STRICT;
+CREATE TABLE candidateReviewEvents (
+  id TEXT PRIMARY KEY, approvalId TEXT NOT NULL REFERENCES approvals(id),
+  sequence INTEGER NOT NULL CHECK (sequence >= 1), occurredAt TEXT NOT NULL,
+  actor TEXT CHECK (actor IS NULL OR length(trim(actor)) > 0),
+  eventJson TEXT NOT NULL CHECK (json_valid(eventJson)), UNIQUE (approvalId, sequence)
+) STRICT;
+`;
+  const migrationState=join(root,"migration-state");mkdirSync(migrationState);
+  const migrationProject=join(root,"migration-project");mkdirSync(migrationProject);
+  const migrationDbPath=join(migrationState,"order.sqlite3");
+  const migrationStartedAt="2026-11-11T03:30:00.000Z",migrationEndedAt="2026-11-11T03:31:00.000Z";
+  const migrationContextHash="sha256:"+"c".repeat(64);
+  const migrationDocuments:readonly (readonly [string,string])[]=[
+    ["docs/predecessor-plan.md","# Predecessor signed plan\n"],
+    ["docs/predecessor-r3.md","# Predecessor signed R3\n"],
+    ["docs/predecessor-governance.md","# Predecessor signed governance\n"],
+  ];
+  mkdirSync(join(migrationProject,"docs"));
+  for(const [path,text] of migrationDocuments)writeFileSync(join(migrationProject,path),text);
+  command(migrationProject,["git","init","-q"]);
+  command(migrationProject,["git","config","--local","user.name","Order predecessor"]);
+  command(migrationProject,["git","config","--local","user.email","predecessor@example.invalid"]);
+  command(migrationProject,["git","add","."]);
+  command(migrationProject,["git","commit","-qm","predecessor signed baseline"]);
+  const migrationHead=command(migrationProject,["git","rev-parse","HEAD"]);
+  const migrationDocumentHash=(path:string):string=>{
+    const entry=migrationDocuments.find(row=>row[0]===path);
+    if(entry===undefined)throw new Error("predecessor document is not declared: "+path);
+    return hash(entry[1]);
+  };
+  type MigrationState=Readonly<{key:string;id:string;stage:string;status:string;outcome:string|null;archived:0|1;schemaId:string}>;
+  const migrationStates:readonly MigrationState[]=[
+    {key:"completed",id:migrationId("work",1),stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:0,schemaId:"change-v2"},
+    {key:"archived",id:migrationId("work",2),stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:1,schemaId:"change-v2"},
+    {key:"idea",id:migrationId("work",3),stage:"IDEA",status:"ACTIVE",outcome:null,archived:0,schemaId:"change-v2"},
+    {key:"presignoff",id:migrationId("work",4),stage:"AWAITING_SIGNOFF",status:"ACTIVE",outcome:null,archived:0,schemaId:"change-v2"},
+    {key:"execution",id:migrationId("work",5),stage:"EXECUTION",status:"ACTIVE",outcome:null,archived:0,schemaId:"change-v2"},
+    {key:"acceptance",id:migrationId("work",6),stage:"AWAITING_ACCEPTANCE",status:"ACTIVE",outcome:null,archived:0,schemaId:"change-v2"},
+    {key:"interrupted",id:migrationId("work",7),stage:"R1",status:"ACTIVE",outcome:null,archived:0,schemaId:"change-v1"},
+    {key:"adoption",id:migrationId("work",8),stage:"R2",status:"ACTIVE",outcome:null,archived:0,schemaId:"change-v1"},
+  ];
+  const migrationStateFor=(key:string):MigrationState=>{
+    const value=migrationStates.find(state=>state.key===key);
+    if(value===undefined)throw new Error("unknown predecessor state: "+key);
+    return value;
+  };
+  type MigrationArtifact=Readonly<{id:string;workItemId:string;repositoryPath:string;role:string;
+    authorityLayer:string;sha256:string;gitCommit:string}>;
+  type MigrationApproval=Readonly<{key:string;state:MigrationState;plan:MigrationArtifact;r3:MigrationArtifact;
+    material:readonly MigrationArtifact[];sourceSha256:string;id:string;packageHash:string}>;
+  const migrationApprovedKeys=["completed","archived","execution","acceptance"] as const;
+  const migrationArtifactRows:MigrationArtifact[]=migrationApprovedKeys.flatMap((key,index)=>{
+    const state=migrationStateFor(key);
+    return [
+      {id:migrationId("artifact",index*3+1),workItemId:state.id,repositoryPath:"docs/predecessor-plan.md",role:"PLAN",
+        authorityLayer:"P7",sha256:migrationDocumentHash("docs/predecessor-plan.md"),gitCommit:migrationHead},
+      {id:migrationId("artifact",index*3+2),workItemId:state.id,repositoryPath:"docs/predecessor-r3.md",role:"R3",
+        authorityLayer:"P7",sha256:migrationDocumentHash("docs/predecessor-r3.md"),gitCommit:migrationHead},
+      ...(key==="execution"?[{id:migrationId("artifact",index*3+3),workItemId:state.id,repositoryPath:"docs/predecessor-governance.md",
+        role:"GOVERNANCE",authorityLayer:"P3",sha256:migrationDocumentHash("docs/predecessor-governance.md"),gitCommit:migrationHead}]:[]),
+    ];
+  });
+  const migrationApprovals:MigrationApproval[]=migrationApprovedKeys.map((key,index)=>{
+    const state=migrationStateFor(key);
+    const plan=migrationArtifactRows.find(row=>row.workItemId===state.id&&row.role==="PLAN");
+    const r3=migrationArtifactRows.find(row=>row.workItemId===state.id&&row.role==="R3");
+    const material=migrationArtifactRows.filter(row=>row.workItemId===state.id&&row.role==="GOVERNANCE");
+    if(plan===undefined||r3===undefined)throw new Error("predecessor approval closure is incomplete");
+    const sourceSha256=hash("predecessor source "+key);
+    const packageHash=hash(migrationCanonical.canonicalApprovalPackageJson({
+      workItemId:plan.workItemId,baselineCommit:migrationHead,sourceSha256,
+      plan:ArtifactRefSchema.parse(plan),r3:ArtifactRefSchema.parse(r3),
+      materialArtifacts:material.map(row=>ArtifactRefSchema.parse(row))}));
+    return {key,state,plan,r3,material,sourceSha256,id:migrationId("approval",index+1),packageHash};
+  });
+  const migrationApprovalFor=(key:string):MigrationApproval=>{
+    const value=migrationApprovals.find(approval=>approval.key===key);
+    if(value===undefined)throw new Error("predecessor approval is absent: "+key);
+    return value;
+  };
+  const buildV4=(stateRoot:string):void=>{
+    const database=new Database(join(stateRoot,"order.sqlite3"),{create:true,strict:true});
+    try{
+      database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
+      database.exec(predecessorV4Schema);
+      database.exec("PRAGMA user_version = 4;");
+      const insertWork=database.query("INSERT INTO workItems(id,projectId,repositoryRoot,title,origin,stage,status,outcome,concernIdsJson,archived,createdAt) VALUES (?1,'migration-fixture',?2,?3,'origin',?4,?5,?6,'[\"shell\"]',?7,?8)");
+      const insertSource=database.query("INSERT INTO workItemSources(workItemId,schemaId,sourcePath,sourceSha256,derivedFromWorkItemId) VALUES (?1,?2,?3,?4,NULL)");
+      for(const state of migrationStates){
+        insertWork.run(state.id,migrationProject,"Predecessor "+state.key,state.stage,state.status,state.outcome,state.archived,migrationStartedAt);
+        insertSource.run(state.id,state.schemaId,"docs/predecessor-"+state.key+".md",hash("predecessor source "+state.key));
+      }
+      const insertArtifact=database.query("INSERT INTO artifactRefs(id,workItemId,repositoryPath,role,authorityLayer,sha256,gitCommit) VALUES (?1,?2,?3,?4,?5,?6,?7)");
+      for(const artifact of migrationArtifactRows)
+        insertArtifact.run(artifact.id,artifact.workItemId,artifact.repositoryPath,artifact.role,artifact.authorityLayer,artifact.sha256,artifact.gitCommit);
+      const executionApproval=migrationApprovalFor("execution");
+      const insertDependency=database.query("INSERT INTO artifactDependencies(artifactRefId,dependsOnArtifactRefId) VALUES (?1,?2)");
+      insertDependency.run(executionApproval.r3.id,executionApproval.plan.id);
+      for(const material of executionApproval.material)insertDependency.run(executionApproval.r3.id,material.id);
+      const insertApproval=database.query("INSERT INTO approvals(id,workItemId,baselineCommit,packageHash,planArtifactRefId,r3ArtifactRefId,sourceSha256,approvedBy,approvedAt) VALUES (?1,?2,?3,?4,?5,?6,?7,'predecessor operator',?8)");
+      for(const approval of migrationApprovals)
+        insertApproval.run(approval.id,approval.state.id,migrationHead,approval.packageHash,approval.plan.id,approval.r3.id,approval.sourceSha256,migrationStartedAt);
+      const insertTask=database.query("INSERT INTO executionTasks(id,approvalId,planTaskId,state) VALUES (?1,?2,'T1',?3)");
+      insertTask.run(migrationId("task",1),migrationApprovalFor("completed").id,"CANDIDATE_DONE");
+      insertTask.run(migrationId("task",2),executionApproval.id,"TODO");
+      insertTask.run(migrationId("task",3),migrationApprovalFor("acceptance").id,"CANDIDATE_DONE");
+      const insertRun=database.query("INSERT INTO runs(id,workItemId,executionTaskId,stage,mode,role,triggerEventId,status,attempt,baselineCommit,contextHash,providerSessionId,terminalClassification,startedAt,endedAt) VALUES (?1,?2,?3,?4,?5,?6,NULL,?7,?8,?9,?10,?11,?12,?13,?14)");
+      insertRun.run(migrationId("run",1),migrationStateFor("completed").id,migrationId("task",1),"EXECUTION","UNATTENDED","BUILDER","COMPLETED",1,migrationHead,migrationContextHash,null,"CANDIDATE_DONE",migrationStartedAt,migrationEndedAt);
+      insertRun.run(migrationId("run",2),migrationStateFor("acceptance").id,migrationId("task",3),"EXECUTION","UNATTENDED","BUILDER","COMPLETED",1,migrationHead,migrationContextHash,null,"CANDIDATE_DONE",migrationStartedAt,migrationEndedAt);
+      insertRun.run(migrationId("run",3),migrationStateFor("interrupted").id,null,"R1","INTERACTIVE","STAGE","RUNNING",1,migrationHead,migrationContextHash,"ses_predecessor_interrupted",null,migrationStartedAt,null);
+      insertRun.run(migrationId("run",4),migrationStateFor("adoption").id,null,"R2","INTERACTIVE","STAGE","RUNNING",1,migrationHead,migrationContextHash,"ses_predecessor_adoption",null,migrationStartedAt,null);
+      const insertEvent=database.query("INSERT INTO runEvents(id,runId,sequence,occurredAt,eventJson) VALUES (?1,?2,?3,?4,?5)");
+      const observation=RunEventPayloadSchema.parse({tag:"OBSERVATION_RECORDED",title:"predecessor completion",
+        detail:"Predecessor candidate history preserved verbatim",evidence:[]});
+      insertEvent.run(migrationId("event",1),migrationId("run",1),1,migrationStartedAt,migrationCanonical.canonicalJson(observation));
+      insertEvent.run(migrationId("event",2),migrationId("run",2),1,migrationStartedAt,migrationCanonical.canonicalJson(observation));
+      const stageStarted=(stage:"R1"|"R2")=>RunEventPayloadSchema.parse({tag:"STAGE_STARTED",stage,mode:"INTERACTIVE",contextHash:migrationContextHash});
+      insertEvent.run(migrationId("event",3),migrationId("run",3),1,migrationStartedAt,migrationCanonical.canonicalJson(stageStarted("R1")));
+      insertEvent.run(migrationId("event",4),migrationId("run",4),1,migrationStartedAt,migrationCanonical.canonicalJson(stageStarted("R2")));
+      const adoptionTarget="docs/order/work-items/"+migrationStateFor("adoption").id+"/r2.md";
+      const pendingProposal=RunEventPayloadSchema.parse({tag:"ARTIFACT_PROPOSAL_CREATED",targetPath:adoptionTarget,baseSha256:null,
+        role:"R2",authorityLayer:"P1",
+        unifiedDiff:"diff --git a/"+adoptionTarget+" b/"+adoptionTarget+"\n--- a/"+adoptionTarget+"\n+++ b/"+adoptionTarget+"\n@@ -0,0 +1 @@\n+# Pending predecessor adoption\n",
+        rationale:"Predecessor R2 proposal awaiting adoption"});
+      insertEvent.run(migrationId("event",5),migrationId("run",4),2,migrationStartedAt,migrationCanonical.canonicalJson(pendingProposal));
+      const insertReview=database.query("INSERT INTO candidateReviewEvents(id,approvalId,sequence,occurredAt,actor,eventJson) VALUES (?1,?2,1,?3,NULL,?4)");
+      insertReview.run(migrationId("review",1),migrationApprovalFor("acceptance").id,migrationStartedAt,
+        migrationCanonical.canonicalJson({tag:"OPENED",candidateHash:hash("predecessor candidate acceptance")}));
+      database.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT; INSERT INTO sentinel VALUES ('original');");
+    }finally{database.close();}
+  };
+  const migrationSnapshot=(stateRoot:string):Record<string,string>=>{
+    const database=new Database(join(stateRoot,"order.sqlite3"),{create:false,strict:true,readonly:true});
+    try{
+      const tables=["workItems","workItemSources","approvals","executionTasks","runs","runEvents","candidateReviewEvents","sentinel"];
+      const snapshots=tables.map((table):[string,string]=>[table,migrationCanonical.canonicalJson(
+        database.query("SELECT * FROM \""+table+"\"").all().map(row=>migrationCanonical.canonicalJson(migrationRow(row))).sort())]);
+      snapshots.push(["artifactRefs",migrationCanonical.canonicalJson(
+        database.query("SELECT id, workItemId, repositoryPath, role, authorityLayer, sha256, gitCommit FROM artifactRefs").all()
+          .map(row=>migrationCanonical.canonicalJson(migrationRow(row))).sort())]);
+      return Object.fromEntries(snapshots);
+    }finally{database.close();}
+  };
+  const migrationCount=(database:InstanceType<typeof Database>,table:string):number=>
+    Number(migrationRow(database.query("SELECT count(*) AS value FROM \""+table+"\"").get()).value);
+  buildV4(migrationState);
+  const versionBefore=Number(migrationRow((()=>{
+    const database=new Database(migrationDbPath,{readonly:true});
+    try{return database.query("PRAGMA user_version").get();}finally{database.close();}
+  })()).user_version);
+  const beforeMigration=migrationSnapshot(migrationState);
+  // A predecessor store is refused until the installer migration has run.
+  const unopenedRefusal=(()=>{
+    try{migrationSqlite.openOrderDatabase(migrationState).close();return null;}
+    catch(error){return error instanceof Error?error.message:String(error);}
+  })();
+  const archive=migrationSqlite.prepareOrderDatabaseForInstall(migrationState);
+  if(archive===null)throw new Error("genuine v4 predecessor archive was not created");
+  const archiveBytes=()=>Object.fromEntries(archive.originals
+    .map((original):[string,string|null]=>[original.path.slice(migrationState.length),
+      original.identity===null?null:byteHash(readFileSync(original.path+archive.suffix))]));
+  const archiveBefore=archiveBytes();
+  migrationSqlite.migrateOrderDatabaseV4ToV5(archive,migrationSqlite.observeInstallerDatabaseCandidates(archive,true,undefined,true));
+  const archiveAfter=archiveBytes();
+  const afterMigration=migrationSnapshot(migrationState);
+  const migratedDatabase=new Database(migrationDbPath,{readonly:true});
+  let versionAfter=0,orderSourceColumns:string[]=[],orderSourceNonNull=0,integrity="";
+  let foreignKeyViolations:unknown[]=[];
+  try{
+    versionAfter=Number(migrationRow(migratedDatabase.query("PRAGMA user_version").get()).user_version);
+    orderSourceColumns=migratedDatabase.query("PRAGMA table_info(artifactRefs)").all()
+      .map(row=>String(migrationRow(row).name)).filter(name=>name==="orderSourceJson");
+    orderSourceNonNull=Number(migrationRow(migratedDatabase.query("SELECT count(*) AS value FROM artifactRefs WHERE orderSourceJson IS NOT NULL").get()).value);
+    foreignKeyViolations=migratedDatabase.query("PRAGMA foreign_key_check;").all();
+    integrity=String(migrationRow(migratedDatabase.query("PRAGMA integrity_check;").get()).integrity_check);
+  }finally{migratedDatabase.close();}
+  const storedApprovals=(()=>{
+    const database=new Database(migrationDbPath,{readonly:true});
+    try{return database.query("SELECT id, workItemId, baselineCommit, packageHash, planArtifactRefId, r3ArtifactRefId, sourceSha256 FROM approvals ORDER BY id").all()
+      .map(row=>{const value=migrationRow(row);
+        return {id:String(value.id),workItemId:String(value.workItemId),baselineCommit:String(value.baselineCommit),
+          packageHash:String(value.packageHash),planArtifactRefId:String(value.planArtifactRefId),
+          r3ArtifactRefId:String(value.r3ArtifactRefId),sourceSha256:String(value.sourceSha256)};});}
+    finally{database.close();}
+  })();
+  // Post-upgrade law, proven through the installed product owners on the
+  // migrated store; migration itself never synthesizes lifecycle state.
+  config.writeOrderConfig(migrationState,{version:4,model,repositoryRoots:[migrationProject],referenceRoots:[]});
+  const migrationDatabase=migrationSqlite.openOrderDatabase(migrationState);
+  const migrationRuntime=migrationRuntimeModule.createCoordinatorRuntime(migrationDatabase,migrationState,env,config.readOrderConfig(migrationState));
+  const migratedWorkItems=migrationSqlite.loadWorkItems(migrationDatabase);
+  const migratedWorkItemFor=(key:string)=>{
+    const state=migrationStateFor(key);
+    const value=migratedWorkItems.find(item=>item.id===state.id);
+    if(value===undefined)throw new Error("migrated WorkItem is absent: "+key);
+    return value;
+  };
+  const postUpgradeStart={runs:migrationCount(migrationDatabase,"runs"),approvals:migrationCount(migrationDatabase,"approvals"),
+    events:migrationCount(migrationDatabase,"runEvents"),reviews:migrationCount(migrationDatabase,"candidateReviewEvents"),
+    artifacts:migrationCount(migrationDatabase,"artifactRefs")};
+  let terminalRefusal:string|null=null;
+  try{await migrationStage.startStageRun(migrationRuntime,migratedWorkItemFor("completed").id,"INTERACTIVE");}
+  catch(error){terminalRefusal=error instanceof Error?error.message:String(error);}
+  if(terminalRefusal!=="WorkItem cannot start a lifecycle Run in its current state")
+    throw new Error("terminal WorkItem was reopened: "+String(terminalRefusal));
+  const presignoffApproval=migrationAuthority.currentApprovalForWorkItem(migrationRuntime,migratedWorkItemFor("presignoff").id);
+  if(presignoffApproval!==null)throw new Error("migration promoted a pre-signoff WorkItem to an Approval");
+  let presignoffRefusal:string|null=null;
+  try{migrationAuthority.latestR3Root(migrationRuntime,migratedWorkItemFor("presignoff").id);}
+  catch(error){presignoffRefusal=error instanceof Error?error.message:String(error);}
+  if(presignoffRefusal!=="no conformed R3 root exists for sign-off")
+    throw new Error("pre-signoff conformance was not recomputed from run evidence");
+  const executionApproval=migrationAuthority.currentApprovalForWorkItem(migrationRuntime,migratedWorkItemFor("execution").id);
+  if(executionApproval===null)throw new Error("migrated execution Approval is absent");
+  const executionClosure=await migrationAuthority.verifyApprovalClosureBytes(migrationRuntime,executionApproval);
+  const closureMembers=[executionClosure.plan.id,executionClosure.r3.id,...executionClosure.material.map(artifact=>artifact.id)].sort();
+  const acceptanceApproval=migrationAuthority.currentApprovalForWorkItem(migrationRuntime,migratedWorkItemFor("acceptance").id);
+  if(acceptanceApproval===null)throw new Error("migrated acceptance Approval is absent");
+  const acceptanceHistory=migrationSqlite.loadCandidateReviewEvents(migrationDatabase,acceptanceApproval.id);
+  const acceptanceOpened=acceptanceHistory[0];
+  if(acceptanceHistory.length!==1||acceptanceOpened?.event.tag!=="OPENED")
+    throw new Error("migrated candidate review history was rewritten");
+  const recoveryBefore=migrationSqlite.loadRunningRuns(migrationDatabase)
+    .map(run=>({id:run.id,status:run.status,providerSessionId:run.providerSessionId}));
+  await migrationCoordinator.recoverInterruptedRuns(migrationRuntime);
+  const recoveryAfter=migrationSqlite.loadRunningRuns(migrationDatabase)
+    .map(run=>({id:run.id,status:run.status,providerSessionId:run.providerSessionId}));
+  const recoveredRuns=[migrationId("run",3),migrationId("run",4)].map(id=>{
+    const run=migrationSqlite.loadRunsForWorkItem(migrationDatabase,migrationStateFor(id===migrationId("run",3)?"interrupted":"adoption").id)
+      .find(value=>value.id===id);
+    if(run===undefined)throw new Error("recovered predecessor Run is absent");
+    return {id:run.id,status:run.status,classification:run.terminalClassification,providerSessionId:run.providerSessionId,
+      events:migrationSqlite.loadRunEvents(migrationDatabase,run.id).map(event=>event.event.tag)};
+  });
+  if(!recoveredRuns.every(run=>run.status==="FAILED"&&run.classification==="COORDINATOR_INTERRUPTED"&&run.providerSessionId===null))
+    throw new Error("interrupted predecessor Runs were not classified by the existing recovery owner");
+  const adoptionEvents=migrationSqlite.loadRunEvents(migrationDatabase,migrationId("run",4)).map(event=>event.event.tag);
+  if(adoptionEvents.includes("ARTIFACT_PROPOSAL_DISPOSITIONED")||!adoptionEvents.includes("ARTIFACT_PROPOSAL_CREATED"))
+    throw new Error("pending predecessor adoption was settled or lost by recovery");
+  const adoptionArtifacts=migrationSqlite.loadArtifactsForWorkItem(migrationDatabase,migratedWorkItemFor("adoption").id);
+  const postUpgradeEnd={runs:migrationCount(migrationDatabase,"runs"),approvals:migrationCount(migrationDatabase,"approvals"),
+    events:migrationCount(migrationDatabase,"runEvents"),reviews:migrationCount(migrationDatabase,"candidateReviewEvents"),
+    artifacts:migrationCount(migrationDatabase,"artifactRefs")};
+  const migratedStages=migratedWorkItems.map(item=>({id:item.id,stage:item.stage,status:item.status,outcome:item.outcome,
+    archived:item.archived,schemaId:item.schemaId,sourcePath:item.sourcePath,sourceSha256:item.sourceSha256,
+    runs:migrationSqlite.loadRunsForWorkItem(migrationDatabase,item.id).length}));
+  const executionOutcome={approvalId:executionApproval.id,packageHash:executionApproval.packageHash,closureMembers,
+    planArtifactRefId:executionApproval.planArtifactRefId,r3ArtifactRefId:executionApproval.r3ArtifactRefId};
+  const acceptanceOutcome={approvalId:acceptanceApproval.id,
+    history:acceptanceHistory.map(event=>({sequence:event.sequence,event:event.event}))};
+  migrationDatabase.close();
+  // Genuine rollback of the same predecessor bytes on a fresh store.
+  const rollbackState=join(root,"migration-rollback");mkdirSync(rollbackState);
+  buildV4(rollbackState);
+  const rollbackPath=join(rollbackState,"order.sqlite3");
+  const rollbackNamespace=()=>["","-wal","-shm"].map(suffix=>existsSync(rollbackPath+suffix)?byteHash(readFileSync(rollbackPath+suffix)):null);
+  const rollbackBefore=rollbackNamespace();
+  const rollbackArchive=migrationSqlite.prepareOrderDatabaseForInstall(rollbackState);
+  if(rollbackArchive===null)throw new Error("rollback predecessor archive missing");
+  const rollbackArchiveBytes=byteHash(readFileSync(rollbackPath+rollbackArchive.suffix));
+  migrationSqlite.restoreOrderDatabaseAfterFailedInstall(rollbackArchive);
+  const rollbackAfter=rollbackNamespace();
+  const rollbackVersion=Number(migrationRow((()=>{
+    const database=new Database(rollbackPath,{readonly:true});
+    try{return database.query("PRAGMA user_version").get();}finally{database.close();}
+  })()).user_version);
+  if(JSON.stringify(rollbackBefore)!==JSON.stringify(rollbackAfter)||rollbackVersion!==4)
+    throw new Error("rollback did not restore the exact predecessor namespace");
+  const migrationProof={versionBefore,versionAfter,unopenedRefusal,archiveSuffix:archive.suffix,
+    tables:Object.keys(beforeMigration).sort(),beforeMigration,afterMigration,
+    archiveBefore,archiveAfter,orderSourceColumns,orderSourceNonNull,foreignKeyViolations,integrity,
+    artifacts:{count:migrationArtifactRows.length,rows:migrationArtifactRows},
+    approvals:storedApprovals,
+    stages:migratedStages,
+    execution:executionOutcome,
+    acceptance:acceptanceOutcome,
+    terminalRefusal,presignoffRefusal,
+    recovery:{before:recoveryBefore,after:recoveryAfter,runs:recoveredRuns,adoptionEvents,
+      adoptionArtifacts:adoptionArtifacts.length,adoptionStage:migratedWorkItemFor("adoption").stage},
+    postUpgrade:{start:postUpgradeStart,end:postUpgradeEnd},
+    rollback:{version:rollbackVersion,archiveBytes:rollbackArchiveBytes,before:rollbackBefore,after:rollbackAfter}};
+
+  // Investigation/Audit terminal transitions through the real stage owner.
+  const terminalProof:Record<string,{stage:string;outcome:string|null;artifacts:number;runs:number}>={};
+  for(const [schemaId,terminalOutcome] of [
+    ["investigation-v2","INVESTIGATION_COMPLETE"],["audit-v2","AUDIT_COMPLETE"],
+  ] as const){
+    const item=WorkItemSchema.parse(await json("POST","/api/work-items",
+      {projectId:project,schemaId,title:"Terminal "+schemaId,concernIds:["shell"]},201));
+    const path=sources.workItemDocumentPath("docs/order/work-items",item.id,"R1");
+    const markdown=stageMarkdown("R1");
+    const proposalCase=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],
+      forbiddenContext:[dependencyMarker],steps:[],finalEvents:[
+        {tag:"ARTIFACT_PROPOSAL_CREATED",targetPath:path,baseSha256:null,role:"R1",authorityLayer:"P1",
+          unifiedDiff:patchFor(path,markdown),rationale:"Terminal stage certification"}]});
+    const proposing=await begin(item);
+    const proposalEvent=await waitEvent(item,proposing,"ARTIFACT_PROPOSAL_CREATED");
+    await settle(proposalCase);
+    await json("POST","/api/run-events/"+proposalEvent.id+"/adopt",{});
+    const completion=StageCompletionSchema.parse({stage:"R1",outcome:terminalOutcome});
+    const completionCase=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],
+      forbiddenContext:[dependencyMarker],steps:[],completion:{completion,path,sha256:hash(markdown)}});
+    const completing=await begin(item);
+    const completed=await waitRun(item,completing,"COMPLETED");
+    await settle(completionCase);
+    assert(completed.terminalClassification===null,"terminal stage was misclassified as a failed Run");
+    const after=WorkItemSchema.parse(await json("GET",workPath(item.id)));
+    const artifacts=ArtifactRefSchema.array().parse(await json("GET",workPath(item.id)+"/artifacts"));
+    terminalProof[schemaId]={stage:after.stage,outcome:after.outcome,artifacts:artifacts.length,runs:(await runs(item)).length};
+    assert(after.stage==="COMPLETE"&&after.outcome===terminalOutcome,"terminal Investigation/Audit did not complete without delivery");
+  }
+
+  // PV-UI: real pinned Chromium against the actual packaged HTTP daemon.
+  // No intercepted command responses: only the read-only /api/projects
+  // projection of a second real project manifest is supplied, exactly as the
+  // permanent T02 browser owner does. All mutations use rendered handlers.
+  const browserOther="other-certification-project";
+  const browserMutations:string[]=[];
+  const browserObservations:Record<string,unknown>={};
+  const browser=await chromium.launch({headless:true,executablePath:chromium.executablePath()});
+  try{
+    const context=await browser.newContext({viewport:{width:1000,height:800}});
+    await context.route("**/api/projects",async route=>{
+      const upstream=await route.fetch();
+      const projects=JSON.parse(await upstream.text()) as Array<Record<string,unknown>>;
+      const first=projects.find(row=>row.projectId===project);
+      assert(first!==undefined,"actual productive project missing from browser inventory");
+      await route.fulfill({status:upstream.status(),contentType:"application/json",
+        body:JSON.stringify([...projects,{...first,projectId:browserOther}])});
+    });
+    const connect=await request("POST","/api/auth/connect-token",{},{Authorization:"Bearer "+token});
+    assert(connect.status===200,"browser connect token mint failed");
+    const connectToken=String((await connect.json() as {token:string}).token);
+    // Settings recovery uses a real repository whose only manifest is the
+    // legacy gateweft.toml: inspection must expose repair and admit no connect.
+    const browserLegacyRoot=join(root,"browser-legacy-project");mkdirSync(browserLegacyRoot);
+    writeFileSync(join(browserLegacyRoot,"gateweft.toml"),'version = 1\nprojectId = "legacy-browser"\n');
+    command(browserLegacyRoot,["git","init","-q"]);
+    command(browserLegacyRoot,["git","config","--local","user.name","Legacy project"]);
+    command(browserLegacyRoot,["git","config","--local","user.email","legacy@example.invalid"]);
+    command(browserLegacyRoot,["git","add","."]);
+    command(browserLegacyRoot,["git","commit","-qm","legacy manifest baseline"]);
+    const page=await context.newPage();
+    page.on("request",req=>{
+      const url=new URL(req.url());
+      if(url.pathname.startsWith("/api/")&&req.method()!=="GET")browserMutations.push(req.method()+" "+url.pathname);
+    });
+    await page.goto(base+"/connect?token="+encodeURIComponent(connectToken));
+    const queue=page.getByTestId("work-item-queue");
+    await queue.waitFor({state:"visible",timeout:60_000});
+    const toolbar=page.getByTestId("workbench-toolbar");
+    const projectLink=toolbar.getByTestId("project-queue-link");
+    const switcher=toolbar.getByRole("button",{name:"Switch project",exact:true});
+    const settingsLink=toolbar.getByRole("link",{name:"Settings",exact:true});
+    browserObservations.queueLabel=await projectLink.textContent();
+    assert(browserObservations.queueLabel===project,"rendered breadcrumb project differs from configured project");
+    const themeRoot=page.locator("html");
+    const applicationShell=page.getByTestId("workbench-app-shell");
+    const chooseTheme=async(label:"Light"|"Dark"|"System"):Promise<void>=>{
+      const trigger=toolbar.getByRole("button",{name:/^Theme: /});
+      if(await trigger.isVisible().catch(()=>false)){
+        await trigger.click();
+        await page.getByRole("menuitem",{name:label,exact:true}).click();
+      }else await toolbar.getByRole("radio",{name:label,exact:true}).click();
+    };
+    const settleTheme=async(mode:string|null):Promise<string>=>{
+      const deadline=Date.now()+15_000;
+      while(Date.now()<deadline){
+        if(await themeRoot.getAttribute("data-theme")===mode)
+          return applicationShell.evaluate(node=>getComputedStyle(node).backgroundColor);
+        await page.waitForTimeout(100);
+      }
+      throw new Error("rendered theme mode did not settle: "+String(mode));
+    };
+    await chooseTheme("Light");
+    const lightSurface=await settleTheme("light");
+    await chooseTheme("Dark");
+    const darkSurface=await settleTheme("dark");
+    await chooseTheme("System");
+    await settleTheme(null);
+    assert(lightSurface!==darkSurface,"explicit theme modes did not change the applied surface colour");
+    // Narrow width collapses the toolbar theme control while the destination
+    // and its settings navigation stay reachable.
+    const queueUrl=page.url();
+    await page.setViewportSize({width:700,height:800});
+    await toolbar.getByRole("button",{name:"Theme: System",exact:true}).waitFor({state:"visible",timeout:15_000});
+    assert(await toolbar.getByRole("link",{name:"Settings",exact:true}).isVisible(),"narrow toolbar hid the Settings destination");
+    await page.setViewportSize({width:1000,height:800});
+    await toolbar.getByRole("radio",{name:"System",exact:true}).waitFor({state:"visible",timeout:15_000});
+    assert(page.url()===queueUrl,"viewport changes altered the rendered destination");
+    browserObservations.appearance={lightSurface,darkSurface,narrowThemeControl:"Theme: System"};
+    await projectLink.focus();
+    assert(await projectLink.evaluate(node=>document.activeElement===node),"project link did not take keyboard focus");
+    await settingsLink.click();
+    await page.getByTestId("settings-repositories").waitFor({state:"visible",timeout:30_000});
+    const responsiveClass=async(testId:string):Promise<string|null>=>
+      page.getByTestId(testId).first().getAttribute("data-responsive-class");
+    const waitResponsive=async(testId:string,expected:string):Promise<void>=>{
+      const deadline=Date.now()+15_000;
+      while(Date.now()<deadline){
+        if(await responsiveClass(testId)===expected)return;
+        await page.waitForTimeout(100);
+      }
+      throw new Error("rendered responsive class did not settle: "+testId+" "+expected);
+    };
+    await waitResponsive("workbench-settings-layout","medium");
+    await page.setViewportSize({width:700,height:800});
+    await waitResponsive("workbench-settings-layout","narrow");
+    await page.setViewportSize({width:1000,height:800});
+    await waitResponsive("workbench-settings-layout","medium");
+    browserObservations.settingsUrl=new URL(page.url()).pathname;
+    browserObservations.settingsResponsive=["medium","narrow"];
+    // Settings recovery: the exact legacy-manifest diagnosis renders and no
+    // repository connect can be admitted from it.
+    const configuredRepositories=async()=>ConnectedRepositoryStateSchema.array().parse(await json("GET","/api/settings/repositories"));
+    const repositoriesBefore=await configuredRepositories();
+    await page.getByRole("button",{name:"Add repository",exact:true}).click();
+    const exactRootInput=page.getByLabel("Exact Git root");
+    await exactRootInput.waitFor({state:"visible",timeout:15_000});
+    await exactRootInput.fill(browserLegacyRoot);
+    const mutationsBeforeRecovery=browserMutations.length;
+    await page.getByRole("button",{name:"Inspect repository",exact:true}).click();
+    await page.getByText("Manifest repair required",{exact:true}).waitFor({state:"visible",timeout:30_000});
+    await page.getByText("Project manifest is invalid",{exact:true}).waitFor({state:"visible",timeout:15_000});
+    const connectRepository=page.getByRole("button",{name:"Connect repository",exact:true});
+    const connectDisabled=(await connectRepository.isDisabled())||(await connectRepository.getAttribute("aria-disabled"))==="true";
+    assert(connectDisabled,"Settings recovery admitted an invalid legacy manifest");
+    await page.getByRole("button",{name:"Cancel add repository",exact:true}).click();
+    await page.getByRole("button",{name:"Add repository",exact:true}).waitFor({state:"visible",timeout:15_000});
+    const repositoriesAfter=await configuredRepositories();
+    const recoveryMutations=browserMutations.slice(mutationsBeforeRecovery);
+    assert(JSON.stringify(repositoriesAfter)===JSON.stringify(repositoriesBefore),"Settings recovery changed the configured repositories");
+    assert(recoveryMutations.length===0,"Settings recovery issued an HTTP mutation");
+    browserObservations.settingsRecovery={diagnosis:"Project manifest is invalid",connectDisabled,
+      repositories:repositoriesAfter.map(repository=>repository.repositoryRoot)};
+    await switcher.click();
+    await page.getByRole("menuitem",{name:browserOther,exact:true}).click();
+    await queue.waitFor({state:"visible",timeout:30_000});
+    browserObservations.switchedUrl=page.url();
+    assert(new URL(page.url()).searchParams.get("project")===browserOther,"rendered project switch did not commit queue destination");
+    await page.goBack();
+    browserObservations.backUrl=page.url();
+    browserObservations.backProjectLabel=await projectLink.textContent();
+    assert(browserObservations.backProjectLabel===project,"browser Back did not restore original project");
+    await page.goForward();
+    assert(new URL(page.url()).searchParams.get("project")===browserOther,"browser Forward did not restore switched project");
+    await switcher.click();
+    await page.getByRole("menuitem",{name:project,exact:true}).click();
+    await queue.waitFor({state:"visible",timeout:30_000});
+    // Genuine unsaved Markdown guard through real rendered handlers.
+    const row=page.locator('[data-testid^="work-item-row-"]').filter({
+      has:page.locator(".order-queue-primary strong").and(page.getByText(work.title,{exact:true})),
+    }).first();
+    await row.click();
+    await page.getByTestId("work-item-workspace").waitFor({state:"visible",timeout:30_000});
+    await waitResponsive("workbench-workitem-shell","medium");
+    await page.setViewportSize({width:1400,height:800});
+    await waitResponsive("workbench-workitem-shell","wide");
+    await page.setViewportSize({width:1000,height:800});
+    await waitResponsive("workbench-workitem-shell","medium");
+    browserObservations.workItemResponsive=["medium","wide"];
+    await page.getByTestId("workflow-rail").getByRole("button",{name:"Work request",exact:true}).click();
+    if(!(await page.getByRole("button",{name:"Edit",exact:true}).isVisible().catch(()=>false)))
+      await page.getByRole("button",{name:"Edit",exact:true}).click();
+    const editor=page.getByLabel("WorkItem source Markdown source");
+    await editor.waitFor({state:"visible",timeout:30_000});
+    await editor.locator(".cm-line").first().click();
+    await editor.press("Control+A");
+    await page.keyboard.insertText("PV-UI unsaved navigation fixture\n");
+    const editorText=()=>editor.evaluate(node=>Array.from(node.querySelectorAll(".cm-line")).map(line=>line.textContent??"").join("\n"));
+    assert((await editorText()).includes("PV-UI unsaved navigation fixture"),"rendered editor did not accept the unsaved fixture");
+    const editsUrl=page.url();
+    await switcher.click();
+    const discard=page.getByRole("alertdialog",{name:"Discard unsaved Markdown?"});
+    await discard.waitFor({state:"visible",timeout:30_000});
+    await discard.getByRole("button",{name:"Cancel",exact:true}).click();
+    assert(page.url()===editsUrl,"dirty cancel changed destination");
+    assert((await editorText()).includes("PV-UI unsaved navigation fixture"),"dirty cancel discarded the unsaved buffer");
+    await page.goBack();
+    await page.getByRole("alertdialog",{name:"Discard unsaved Markdown?"}).waitFor({state:"visible",timeout:30_000});
+    await page.getByRole("alertdialog",{name:"Discard unsaved Markdown?"}).getByRole("button",{name:"Cancel",exact:true}).click();
+    assert(page.url()===editsUrl,"history Back changed destination while dirty");
+    await switcher.click();
+    await page.getByRole("alertdialog",{name:"Discard unsaved Markdown?"}).getByRole("button",{name:"Discard unsaved changes"}).click();
+    await queue.waitFor({state:"visible",timeout:30_000});
+    await page.getByTestId("workbench-search").locator("input").waitFor({state:"visible",timeout:30_000});
+    assert(await page.getByTestId("workbench-search").locator("input").evaluate(node=>document.activeElement===node),
+      "dirty confirm did not restore queue search focus");
+    assert(new URL(page.url()).searchParams.get("project")===browserOther,"dirty confirm did not complete project switch");
+    browserObservations.mutationsDuringNavigation=[...browserMutations];
+    const mutationsDuringNavigation=browserMutations.slice();
+    assert(mutationsDuringNavigation.length===0,"unsaved navigation issued an HTTP mutation");
+    // Structured proposal review produced by a real productive stage.
+    const reviewWork=await create("Browser structured proposal review");
+    const reviewSource=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(reviewWork.id)+"/source"));
+    const proposalPath=sources.workItemDocumentPath("docs/order/work-items",reviewWork.id,"R1");
+    const reviewMarkdown=stageMarkdown("R1");
+    const reviewCase=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],
+      forbiddenContext:[dependencyMarker],steps:[],finalEvents:[
+        {tag:"ARTIFACT_PROPOSAL_CREATED",targetPath:proposalPath,baseSha256:null,role:"R1",authorityLayer:"P1",
+          unifiedDiff:patchFor(proposalPath,reviewMarkdown),rationale:"Browser structured review"}]});
+    const reviewRun=await begin(reviewWork);
+    const proposalEvent=await waitEvent(reviewWork,reviewRun,"ARTIFACT_PROPOSAL_CREATED");
+    await settle(reviewCase);
+    await page.goto(base+"/?workItem="+reviewWork.id);
+    await page.getByTestId("work-item-workspace").waitFor({state:"visible",timeout:30_000});
+    await page.getByTestId("workflow-rail").getByRole("button",{name:"Research",exact:true}).click();
+    const review=page.getByTestId("proposal-review-workspace");
+    await review.waitFor({state:"visible",timeout:30_000});
+    const changeView=review.getByTestId("document-change-view");
+    const regions=changeView.getByTestId("document-change-region");
+    assert(await regions.count()>0,"structured proposal review rendered no change regions");
+    const reviewText=(await changeView.textContent())??"";
+    assert(reviewText.includes("Certified fixture proposition for R1"),"exact proposal addition not rendered");
+    assert(review.getByRole("button",{name:"Reject",exact:true}).isVisible(),"proposal Reject decision not rendered");
+    browserObservations.reviewRegionCount=await regions.count();
+    browserObservations.reviewAdditionVisible=true;
+    const mutationsBeforeDecision=browserMutations.length;
+    assert(mutationsBeforeDecision===0,"viewing the structured proposal issued an HTTP mutation");
+    await review.getByRole("button",{name:"Reject",exact:true}).click();
+    await page.getByTestId("stage-run-material").waitFor({state:"visible",timeout:30_000});
+    const reviewHistory=RunEventSchema.array().parse(await json("GET","/api/runs/"+reviewRun.id+"/events"));
+    const disposition=reviewHistory.find(row=>row.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED");
+    assert(disposition?.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED"&&disposition.event.disposition==="REJECTED"&&
+      disposition.event.proposalEventId===proposalEvent.id,"rendered rejection was not persisted by the real owner");
+    assert(!existsSync(join(target,proposalPath)),"rejected proposal changed canonical bytes");
+    browserObservations.rejectionDisposition="REJECTED";
+    const rejectionMutations=browserMutations.filter((value:string):boolean=>value.includes("/reject"));
+    browserObservations.rejectionMutations=rejectionMutations;
+    assert(rejectionMutations.some(value=>value==="POST /api/run-events/"+proposalEvent.id+"/reject"),
+      "rendered Reject did not invoke the real command handler");
+    assert(reviewSource.sha256===WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(reviewWork.id)+"/source")).sha256,
+      "browser proposal review mutated canonical source");
+    // Exact adoption through the rendered decision handler, observed in the
+    // repository bytes and the persisted canonical artifact identity.
+    const adoptWork=await create("Browser exact proposal adoption");
+    const adoptPath=sources.workItemDocumentPath("docs/order/work-items",adoptWork.id,"R1");
+    const adoptMarkdown=stageMarkdown("R1");
+    const adoptCase=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],
+      forbiddenContext:[dependencyMarker],steps:[],finalEvents:[
+        {tag:"ARTIFACT_PROPOSAL_CREATED",targetPath:adoptPath,baseSha256:null,role:"R1",authorityLayer:"P1",
+          unifiedDiff:patchFor(adoptPath,adoptMarkdown),rationale:"Browser exact adoption"}]});
+    const adoptRun=await begin(adoptWork);
+    const adoptProposal=await waitEvent(adoptWork,adoptRun,"ARTIFACT_PROPOSAL_CREATED");
+    await settle(adoptCase);
+    await page.goto(base+"/?workItem="+adoptWork.id);
+    await page.getByTestId("work-item-workspace").waitFor({state:"visible",timeout:30_000});
+    await page.getByTestId("workflow-rail").getByRole("button",{name:"Research",exact:true}).click();
+    const adoptReview=page.getByTestId("proposal-review-workspace");
+    await adoptReview.waitFor({state:"visible",timeout:30_000});
+    const adoptChanges=adoptReview.getByTestId("document-change-view");
+    assert(((await adoptChanges.textContent())??"").includes("Certified fixture proposition for R1"),
+      "adoption review did not render the exact proposal addition");
+    assert(!existsSync(join(target,adoptPath)),"proposal target existed before adoption");
+    await adoptReview.getByRole("button",{name:"Adopt",exact:true}).click();
+    const adoptedEvent=await wait("browser adoption disposition",async()=>{
+      const history=RunEventSchema.array().parse(await json("GET","/api/runs/"+adoptRun.id+"/events"));
+      return history.find(row=>row.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED")??null;
+    },30_000);
+    assert(adoptedEvent.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED"&&adoptedEvent.event.disposition==="ADOPTED"&&
+      adoptedEvent.event.proposalEventId===adoptProposal.id&&adoptedEvent.event.adoptedArtifactRefId!==null,
+      "rendered Adopt was not persisted by the real decision owner");
+    const adoptedArtifactRefId=adoptedEvent.event.adoptedArtifactRefId;
+    const adoptedBytes=readFileSync(join(target,adoptPath),"utf8");
+    assert(adoptedBytes===adoptMarkdown,"rendered Adopt did not write the exact proposal bytes");
+    const adoptedArtifacts=ArtifactRefSchema.array().parse(await json("GET",workPath(adoptWork.id)+"/artifacts"));
+    const adoptedArtifact=adoptedArtifacts.find(row=>row.id===adoptedArtifactRefId);
+    assert(adoptedArtifact!==undefined&&adoptedArtifact.repositoryPath===adoptPath&&
+      adoptedArtifact.sha256===hash(adoptMarkdown),"adopted artifact identity differs from the written bytes");
+    const adoptionMutations=browserMutations.filter((value:string):boolean=>value.includes("/adopt"));
+    assert(adoptionMutations.some(value=>value==="POST /api/run-events/"+adoptProposal.id+"/adopt"),
+      "rendered Adopt did not invoke the real command handler");
+    await request("POST","/api/runs/"+adoptRun.id+"/cancel",{});
+    browserObservations.adoption={adoptedArtifactRefId,repositoryPath:adoptPath,sha256:adoptedArtifact.sha256,
+      mutations:adoptionMutations};
+    await context.close();
+  }finally{await browser.close();}
+
   // Exact-ingress guards for the remaining PV propositions. Every probe uses
   // valid authenticated ingress and a single deliberately wrong discriminant
   // or stale identity, so a generic malformed request cannot stand in for the
@@ -1131,7 +1778,7 @@ try{
   const ingressProof={projects,diagnostics,reconcileAcceptanceGuard,invalidCreate,retestGuard,reanalysisGuard,
     manualStartGuard,resumeGuard,reconcileAuthorityGuard,proposalRejectGuard,contentGuard};
   observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,failureCases,providerFailures,
-    ingressProof,
+    migrationProof,terminalProof,browserProof:{observations:browserObservations,mutations:browserMutations},ingressProof,
     auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status,
       unauthorizedToken:unauthorizedToken.status,invalidToken:invalidToken.status,invalidReadiness:invalidReadiness.status,bearerWork:bearerWork.status,
       expired:expiredStatus,bearerReadiness:bearerReadiness.status,browserOnlyToken:browserOnlyToken.status,browserReady:browserReadiness.ready},
