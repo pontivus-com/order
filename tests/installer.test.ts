@@ -74,10 +74,13 @@ const createProject = (): string => {
 // Embed fixture configuration in the executable: the actual installer
 // materializes only the binary, not adjacent test fixture files.
 const fakeOpenCodeSource = (config: Readonly<Record<string, unknown>>): string => `#!/usr/bin/env bun
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const config = ${JSON.stringify(config)};
+// A successful login creates one stored credential; a failed or cancelled
+// login must not. Serve observes whatever the credential store actually holds.
+const credentialPath = process.argv[1] + ".credential";
 const record = (value) => {
   if (config.recordPath) appendFileSync(config.recordPath, JSON.stringify(value) + "\\n");
 };
@@ -96,6 +99,9 @@ if (
   record({ kind: "login", args, cwd: process.cwd() });
   if (config.loginMarkerPath) writeFileSync(config.loginMarkerPath, "started\\n");
   if (config.loginMode === "hang") await Bun.sleep(60_000);
+  if ((config.loginExitCode ?? 0) === 0) {
+    writeFileSync(credentialPath, JSON.stringify({ id: "fixture-login-account", label: "Fixture login account" }));
+  }
   process.exit(config.loginExitCode ?? 0);
 }
 
@@ -149,7 +155,10 @@ const server = Bun.serve({
           id: "opencode",
           name: "OpenCode",
           methods: [{ id: "device", type: "oauth", name: "Device" }],
-          connections: config.accountConnections ?? [],
+          connections: config.accountConnections ??
+            (existsSync(credentialPath)
+              ? [{ id: "fixture-login-account", type: "credential", method: "oauth", label: "Fixture login account" }]
+              : []),
         },
       });
     }
@@ -817,7 +826,7 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
                   document: readBytes(path.join(fixture.project, migrationTarget)),
                 };
               } finally { db.close(); }
-              if (fixture.candidateSidecars) leaveWal("UPDATE sentinel SET value='candidate';", "candidate", 4);
+              if (fixture.candidateSidecars) leaveWal("UPDATE sentinel SET value='candidate';", "candidate", 5);
               if (fixture.loseDatabaseArchive) {
                 const name = fs.readdirSync(fixture.stateRoot).find(name => name.startsWith("order.sqlite3.legacy-v2."));
                 if (!name) throw new Error("expected actual v2 database archive");
