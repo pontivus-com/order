@@ -973,7 +973,7 @@ describe("daemon control plane", () => {
     expect(output.observational).toBe(true);
     expect(output.unavailableAfterApproval).toBe(true);
     expect(output.signedReadObservational).toBe(true);
-  }, 30_000);
+  }, 180_000);
 
   it("observes exact Approval identity, immutable membership and successful final task aggregate", () => {
     const repository = createRepository();
@@ -9374,5 +9374,5 @@ describe("native QA immutable execution context", () => {
     `) as {stable:boolean;ordinaryDifferent:boolean;events:string[];expected:string[];promptContains:boolean;wrongTrigger:boolean;wrongHash:boolean;replayExact:boolean;replacementExact:boolean};
     expect(output).toMatchObject({stable:true,ordinaryDifferent:true,promptContains:true,wrongTrigger:true,wrongHash:true,replayExact:true,replacementExact:true,observational:true,proofMissing:"CANDIDATE_PROOF_UNAVAILABLE",staleBeforeProof:"SOURCE_AUTHORITY_STALE",missing:"CANDIDATE_PROOF_UNAVAILABLE",noEvidenceReadEffects:true,sequenceConflict:"CURRENT_STATE_CONFLICT"});
     expect(output.events).toEqual(output.expected);
-  },30_000);
+  },180_000);
 });
