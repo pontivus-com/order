@@ -250,6 +250,7 @@ Rules:
 
 ~~~uat-test-levels
 L0	tests/core.test.ts
+L0	tests/agent-instructions.test.ts
 L0	tests/markdown-proposal.test.ts
 L0	tests/markdown-source-formatting.test.ts
 L0	tests/required-report.test.ts
@@ -284,6 +285,7 @@ L4	tests/run-required-verification.ts
 | Changed production owner | Bounded selection | Level |
 |---|---|---|
 | `src/core/{contracts,canonical,governance,authority-selection,lifecycle,work-item-source}.ts` | `tests/core.test.ts` + `tests/architecture.test.ts` | L0 + L1 |
+| `src/core/agent-instructions.ts`, `src/shell/agent-instructions-config.ts` | `tests/agent-instructions.test.ts` + `tests/architecture.test.ts` | L0 + L1 |
 | `src/core/markdown-proposal.ts`, `ui/src/{DocumentChangeView,ProposalReview,workbench-presentation}.tsx?` | `tests/markdown-proposal.test.ts`, `tests/workbench-presentation.test.ts` | L0 |
 | `src/shell/{sqlite,runtime}.ts` | `tests/sqlite.test.ts` | L1 |
 | `src/shell/{project,setup,repository}.ts` | `tests/shell.test.ts` | L1 |

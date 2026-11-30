@@ -6,6 +6,7 @@ import {
   type OpenCodeAccountLabel,
   type OpenCodeAccountLoginAttempt,
   type OpenCodeAccountLoginAttemptId,
+  type ExecutionTaskId,
   type OrderConfig,
   type Run,
   type RunId,
@@ -41,6 +42,9 @@ export type CoordinatorRuntime = {
   readonly environment: NodeJS.ProcessEnv;
   readonly activeProviders: Map<RunId, ActiveProvider>;
   readonly stageTurnTasks: Map<RunId, Promise<Run>>;
+  // Transient duplicate-drive fence, capacity accounting and shutdown drain.
+  // Never persisted: RUNNING task links are the durable ownership record.
+  readonly executionDrives: Map<ExecutionTaskId, Promise<void>>;
   readonly operatorMutations: Set<WorkItemId>;
   openCodeAccountMutationActive: boolean;
   openCodeAccountLogin: OpenCodeAccountLoginControl | null;
@@ -62,6 +66,7 @@ export const createCoordinatorRuntime = (
   environment,
   activeProviders: new Map(),
   stageTurnTasks: new Map(),
+  executionDrives: new Map(),
   operatorMutations: new Set(),
   openCodeAccountMutationActive: false,
   openCodeAccountLogin: null,

@@ -1,0 +1,116 @@
+import {
+  AgentInstructionsConfigSchema,
+  type AgentInstructionsConfig,
+  type InstructionAssignment,
+  type InstructionMethod,
+  type InstructionSkill,
+  type Sha256,
+} from "./contracts.ts";
+import { canonicalJson } from "./canonical.ts";
+import type { ConcernId, ProjectId, WorkItemKind, InstructionStage, RunRole } from "./contracts.ts";
+
+/** Strict UTF-8 decode: malformed bytes fail closed rather than being replaced. */
+export const decodeAgentInstructionsBytes = (bytes: Uint8Array): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+
+/** Parse and validate a complete shipped or saved instruction configuration document. */
+export const parseAgentInstructionsConfig = (bytes: Uint8Array): AgentInstructionsConfig => {
+  const text = decodeAgentInstructionsBytes(bytes);
+  const parsed: unknown = JSON.parse(text);
+  return AgentInstructionsConfigSchema.parse(parsed);
+};
+
+/** Deterministic serialization of a complete configuration document (one canonical JSON + LF). */
+export const serializeAgentInstructionsConfig = (config: AgentInstructionsConfig): string =>
+  canonicalJson(config) + "\n";
+
+export const assignmentKey = (a: Readonly<InstructionAssignment>): string =>
+  `${a.kind}/${a.stage}/${a.role}/${a.qa ? "QA" : "ORDINARY"}`;
+
+export const findAssignment = (
+  config: AgentInstructionsConfig,
+  key: Readonly<{ kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean }>,
+): InstructionAssignment | null => {
+  const target = `${key.kind}/${key.stage}/${key.role}/${key.qa ? "QA" : "ORDINARY"}`;
+  const found = config.assignments.find((a) => assignmentKey(a) === target);
+  return found ?? null;
+};
+
+export const resolveInstructionMethod = (input: Readonly<{
+  config: AgentInstructionsConfig;
+  kind: WorkItemKind;
+  stage: InstructionStage;
+  role: RunRole;
+  qa: boolean;
+  projectId: ProjectId;
+  concernIds: readonly ConcernId[];
+  sha256Text: (text: string) => Sha256;
+}>): InstructionMethod => {
+  const { config, kind, stage, role, qa, projectId, concernIds, sha256Text } = input;
+  const assignment = findAssignment(config, { kind, stage, role, qa });
+  if (!assignment) {
+    throw new Error(`no admitted instruction assignment for ${kind}/${stage}/${role}/${qa ? "QA" : "ORDINARY"}`);
+  }
+  const prompt = config.prompts.find((p) => p.id === assignment.promptId);
+  if (!prompt) throw new Error(`missing step prompt ${assignment.promptId}`);
+
+  const byId = (id: string): InstructionSkill => {
+    const skill = config.skills.find((s) => s.id === id);
+    if (!skill) throw new Error(`missing skill ${id}`);
+    return skill;
+  };
+  const concerns = new Set(concernIds);
+  const selected: {
+    id: string; sha256: Sha256; markdown: string;
+    selection: "REQUIRED" | "CONDITIONAL";
+    matches: readonly { projectId: ProjectId; concernId: ConcernId }[];
+  }[] = [];
+  const seen = new Set<string>();
+
+  for (const id of assignment.required) {
+    if (seen.has(id)) continue;
+    const skill = byId(id);
+    seen.add(id);
+    selected.push({ id: skill.id, markdown: skill.markdown, sha256: sha256Text(skill.markdown), selection: "REQUIRED", matches: [] });
+  }
+  const conditional = [...assignment.conditional].sort((a, b) =>
+    a.skillId < b.skillId ? -1 : a.skillId > b.skillId ? 1 : 0,
+  );
+  for (const c of conditional) {
+    if (c.projectId !== projectId || !concerns.has(c.concernId)) continue;
+    if (seen.has(c.skillId)) continue;
+    const skill = byId(c.skillId);
+    seen.add(skill.id);
+    selected.push({
+      id: skill.id,
+      markdown: skill.markdown,
+      sha256: sha256Text(skill.markdown),
+      selection: "CONDITIONAL",
+      matches: [{ projectId: c.projectId, concernId: c.concernId }],
+    });
+  }
+
+  return {
+    kind, stage, role, qa,
+    prompt: { id: prompt.id, markdown: prompt.markdown, sha256: sha256Text(prompt.markdown) },
+    skills: selected,
+  };
+};
+
+/** Render the resolved method as separately labelled, non-authority instructions. */
+export const renderInstructionMethod = (method: InstructionMethod): string => {
+  const lines = [
+    "## Selected workflow method (editable methodology, not canonical authority)",
+    `Step prompt [${method.prompt.id}]:`,
+    method.prompt.markdown.trimEnd(),
+  ];
+  for (const skill of method.skills) {
+    const reason = skill.selection === "REQUIRED" ? "required" : "conditional";
+    lines.push(`Discipline skill [${skill.id}] (${reason}):`, skill.markdown.trimEnd());
+  }
+  return lines.join("\n") + "\n";
+};
+
+/** Canonical identity of the effective method selection, independent of authority/contextHash. */
+export const instructionMethodDigest = (method: InstructionMethod): string =>
+  canonicalJson(method);

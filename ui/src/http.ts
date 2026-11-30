@@ -1,6 +1,8 @@
 import {
   ApprovalSchema,
   AbsoluteDirectoryPathSchema,
+  AgentInstructionsPutSchema,
+  AgentInstructionsStateSchema,
   CandidateReviewEventSchema,
   QaReportCommandSchema,
   QaSubmitCommandSchema,
@@ -21,6 +23,7 @@ import {
   ExpectedHashMarkdownWriteSchema,
   ExpectedHashWorkItemBodyWriteSchema,
   ExpectedHashWriteResultSchema,
+  ExecutionTaskIdSchema,
   ExecutionTaskSchema,
   ActivateOpenCodeAccountSchema,
   InstallationReadinessSchema,
@@ -51,6 +54,8 @@ import {
   WorkItemSourceDiagnosticSchema,
   WorkItemSourceReconciliationSchema,
   WorkItemSourceSnapshotSchema,
+  type AgentInstructionsPut,
+  type AgentInstructionsState,
   type Approval,
   type AuthorityRef,
   type ArtifactRef,
@@ -64,6 +69,7 @@ import {
   type ExpectedHashWorkItemBodyWrite,
   type ExpectedHashWriteResult,
   type ExecutionTask,
+  type ExecutionTaskId,
   type ActivateOpenCodeAccount,
   type InstallationReadiness,
   type MigrateWorkItemDocumentRoot,
@@ -434,6 +440,19 @@ export const resumeWorkItem = async (
     mutation("POST", {}),
   ));
 
+// Execution-stage resume targets one exact signed task; stage resume above
+// keeps the empty body. No alternate endpoint or transport DTO is introduced.
+export const resumeExecutionTask = async (
+  workItemId: WorkItemId,
+  executionTaskId: ExecutionTaskId,
+): Promise<WorkItem> =>
+  WorkItemSchema.parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/resume`,
+    mutation("POST", {
+      executionTaskId: ExecutionTaskIdSchema.parse(executionTaskId),
+    }),
+  ));
+
 export const reconcileWorkItemAuthority = async (
   workItemId: WorkItemId,
   input: ReconcileWorkItemAuthority,
@@ -519,6 +538,17 @@ export const readEvidence = async (
 
 export const getOrderConfigState = async (): Promise<OrderConfigState> =>
   OrderConfigStateSchema.parse(await json("/api/settings/config"));
+
+export const getAgentInstructionsState = async (): Promise<AgentInstructionsState> =>
+  AgentInstructionsStateSchema.parse(await json("/api/settings/agent-instructions"));
+
+export const putAgentInstructions = async (
+  input: AgentInstructionsPut,
+): Promise<AgentInstructionsState> =>
+  AgentInstructionsStateSchema.parse(await json(
+    "/api/settings/agent-instructions",
+    mutation("PUT", AgentInstructionsPutSchema.parse(input)),
+  ));
 
 export const getInstallationReadiness = async (): Promise<InstallationReadiness> =>
   InstallationReadinessSchema.parse(await json("/api/settings/readiness"));

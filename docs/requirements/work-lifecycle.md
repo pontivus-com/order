@@ -422,7 +422,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 
 ### GW-FR-003-DURABLE-BOUNDED-EXECUTION
 
-**Required behavior:** Order durably owns task/run state outside model sessions and executes at most the exact authorized task under its dependencies, scope, exclusions and baseline.
+**Required behavior:** Order durably owns task/run state outside model sessions and executes only exact authorized tasks under their dependencies, scope, exclusions and baseline. Bounded concurrent independent tasks are admitted from the signed task set under existing dependency eligibility, each from its immutable Approval baseline and never from another task's candidate bytes.
 
 **Acceptance criterion:** eligible work starts through the canonical atomic task/run transition; interruption/restart recovers from durable Order state; retries/remediation remain bounded by the validation policy.
 

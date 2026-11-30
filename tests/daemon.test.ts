@@ -295,6 +295,18 @@ const fixturePlan = `# fixture plan
 \`\`\`
 `;
 
+const fixtureTask = (
+  id: string,
+  dependsOn: readonly string[] = [],
+): string =>
+  `{"id":"${id}","objective":"${id} task","dependsOn":${JSON.stringify(dependsOn)},"scope":["src/target.ts"],"exclusions":[],"acceptanceRefs":[],"changeSurface":["src/target.ts"],"gateIds":["test"],"authorityRefs":[],"concernIds":["shell"]}`;
+
+const multiTaskPlan = (tasks: readonly string[]): string =>
+  fixturePlan.replace(
+    '{"version":1,"tasks":[{"id":"T1","objective":"make the target correct","dependsOn":[],"scope":["src/target.ts"],"exclusions":[],"acceptanceRefs":[],"changeSurface":["src/target.ts"],"gateIds":["test"],"authorityRefs":[],"concernIds":["shell"]}]}',
+    `{"version":1,"tasks":[${tasks.join(",")}]}`,
+  );
+
 const currentV2StageFixture = (stage: "R1" | "R2" | "DESIGN" | "PLAN" | "R3"): string => {
   const template = stageTemplateForSchema("change-v2", stage);
   if (template === null) throw new TypeError("missing current-v2 stage template");
@@ -7053,6 +7065,7 @@ describe("daemon control plane", () => {
       );
       fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
       const tick = await tickPromise;
+      await coord.waitForExecutionDrains(runtime);
 
       const tasks = await coord.listExecutionTasks(runtime, work);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
@@ -7098,6 +7111,7 @@ describe("daemon control plane", () => {
     const accepted = bunEval(`
       ${seedSignoffScript(acceptedRepository, acceptedState)}
       await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const tasks = await coord.listExecutionTasks(runtime, work);
       console.log(JSON.stringify({
         workItem: coord.getWorkItem(runtime, work),
@@ -7137,6 +7151,7 @@ describe("daemon control plane", () => {
     const rejected = bunEval(`
       ${seedSignoffScript(rejectedRepository, rejectedState)}
       await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const tasks = await coord.listExecutionTasks(runtime, work);
       const postRuns = coord.listRuns(runtime, work)
         .filter((run) => run.executionTaskId !== null);
@@ -7196,7 +7211,7 @@ describe("daemon control plane", () => {
     )).toBe(true);
   }, 360_000);
 
-  it("manual execution start rejects another eligible task instead of globally retargeting", () => {
+  it("manual execution start admits the exact requested task without globally retargeting", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-exact-manual-start-");
     const twoTaskPlan = fixturePlan.replace(
@@ -7208,35 +7223,29 @@ describe("daemon control plane", () => {
     runGit(repository, "commit", "--amend", "--no-edit");
 
     const output = bunEval(seedSignoffScript(repository, state) + `
-      const execOwner = await import("./src/daemon/execution.ts");
       const tasks = await coord.listExecutionTasks(runtime, work);
-      let wrongRejected = false;
-      let wrongMessage = "";
-      try {
-        await execOwner.startExactExecutionTask(runtime, work, tasks[1].id);
-      } catch (error) {
-        wrongRejected = true;
-        wrongMessage = error instanceof Error ? error.message : String(error);
-      }
       const before = await coord.listExecutionTasks(runtime, work);
-      const started = await execOwner.startExactExecutionTask(runtime, work, tasks[0].id);
+      const started = await coord.startCurrentExecutionTask(runtime, work, tasks[1].id);
       const after = await coord.listExecutionTasks(runtime, work);
+      const ownedDrives = {
+        first: runtime.executionDrives.has(tasks[0].id),
+        second: runtime.executionDrives.has(tasks[1].id),
+      };
+      await coord.waitForExecutionDrains(runtime);
       console.log(JSON.stringify({
-        wrongRejected,
-        wrongMessage,
         before: before.map((task) => ({ id: task.id, state: task.state })),
         started: {
-          workItemId: started.run.workItemId,
-          executionTaskId: started.run.executionTaskId,
-          role: started.run.role,
-          status: started.run.status,
+          workItemId: started.workItemId,
+          executionTaskId: started.executionTaskId,
+          role: started.role,
+          status: started.status,
         },
         after: after.map((task) => ({ id: task.id, state: task.state })),
+        ownedDrives,
+        tickActive: runtime.tickActive,
       }));
       database.close();
     `) as {
-      wrongRejected: boolean;
-      wrongMessage: string;
       before: Array<{ id: string; state: string }>;
       started: {
         workItemId: string;
@@ -7245,19 +7254,254 @@ describe("daemon control plane", () => {
         status: string;
       };
       after: Array<{ id: string; state: string }>;
+      ownedDrives: { first: boolean; second: boolean };
+      tickActive: boolean;
     };
 
-    expect(output.wrongRejected).toBe(true);
-    expect(output.wrongMessage).toContain("canonical current task");
     expect(output.before.map((task) => task.state)).toEqual(["TODO", "TODO"]);
     expect(output.started).toMatchObject({
       workItemId: "work_11111111-1111-4111-8111-111111111111",
-      executionTaskId: output.before[0]?.id,
+      executionTaskId: output.before[1]?.id,
       role: "BUILDER",
       status: "RUNNING",
     });
-    expect(output.after[0]?.state).toBe("RUNNING");
-    expect(output.after[1]?.state).toBe("TODO");
+    expect(output.after[0]?.state).toBe("TODO");
+    expect(output.after[1]?.state).toBe("RUNNING");
+    expect(output.ownedDrives).toEqual({ first: false, second: true });
+    expect(output.tickActive).toBe(false);
+  }, 30_000);
+
+  it("admits two independent tasks concurrently without awaiting either provider turn", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-concurrent-admission-");
+    const binary = createFakeOpenCode("noop-delay");
+    const providerRelease = join(binary, "..", "provider-release");
+    writeFileSync(
+      join(repository, "docs", "plan.md"),
+      multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]),
+    );
+    runGit(repository, "add", "docs/plan.md");
+    runGit(repository, "commit", "--amend", "--no-edit");
+
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const tick = await coord.runCoordinatorTick(runtime);
+      for (
+        let attempt = 0;
+        attempt < 1500 && runtime.activeProviders.size < 2;
+        attempt += 1
+      ) {
+        await Bun.sleep(10);
+      }
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
+      const beforeRelease = {
+        tick,
+        taskStates: tasks.map((task) => task.state),
+        distinctTaskIds: new Set(runs.map((run) => run.executionTaskId)).size,
+        roles: runs.map((run) => run.role),
+        statuses: runs.map((run) => run.status),
+        activeProviders: runtime.activeProviders.size,
+        drives: runtime.executionDrives.size,
+        tickActive: runtime.tickActive,
+      };
+      const competing = await coord.runCoordinatorTick(runtime);
+      const afterCompeting = {
+        executionTaskId: competing.executionTaskId,
+        runCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null).length,
+        drives: runtime.executionDrives.size,
+        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
+      };
+      const fs = await import("node:fs");
+      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
+      await coord.waitForExecutionDrains(runtime);
+      const after = {
+        workItem: coord.getWorkItem(runtime, work),
+        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
+        runResults: coord.listRuns(runtime, work)
+          .filter((run) => run.executionTaskId !== null)
+          .map((run) => ({
+            taskId: run.executionTaskId,
+            status: run.status,
+            terminalClassification: run.terminalClassification,
+          })),
+      };
+      console.log(JSON.stringify({ beforeRelease, afterCompeting, after }));
+      database.close();
+    `, providerEnvironment(binary, state), 180_000) as {
+      beforeRelease: {
+        tick: { result: string; executionTaskId: string | null; runId: string | null };
+        taskStates: string[];
+        distinctTaskIds: number;
+        roles: string[];
+        statuses: string[];
+        activeProviders: number;
+        drives: number;
+        tickActive: boolean;
+      };
+      afterCompeting: {
+        executionTaskId: string | null;
+        runCount: number;
+        drives: number;
+        taskStates: string[];
+      };
+      after: {
+        workItem: { stage: string; status: string; outcome: string | null };
+        taskStates: string[];
+        runResults: Array<{
+          taskId: string | null;
+          status: string;
+          terminalClassification: string | null;
+        }>;
+      };
+    };
+
+    expect(output.beforeRelease.tick.result).toBe("STARTED");
+    expect(output.beforeRelease.taskStates).toEqual(["RUNNING", "RUNNING"]);
+    expect(output.beforeRelease.distinctTaskIds).toBe(2);
+    expect(output.beforeRelease.roles).toEqual(["BUILDER", "BUILDER"]);
+    expect(output.beforeRelease.statuses).toEqual(["RUNNING", "RUNNING"]);
+    expect(output.beforeRelease.activeProviders).toBe(2);
+    expect(output.beforeRelease.drives).toBe(2);
+    expect(output.beforeRelease.tickActive).toBe(false);
+    expect(output.afterCompeting.runCount).toBe(2);
+    expect(output.afterCompeting.drives).toBe(2);
+    expect(output.afterCompeting.taskStates).toEqual(["RUNNING", "RUNNING"]);
+    expect(output.afterCompeting.executionTaskId).not.toBeNull();
+    expect(output.beforeRelease.taskStates).toContain(
+      output.afterCompeting.executionTaskId as string,
+    );
+    expect(output.after.taskStates).toEqual(["ALREADY_SATISFIED", "ALREADY_SATISFIED"]);
+    expect(output.after.runResults.every((run) =>
+      run.status === "COMPLETED" && run.terminalClassification === "ALREADY_SATISFIED"
+    )).toBe(true);
+    expect(output.after.workItem).toMatchObject({
+      stage: "COMPLETE",
+      status: "COMPLETE",
+      outcome: "ALREADY_SATISFIED",
+    });
+  }, 180_000);
+
+  it("refills the four-slot execution capacity on a later tick", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-capacity-refill-");
+    const binary = createFakeOpenCode("noop-delay");
+    const providerRelease = join(binary, "..", "provider-release");
+    writeFileSync(
+      join(repository, "docs", "plan.md"),
+      multiTaskPlan([
+        fixtureTask("T1"), fixtureTask("T2"), fixtureTask("T3"),
+        fixtureTask("T4"), fixtureTask("T5"),
+      ]),
+    );
+    runGit(repository, "add", "docs/plan.md");
+    runGit(repository, "commit", "--amend", "--no-edit");
+
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const first = await coord.runCoordinatorTick(runtime);
+      for (
+        let attempt = 0;
+        attempt < 1500 && runtime.activeProviders.size < 4;
+        attempt += 1
+      ) {
+        await Bun.sleep(10);
+      }
+      const afterFirst = {
+        result: first.result,
+        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
+        runCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null).length,
+        workItem: coord.getWorkItem(runtime, work),
+      };
+      const fs = await import("node:fs");
+      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
+      await coord.waitForExecutionDrains(runtime);
+      const second = await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
+      const afterSecond = {
+        result: second.result,
+        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
+        runCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null).length,
+        workItem: coord.getWorkItem(runtime, work),
+      };
+      console.log(JSON.stringify({ afterFirst, afterSecond }));
+      database.close();
+    `, providerEnvironment(binary, state), 180_000) as {
+      afterFirst: {
+        result: string;
+        taskStates: string[];
+        runCount: number;
+        workItem: { stage: string; status: string };
+      };
+      afterSecond: {
+        result: string;
+        taskStates: string[];
+        runCount: number;
+        workItem: { stage: string; status: string; outcome: string | null };
+      };
+    };
+
+    expect(output.afterFirst.result).toBe("STARTED");
+    expect(output.afterFirst.taskStates.slice(0, 4)).toEqual([
+      "RUNNING", "RUNNING", "RUNNING", "RUNNING",
+    ]);
+    expect(output.afterFirst.taskStates[4]).toBe("TODO");
+    expect(output.afterFirst.runCount).toBe(4);
+    expect(output.afterFirst.workItem).toMatchObject({ stage: "EXECUTION", status: "ACTIVE" });
+    expect(output.afterSecond.result).toBe("STARTED");
+    expect(output.afterSecond.taskStates).toEqual([
+      "ALREADY_SATISFIED", "ALREADY_SATISFIED", "ALREADY_SATISFIED",
+      "ALREADY_SATISFIED", "ALREADY_SATISFIED",
+    ]);
+    expect(output.afterSecond.runCount).toBe(5);
+    expect(output.afterSecond.workItem).toMatchObject({
+      stage: "COMPLETE", status: "COMPLETE", outcome: "ALREADY_SATISFIED",
+    });
+  }, 180_000);
+
+  it("rejects ineligible and stale exact execution starts without mutating tasks", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-exact-rejection-");
+    writeFileSync(
+      join(repository, "docs", "plan.md"),
+      multiTaskPlan([fixtureTask("T1"), fixtureTask("T2", ["T1"])]),
+    );
+    runGit(repository, "add", "docs/plan.md");
+    runGit(repository, "commit", "--amend", "--no-edit");
+
+    const output = bunEval(seedSignoffScript(repository, state) + `
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      let ineligibleMessage = "";
+      try {
+        await coord.startCurrentExecutionTask(runtime, work, tasks[1].id);
+      } catch (error) {
+        ineligibleMessage = error instanceof Error ? error.message : String(error);
+      }
+      await Bun.write(repositoryRoot + "/AGENTS.md", "# changed after signoff\\n");
+      let staleMessage = "";
+      try {
+        await coord.startCurrentExecutionTask(runtime, work, tasks[0].id);
+      } catch (error) {
+        staleMessage = error instanceof Error ? error.message : String(error);
+      }
+      console.log(JSON.stringify({
+        ineligibleMessage,
+        staleMessage,
+        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
+        runCount: coord.listRuns(runtime, work).length,
+      }));
+      database.close();
+    `) as {
+      ineligibleMessage: string;
+      staleMessage: string;
+      taskStates: string[];
+      runCount: number;
+    };
+
+    expect(output.ineligibleMessage).toContain("not currently eligible");
+    expect(output.staleMessage).toContain("stale");
+    expect(output.taskStates).toEqual(["TODO", "TODO"]);
+    expect(output.runCount).toBe(0);
   }, 30_000);
 
   it("executes sign-off through BUILDER, one REMEDIATOR, final REVIEWER V0-V7, and aggregate completion", () => {
@@ -7268,6 +7512,7 @@ describe("daemon control plane", () => {
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
       const tick = await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const workItem = coord.getWorkItem(runtime, work);
       const tasks = await coord.listExecutionTasks(runtime, work);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
@@ -7335,6 +7580,7 @@ describe("daemon control plane", () => {
       const submitted=await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,2,"human",{tag:"SUBMIT",candidateHash:hash,findingIds:[report.id]});
       const queued=await coord.observeCandidateReviewEvents(runtime,work,approval.id,3);
       const correction=await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const returned=coord.getWorkItem(runtime,work);
       const round=await coord.observeCandidateReviewEvents(runtime,work,approval.id,5);
       const freshHash=round[4].event.candidateHash;
@@ -7428,6 +7674,7 @@ describe("daemon control plane", () => {
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
       await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
       const builder = runs.find((run) => run.role === "BUILDER");
       if (!builder) throw new Error("missing builder run");
@@ -7560,6 +7807,7 @@ describe("daemon control plane", () => {
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
       await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
       const builder = runs.find((run) => run.role === "BUILDER");
       if (!builder) throw new Error("missing builder run");
@@ -7609,6 +7857,7 @@ describe("daemon control plane", () => {
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
       await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
       const events = runs.flatMap((run) => coord.listRunEvents(runtime, run.id));
       console.log(JSON.stringify({
@@ -7656,6 +7905,7 @@ describe("daemon control plane", () => {
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
       await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
       const failures = runs
         .flatMap((run) => coord.listRunEvents(runtime, run.id))
@@ -7696,6 +7946,7 @@ describe("daemon control plane", () => {
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
       await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
       const events = runs.flatMap((run) => coord.listRunEvents(runtime, run.id));
       console.log(JSON.stringify({
@@ -7746,6 +7997,7 @@ describe("daemon control plane", () => {
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
       const tick = await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const workItem = coord.getWorkItem(runtime, work);
       const tasks = await coord.listExecutionTasks(runtime, work);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
@@ -7802,6 +8054,7 @@ describe("daemon control plane", () => {
         "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'FAILED',1,?4,?5,NULL,'PROVIDER_FAILURE',?6,?6)"
       ).run(first, work, task.id, approval.baselineCommit, hash, stamp);
       const tick = await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId === task.id);
       console.log(JSON.stringify({
         tick,
@@ -7846,6 +8099,7 @@ describe("daemon control plane", () => {
         ).run(id, work, task.id, index + 1, approval.baselineCommit, hash, stamp);
       }
       const tick = await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
       const refreshed = await coord.listExecutionTasks(runtime, work);
       console.log(JSON.stringify({
         tick,
@@ -7887,7 +8141,7 @@ describe("daemon control plane", () => {
         workItem: coord.getWorkItem(runtime, work),
         task: (await coord.listExecutionTasks(runtime, work))[0],
       };
-      const resumed = await coord.resumeWorkItem(runtime, work);
+      const resumed = await coord.resumeWorkItem(runtime, work, task.id);
       const afterResume = {
         workItem: resumed,
         task: (await coord.listExecutionTasks(runtime, work))[0],
@@ -7913,6 +8167,146 @@ describe("daemon control plane", () => {
     expect(output.afterResume.runs).toHaveLength(1);
     expect(output.afterResume.runs[0]?.status).toBe("CANCELLED");
   }, 30_000);
+
+  it("keeps an independent sibling task intact when one concurrent task is cancelled", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-cancel-isolation-");
+    const binary = createFakeOpenCode("noop-delay");
+    const providerRelease = join(binary, "..", "provider-release");
+    writeFileSync(
+      join(repository, "docs", "plan.md"),
+      multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]),
+    );
+    runGit(repository, "add", "docs/plan.md");
+    runGit(repository, "commit", "--amend", "--no-edit");
+
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      await coord.runCoordinatorTick(runtime);
+      for (
+        let attempt = 0;
+        attempt < 1500 && runtime.activeProviders.size < 2;
+        attempt += 1
+      ) {
+        await Bun.sleep(10);
+      }
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
+      const victim = runs.find((run) => run.executionTaskId === tasks[0].id);
+      const sibling = runs.find((run) => run.executionTaskId === tasks[1].id);
+      if (!victim || !sibling) throw new Error("both tasks must be admitted before Cancel");
+      await coord.cancelRun(runtime, victim.id);
+      const afterCancel = {
+        cancelled: coord.getRun(runtime, victim.id).status,
+        siblingStatus: coord.getRun(runtime, sibling.id).status,
+        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
+        siblingDrive: runtime.executionDrives.has(tasks[1].id),
+      };
+      const fs = await import("node:fs");
+      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
+      await coord.waitForExecutionDrains(runtime);
+      const afterDrain = {
+        cancelled: coord.getRun(runtime, victim.id).status,
+        sibling: coord.getRun(runtime, sibling.id),
+        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
+        workItem: coord.getWorkItem(runtime, work),
+      };
+      console.log(JSON.stringify({ afterCancel, afterDrain }));
+      database.close();
+    `, providerEnvironment(binary, state), 180_000) as {
+      afterCancel: {
+        cancelled: string;
+        siblingStatus: string;
+        taskStates: string[];
+        siblingDrive: boolean;
+      };
+      afterDrain: {
+        cancelled: string;
+        sibling: {
+          status: string;
+          terminalClassification: string | null;
+        };
+        taskStates: string[];
+        workItem: { stage: string; status: string };
+      };
+    };
+
+    expect(output.afterCancel.cancelled).toBe("CANCELLED");
+    expect(output.afterCancel.siblingStatus).toBe("RUNNING");
+    expect(output.afterCancel.taskStates).toEqual(["BLOCKED", "RUNNING"]);
+    expect(output.afterCancel.siblingDrive).toBe(true);
+    expect(output.afterDrain.cancelled).toBe("CANCELLED");
+    expect(output.afterDrain.sibling).toMatchObject({
+      status: "COMPLETED",
+      terminalClassification: "ALREADY_SATISFIED",
+    });
+    expect(output.afterDrain.taskStates).toEqual(["BLOCKED", "ALREADY_SATISFIED"]);
+    expect(output.afterDrain.workItem).toMatchObject({ stage: "EXECUTION", status: "BLOCKED" });
+  }, 180_000);
+
+  it("isolates a task-local operational block from an independently driven sibling", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-failure-isolation-");
+    const binary = createFakeOpenCode("noop");
+    writeFileSync(
+      join(repository, "docs", "plan.md"),
+      multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]),
+    );
+    runGit(repository, "add", "docs/plan.md");
+    runGit(repository, "commit", "--amend", "--no-edit");
+
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      const hash = "sha256:" + "e".repeat(64);
+      const stamp = "2026-11-11T04:20:00.000Z";
+      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[0].id);
+      for (const [index, id] of [
+        "run_66666666-6666-4666-8666-666666666666",
+        "run_77777777-7777-4777-8777-777777777777",
+      ].entries()) {
+        database.query(
+          "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'FAILED',?4,?5,?6,NULL,'PROVIDER_FAILURE',?7,?7)"
+        ).run(id, work, tasks[0].id, index + 1, approval.baselineCommit, hash, stamp);
+      }
+      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[1].id);
+      const siblingRun = "run_88888888-8888-4888-8888-888888888888";
+      database.query(
+        "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'RUNNING',1,?4,?5,NULL,NULL,?6,NULL)"
+      ).run(siblingRun, work, tasks[1].id, approval.baselineCommit, hash, stamp);
+      const tick = await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
+      console.log(JSON.stringify({
+        tick,
+        siblingRun,
+        taskIds: tasks.map((task) => task.id),
+        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
+        sibling: coord.getRun(runtime, siblingRun),
+        siblingRunCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId === tasks[1].id).length,
+        blockedRunCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId === tasks[0].id).length,
+      }));
+      database.close();
+    `, providerEnvironment(binary, state), 180_000) as {
+      tick: { result: string; executionTaskId: string | null; runId: string | null };
+      siblingRun: string;
+      taskIds: string[];
+      taskStates: string[];
+      sibling: { status: string; terminalClassification: string | null };
+      siblingRunCount: number;
+      blockedRunCount: number;
+    };
+
+    expect(output.tick.result).toBe("STARTED");
+    expect(output.tick.executionTaskId).toBe(output.taskIds[1]);
+    expect(output.tick.runId).toBe(output.siblingRun);
+    expect(output.taskStates).toEqual(["BLOCKED", "ALREADY_SATISFIED"]);
+    expect(output.sibling).toMatchObject({
+      status: "COMPLETED",
+      terminalClassification: "ALREADY_SATISFIED",
+    });
+    expect(output.siblingRunCount).toBe(1);
+    expect(output.blockedRunCount).toBe(2);
+  }, 180_000);
 
   it("rejects stale upstream context Start without changing lifecycle state", () => {
     const repository = createRepository();
@@ -9025,7 +9419,7 @@ describe("daemon control plane", () => {
         outcome: null,
       });
 
-      const resume = coord.resumeWorkItem(runtime, work);
+      const resume = coord.resumeWorkItem(runtime, work, task.id);
       fs.writeFileSync(
         repositoryRoot + "/docs/plan.md",
         "plan changed during resume admission\\n",

@@ -1,7 +1,7 @@
 // Test-only outer evidence boundary. The manifest-owned test gate is invoked
 // once through the production shell; no recursive/full-suite second run.
 import { createHash } from "node:crypto";
-import { appendFileSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { canonicalJson } from "../src/core/canonical.ts";
@@ -64,8 +64,11 @@ async function main():Promise<void>{
   if(lstatSync(reportDir).mtimeMs<started)throw new Error("stale certification directory");
   const candidate:unknown=JSON.parse(requireRegularFresh(join(reportDir,"candidate.json"),started).toString("utf8"));
   if(canonicalJson(candidate)!==canonicalJson(identity))throw new Error("inner candidate evidence mismatch");
+  // A standalone selection is an individual report, never complete-gate proof.
+  if(existsSync(join(reportDir,"standalone.json")))throw new Error("standalone selection cannot satisfy complete required gate");
   const bytes=requireRegularFresh(join(reportDir,"vitest.json"),started);
   const actual=verifyRequiredReport(JSON.parse(bytes.toString("utf8")),root,expected,started);
+  if(actual.length!==expected.length)throw new Error("incomplete required certification report");
   const certification:unknown=JSON.parse(requireRegularFresh(join(reportDir,"certification.json"),started).toString("utf8"));
   const required={...identity,reportSha256:createHash("sha256").update(bytes).digest("hex"),
     node:"v26.13.0",bun:"1.4.4",openCodeVersion:"opencode v2.2.6",driveVersion:"2.4.1",effectVersion:"4.0.1",expected,actual};

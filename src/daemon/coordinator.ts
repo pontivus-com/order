@@ -106,12 +106,14 @@ import {
 } from "./stage.ts";
 import {
   activeExecutionRun,
+  executionAdmissionHasCapacity,
   loadCandidateCapture,
   continuationForRunningTask,
-  currentRunningTask,
   executePostSignoffRun,
   markTaskState,
   reconcileInterruptedCandidate,
+  runningExecutionTaskLinks,
+  runningTaskById,
   setWorkItemExecutionBlocked,
   startEligibleTask,
   startExactExecutionTask,
@@ -281,10 +283,11 @@ const driveExecutionTask = async (
 ): Promise<RunId | null> => {
   let firstRunId: RunId | null = null;
   while (true) {
-    const refreshed = await currentRunningTask(runtime);
+    // Task-local lookup is the fence: a sibling's Run, failure or cancel can
+    // never retarget, complete or interrupt this task's drive.
+    const refreshed = await runningTaskById(runtime, taskId);
     if (
       refreshed === null ||
-      refreshed.task.id !== taskId ||
       !repositoryRoots.includes(refreshed.workItem.repositoryRoot)
     ) {
       break;
@@ -320,6 +323,34 @@ const driveExecutionTask = async (
   return firstRunId;
 };
 
+const trackExecutionDrive = (
+  runtime: CoordinatorRuntime,
+  taskId: ExecutionTaskId,
+  repositoryRoots: readonly string[],
+): void => {
+  if (runtime.executionDrives.has(taskId)) return;
+  const drive = driveExecutionTask(runtime, taskId, repositoryRoots)
+    .then(
+      () => undefined,
+      (error: unknown) => {
+        console.error("Order execution task loop failed", error);
+        return undefined;
+      },
+    )
+    .finally(() => {
+      runtime.executionDrives.delete(taskId);
+    });
+  runtime.executionDrives.set(taskId, drive);
+};
+
+export const waitForExecutionDrains = async (
+  runtime: CoordinatorRuntime,
+): Promise<void> => {
+  while (runtime.executionDrives.size > 0) {
+    await Promise.all([...runtime.executionDrives.values()]);
+  }
+};
+
 export const runCoordinatorTick = async (
   runtime: CoordinatorRuntime,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
@@ -328,34 +359,55 @@ export const runCoordinatorTick = async (
   runtime.tickActive = true;
   try {
     await reconcilePendingArtifactProposals(runtime);
-    let current = await currentRunningTask(runtime);
-    if (current !== null && !repositoryRoots.includes(current.workItem.repositoryRoot)) {
-      return { result: "NO_WORK", executionTaskId: null, runId: null };
-    }
-    if (current === null) {
-      const started = await startEligibleTask(runtime, repositoryRoots);
-      if (started === null) {
-        return { result: "NO_WORK", executionTaskId: null, runId: null };
+    let dispatched: Readonly<{
+      executionTaskId: ExecutionTaskId;
+      runId: RunId;
+    }> | null = null;
+
+    // Re-admit already RUNNING tasks to a transient drive. The decision pass
+    // never awaits a provider turn; it only resolves the exact continuation
+    // Run identity for dispatch acknowledgement.
+    for (const running of await runningExecutionTaskLinks(runtime)) {
+      if (!repositoryRoots.includes(running.workItem.repositoryRoot)) continue;
+      const active = activeExecutionRun(runtime, running.task.id);
+      const alreadyDriven = runtime.executionDrives.has(running.task.id);
+      if (active === null && !alreadyDriven) {
+        const continuation = await continuationForRunningTask(
+          runtime,
+          running.workItem,
+          running.task,
+          running.approval,
+        );
+        if (continuation === null) continue;
+        if (dispatched === null) {
+          dispatched = {
+            executionTaskId: running.task.id,
+            runId: continuation.id,
+          };
+        }
+      } else if (dispatched === null && active !== null) {
+        dispatched = { executionTaskId: running.task.id, runId: active.id };
       }
-      current = {
-        workItem: started.workItem,
-        approval: started.approval,
-        task: started.task,
-      };
+      trackExecutionDrive(runtime, running.task.id, repositoryRoots);
     }
 
-    const firstRunId = await driveExecutionTask(
-      runtime,
-      current.task.id,
-      repositoryRoots,
-    );
-    return firstRunId === null
-      ? { result: "NO_WORK", executionTaskId: null, runId: null }
-      : {
-          result: "STARTED",
-          executionTaskId: current.task.id,
-          runId: firstRunId,
+    // Each refill pass starts with an empty fairness set: one task per
+    // WorkItem per pass, with the next pass free to admit a sibling.
+    while (executionAdmissionHasCapacity(runtime)) {
+      const started = await startEligibleTask(runtime, repositoryRoots);
+      if (started === null) break;
+      trackExecutionDrive(runtime, started.task.id, repositoryRoots);
+      if (dispatched === null) {
+        dispatched = {
+          executionTaskId: started.task.id,
+          runId: started.run.id,
         };
+      }
+    }
+
+    return dispatched === null
+      ? { result: "NO_WORK", executionTaskId: null, runId: null }
+      : { result: "STARTED", ...dispatched };
   } finally {
     runtime.tickActive = false;
   }
@@ -374,20 +426,14 @@ const startCurrentExecutionTaskUnlocked = async (
       workItemId,
       executionTaskId,
     );
-    const repositoryRoots = [started.workItem.repositoryRoot];
-    void driveExecutionTask(
+    trackExecutionDrive(
       runtime,
       started.task.id,
-      repositoryRoots,
-    ).catch((error: unknown) => {
-      console.error("Order manual execution task loop failed", error);
-    }).finally(() => {
-      runtime.tickActive = false;
-    });
+      [started.workItem.repositoryRoot],
+    );
     return started.run;
-  } catch (error) {
+  } finally {
     runtime.tickActive = false;
-    throw error;
   }
 };
 
@@ -487,9 +533,19 @@ export const cancelRun = (
   );
 };
 
+const activeRunForTask = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  executionTaskId: ExecutionTaskId,
+): boolean =>
+  listRuns(runtime, workItemId).some((run) =>
+    run.executionTaskId === executionTaskId &&
+    (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"));
+
 const resumeWorkItemUnlocked = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
+  executionTaskId?: ExecutionTaskId,
 ): Promise<WorkItem> => {
   const stored = getWorkItem(runtime, workItemId);
   const workItem = stored.stage === "EXECUTION"
@@ -498,13 +554,16 @@ const resumeWorkItemUnlocked = async (
   if (workItem.status !== "BLOCKED") {
     throw new TypeError("WorkItem is not blocked");
   }
-  if (listRuns(runtime, workItem.id).some((run) =>
-    run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"
-  )) {
-    throw new TypeError("WorkItem cannot resume while a Run is active");
-  }
 
   if (workItem.stage !== "EXECUTION") {
+    if (executionTaskId !== undefined) {
+      throw new TypeError("non-execution Resume cannot select an execution task");
+    }
+    if (listRuns(runtime, workItem.id).some((run) =>
+      run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"
+    )) {
+      throw new TypeError("WorkItem cannot resume while a Run is active");
+    }
     return withTransaction(runtime.database, () => {
       const current = getWorkItem(runtime, workItem.id);
       if (listRuns(runtime, current.id).some((run) =>
@@ -520,15 +579,27 @@ const resumeWorkItemUnlocked = async (
     });
   }
 
+  // EXECUTION / BLOCKED never infers a task from ordering: identity must be
+  // exact, current and actually blocked. Siblings remain independently owned.
+  if (executionTaskId === undefined) {
+    throw new TypeError("execution Resume requires an exact execution task identity");
+  }
+  if (activeRunForTask(runtime, workItem.id, executionTaskId)) {
+    throw new TypeError("selected execution task has an active Run");
+  }
   const approval = currentApprovalForWorkItem(runtime, workItem.id);
   if (approval === null) throw new TypeError("blocked execution has no Approval");
   const tasks = await canonicalTasksForApproval(runtime, approval);
-  const blocked = tasks.filter((task) => task.state === "BLOCKED");
-  if (blocked.length !== 1) {
-    throw new TypeError("execution resume requires exactly one blocked task");
+  const task = tasks.find((candidate) => candidate.id === executionTaskId);
+  if (task === undefined) {
+    throw new TypeError("execution task does not belong to the current Approval");
   }
-  const task = blocked[0];
-  if (task === undefined) throw new TypeError("blocked execution task is missing");
+  if (task.approvalId !== approval.id || approval.workItemId !== workItem.id) {
+    throw new TypeError("execution task identity is unresolved for this Approval");
+  }
+  if (task.state !== "BLOCKED") {
+    throw new TypeError("selected execution task is not blocked");
+  }
   const currentMaterial = await currentMaterialFresh(runtime, approval);
   if (!executionResumeIsAllowed({
     workItemStatus: workItem.status,
@@ -541,10 +612,8 @@ const resumeWorkItemUnlocked = async (
 
   return withTransaction(runtime.database, () => {
     const current = getWorkItem(runtime, workItem.id);
-    if (listRuns(runtime, current.id).some((run) =>
-      run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"
-    )) {
-      throw new TypeError("a Run became active before Resume commit");
+    if (activeRunForTask(runtime, current.id, task.id)) {
+      throw new TypeError("selected execution task became active before Resume commit");
     }
     const transition = transitionWorkItem(current, {
       tag: "RESUME_CURRENT_OWNER",
@@ -562,11 +631,12 @@ const resumeWorkItemUnlocked = async (
 export const resumeWorkItem = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
+  executionTaskId?: ExecutionTaskId,
 ): Promise<WorkItem> =>
   withWorkItemOperatorMutation(
     runtime,
     workItemId,
-    () => resumeWorkItemUnlocked(runtime, workItemId),
+    () => resumeWorkItemUnlocked(runtime, workItemId, executionTaskId),
   );
 
 export const schedulerIntervalMillis = 3_600_000;
@@ -617,6 +687,7 @@ export const stopCoordinatorScheduler = async (
   await Promise.all(
     [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
   );
+  await waitForExecutionDrains(runtime);
 };
 
 export const readArtifactContent = async (

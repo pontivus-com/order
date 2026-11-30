@@ -72,3 +72,56 @@ export function verifyRequiredReport(
   if (missing.length) throw new Error("Missing required certification: " + missing.join(", "));
   return [...actual].sort();
 }
+
+// A standalone selection is satisfied by exactly one passing assertion in
+// exactly one suite, attributed to the selected exact identity. Vitest reports
+// unmatched cases as skipped, so those are allowed only when nothing else ran.
+// Missing, duplicate, unknown, skipped, stale, failed and mismatched results
+// all fail closed here.
+export function verifyStandaloneRequiredReport(
+  reportValue: unknown, root: string,
+  selection: { readonly suite: string; readonly fullName: string },
+  invocationStartedAt: number,
+): readonly string[] {
+  const report = record(reportValue);
+  if (report.success !== true || typeof report.startTime !== "number" ||
+      !Number.isFinite(report.startTime) || report.startTime < invocationStartedAt) {
+    throw new Error("Standalone Vitest report unsuccessful, malformed or stale");
+  }
+  for (const key of ["numFailedTests", "numFailedTestSuites", "numRuntimeErrorTestSuites"]) {
+    if (report[key] !== undefined && report[key] !== 0) throw new Error(key + " is not zero");
+  }
+  const suites = array(report.testResults);
+  if (suites.length !== 1) throw new Error("Standalone report must contain exactly one suite");
+  const file = record(suites[0]);
+  const path = fileWithin(root, file.name);
+  if (path !== selection.suite) throw new Error("Standalone suite identity mismatch: " + path);
+  if (file.status !== "passed") throw new Error("Unsuccessful standalone suite: " + path);
+  let passed = 0;
+  let selectedSeen = false;
+  let selectedStatus: string | undefined;
+  for (const raw of array(file.assertionResults)) {
+    const assertion = record(raw);
+    if (typeof assertion.fullName !== "string" || typeof assertion.status !== "string") {
+      throw new Error("Invalid standalone assertion identity or status");
+    }
+    if (!["passed", "pending", "skipped", "todo", "disabled", "failed"].includes(assertion.status)) {
+      throw new Error("Invalid standalone assertion status: " + assertion.status);
+    }
+    if (assertion.status === "passed") {
+      passed += 1;
+      if (assertion.fullName !== selection.fullName) {
+        throw new Error("Standalone report ran an unselected assertion: " + assertion.fullName);
+      }
+    }
+    if (assertion.fullName === selection.fullName) {
+      if (selectedSeen) throw new Error("Duplicate standalone assertion: " + selection.fullName);
+      selectedSeen = true;
+      selectedStatus = assertion.status;
+    }
+  }
+  if (!selectedSeen) throw new Error("Missing standalone assertion: " + selection.fullName);
+  if (selectedStatus !== "passed") throw new Error("Selected assertion did not pass: " + selection.fullName);
+  if (passed !== 1) throw new Error("Standalone report passed more than one assertion");
+  return [selection.fullName];
+}

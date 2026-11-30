@@ -10,6 +10,8 @@ import { extname, resolve, sep } from "node:path";
 
 import { orderVersion } from "../version.ts";
 import {
+  AgentInstructionsPutSchema,
+  AgentInstructionsStateSchema,
   ApprovalIdSchema,
   AuthorityRefSchema,
   QaReportCommandSchema,
@@ -49,6 +51,7 @@ import {
   WorkItemIdSchema,
 } from "../core/contracts.ts";
 import { readOrderConfig } from "../shell/config.ts";
+import { writeAgentInstructionsExpected } from "../shell/agent-instructions-config.ts";
 import {
   isoDateTimeFromEpochMillis,
   loadOrCreateDaemonToken,
@@ -118,6 +121,7 @@ import {
   stopSavedOpenCodeAccountControl,
 } from "./opencode-account.ts";
 import {
+  agentInstructionsState,
   availableOpenCodeModels,
   connectRepository,
   connectedRepositoryStates,
@@ -623,6 +627,9 @@ const routeApi = async (
   if (request.method === "GET" && url.pathname === "/api/settings/config") {
     return jsonResponse(orderConfigState(owner));
   }
+  if (request.method === "GET" && url.pathname === "/api/settings/agent-instructions") {
+    return jsonResponse(AgentInstructionsStateSchema.parse(agentInstructionsState(owner)));
+  }
   if (request.method === "GET" && url.pathname === "/api/settings/readiness") {
     return jsonResponse(await installationReadiness(owner));
   }
@@ -671,6 +678,28 @@ const routeApi = async (
       UpdateReferenceRootsSchema.parse(await readJsonBody(request))
     );
     return jsonResponse(await updateReferenceRoots(owner, body));
+  }
+  if (request.method === "PUT" && url.pathname === "/api/settings/agent-instructions") {
+    const body = await parseRequest(async () =>
+      AgentInstructionsPutSchema.parse(await readJsonBody(request))
+    );
+    if (owner.settingsMutationActive) {
+      throw new TypeError("Settings configuration is currently changing");
+    }
+    owner.settingsMutationActive = true;
+    try {
+      const written = writeAgentInstructionsExpected(
+        runtime.stateRoot,
+        body.expectedSha256,
+        body.configuration,
+      );
+      if (written === null) {
+        throw new TypeError("Order agent instructions changed since they were loaded");
+      }
+      return jsonResponse(AgentInstructionsStateSchema.parse(written));
+    } finally {
+      owner.settingsMutationActive = false;
+    }
   }
 
   if (request.method === "GET" && url.pathname === "/api/opencode/accounts") {
@@ -995,8 +1024,14 @@ const routeApi = async (
     }
     if (parts[3] === "resume" && parts.length === 4 && request.method === "POST") {
       const body = await readJsonBody(request);
-      requireKeys(body, []);
-      return jsonResponse(await resumeWorkItem(runtime, workItemId));
+      if (Object.keys(body).length === 0) {
+        // Pre-signoff stage Resume keeps the exact empty-body command.
+        return jsonResponse(await resumeWorkItem(runtime, workItemId));
+      }
+      requireKeys(body, ["executionTaskId"]);
+      const executionTaskId = await parseRequest(() =>
+        ExecutionTaskIdSchema.parse(body.executionTaskId));
+      return jsonResponse(await resumeWorkItem(runtime, workItemId, executionTaskId));
     }
     if (
       parts[3] === "reconcile-authority" &&

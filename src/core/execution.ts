@@ -19,6 +19,18 @@ export const successfulTaskStates = new Set<ExecutionTaskState>([
   "ALREADY_SATISFIED",
 ]);
 
+// A signed post-signoff Approval may execute several independent tasks, but
+// admission is bounded. Persisted RUNNING tasks and transient unsettled drives
+// share one capacity pool; a task is counted once even when it is in both.
+export const maxConcurrentExecutionTasks = 4;
+
+export const executionCapacityAvailable = (
+  runningTaskIds: readonly ExecutionTaskId[],
+  unsettledDriveTaskIds: readonly ExecutionTaskId[],
+): boolean =>
+  new Set<ExecutionTaskId>([...runningTaskIds, ...unsettledDriveTaskIds]).size <
+  maxConcurrentExecutionTasks;
+
 export const isPostSignoffRole = (
   role: RunRole,
 ): role is Exclude<RunRole, "STAGE"> => role !== "STAGE";

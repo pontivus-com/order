@@ -14,6 +14,10 @@ import {
   type OpenCodeModelRef,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
+import {
+  SkillsSettings,
+  WorkflowsSettings,
+} from "./AgentInstructionsSettings.tsx";
 import { OpenCodeAccountSettings } from "./OpenCodeAccountSettings.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import {
@@ -33,7 +37,12 @@ import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { WorkbenchTable } from "./primitives/WorkbenchTable.tsx";
 import { WorkbenchUtilityLink } from "./primitives/WorkbenchUtilityLink.tsx";
 
-export type SettingsSection = "repositories" | "opencode" | "model";
+export type SettingsSection =
+  | "repositories"
+  | "opencode"
+  | "model"
+  | "skills"
+  | "workflows";
 
 const errorText = (value: unknown): string =>
   value instanceof Error ? value.message : String(value);
@@ -74,6 +83,9 @@ const invalidateSettings = async (
       queryKey: workbenchQueryKeys.settingsConfig,
     }),
     queryClient.invalidateQueries({
+      queryKey: workbenchQueryKeys.settingsAgentInstructions,
+    }),
+    queryClient.invalidateQueries({
       queryKey: workbenchQueryKeys.settingsReadiness,
     }),
     queryClient.invalidateQueries({
@@ -108,6 +120,8 @@ const SettingsNavigation = ({
       ["repositories", "Repositories"],
       ["opencode", "OpenCode"],
       ["model", "Model & runtime"],
+      ["skills", "Skills"],
+      ["workflows", "Workflows"],
     ] as const).map(([id, label]) => (
       <div key={id} className="order-settings-nav-item" aria-current={section === id ? "page" : undefined}>
         <WorkbenchUtilityLink label={label} href={hrefForSection(id)}
@@ -748,6 +762,10 @@ const SettingsDiagnostics = ({
     queryKey: workbenchQueryKeys.openCodeAccountState,
     queryFn: api.getOpenCodeAccountState,
   });
+  const agentInstructionsQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsAgentInstructions,
+    queryFn: api.getAgentInstructionsState,
+  });
 
   return section === "repositories" ? (
     <>
@@ -779,6 +797,26 @@ const SettingsDiagnostics = ({
         />
       ))}
     </>
+  ) : section === "skills" || section === "workflows" ? (
+    <WorkbenchFacts items={[
+      ...(agentInstructionsQuery.data ? [
+        {
+          id: "instructions",
+          label: "Agent instructions SHA-256",
+          value: <code>{agentInstructionsQuery.data.sha256}</code>,
+        },
+        {
+          id: "counts",
+          label: "Skills / prompts / assignments",
+          value: [
+            agentInstructionsQuery.data.configuration.skills.length,
+            agentInstructionsQuery.data.configuration.prompts.length,
+            agentInstructionsQuery.data.configuration.assignments.length,
+          ].join(" / "),
+        },
+      ] : []),
+      { id: "boundary", label: "Write boundary", value: "One atomic hash-checked agent-instructions document." },
+    ]} />
   ) : (
     <WorkbenchFacts items={[
       ...(configQuery.data ? [{ id: "config", label: "Configuration SHA-256", value: <code>{configQuery.data.sha256}</code> }] : []),
@@ -791,10 +829,12 @@ export const SettingsWorkspace = ({
   section,
   onNavigate,
   hrefForSection,
+  onDirtyChange,
 }: Readonly<{
   section: SettingsSection;
   onNavigate: (section: SettingsSection) => void;
   hrefForSection: (section: SettingsSection) => string;
+  onDirtyChange?: (dirty: boolean) => void;
 }>) => {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const readinessQuery = useQuery({
@@ -856,6 +896,10 @@ export const SettingsWorkspace = ({
       <RepositorySettings />
     ) : section === "opencode" ? (
       <OpenCodeAccountSettings />
+    ) : section === "skills" ? (
+      <SkillsSettings onDirtyChange={onDirtyChange} />
+    ) : section === "workflows" ? (
+      <WorkflowsSettings onDirtyChange={onDirtyChange} />
     ) : (
       <ModelRuntimeSettings />
     );

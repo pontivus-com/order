@@ -1341,6 +1341,7 @@ The following matrix is exhaustive for the production TSX renderers present on t
 |---|---|---|
 | `app.tsx` | Layout, Toolbar, UtilityLink, TaskPanel, Confirmation, Notice/State + approved theme choice leaf | direct Drawer/AlertDialog and bespoke theme/account utility chrome |
 | `SettingsWorkspace.tsx` | SettingsLayout + Form + Astryx field-owning controls / Field fallback + SectionHeader + Status/Notice + Confirmation + Action | bespoke settings sidebar/buttons/cards/form controls |
+| `AgentInstructionsSettings.tsx` | SettingsLayout + MasterDetail + Form + MarkdownEditor + Status/Notice + Action; whole-document expected-hash editing of managed method resources; no create/delete/import or independent config owner | bespoke settings cards, duplicate editor state and shadow instruction store |
 | `OpenCodeAccountSettings.tsx` | Form + Astryx field-owning controls / Field fallback + SectionHeader + Status/Notice + Confirmation + Action/ResourceRow | bespoke account rows/input styling and direct AlertDialog |
 | `CreateWorkItem.tsx` | TaskPanel header/body/footer + Astryx field-owning controls / Field fallback + Status/Notice | raw feature-styled select/input/form spacing; Form actions inside Dialog body; local Technical-details disclosure |
 | `WorkItemQueue.tsx` | Surface + Table + Status + Action | direct table grammar plus feature-owned responsive row styling |

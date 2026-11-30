@@ -1488,3 +1488,149 @@ export type ProjectManifest = Readonly<z.infer<typeof ProjectManifestSchema>>;
 export type GovernanceRule = Readonly<z.infer<typeof GovernanceRuleSchema>>;
 export type Concern = Readonly<z.infer<typeof ConcernSchema>>;
 export type Verification = Readonly<z.infer<typeof VerificationSchema>>;
+
+// --- Governed application-wide workflow prompts and discipline skills (F05/D05.3a) ---
+// Managed instruction text is methodology, never canonical authority or a provider
+// tool/permission grant. It is validated with the same strict P6 discipline as
+// canonical contracts and stored as one complete, atomically saved document.
+
+const InstructionMarkdownSchema = z.string()
+  .min(1)
+  .refine((value) => value.trim().length > 0 && !value.includes("\0"), "method markdown must be nonblank UTF-8 without NUL");
+
+export const InstructionSkillSchema = z.strictObject({
+  id: NonEmptyNoNulStringSchema,
+  name: NonEmptyNoNulStringSchema,
+  markdown: InstructionMarkdownSchema,
+});
+
+export const InstructionPromptSchema = z.strictObject({
+  id: NonEmptyNoNulStringSchema,
+  name: NonEmptyNoNulStringSchema,
+  markdown: InstructionMarkdownSchema,
+});
+
+export const InstructionConditionalSchema = z.strictObject({
+  skillId: NonEmptyNoNulStringSchema,
+  projectId: ProjectIdSchema,
+  concernId: ConcernIdSchema,
+});
+
+export const InstructionStageSchema = z.enum(["R1", "R2", "DESIGN", "PLAN", "R3", "EXECUTION"]);
+export type InstructionStage = z.infer<typeof InstructionStageSchema>;
+export const InstructionRoleSchema = RunRoleSchema;
+
+export const InstructionAssignmentSchema = z.strictObject({
+  kind: WorkItemKindSchema,
+  stage: InstructionStageSchema,
+  role: InstructionRoleSchema,
+  qa: z.boolean(),
+  promptId: NonEmptyNoNulStringSchema,
+  required: z.array(NonEmptyNoNulStringSchema).refine(unique, "duplicate required skill").readonly(),
+  conditional: z.array(InstructionConditionalSchema).readonly(),
+});
+
+const instructionAssignmentKey = (a: Readonly<z.infer<typeof InstructionAssignmentSchema>>): string =>
+  `${a.kind}/${a.stage}/${a.role}/${a.qa ? "QA" : "ORDINARY"}`;
+
+export const AgentInstructionsConfigSchema = z
+  .strictObject({
+    version: z.literal(1),
+    skills: z.array(InstructionSkillSchema).readonly(),
+    prompts: z.array(InstructionPromptSchema).readonly(),
+    assignments: z.array(InstructionAssignmentSchema).readonly(),
+  })
+  .superRefine((value, ctx) => {
+    const skillIds = new Set(value.skills.map((s) => s.id));
+    const promptIds = new Set(value.prompts.map((p) => p.id));
+    if (skillIds.size !== value.skills.length) {
+      ctx.addIssue({ code: "custom", message: "duplicate instruction skill id" });
+    }
+    if (promptIds.size !== value.prompts.length) {
+      ctx.addIssue({ code: "custom", message: "duplicate instruction prompt id" });
+    }
+    const keys = value.assignments.map(instructionAssignmentKey);
+    if (new Set(keys).size !== keys.length) {
+      ctx.addIssue({ code: "custom", message: "duplicate instruction assignment key" });
+    }
+    for (const assignment of value.assignments) {
+      if (!promptIds.has(assignment.promptId)) {
+        ctx.addIssue({ code: "custom", message: `unresolved step prompt ${assignment.promptId}` });
+      }
+      for (const id of assignment.required) {
+        if (!skillIds.has(id)) ctx.addIssue({ code: "custom", message: `unresolved required skill ${id}` });
+      }
+      const triples = assignment.conditional.map((c) => `${c.skillId}/${c.projectId}/${c.concernId}`);
+      if (new Set(triples).size !== triples.length) {
+        ctx.addIssue({ code: "custom", message: "duplicate conditional selector" });
+      }
+      for (const c of assignment.conditional) {
+        if (!skillIds.has(c.skillId)) {
+          ctx.addIssue({ code: "custom", message: `unresolved conditional skill ${c.skillId}` });
+        }
+      }
+    }
+  });
+export type AgentInstructionsConfig = Readonly<z.infer<typeof AgentInstructionsConfigSchema>>;
+export type InstructionSkill = Readonly<z.infer<typeof InstructionSkillSchema>>;
+export type InstructionPrompt = Readonly<z.infer<typeof InstructionPromptSchema>>;
+export type InstructionAssignment = Readonly<z.infer<typeof InstructionAssignmentSchema>>;
+
+export const AgentInstructionsStateSchema = z.strictObject({
+  configuration: AgentInstructionsConfigSchema,
+  sha256: Sha256Schema,
+});
+export type AgentInstructionsState = Readonly<z.infer<typeof AgentInstructionsStateSchema>>;
+
+export const AgentInstructionsPutSchema = z.strictObject({
+  configuration: AgentInstructionsConfigSchema,
+  expectedSha256: Sha256Schema,
+});
+export type AgentInstructionsPut = Readonly<z.infer<typeof AgentInstructionsPutSchema>>;
+
+export const InstructionMethodSchema = z.strictObject({
+  kind: WorkItemKindSchema,
+  stage: InstructionStageSchema,
+  role: InstructionRoleSchema,
+  qa: z.boolean(),
+  prompt: z.strictObject({ id: NonEmptyNoNulStringSchema, sha256: Sha256Schema, markdown: InstructionMarkdownSchema }),
+  skills: z.array(z.strictObject({
+    id: NonEmptyNoNulStringSchema,
+    sha256: Sha256Schema,
+    markdown: InstructionMarkdownSchema,
+    selection: z.enum(["REQUIRED", "CONDITIONAL"]),
+    matches: z.array(z.strictObject({ projectId: ProjectIdSchema, concernId: ConcernIdSchema })).readonly(),
+  })).readonly(),
+});
+export type InstructionMethod = Readonly<z.infer<typeof InstructionMethodSchema>>;
+
+export const InstructionBindingOriginSchema = z.enum(["NEW_STAGE", "NEW_TASK", "LEGACY_FIRST_ADMISSION"]);
+export const InstructionBindingSchema = z.strictObject({
+  version: z.literal(1),
+  workItemId: WorkItemIdSchema,
+  approvalId: ApprovalIdSchema.nullable(),
+  executionTaskId: ExecutionTaskIdSchema.nullable(),
+  runId: RunIdSchema,
+  baselineCommit: GitCommitSchema,
+  configurationSha256: Sha256Schema,
+  origin: InstructionBindingOriginSchema,
+  legacyPredecessorRunId: RunIdSchema.nullable(),
+  legacyTriggerEventId: RunEventIdSchema.nullable(),
+  methods: z.array(InstructionMethodSchema).readonly(),
+});
+export type InstructionBinding = Readonly<z.infer<typeof InstructionBindingSchema>>;
+
+export const InstructionBindingReferenceSchema = z.strictObject({
+  version: z.literal(1),
+  runId: RunIdSchema,
+  workItemId: WorkItemIdSchema,
+  approvalId: ApprovalIdSchema,
+  executionTaskId: ExecutionTaskIdSchema,
+  rootRunId: RunIdSchema,
+  binding: EvidenceRefSchema,
+  kind: WorkItemKindSchema,
+  stage: InstructionStageSchema,
+  role: InstructionRoleSchema,
+  qa: z.boolean(),
+});
+export type InstructionBindingReference = Readonly<z.infer<typeof InstructionBindingReferenceSchema>>;

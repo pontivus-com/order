@@ -90,6 +90,57 @@ const renderR2AuthorityTemplate = (
   ].join("\n"),
 );
 
+// Authoring scaffold for the generated PLAN/R3 concurrency questions. It adds
+// no machine-readable ledger, dependency kind, schema or stage; it only gives
+// the author a Markdown table keyed by the existing signed planTaskId grammar.
+const renderConcurrencyAnswerTable = (
+  heading: string,
+  columns: readonly string[],
+  closingLines: readonly string[],
+): string => [
+  `## ${heading}`,
+  "",
+  `| ${columns.join(" | ")} |`,
+  `|${columns.map(() => "---").join("|")}|`,
+  `| ${columns.map(() => "").join(" | ")} |`,
+  "",
+  ...closingLines,
+].join("\n");
+
+const withConcurrencyAnswerTable = (
+  template: string,
+  heading: string,
+  columns: readonly string[],
+  closingLines: readonly string[] = [],
+): string => template.replace(
+  `## ${heading}\n`,
+  renderConcurrencyAnswerTable(heading, columns, closingLines),
+);
+
+const planTaskConcurrencyColumns: readonly string[] = [
+  "planTaskId",
+  "independent on Approval.baselineCommit",
+  "task-local refs/concern scope",
+  "ordering-only dependsOn + rationale",
+  "physical forecast + semantic owner/effect boundary",
+  "independent gateIds/validation + safe overlap",
+];
+
+const r3ConcurrencyColumns: readonly string[] = [
+  "planTaskId pair",
+  "shared mutation/contract/effect or verification coupling",
+  "safe-overlap evidence",
+];
+
+const r3ConcurrencyClosingLines: readonly string[] = [
+  "| planTaskId dependency | real prerequisite | no candidate-byte transfer? |",
+  "|---|---|---|",
+  "|  |  |  |",
+  "",
+  "No unsafe or artificially fragmented task; return to PLAN or DESIGN with the exact defective layer — R3 never repairs in place.",
+  "",
+];
+
 const authoringTemplates: Readonly<Record<WorkItemSchemaId, string>> = Object.freeze({
   "change-v1": renderTemplate(
     "change-intake-v1",
@@ -243,27 +294,36 @@ const stageTemplates = Object.freeze({
       "Validation obligations",
     ],
   ),
-  "delivery-plan-v1": renderTemplate(
-    "delivery-plan-v1",
-    ["GW-DOC-LIFECYCLE-CONTEXT-V1", "GW-DOC-CANONICAL-CONTRACTS-V1"],
-    [
-      "Exact task units/dependencies",
-      "Requirement/design traceability",
-      "Expected change surface",
-      "Deletions/additions/modifications",
-      "Validation sequence",
-      "Canonical order-tasks block",
-    ],
+  "delivery-plan-v1": withConcurrencyAnswerTable(
+    renderTemplate(
+      "delivery-plan-v1",
+      ["GW-DOC-LIFECYCLE-CONTEXT-V1", "GW-DOC-CANONICAL-CONTRACTS-V1"],
+      [
+        "Exact task units/dependencies",
+        "Requirement/design traceability",
+        "Expected change surface",
+        "Deletions/additions/modifications",
+        "Validation sequence",
+        "Canonical order-tasks block",
+      ],
+    ),
+    "Exact task units/dependencies",
+    planTaskConcurrencyColumns,
   ),
-  "delivery-r3-v1": renderTemplate(
-    "delivery-r3-v1",
-    ["GW-DOC-LIFECYCLE-CONTEXT-V1", "GW-DOC-VALIDATION-STANDARD-V1"],
-    [
-      "Readiness verdict",
-      "Evidence",
-      "Adversarial findings",
-      "Exact defective layer/return stage when not ready",
-    ],
+  "delivery-r3-v1": withConcurrencyAnswerTable(
+    renderTemplate(
+      "delivery-r3-v1",
+      ["GW-DOC-LIFECYCLE-CONTEXT-V1", "GW-DOC-VALIDATION-STANDARD-V1"],
+      [
+        "Readiness verdict",
+        "Evidence",
+        "Adversarial findings",
+        "Exact defective layer/return stage when not ready",
+      ],
+    ),
+    "Adversarial findings",
+    r3ConcurrencyColumns,
+    r3ConcurrencyClosingLines,
   ),
   "change-r2-v2": renderR2AuthorityTemplate(
     "change-r2-v2",
@@ -323,49 +383,62 @@ const stageTemplates = Object.freeze({
       "Regression validation obligations",
     ],
   ),
-  "change-plan-v2": renderTemplate(
-    "change-plan-v2",
-    ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-CANONICAL-CONTRACTS-V2", "GW-DOC-SPECIFICATION-STANDARD-V2"],
-    [
-      "Exact task units/dependencies/objectives",
-      "Requirement/design traceability",
-      "Module ownership/decomposition constraints and architecture-feedback checkpoints",
-      "Expected production and test/validation surface",
-      "Required deletions/replacements",
-      "Completion evidence",
-      "Minimum-change forecast",
-      "Verification contract",
-      "Canonical order-tasks block",
-    ],
+  "change-plan-v2": withConcurrencyAnswerTable(
+    renderTemplate(
+      "change-plan-v2",
+      ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-CANONICAL-CONTRACTS-V2", "GW-DOC-SPECIFICATION-STANDARD-V2"],
+      [
+        "Exact task units/dependencies/objectives",
+        "Requirement/design traceability",
+        "Module ownership/decomposition constraints and architecture-feedback checkpoints",
+        "Expected production and test/validation surface",
+        "Required deletions/replacements",
+        "Completion evidence",
+        "Minimum-change forecast",
+        "Verification contract",
+        "Canonical order-tasks block",
+      ],
+    ),
+    "Exact task units/dependencies/objectives",
+    planTaskConcurrencyColumns,
   ),
-  "defect-plan-v2": renderTemplate(
-    "defect-plan-v2",
-    ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-CANONICAL-CONTRACTS-V2", "GW-DOC-SPECIFICATION-STANDARD-V2"],
-    [
-      "Root-cause remediation tasks/dependencies/objectives",
-      "Requirement/design traceability",
-      "Module ownership/decomposition constraints and architecture-feedback checkpoints",
-      "Expected production and test/validation surface",
-      "Incorrect behavior to delete/replace",
-      "Completion evidence",
-      "Minimum-change forecast",
-      "Verification contract including reproduction/regression/preservation",
-      "Canonical order-tasks block",
-    ],
+  "defect-plan-v2": withConcurrencyAnswerTable(
+    renderTemplate(
+      "defect-plan-v2",
+      ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-CANONICAL-CONTRACTS-V2", "GW-DOC-SPECIFICATION-STANDARD-V2"],
+      [
+        "Root-cause remediation tasks/dependencies/objectives",
+        "Requirement/design traceability",
+        "Module ownership/decomposition constraints and architecture-feedback checkpoints",
+        "Expected production and test/validation surface",
+        "Incorrect behavior to delete/replace",
+        "Completion evidence",
+        "Minimum-change forecast",
+        "Verification contract including reproduction/regression/preservation",
+        "Canonical order-tasks block",
+      ],
+    ),
+    "Root-cause remediation tasks/dependencies/objectives",
+    planTaskConcurrencyColumns,
   ),
-  "delivery-r3-v2": renderTemplate(
-    "delivery-r3-v2",
-    ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-SPECIFICATION-STANDARD-V2", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"],
-    [
-      "Readiness verdict",
-      "Authority topology review",
-      "P1-P7 traceability review",
-      "Lifecycle package completeness",
-      "Open decision/conflict ledger",
-      "Evidence",
-      "Adversarial findings",
-      "Exact defective layer/return stage when not ready",
-    ],
+  "delivery-r3-v2": withConcurrencyAnswerTable(
+    renderTemplate(
+      "delivery-r3-v2",
+      ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-SPECIFICATION-STANDARD-V2", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"],
+      [
+        "Readiness verdict",
+        "Authority topology review",
+        "P1-P7 traceability review",
+        "Lifecycle package completeness",
+        "Open decision/conflict ledger",
+        "Evidence",
+        "Adversarial findings",
+        "Exact defective layer/return stage when not ready",
+      ],
+    ),
+    "Adversarial findings",
+    r3ConcurrencyColumns,
+    r3ConcurrencyClosingLines,
   ),
 });
 

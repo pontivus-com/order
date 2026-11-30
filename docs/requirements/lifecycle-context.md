@@ -322,7 +322,7 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 **May decide:**
 
 - task decomposition;
-- dependency order;
+- ordering-only dependencies among independently executable tasks;
 - exact expected change surface;
 - required deletions/additions/modifications;
 - task-specific verification sequence.

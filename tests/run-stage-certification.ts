@@ -23,6 +23,8 @@ if(!root)throw new Error("Private scenario root is required");
 const binary=process.env.PONTIVUS_ORDER_OPENCODE_BIN,driveRoot=process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT;
 if(!binary||!driveRoot)throw new Error("Exact OpenCode/Drive tooling is required");
 const mode=process.argv[3];
+const caseId=mode==="--case"?process.argv[4]:undefined;
+if(mode==="--case"&&(!caseId||!/^(?:OC-\d{2}|PV-[A-Z]+)$/.test(caseId)))throw new Error("Exact required case identity required");
 const candidateSchema=z.strictObject({app:z.string().min(1),sourceCommit:z.string().regex(/^[0-9a-f]{40}$/),baseline:z.string().regex(/^[0-9a-f]{40}$/),patchSha256:z.string().min(1),changedPaths:z.array(z.string())});
 if(mode==="--console-parent"||mode==="--historical-parent"||mode==="--fresh-setup-parent"){
   const packaged=mode==="--historical-parent"?await packageHistoricalCandidate(root,resolve(".")):await packageCandidate(root,resolve("."));
@@ -59,9 +61,9 @@ if(mode==="--stall-parent"){
   }finally{clearTimeout(deadline);child.kill();await child.exited;}
   process.exit(0);
 }
-if(mode!==undefined&&mode!=="--console-child"&&mode!=="--stall-child")throw new Error("Unknown certification mode");
-const candidate=mode!==undefined?candidateSchema.parse(JSON.parse(readFileSync(process.argv[4]!,"utf8"))):await packageCandidate(root,resolve("."));
-if(mode!==undefined&&JSON.parse(readFileSync(join(candidate.app,"RELEASE.json"),"utf8")).gitCommit!==candidate.sourceCommit)throw new Error("isolated package identity mismatch");
+if(mode!==undefined&&mode!=="--console-child"&&mode!=="--stall-child"&&mode!=="--case")throw new Error("Unknown certification mode");
+const candidate=mode!==undefined&&mode!=="--case"?candidateSchema.parse(JSON.parse(readFileSync(process.argv[4]!,"utf8"))):await packageCandidate(root,resolve("."));
+if(mode!==undefined&&mode!=="--case"&&JSON.parse(readFileSync(join(candidate.app,"RELEASE.json"),"utf8")).gitCommit!==candidate.sourceCommit)throw new Error("isolated package identity mismatch");
 const installed=(path:string)=>pathToFileURL(join(candidate.app,path)).href;
 const cli:typeof import("../src/cli.ts")=await import(installed("src/cli.ts"));
 const config:typeof import("../src/shell/config.ts")=await import(installed("src/shell/config.ts"));
@@ -1500,6 +1502,9 @@ CREATE TABLE candidateReviewEvents (
   const browserOther="other-certification-project";
   const browserMutations:string[]=[];
   const browserObservations:Record<string,unknown>={};
+  // Only a case whose proposition is the rendered UI pays the browser cost.
+  const includeBrowser=caseId===undefined||caseId==="PV-UI"||caseId==="PV-PROPOSAL";
+  if(includeBrowser){
   const browser=await chromium.launch({headless:true,executablePath:chromium.executablePath()});
   try{
     const context=await browser.newContext({viewport:{width:1000,height:800}});
@@ -1764,6 +1769,7 @@ CREATE TABLE candidateReviewEvents (
       mutations:adoptionMutations};
     await context.close();
   }finally{await browser.close();}
+  }
 
   // Exact-ingress guards for the remaining PV propositions. Every probe uses
   // valid authenticated ingress and a single deliberately wrong discriminant
@@ -1799,7 +1805,7 @@ CREATE TABLE candidateReviewEvents (
     settingsProof,sourceProof,gitProof,activeMutationProof,currentDocuments,allDocuments,approvalProof,missingAuthorityStatus,staleQaObservation:staleQaObservation.status,
     accountWorkspacePaths,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status,
       switched,switchedRun:switchedRun.run,boundBefore,boundAfter,controlFailureStatus,controlFailureBody,observationFailureReadiness,missingAccountFailure,accountControlWorkspaces},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
-  console.log(JSON.stringify(observations[0]));
+  console.log(JSON.stringify(caseId!==undefined?{...observations[0]!,case:caseId}:observations[0]!));
   }
 }finally{
   try{await daemon.stop();}finally{for(const child of children){child.kill();await child.exited;}}

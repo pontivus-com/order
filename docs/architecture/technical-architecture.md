@@ -779,7 +779,7 @@ order provider login <provider>
 
 Manual `order tick` invokes the same global coordinator operation. It does not create another scheduler, queue or mutation path.
 
-The Workbench's manual **Start current task** command is not a scheduler scan. It identifies the exact current approved WorkItem/task, proves final eligibility under the same global single-running-task exclusion, atomically creates that task's BUILDER Run, and then enters the same coordinator execution loop asynchronously. Automatic ticks retain the existing global eligible-task ordering and are mandatory for signed tasks and queued QA; manual start is never a serial approval.
+The Workbench's manual **Start current task** command is not a scheduler scan. It identifies the exact current approved WorkItem/task, proves final eligibility under the same dependency eligibility and bounded concurrent-admission limit, atomically creates that task's BUILDER Run, and then enters the same coordinator execution loop asynchronously. Automatic ticks retain the existing global eligible-task ordering and are mandatory for signed tasks and queued QA; manual start is never a serial approval.
 
 No model call occurs merely because the timer fires: a tick with no eligible approved task is `NO_WORK`.
 
@@ -799,7 +799,7 @@ Rules:
 - verify workspace HEAD equals the approved commit;
 - require `git status --porcelain=v1 -z` to be empty before builder invocation;
 - invoke Order Git commands with system/global Git config disabled and terminal prompting disabled;
-- one repository writer at a time;
+- one writer to the operator checkout at a time, while every admitted task writes only its own fresh isolated checkout at the immutable Approval baseline;
 - OpenCode is scoped to the run workspace;
 - submodules/gitlinks are not initialized/fetched automatically; work inside a gitlink is unsupported in v1;
 - Order artifact/proposal writes never follow a symlink outside repository root;

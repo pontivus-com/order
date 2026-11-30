@@ -44,7 +44,9 @@ import {
   stageTemplateForSchema,
   validateStageDocumentStructure,
   workItemDocumentPath,
+  workItemKindForSchema,
 } from "../core/work-item-source.ts";
+import { renderInstructionMethod } from "../core/agent-instructions.ts";
 import {
   loadValidatedProjectManifest,
   repositoryPatternMatches,
@@ -100,6 +102,7 @@ import {
   persistProviderEvents,
   recordProviderDiagnostics,
   recordStageProviderBatchAdmissionDiagnostic,
+  resolveRuntimeInstructionMethod,
   validatePayloadEvidence,
   renderArtifacts,
   stopActiveProvider,
@@ -177,6 +180,27 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
   R3: "Independently evaluate readiness, including canonical authority ownership, shadow-specification risk and complete P1-P7 traceability. Do not rewrite requirements, design, or plan.",
 };
 
+// Generated, code-owned conformance questions. These are emitted by the
+// coordinator into every PLAN/R3 prompt independently of the optional
+// editable planning/QC instruction method text appended by stagePrompt.
+const generatedConformanceQuestion = (key: string, text: string): string =>
+  `[${key}] ${text}`;
+
+const planConcurrencyQuestionKeys = Object.freeze({
+  independentBaselineExecution: "PLAN-TASK-INDEPENDENT-EXECUTION",
+  taskLocalAuthorityScope: "PLAN-TASK-LOCAL-AUTHORITY-SCOPE",
+  orderingOnlyDependencies: "PLAN-TASK-ORDERING-ONLY-DEPENDENCIES",
+  physicalForecastOwnerBoundary: "PLAN-TASK-PHYSICAL-FORECAST-OWNER-BOUNDARY",
+  independentValidationOverlap: "PLAN-TASK-INDEPENDENT-VALIDATION-OVERLAP",
+} as const);
+
+const r3ConcurrencyQuestionKeys = Object.freeze({
+  concurrentPairIsolation: "R3-CONCURRENT-PAIR-ISOLATION",
+  dependencyPrerequisiteNoByteTransfer: "R3-DEPENDENCY-PREREQUISITE-NO-BYTE-TRANSFER",
+  cohesiveNotFragmented: "R3-COHESIVE-NOT-FRAGMENTED",
+  returnNotRepair: "R3-RETURN-NOT-REPAIR",
+} as const);
+
 const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
   R1: [
     "Are factual claims evidence-backed and are unresolved facts explicit?",
@@ -199,12 +223,48 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     "Does every task close its objective/dependencies, module ownership/decomposition constraints, required architecture-feedback checkpoints, expected production and test/validation surface, required deletions/replacements, and completion evidence?",
     "Does the PLAN contain the complete minimum-change forecast and logical verification contract required by S9-S10?",
     "Does no task delegate a material P1-P6 decision to implementation?",
+    generatedConformanceQuestion(
+      planConcurrencyQuestionKeys.independentBaselineExecution,
+      "For every proposed planTaskId, answer from the immutable Approval.baselineCommit alone whether that task is independently executable, with no reliance on a sibling task's candidate bytes or a joint correctness claim, and cite the supporting PLAN evidence.",
+    ),
+    generatedConformanceQuestion(
+      planConcurrencyQuestionKeys.taskLocalAuthorityScope,
+      "For every proposed planTaskId, give its task-local requirement/design/acceptance refs (acceptanceRefs and authorityRefs), its concernIds and concern scope, and show they close the task without delegating a material P1-P6 decision to implementation.",
+    ),
+    generatedConformanceQuestion(
+      planConcurrencyQuestionKeys.orderingOnlyDependencies,
+      "For every proposed planTaskId, list only necessary ordering-only dependsOn edges with a rationale for each, and show that no edge merely serializes independent work or transfers candidate bytes between tasks.",
+    ),
+    generatedConformanceQuestion(
+      planConcurrencyQuestionKeys.physicalForecastOwnerBoundary,
+      "For every proposed planTaskId, state the physical changeSurface forecast within scope/exclusions and its semantic owner and effect boundary, and show that no sibling task shares that mutation, contract or effect boundary.",
+    ),
+    generatedConformanceQuestion(
+      planConcurrencyQuestionKeys.independentValidationOverlap,
+      "For every proposed planTaskId, identify the required gateIds/validation that can be proven independently of sibling tasks and show how overlap with siblings is safe rather than duplicative or verification-coupled.",
+    ),
   ],
   R3: [
     "Is there exactly one canonical owner for every material governed concern and no shadow specification?",
     "Is P1-P7 traceability complete in both directions?",
     "Is the lifecycle document package complete/current and are blocking questions/conflicts zero?",
     "Is READY_FOR_SIGNOFF supported by current evidence rather than earlier completion claims?",
+    generatedConformanceQuestion(
+      r3ConcurrencyQuestionKeys.concurrentPairIsolation,
+      "For every pair of planTaskIds proposed for concurrent execution, independently prove there is no shared mutation, contract, effect boundary or verification coupling; any unproven overlap defeats that concurrency.",
+    ),
+    generatedConformanceQuestion(
+      r3ConcurrencyQuestionKeys.dependencyPrerequisiteNoByteTransfer,
+      "For every dependsOn edge in the current signed PLAN task block, prove a real prerequisite exists, that no candidate-byte transfer is assumed, and that the edge is not unused or merely serializing independent work.",
+    ),
+    generatedConformanceQuestion(
+      r3ConcurrencyQuestionKeys.cohesiveNotFragmented,
+      "Prove that no task is unsafe or artificially fragmented to simulate concurrency, that change requiring another task's code or joint proof remains one task with ordered internal steps, and that repeated context/verification is not substituted for cohesive ownership.",
+    ),
+    generatedConformanceQuestion(
+      r3ConcurrencyQuestionKeys.returnNotRepair,
+      "On any concurrency defect, return to PLAN for decomposition/reasoning defects or DESIGN for unresolved semantic ownership/effect-boundary defects, with the exact defective layer; R3 must never repair the PLAN or DESIGN artifact in place.",
+    ),
   ],
 };
 
@@ -274,7 +334,7 @@ export const stagePrompt = async (
     role: artifact.role,
     sha256: artifact.sha256,
   }));
-  return [
+  const prompt = [
     `Order lifecycle stage: ${stage}`,
     stageDecisionText[stage],
     `Canonical output path for this stage: ${expectedOutputPath}. Any ARTIFACT_PROPOSAL_CREATED for role ${stage} must target exactly this path.`,
@@ -340,8 +400,20 @@ export const stagePrompt = async (
           "These locations may be inspected only as evidence. They are not project authority unless adopted through the governed artifact/authority flow.",
         ].join("\n"),
     "Resolved canonical sources:",
-    await renderArtifacts(workItem, context.artifacts, stateRoot),
+    await renderArtifacts(workItem, context.promptArtifacts ?? context.artifacts, stateRoot),
   ].filter((value) => value.length > 0).join("\n\n");
+  if (stateRoot === undefined) return prompt;
+  const method = resolveRuntimeInstructionMethod(stateRoot, {
+    kind: workItemKindForSchema(workItem.schemaId),
+    stage,
+    role: "STAGE",
+    qa: false,
+    projectId: workItem.projectId,
+    concernIds: workItem.concernIds,
+  });
+  return method === null
+    ? prompt
+    : `${prompt}\n\n${renderInstructionMethod(method)}`;
 };
 
 const persistStageCompletionBatch = async (

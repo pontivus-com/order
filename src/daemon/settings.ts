@@ -22,8 +22,10 @@ import {
   type UpdateConfiguredModel,
   type UpdateReferenceRoots,
   type WorkItemId,
+  type AgentInstructionsState,
 } from "../core/contracts.ts";
 import { readCurrentOrderAuthorityCatalog } from "../shell/authority-catalog.ts";
+import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
 import {
   proveConfiguredDirectoryRoots,
@@ -432,6 +434,15 @@ export const orderConfigState = (
     throw new TypeError("persisted Order configuration differs from the active runtime");
   }
   return state;
+};
+
+export const agentInstructionsState = (
+  owner: CoordinatorRuntimeOwner,
+): AgentInstructionsState => {
+  if (owner.settingsMutationActive) {
+    throw new TypeError("Settings configuration is currently changing");
+  }
+  return readAgentInstructionsState(owner.current.stateRoot);
 };
 
 const assertNoOverlap = (

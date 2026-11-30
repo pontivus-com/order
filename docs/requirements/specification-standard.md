@@ -127,7 +127,7 @@ The design must not delegate a material architecture decision to the implementat
 
 ### S8 — Implementation plan
 
-The plan contains explicit task units in dependency order. When one signed task contains ordered internal implementation steps, the plan also identifies the architecture-feedback checkpoints required before moving from one architecture-affecting step to the next. These checkpoints reuse the authoritative project fitness gates; they are implementation feedback, not new lifecycle stages and not substitutes for final V3/V5/V7 evidence.
+The plan contains explicit task units with ordering-only dependencies; independently executable units may be authorized for bounded concurrent execution. When one signed task contains ordered internal implementation steps, the plan also identifies the architecture-feedback checkpoints required before moving from one architecture-affecting step to the next. These checkpoints reuse the authoritative project fitness gates; they are implementation feedback, not new lifecycle stages and not substitutes for final V3/V5/V7 evidence.
 
 Every task must identify:
 

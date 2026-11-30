@@ -22,17 +22,19 @@ import {
 import {
   canonicalJson,
 } from "../core/canonical.ts";
+import { renderInstructionMethod } from "../core/agent-instructions.ts";
+import { workItemKindForSchema } from "../core/work-item-source.ts";
 import {
   aggregateTaskCompletion,
   builderCheckpointRequestForTurn,
   decideOperationalRecovery,
+  executionCapacityAvailable,
   executionTaskIsEligible,
   isPostSignoffRole,
   qaReviewAssessmentsAreAdmitted,
   semanticRepairIsAllowed,
 } from "../core/execution.ts";
 import {
-  deriveExecutionOwner,
   candidateSubmissionEvents,
   initialCandidateMembers,
   admittedCandidateMember,
@@ -75,7 +77,6 @@ import {
 } from "../shell/runtime.ts";
 import {
   blockExecutionTasksForApproval,
-  countRunningExecutionTasks,
   loadApprovals,
   loadCandidateReviewEvents,
   loadTaskStatesForApproval,
@@ -104,6 +105,7 @@ import {
   readEvidenceRef,
   recordProviderDiagnostics,
   renderArtifacts,
+  resolveRuntimeInstructionMethod,
   stopActiveProvider,
   updateRun,
   writeRunEvidence,
@@ -151,7 +153,7 @@ export const executionPrompt = async (
         ? "Independently review the replayed candidate against the signed task and resolved authority. Compare the exact actual changed paths with the signed changeSurface forecast. Any unforecast production path is acceptable only when it is the minimum same-layer physical decomposition needed to preserve an already-resolved responsibility/effect boundary with no semantic-owner, public-contract, state, dependency, validation-contract or behavior change; otherwise fail. Explicitly check module cohesion/decomposition and minimum change. File length alone is not the criterion. Do not edit. If V4 semantics fail, emit REVIEW_FAILED. If V4 semantics pass, emit REVIEW_PASSED with minimumChange=MINIMUM_SUFFICIENT and minimumChangeSummary=null when no removable surface exists, or minimumChange=CHANGE_BLOAT with a non-empty minimumChangeSummary identifying the removable surface when the candidate is semantically correct but unnecessarily large."
         : "Correct only the proven triggering failure in the replayed candidate. Preserve declared module responsibilities and do not broaden scope.";
   const { state: _mutableState, ...immutableTask } = task;
-  return [
+  const prompt = [
     `Order execution role: ${role}`,
     roleInstruction,
     "Return only a JSON array of canonical provider-emittable RunEventPayload values for this role.",
@@ -167,8 +169,20 @@ export const executionPrompt = async (
     failure === undefined ? "" : `Triggering failure: ${canonicalJson(failure)}`,
     reviewerInputs ?? "",
     "Resolved canonical sources:",
-    await renderArtifacts(workItem, context.artifacts, stateRoot),
+    await renderArtifacts(workItem, context.promptArtifacts ?? context.artifacts, stateRoot),
   ].filter((value) => value.length > 0).join("\n\n");
+  if (stateRoot === undefined) return prompt;
+  const method = resolveRuntimeInstructionMethod(stateRoot, {
+    kind: workItemKindForSchema(workItem.schemaId),
+    stage: "EXECUTION",
+    role,
+    qa: context.qa !== undefined,
+    projectId: workItem.projectId,
+    concernIds: task.concernIds ?? [],
+  });
+  return method === null
+    ? prompt
+    : `${prompt}\n\n${renderInstructionMethod(method)}`;
 };
 
 export const workspaceForRun = (
@@ -1295,30 +1309,56 @@ export const continuationForRunningTask = async (
   return null;
 };
 
-export const currentRunningTask = async (
-  runtime: CoordinatorRuntime,
-): Promise<Readonly<{
+export type RunningExecutionTask = Readonly<{
   workItem: WorkItem;
   approval: Approval;
   task: ExecutionTask;
-}> | null> => {
-  const rows = loadRunningExecutionTaskLinks(runtime.database);
-  if (rows.length > 1) throw new TypeError("more than one ExecutionTask is RUNNING");
-  const row = rows[0];
+}>;
+
+// Plural link lookup: every persisted RUNNING task is independently owned.
+// A sibling's state can never be mistaken for the task a drive is servicing.
+export const runningExecutionTaskLinks = async (
+  runtime: CoordinatorRuntime,
+): Promise<readonly RunningExecutionTask[]> => {
+  const links: RunningExecutionTask[] = [];
+  for (const [taskId, approvalId, workItemId] of loadRunningExecutionTaskLinks(runtime.database)) {
+    const approval = getApproval(runtime, approvalId);
+    const planBytes = await signedPlanBytes(runtime, approval);
+    links.push({
+      workItem: getWorkItem(runtime, workItemId),
+      approval,
+      task: reconstructExecutionTask(runtime.database, taskId, planBytes),
+    });
+  }
+  return links;
+};
+
+export const runningTaskById = async (
+  runtime: CoordinatorRuntime,
+  taskId: ExecutionTaskId,
+): Promise<RunningExecutionTask | null> => {
+  const row = loadRunningExecutionTaskLinks(runtime.database)
+    .find(([candidateId]) => candidateId === taskId);
   if (row === undefined) return null;
-  const [taskId, approvalId, workItemId] = row;
+  const [, approvalId, workItemId] = row;
   const approval = getApproval(runtime, approvalId);
   const planBytes = await signedPlanBytes(runtime, approval);
   return {
     workItem: getWorkItem(runtime, workItemId),
     approval,
-    task: reconstructExecutionTask(
-      runtime.database,
-      taskId,
-      planBytes,
-    ),
+    task: reconstructExecutionTask(runtime.database, taskId, planBytes),
   };
 };
+
+export const runningTaskIds = (
+  runtime: CoordinatorRuntime,
+): readonly ExecutionTaskId[] =>
+  loadRunningExecutionTaskLinks(runtime.database).map(([taskId]) => taskId);
+
+export const executionAdmissionHasCapacity = (
+  runtime: CoordinatorRuntime,
+): boolean =>
+  executionCapacityAvailable(runningTaskIds(runtime), [...runtime.executionDrives.keys()]);
 
 export const startExactExecutionTask = async (
   runtime: CoordinatorRuntime,
@@ -1345,12 +1385,11 @@ export const startExactExecutionTask = async (
     throw new TypeError("execution task does not belong to current Approval");
   }
 
-  const owner = deriveExecutionOwner(tasks, listRuns(runtime, workItem.id));
-  if (owner.tag !== "CURRENT_TASK" || owner.taskId !== task.id) {
-    throw new TypeError("execution task is not the canonical current task");
-  }
   if (!executionTaskIsEligible(task, tasks)) {
     throw new TypeError("execution task is not currently eligible");
+  }
+  if (activeExecutionRun(runtime, task.id) !== null) {
+    throw new TypeError("execution task already has an active Run");
   }
   if (!(await currentMaterialFresh(runtime, approval))) {
     throw new TypeError("current Approval material is stale");
@@ -1369,8 +1408,12 @@ export const startExactExecutionTask = async (
     if (currentApproval?.id !== approval.id) {
       throw new TypeError("Approval changed before manual execution start");
     }
-    if (countRunningExecutionTasks(runtime.database) !== 0) {
-      throw new TypeError("another ExecutionTask became RUNNING");
+    if (
+      !executionAdmissionHasCapacity(runtime) ||
+      runtime.executionDrives.has(task.id) ||
+      activeExecutionRun(runtime, task.id) !== null
+    ) {
+      throw new TypeError("execution task lost admission capacity");
     }
     markTaskState(runtime, task.id, "RUNNING");
     return createExecutionRun(
@@ -1395,6 +1438,7 @@ export const startExactExecutionTask = async (
 export const startEligibleTask = async (
   runtime: CoordinatorRuntime,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
+  alreadyAdmittedWorkItems: ReadonlySet<WorkItemId> = new Set<WorkItemId>(),
 ): Promise<Readonly<{
   workItem: WorkItem;
   approval: Approval;
@@ -1406,6 +1450,9 @@ export const startEligibleTask = async (
   for (const approval of approvals) {
     const workItem = getWorkItem(runtime, approval.workItemId);
     if (!repositoryRoots.includes(workItem.repositoryRoot)) continue;
+    // One task per WorkItem per refill pass: a fresh pass prefers WorkItems
+    // that have not yet been admitted.
+    if (alreadyAdmittedWorkItems.has(workItem.id)) continue;
     if (workItem.status !== "ACTIVE" || currentApprovalForWorkItem(runtime, workItem.id)?.id !== approval.id) continue;
     if (workItem.stage==="AWAITING_ACCEPTANCE") {
       const history=loadCandidateReviewEvents(runtime.database,approval.id);
@@ -1429,7 +1476,12 @@ export const startEligibleTask = async (
         if(canonicalJson(rechecked.history)!==canonicalJson(proof.history)||canonicalJson(rechecked.tasks)!==canonicalJson(proof.tasks)) throw new TypeError("queued QA admission changed");
         return withTransaction(runtime.database,()=>{
           const current=requireCurrentAcceptanceIdentity(runtime,workItem.id,approval.id,history.length);
-          if(canonicalJson(current.history)!==canonicalJson(history)||countRunningExecutionTasks(runtime.database)!==0) throw new TypeError("queued QA identity or global execution owner changed");
+          if(
+            canonicalJson(current.history)!==canonicalJson(history)||
+            !executionAdmissionHasCapacity(runtime)||
+            runtime.executionDrives.has(task.id)||
+            activeExecutionRun(runtime,task.id)!==null
+          ) throw new TypeError("queued QA identity or execution capacity changed");
           markTaskState(runtime,task.id,"RUNNING");
           const run=createExecutionRun(runtime,current.workItem,{...task,state:"RUNNING"},approval,"REVIEWER",member[1],context.contextHash);
           storeCandidateReviewEvent(runtime.database,{id:newCandidateReviewEventId(),approvalId:approval.id,sequence:history.length+1,occurredAt:nowIsoDateTime(),actor:null,event:{tag:"REVIEW_STARTED",submissionId:submission.id,runId:run.id}});
@@ -1457,9 +1509,12 @@ export const startEligibleTask = async (
           currentTasks.find(value => executionTaskIsEligible(value, currentTasks))?.id !== task.id) {
         throw new TypeError("ordinary task admission identity or eligibility changed");
       }
-      const existing = countRunningExecutionTasks(runtime.database);
-      if (existing !== 0) {
-        throw new TypeError("another ExecutionTask became RUNNING");
+      if (
+        !executionAdmissionHasCapacity(runtime) ||
+        runtime.executionDrives.has(task.id) ||
+        activeExecutionRun(runtime, task.id) !== null
+      ) {
+        throw new TypeError("execution task lost admission capacity");
       }
       markTaskState(runtime, task.id, "RUNNING");
       return createExecutionRun(

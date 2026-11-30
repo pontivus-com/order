@@ -21,6 +21,7 @@ import {
   candidateFindingDispositions,
   type CurrentAttentionTag,
   type ExecutionOwner,
+  type ExecutionTaskStateTag,
   type StageRunInteraction,
 } from "../../src/core/lifecycle.ts";
 
@@ -693,6 +694,36 @@ export const resolveWorkflowMaterial = (
     return explicit;
   }
   return { kind: "TERMINAL_RESULT" };
+};
+
+export const executionTaskStateLabel = (tag: ExecutionTaskStateTag): string => {
+  switch (tag) {
+    case "ELIGIBLE_TODO": return "Ready to start";
+    case "DEPENDENCY_WAITING": return "Waiting on dependencies";
+    case "RUNNING_WITH_ACTIVE_RUN": return "Running · active attempt";
+    case "RUNNING_BETWEEN_ROLES": return "Running · between roles";
+    case "BLOCKED": return "Blocked";
+    case "CANDIDATE_DONE": return "Candidate ready";
+    case "ALREADY_SATISFIED": return "No change required";
+  }
+  const exhaustive: never = tag;
+  return exhaustive;
+};
+
+export const executionTaskStateTone = (
+  tag: ExecutionTaskStateTag,
+): "neutral" | "info" | "success" | "warning" | "danger" => {
+  switch (tag) {
+    case "ELIGIBLE_TODO":
+    case "RUNNING_WITH_ACTIVE_RUN": return "info";
+    case "RUNNING_BETWEEN_ROLES": return "warning";
+    case "BLOCKED": return "danger";
+    case "CANDIDATE_DONE":
+    case "ALREADY_SATISFIED": return "success";
+    case "DEPENDENCY_WAITING": return "neutral";
+  }
+  const exhaustive: never = tag;
+  return exhaustive;
 };
 
 export const runIsActive = (

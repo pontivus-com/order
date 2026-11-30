@@ -71,6 +71,8 @@ const settingsSectionFromUrl = (): SettingsSection | null => {
   if (path === "/settings/repositories") return "repositories";
   if (path === "/settings/opencode") return "opencode";
   if (path === "/settings/model") return "model";
+  if (path === "/settings/skills") return "skills";
+  if (path === "/settings/workflows") return "workflows";
   return null;
 };
 
@@ -438,7 +440,13 @@ export const App = () => {
 
   const pendingRoute = pendingDestination?.destination;
   const pendingDestinationLabel = pendingRoute === undefined ? "" : pendingRoute.settingsSection !== null
-    ? "Settings / " + ({ repositories: "Repositories", opencode: "OpenCode", model: "Model" } as const)[pendingRoute.settingsSection]
+    ? "Settings / " + ({
+      repositories: "Repositories",
+      opencode: "OpenCode",
+      model: "Model",
+      skills: "Skills",
+      workflows: "Workflows",
+    } as const)[pendingRoute.settingsSection]
     : pendingRoute.workItemId === null
       ? (pendingRoute.projectId.length > 0 ? pendingRoute.projectId + " / Work queue" : "Work queue")
       : workItems.find((item) => item.id === pendingRoute.workItemId)?.title ?? "Selected WorkItem";
@@ -519,6 +527,7 @@ export const App = () => {
         section={settingsSection}
         onNavigate={navigateSettings}
         hrefForSection={(section) => destinationHref(settingsDestination(section))}
+        onDirtyChange={setWorkspaceDirty}
       />
     </Suspense>
   ) : selectedWorkItem ? (

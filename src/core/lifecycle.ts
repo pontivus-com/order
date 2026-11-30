@@ -11,6 +11,7 @@ import {
   type ExecutionTask,
   type ExecutionTaskId,
   type Run,
+  type RunId,
   type RunEvent,
   type RunEventId,
   type RunEventPayload,
@@ -1083,6 +1084,63 @@ export const executionTaskRuns = (
 ): readonly Run[] => [...runs]
   .filter((run) => run.executionTaskId === taskId && run.stage === "EXECUTION" && run.role !== "STAGE")
   .sort((left, right) => left.attempt - right.attempt || left.id.localeCompare(right.id));
+
+// Every current task keeps its own observation; deriveExecutionOwner remains the
+// single current-attention selector and never substitutes for this list.
+export type ExecutionTaskStateTag =
+  | "ELIGIBLE_TODO"
+  | "DEPENDENCY_WAITING"
+  | "RUNNING_WITH_ACTIVE_RUN"
+  | "RUNNING_BETWEEN_ROLES"
+  | "BLOCKED"
+  | "CANDIDATE_DONE"
+  | "ALREADY_SATISFIED";
+
+export type ExecutionTaskStateObservation = Readonly<{
+  taskId: ExecutionTaskId;
+  tag: ExecutionTaskStateTag;
+  activeRunId: RunId | null;
+  latestRunId: RunId | null;
+}>;
+
+export const deriveExecutionTaskStates = (
+  tasks: readonly ExecutionTask[],
+  runs: readonly Run[],
+): readonly ExecutionTaskStateObservation[] => {
+  const satisfied = new Set<ExecutionTaskId>(
+    tasks
+      .filter((task) => task.state === "CANDIDATE_DONE" || task.state === "ALREADY_SATISFIED")
+      .map((task) => task.id),
+  );
+  return tasks.map((task) => {
+    const taskRuns = executionTaskRuns(task.id, runs);
+    const activeRun = taskRuns.find(
+      (run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT",
+    ) ?? null;
+    const observation: Pick<ExecutionTaskStateObservation, "taskId" | "activeRunId" | "latestRunId"> = {
+      taskId: task.id,
+      activeRunId: activeRun?.id ?? null,
+      latestRunId: taskRuns.at(-1)?.id ?? null,
+    };
+    switch (task.state) {
+      case "CANDIDATE_DONE":
+        return { ...observation, tag: "CANDIDATE_DONE" } as const;
+      case "ALREADY_SATISFIED":
+        return { ...observation, tag: "ALREADY_SATISFIED" } as const;
+      case "BLOCKED":
+        return { ...observation, tag: "BLOCKED" } as const;
+      case "RUNNING":
+        return activeRun === null
+          ? { ...observation, tag: "RUNNING_BETWEEN_ROLES" } as const
+          : { ...observation, tag: "RUNNING_WITH_ACTIVE_RUN" } as const;
+      case "TODO":
+        return task.dependsOn.every((dependencyId) => satisfied.has(dependencyId))
+          ? { ...observation, tag: "ELIGIBLE_TODO" } as const
+          : { ...observation, tag: "DEPENDENCY_WAITING" } as const;
+    }
+    throw new TypeError("unsupported execution task state");
+  });
+};
 
 export const terminalExecutionFailureEvent = (
   run: Run,

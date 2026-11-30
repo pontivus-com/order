@@ -828,6 +828,7 @@ describe("architecture fitness", () => {
       "src/core/execution.ts": ["src/core/contracts.ts"],
       "src/core/markdown-proposal.ts": ["src/core/contracts.ts"],
       "src/core/authority-selection.ts": ["src/core/contracts.ts"],
+      "src/core/agent-instructions.ts": ["src/core/contracts.ts", "src/core/canonical.ts"],
     };
 
     const daemonAllowed: Readonly<Record<string, readonly string[]>> = {
@@ -1001,6 +1002,7 @@ describe("architecture fitness", () => {
       )
       .sort();
     expect(fileWriteConsumers).toEqual([
+      "src/shell/agent-instructions-config.ts",
       "src/shell/authority-bytes.ts",
       "src/shell/authority-catalog.ts",
       "src/shell/repository.ts",
@@ -1050,6 +1052,12 @@ describe("architecture fitness", () => {
     }
 
     const requiredShellOwners: Readonly<Record<string, readonly string[]>> = {
+      "src/shell/agent-instructions-config.ts": [
+        "src/shell/file-write.ts",
+        "src/shell/runtime.ts",
+        "src/core/agent-instructions.ts",
+        "src/core/contracts.ts",
+      ],
       "src/shell/project.ts": ["src/shell/repository.ts", "src/shell/runtime.ts", "src/shell/work-item-source.ts"],
       "src/shell/file-write.ts": ["src/shell/runtime.ts"],
       "src/shell/authority-bytes.ts": ["src/shell/file-write.ts", "src/shell/repository.ts", "src/shell/runtime.ts"],

@@ -21,6 +21,7 @@ export const workbenchQueryKeys = {
   workItemSchemas: ["workItemSchemas"] as const,
   workItemSourceDiagnostics: ["workItemSourceDiagnostics"] as const,
   settingsConfig: ["settings", "config"] as const,
+  settingsAgentInstructions: ["settings", "agentInstructions"] as const,
   settingsReadiness: ["settings", "readiness"] as const,
   settingsRepositories: ["settings", "repositories"] as const,
   settingsModels: ["settings", "models"] as const,

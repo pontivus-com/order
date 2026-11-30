@@ -1,13 +1,17 @@
 import {
   type AgentActivityCategory,
   type ArtifactRef,
+  type ConcernId,
   EvidencePathSchema,
   type EvidenceRef,
   type ExecutionTaskId,
+  type InstructionMethod,
+  type InstructionStage,
   ProviderDiagnosticRecordSchema,
   type ProviderDiagnosticRecord,
   StageProviderBatchAdmissionDiagnosticSchema,
   type StageProviderBatchRejectionCode,
+  type ProjectId,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -15,13 +19,20 @@ import {
   RunEventPayloadSchema,
   RunEventSchema,
   type RunId,
+  type RunRole,
   RunSchema,
   type WorkItem,
   type WorkItemId,
+  type WorkItemKind,
   type WorkStage,
 } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
+import {
+  findAssignment,
+  resolveInstructionMethod,
+} from "../core/agent-instructions.ts";
 import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
+import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import {
   stopOpenCodeServer,
 } from "../shell/opencode.ts";
@@ -30,6 +41,7 @@ import {
   nowIsoDateTime,
   readRunEvidenceBytes,
   sha256,
+  sha256Text,
   writeRunEvidenceBytes,
 } from "../shell/runtime.ts";
 import {
@@ -47,6 +59,28 @@ import {
 import { type CoordinatorRuntime } from "./runtime.ts";
 
 export const activeRunStatuses = new Set(["RUNNING", "WAITING_FOR_INPUT"]);
+
+/**
+ * Resolve the effective, editable workflow method for one productive prompt.
+ * Only a missing assignment yields null (no prompt change). A corrupt or
+ * invalid effective configuration fails closed by throwing here, so no
+ * prompt can be built from silently substituted defaults.
+ */
+export const resolveRuntimeInstructionMethod = (
+  stateRoot: string,
+  facts: Readonly<{
+    kind: WorkItemKind;
+    stage: InstructionStage;
+    role: RunRole;
+    qa: boolean;
+    projectId: ProjectId;
+    concernIds: readonly ConcernId[];
+  }>,
+): InstructionMethod | null => {
+  const config = readAgentInstructionsState(stateRoot).configuration;
+  if (findAssignment(config, facts) === null) return null;
+  return resolveInstructionMethod({ config, ...facts, sha256Text });
+};
 
 export const getRun = (
   runtime: CoordinatorRuntime,

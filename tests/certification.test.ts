@@ -48,8 +48,9 @@ describe("Order cross-boundary certification", () => {
 
     const execution = read("src/daemon/execution.ts");
     expect(execution).toContain("export const startExactExecutionTask");
-    expect(execution).toContain("deriveExecutionOwner(tasks, listRuns(runtime, workItem.id))");
-    expect(execution).toContain('"execution task is not the canonical current task"');
+    expect(execution).toContain("executionAdmissionHasCapacity(");
+    expect(execution).toContain('"execution task lost admission capacity"');
+    expect(execution).toContain("export const runningTaskById");
 
     const coordinator = read("src/daemon/coordinator.ts");
     expect(coordinator).toContain("export const startCurrentExecutionTask");
@@ -72,8 +73,8 @@ describe("Order cross-boundary certification", () => {
     expect(http).not.toContain("export const tick");
 
     const executionUi = read("ui/src/ExecutionWorkspace.tsx");
-    expect(executionUi).toMatch(/api\.startExecutionTask\(\s*workItem\.id,\s*currentOwnerTask\.id\s*\)/);
-    expect(executionUi).toContain('label="Start current task"');
+    expect(executionUi).toMatch(/api\.startExecutionTask\(\s*workItem\.id,\s*taskId\s*\)/);
+    expect(executionUi).toContain('label="Start selected task"');
     expect(executionUi).not.toContain("Run next implementation step");
     expect(executionUi).not.toContain("api.tick");
 
@@ -662,6 +663,7 @@ describe("Order cross-boundary certification", () => {
       "AcceptanceWorkspace.tsx",
       "ActivityComposer.tsx",
       "ActivityWorkspace.tsx",
+      "AgentInstructionsSettings.tsx",
       "CreateWorkItem.tsx",
       "DocumentChangeView.tsx",
       "DocumentWorkspace.tsx",
@@ -813,6 +815,7 @@ describe("Order cross-boundary certification", () => {
     ]);
     expect(consumersOf("WorkbenchConfirmation")).toEqual([
       "AcceptanceWorkspace.tsx",
+      "AgentInstructionsSettings.tsx",
       "DocumentWorkspace.tsx",
       "OpenCodeAccountSettings.tsx",
       "SettingsWorkspace.tsx",
@@ -826,6 +829,7 @@ describe("Order cross-boundary certification", () => {
       "DocumentWorkspace.tsx",
     ]);
     expect(consumersOf("WorkbenchSection")).toEqual([
+      "AgentInstructionsSettings.tsx",
       "ExecutionWorkspace.tsx",
       "OpenCodeAccountSettings.tsx",
       "PreSignoffStageWorkspace.tsx",
@@ -835,6 +839,7 @@ describe("Order cross-boundary certification", () => {
     expect(consumersOf("WorkbenchResult")).toEqual(["TerminalResult.tsx"]);
     expect(consumersOf("WorkbenchFacts")).toEqual([
       "AcceptanceWorkspace.tsx",
+      "AgentInstructionsSettings.tsx",
       "DocumentWorkspace.tsx",
       "ExecutionWorkspace.tsx",
       "OpenCodeAccountSettings.tsx",
@@ -858,6 +863,7 @@ describe("Order cross-boundary certification", () => {
       "WorkItemIdentityRow.tsx",
     ]);
     expect(consumersOf("WorkbenchMasterDetail")).toEqual([
+      "AgentInstructionsSettings.tsx",
       "ExecutionWorkspace.tsx",
     ]);
     expect(consumersOf("WorkbenchRail")).toEqual([
@@ -902,6 +908,7 @@ describe("Order cross-boundary certification", () => {
     ]);
     expect(consumersOf("WorkbenchState")).toEqual([
       "ActivityWorkspace.tsx",
+      "AgentInstructionsSettings.tsx",
       "DocumentChangeView.tsx",
       "DocumentWorkspace.tsx",
       "EvidenceViewer.tsx",
@@ -1096,7 +1103,7 @@ describe("Order cross-boundary certification", () => {
 
     const execution = read("ui/src/ExecutionWorkspace.tsx");
     expect(execution).toContain("WorkbenchMasterDetail");
-    expect(execution).toContain("api.startExecutionTask(workItem.id, currentOwnerTask.id)");
+    expect(execution).toContain("api.startExecutionTask(workItem.id, taskId)");
     expect(execution).not.toContain("api.tick");
     expect(execution).toContain('label: "Approved tasks"');
     expect(execution).toContain("items: tasks.flatMap");
@@ -1107,7 +1114,7 @@ describe("Order cross-boundary certification", () => {
     expect(execution).toContain("<WorkbenchFacts");
     expect(execution).toContain("<WorkbenchSection");
     expect(execution).not.toContain('className="order-implementation-scope"');
-    expect(execution).toContain("terminalExecutionFailureEvent(latestOwnerRun, runEvents)");
+    expect(execution).toContain("terminalExecutionFailureEvent(latestSelectedTaskRun, runEvents)");
     expect(execution).toContain("executionTaskRuns(task.id, runs)");
     expect(execution).not.toContain('className="order-implementation-heading"');
     expect(execution).toContain('label="Signed task details"');
@@ -1565,7 +1572,8 @@ describe("Order cross-boundary certification", () => {
 
     const execution = read("ui/src/ExecutionWorkspace.tsx");
     expect(execution).toContain("onMutationError?.(error)");
-    expect(execution).toMatch(/onError:\s*reportError/);
+    expect(execution).toMatch(/onError:\s*\(error,\s*taskId\)/);
+    expect(execution).toContain("void reportError(error)");
     expect(execution).toContain("executionOwner: ExecutionOwner");
     expect(execution).toContain("tasks: readonly ExecutionTask[]");
     expect(execution).toContain("runs: readonly Run[]");
@@ -1590,9 +1598,9 @@ describe("Order cross-boundary certification", () => {
     expect(activity.indexOf("const cancel = useMutation(")).toBeGreaterThanOrEqual(0);
     expect(activity.indexOf("const cancel = useMutation(")).toBeLessThan(activity.indexOf("if (selectedRun === null) return"));
     expect(execution).not.toContain("deriveValidationBoundary");
-    expect(execution).not.toContain("deriveExecutionOwner");
+    expect(execution).toContain("deriveExecutionOwner");
     expect(execution).toContain("currentOwnerTask");
-    expect(execution).toContain("currentOwnerRun");
+    expect(execution).toContain("latestSelectedTaskRun");
     expect(execution).not.toContain(
       'selectedTask?.state==="BLOCKED"',
     );

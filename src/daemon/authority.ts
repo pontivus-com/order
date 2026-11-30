@@ -255,11 +255,20 @@ const signedAuthorityMember = (
   return selectSignedAuthorityMember(ref,path,layers,signed);
 };
 
-const signedCriterionResolver = async (
+export type SignedClosure = Readonly<{
+  plan: ArtifactRef;
+  r3: ArtifactRef;
+  material: readonly ArtifactRef[];
+}>;
+
+// The immutable baseline manifest is the only manifest law a signed closure may
+// use. Shared with the signed criterion resolver so both consume the same exact
+// committed bytes, never a current manifest, working tree or catalog.
+const signedManifestForClosure = async (
   runtime: CoordinatorRuntime,
   approval: Approval,
-  closure: Awaited<ReturnType<typeof verifyApprovalClosureBytes>>,
-): Promise<(ref: AuthorityRef) => ArtifactRef> => {
+  closure: SignedClosure,
+): Promise<Readonly<{manifest:ProjectManifest;signed:readonly ArtifactRef[]}>> => {
   const workItem = getWorkItem(runtime, approval.workItemId);
   const signed = [closure.plan, closure.r3, ...closure.material];
   const manifests = signed.filter(value => value.role === "PROJECT_MANIFEST");
@@ -272,7 +281,98 @@ const signedCriterionResolver = async (
   } catch (error) {
     throw new TypeError("signed project manifest is invalid", { cause: error });
   }
+  return { manifest, signed };
+};
+
+const signedCriterionResolver = async (
+  runtime: CoordinatorRuntime,
+  approval: Approval,
+  closure: SignedClosure,
+): Promise<(ref: AuthorityRef) => ArtifactRef> => {
+  const { manifest, signed } = await signedManifestForClosure(runtime, approval, closure);
   return ref => signedAuthorityMember(manifest,signed,ref);
+};
+
+export type SignedPromptSelectionInput = Readonly<{
+  workItemId: WorkItemId;
+  closure: SignedClosure;
+  manifest: ProjectManifest;
+  task: ExecutionTask;
+}>;
+
+const comparePromptArtifacts = (left: ArtifactRef, right: ArtifactRef): number => {
+  if (left.repositoryPath !== right.repositoryPath) return left.repositoryPath < right.repositoryPath ? -1 : 1;
+  if (left.role !== right.role) return left.role < right.role ? -1 : 1;
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+};
+
+// Pure prompt-payload selector. It consumes only the already-verified signed
+// closure and immutable manifest/task facts; it never expands the working tree
+// or the current Order catalog, and it never rewrites stored identity. The
+// complete closure remains available for protection and verification.
+export const selectSignedExecutionPromptMaterial = (
+  input: SignedPromptSelectionInput,
+): readonly ArtifactRef[] => {
+  const { workItemId, closure, manifest, task } = input;
+  const signed = [closure.plan, closure.r3, ...closure.material];
+  if (signed.some((artifact) => artifact.workItemId !== workItemId))
+    throw new TypeError("signed prompt material contains an artifact outside its WorkItem");
+  const resolve = (ref: AuthorityRef): ArtifactRef => signedAuthorityMember(manifest, signed, ref);
+  const ordered = [...signed].sort(comparePromptArtifacts);
+  const selected: ArtifactRef[] = [];
+  const add = (artifact: ArtifactRef): void => { selected.push(artifact); };
+
+  // Whole signed lifecycle outputs. R3 is the approval root, not injected
+  // merely for membership.
+  for (const role of ["R1","R2","DESIGN","PLAN"] as const) {
+    for (const artifact of ordered.filter((value) => value.role === role)) add(artifact);
+  }
+
+  // The signed manifest and every admitted stage's signed stage refs.
+  for (const artifact of ordered.filter((value) => value.role === "PROJECT_MANIFEST")) add(artifact);
+  for (const stage of ["R1","R2","DESIGN","PLAN","R3"] as const) {
+    for (const ref of manifest.stageAuthorityRefs[stage] ?? []) add(resolve(ref));
+  }
+
+  // Conservative common set: every signed P1 governance member, including
+  // repository instructions (AGENTS.md) and inherited/override/extension law.
+  for (const artifact of ordered.filter((value) =>
+    value.role === "GOVERNANCE" && value.authorityLayer === "P1")) add(artifact);
+
+  // The exact task's authority declarations. Missing or ambiguous membership
+  // fails closed in signedAuthorityMember/selectSignedAuthorityMember.
+  for (const ref of [...task.authorityRefs, ...task.acceptanceRefs]) add(resolve(ref));
+
+  // Applicable concern authority: match immutable manifest patterns against
+  // signed project governance paths only, never a current-tree expansion.
+  const projectGovernance = ordered.filter((value) =>
+    value.role === "GOVERNANCE" && value.orderSource === undefined);
+  for (const concernId of task.concernIds) {
+    const concern = manifest.concerns[concernId];
+    if (concern === undefined) throw new TypeError(`signed task references unresolved concern: ${concernId}`);
+    for (const pattern of concern.authority) {
+      const matches = projectGovernance.filter((value) =>
+        repositoryPatternMatches(pattern, value.repositoryPath));
+      if (matches.length === 0)
+        throw new TypeError(`signed concern authority is absent from verified closure: ${concernId}`);
+      for (const match of matches) add(match);
+    }
+  }
+
+  // Explicit verification material for the task's signed gates.
+  for (const gateId of task.gateIds) {
+    const gate = manifest.verification[gateId];
+    if (gate === undefined) throw new TypeError(`signed task references unresolved gate: ${gateId}`);
+    for (const pattern of gate.materialRefs) {
+      const matches = ordered.filter((value) =>
+        value.orderSource === undefined && repositoryPatternMatches(pattern, value.repositoryPath));
+      if (matches.length === 0)
+        throw new TypeError(`signed gate material is absent from verified closure: ${gateId}`);
+      for (const match of matches) add(match);
+    }
+  }
+
+  return deduplicateArtifactsPreservingOrder(selected);
 };
 
 export const observeApprovalArtifacts = async (
@@ -532,6 +632,10 @@ export type ResolvedContext = Readonly<{
   source: WorkItemSourceSnapshot;
   authority: ResolvedProjectAuthority;
   artifacts: readonly ArtifactRef[];
+  // Selected signed prompt payload. `artifacts` remains the complete signed
+  // material identity used for protection, verification and permission binding;
+  // this projection only narrows what the rendered prompt includes.
+  promptArtifacts?: readonly ArtifactRef[];
   p1Paths: readonly RepositoryPath[];
   contextHash: Sha256;
   qa?: Readonly<{ triggerEventId: RunEventId; events: readonly CandidateReviewEvent[] }>;
@@ -1310,8 +1414,15 @@ export const approvalContext = async (
   if (validated.workItem.sourceSha256 !== approval.sourceSha256) {
     throw new TypeError("current WorkItem source no longer matches Approval");
   }
-  const closure = approvalClosure(runtime, approval);
+  const closure = await verifyApprovalClosureBytes(runtime, approval);
   const material = deduplicateArtifacts([closure.plan, ...closure.material]);
+  const { manifest } = await signedManifestForClosure(runtime, approval, closure);
+  const promptArtifacts = selectSignedExecutionPromptMaterial({
+    workItemId: approval.workItemId,
+    closure,
+    manifest,
+    task,
+  });
   const [, reachableAuthority] = await resolveCurrentStageAuthority(
     validated.workItem,
     "R3",
@@ -1375,6 +1486,7 @@ export const approvalContext = async (
     source: validated.source,
     authority,
     artifacts: material,
+    promptArtifacts,
     p1Paths: material
       .filter((artifact) => artifact.orderSource === undefined && artifact.authorityLayer === "P1")
       .map((artifact) => artifact.repositoryPath),

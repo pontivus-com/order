@@ -7,8 +7,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { mandatoryTitle, requiredOpenCodeCaseNames, openCodeIntegrationSuite } from "./required-case-inventory.ts";
-import { verifyRequiredReport } from "./required-report.ts";
+import { mandatorySuite, mandatoryTitle, requiredOpenCodeCaseNames, requiredInstallerCaseNames, openCodeIntegrationSuite,
+  requiredCaseNames, standaloneCaseInventory, resolveStandaloneCase } from "./required-case-inventory.ts";
+import { verifyRequiredReport, verifyStandaloneRequiredReport } from "./required-report.ts";
 import { z } from "zod";
 import { ArtifactRefSchema, ExecutionTaskSchema, RunEventPayloadSchema, RunSchema, RunEventSchema, ApprovalSchema, SignoffPackageSchema } from "../src/core/contracts.ts";
 import { driveScenarioSchema } from "./drive-scenario-contract.ts";
@@ -69,6 +70,17 @@ function sourceFiles(directory: string): string[] {
 }
 const read = (path: string) => readFileSync(path, "utf8");
 
+// Each case provisions and attributes its own scenario from the exact full
+// name Vitest is currently executing. No cached result or omnibus report is
+// shared between cases; selecting one case executes only that case's own flow.
+function caseIdentity(): string {
+  const fullName=expect.getState().currentTestName;
+  const prefix=mandatoryTitle+" ";
+  if(!fullName||!fullName.startsWith(prefix))throw new Error("Certification case identity unavailable: "+String(fullName));
+  const id=fullName.slice(prefix.length);
+  if(!/^(?:OC-\d{2}|PV-[A-Z]+)$/.test(id))throw new Error("Unregistered certification case identity: "+id);
+  return id;
+}
 
 const nativeEvidenceSchema=z.object({
   version:z.literal("2.2.6"),
@@ -97,7 +109,7 @@ const nearbyMarker="ORDER_EXTERNAL_INSTRUCTION_6A840D";
 const referenceMarker="ORDER_EXTERNAL_REFERENCE_08B05A";
 const ignoredPath="ignored-tree/hidden-only.txt";
 const nativeIds=["root","nested","tracked","ignored-read","ignored-glob","ignored-grep","git-dir","git-child","external"] as const;
-function runNativeReadScenario() {
+function runNativeReadScenario(caseId: string) {
   const root=fixture();
   const source=join(root,"source"),reference=join(root,"reference");
   mkdirSync(reference);
@@ -108,7 +120,7 @@ function runNativeReadScenario() {
   git(source,"add",".ignore");git(source,"commit","-qm","adversarial search visibility");
   const readStep=(path:string,required:string[],forbidden:string[]=[])=>({tool:"read",input:{path},required,forbidden});
   const scenario=driveScenarioSchema.parse({
-    prompt:"Return canonical events after the controlled native tools "+crypto.randomUUID(),
+    prompt:"Return canonical events after the controlled native tools "+caseId+" "+crypto.randomUUID(),
     forbiddenContext:[nearbyMarker,"ORDER_AMBIENT_HOST_INSTRUCTION","ORDER_AMBIENT_HOST_SKILL"],
     steps:[
       readStep("AGENTS.md",["# Root authority"]),
@@ -142,23 +154,13 @@ function runNativeReadScenario() {
   expect(readFileSync(join(root,"workspace",".ignore"),"utf8")).toContain("!ignored-tree/**");
   return {evidence,results,reference};
 }
-// One actual process proves this shared scenario; each mandatory case has
-// independent assertions on its own specific correlated result.
 type NativeReadEvidence=ReturnType<typeof runNativeReadScenario>;
-let nativeRun: {value:NativeReadEvidence}|{error:unknown}|undefined;
-function native():NativeReadEvidence {
-  if(nativeRun===undefined){
-    try{nativeRun={value:runNativeReadScenario()};}
-    catch(error){nativeRun={error};}
-  }
-  if("error" in nativeRun)throw nativeRun.error;
-  return nativeRun.value;
-}
+const native=():NativeReadEvidence=>runNativeReadScenario(caseIdentity());
 const resultFor=(id:(typeof nativeIds)[number])=>native().results[nativeIds.indexOf(id)]!;
 
 
 type ExecutionRole="BUILDER"|"REVIEWER"|"REMEDIATOR";
-const executionRoleEvidence=(role:ExecutionRole)=>{
+const executionRoleEvidence=(role:ExecutionRole,caseId:string)=>{
   const root=fixture();
   const source=join(root,"source"),reference=join(root,"reference");
   mkdirSync(reference);mkdirSync(join(source,"src"));
@@ -183,7 +185,7 @@ const executionRoleEvidence=(role:ExecutionRole)=>{
   const replacement=role==="REMEDIATOR"?"export const value = 4;":"export const value = 2;";
   const scenario=driveScenarioSchema.parse({
     role,task,protectedPaths:["src/authority.ts"],instructionPaths:["AGENTS.md","nested/AGENTS.md","src/AGENTS.md"],
-    prompt:"Execute the exact controlled role scenario "+crypto.randomUUID(),
+    prompt:"Execute the exact controlled role scenario "+caseId+" "+crypto.randomUUID(),
     forbiddenContext:["EXTERNAL_FORBIDDEN_CONTENT"],
     steps:[
       {tool:"read",input:{path:"src/alias.ts"},required:["export const value = 1;"],forbidden:[]},
@@ -218,23 +220,9 @@ const executionRoleEvidence=(role:ExecutionRole)=>{
   return {evidence,results};
 };
 type ExecutionEvidence=ReturnType<typeof executionRoleEvidence>;
-const executionEvidence=new Map<ExecutionRole,{value:ExecutionEvidence}|{error:unknown}>();
-function roleEvidence(role:ExecutionRole):ExecutionEvidence{
-  if(!executionEvidence.has(role)){
-    try{executionEvidence.set(role,{value:executionRoleEvidence(role)});}
-    catch(error){executionEvidence.set(role,{error});}
-  }
-  const result=executionEvidence.get(role)!;
-  if("error" in result)throw result.error;
-  return result.value;
-}
+const roleEvidence=(role:ExecutionRole):ExecutionEvidence=>executionRoleEvidence(role,caseIdentity());
 
-const stageCertification=(includeDisconnect=false)=>{
-  const root=mkdtempSync(join(tmpdir(),"order-productive-stage-"));roots.push(root);
-  const child=spawnSync("bun",["tests/run-stage-certification.ts",root],{encoding:"utf8",maxBuffer:32*1024*1024,timeout:900_000,
-    env:{...process.env,ORDER_SKIP_DISCONNECT:includeDisconnect?"0":"1"}});
-  if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
-  const result=z.object({
+const stageEvidenceSchema=z.object({
     terminalProof:z.record(z.string(),z.object({stage:z.string(),outcome:z.string().nullable(),artifacts:z.number(),runs:z.number()})),
     ingressProof:z.object({
       projects:z.array(z.record(z.string(),z.unknown())),
@@ -328,22 +316,30 @@ const stageCertification=(includeDisconnect=false)=>{
       }).passthrough(),
       mutations:z.array(z.string()),
     }),
-  }).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+}).passthrough();
+type StageEvidence=z.infer<typeof stageEvidenceSchema>;
+const stageCertification=(caseId:string,includeDisconnect=false):StageEvidence=>{
+  const root=mkdtempSync(join(tmpdir(),"order-productive-stage-"+caseId+"-"));roots.push(root);
+  const child=spawnSync("bun",["tests/run-stage-certification.ts",root,"--case",caseId],
+    {encoding:"utf8",maxBuffer:32*1024*1024,timeout:900_000,
+    env:{...process.env,ORDER_SKIP_DISCONNECT:includeDisconnect?"0":"1"}});
+  if(child.error||child.signal||child.status!==0)throw new Error(child.stderr||String(child.error??child.signal??child.status));
+  const raw=JSON.parse(child.stdout.trim().split("\n").at(-1)!);
+  // Only the two rendered-UI cases validate and consume browser evidence.
+  const result=(caseId==="PV-UI"||caseId==="PV-PROPOSAL"?stageEvidenceSchema.parse(raw)
+    :stageEvidenceSchema.omit({browserProof:true}).passthrough().parse(raw)) as StageEvidence;
+  if(result.case!==caseId)throw new Error("Stage evidence attributed to wrong case: "+String(result.case));
   return result;
 };
-let stageResult:ReturnType<typeof stageCertification>|undefined;
-let stageFailure:unknown;
-const stageEvidence=()=>{
-  if(stageResult===undefined&&stageFailure===undefined){try{stageResult=stageCertification();}catch(error){stageFailure=error;}}
-  if(stageFailure!==undefined)throw stageFailure;
-  return stageResult!;
-};
+// Every case invokes its own scenario with its own state root; the identity is
+// taken from the exact test name, so no cached or omnibus evidence is shared.
+const stageEvidence=()=>stageCertification(caseIdentity());
 // The disconnect scenario is deliberately isolated: its real OpenCode retry
-// ladder is slow, so the 46 other stage cases must not inherit that runtime.
-const disconnectEvidence=()=>stageCertification(true);
+// ladder is slow, so the other stage cases must not inherit that runtime.
+const disconnectEvidence=()=>stageCertification(caseIdentity(),true);
 
 const controlledAccountEvidence=()=>{
-  const root=mkdtempSync(join(tmpdir(),"order-console-certification-"));roots.push(root);
+  const root=mkdtempSync(join(tmpdir(),"order-console-certification-"+caseIdentity()+"-"));roots.push(root);
   const child=spawnSync("bun",["tests/run-stage-certification.ts",root,"--console-parent"],{encoding:"utf8",timeout:1_500_000,maxBuffer:16*1024*1024});
   if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
   const observations=z.array(z.object({kind:z.string(),detail:z.string()}));
@@ -356,13 +352,7 @@ const controlledAccountEvidence=()=>{
     z.object({scenario:z.literal("foreign-origin"),status:z.literal(409),code:z.literal("CURRENT_STATE_CONFLICT"),observations}),
   ])}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
 };
-let accountProtocolResult:ReturnType<typeof controlledAccountEvidence>|undefined;
-let accountProtocolFailure:unknown;
-const accountProtocol=()=>{
-  if(accountProtocolResult===undefined&&accountProtocolFailure===undefined){try{accountProtocolResult=controlledAccountEvidence();}catch(error){accountProtocolFailure=error;}}
-  if(accountProtocolFailure!==undefined)throw accountProtocolFailure;
-  return accountProtocolResult!;
-};
+const accountProtocol=()=>controlledAccountEvidence();
 
 describe(mandatoryTitle, () => {
   it("PV-BOOT",()=>{
@@ -1069,12 +1059,30 @@ describe(mandatoryTitle, () => {
       expect(result.stderr).toContain(expected);
     };
     invoke(["--filter"],{},"accepts no filters");
+    invoke(["--case"],{},"accepts no filters");
+    invoke(["--case",openCodeIntegrationSuite,requiredOpenCodeCaseNames[0]!,"extra"],{},"accepts no filters");
+    invoke(["--case","tests/unknown.test.ts",requiredOpenCodeCaseNames[0]!],{},"Unknown required case selection");
+    invoke(["--case",openCodeIntegrationSuite,requiredOpenCodeCaseNames[0]!+"-suffix"],{},"Unknown required case selection");
     invoke([],{PONTIVUS_ORDER_OPENCODE_BIN:""},"Required environment missing: PONTIVUS_ORDER_OPENCODE_BIN");
     invoke([],{PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT:""},"Required environment missing: PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT");
     invoke([],{ORDER_REQUIRED_CANDIDATE_SHA:"0".repeat(40)},"exact clean CI candidate");
     const wrongBinary=join(root,"wrong-opencode");
     writeFileSync(wrongBinary,"#!/bin/sh\nprintf 'opencode v0.0.0\\n'\n",{mode:0o700});
     invoke([],{PONTIVUS_ORDER_OPENCODE_BIN:wrongBinary},"OpenCode required");
+    // Positive exact selection runs one case with no provider tooling present.
+    const positive=spawnSync("bun",["tests/run-required-verification.ts","--case",mandatorySuite,
+      mandatoryTitle+" OC-56"],{
+      env:{...env,PONTIVUS_ORDER_OPENCODE_BIN:"",PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT:""},
+      encoding:"utf8",timeout:120_000,
+    });
+    expect(positive.error).toBeUndefined();
+    expect(positive.status).toBe(0);
+    const standalone=JSON.parse(positive.stdout.trim().split("\n").at(-1)!);
+    expect(standalone.selection.suite).toBe(mandatorySuite);
+    expect(standalone.selection.fullName).toBe(mandatoryTitle+" OC-56");
+    expect(standalone.selection.prerequisites).toEqual([]);
+    expect(standalone.actual).toEqual([mandatoryTitle+" OC-56"]);
+    expect(existsSync(join(standalone.reportDir,"standalone.json"))).toBe(true);
     const expected=[...requiredOpenCodeCaseNames];
     const report={success:true,startTime:100,testResults:[{name:process.cwd()+"/"+openCodeIntegrationSuite,status:"passed",
       assertionResults:expected.map(fullName=>({fullName,status:"passed"}))}]};
@@ -1085,6 +1093,22 @@ describe(mandatoryTitle, () => {
     const [first,...rest]=report.testResults[0]!.assertionResults;
     for(const assertionResults of [[{...first,status:"skipped"},...rest],[...rest],[first,first,...rest]])
       expect(()=>verifyRequiredReport({...report,testResults:[{...report.testResults[0],assertionResults}]},process.cwd(),expected,100)).toThrow();
+    const selected={suite:openCodeIntegrationSuite,fullName:requiredOpenCodeCaseNames[0]!};
+    const single={success:true,startTime:100,testResults:[{name:process.cwd()+"/"+openCodeIntegrationSuite,status:"passed",
+      assertionResults:[{fullName:selected.fullName,status:"passed"}]}]};
+    expect(verifyStandaloneRequiredReport(single,process.cwd(),selected,100)).toEqual([selected.fullName]);
+    const mismatched={...single,testResults:[{...single.testResults[0],assertionResults:[
+      {fullName:requiredOpenCodeCaseNames[1]!,status:"passed"}]}]};
+    const skipped={...single,testResults:[{...single.testResults[0],assertionResults:[
+      {fullName:selected.fullName,status:"skipped"}]}]};
+    expect(()=>verifyStandaloneRequiredReport(mismatched,process.cwd(),selected,100)).toThrow();
+    expect(()=>verifyStandaloneRequiredReport(skipped,process.cwd(),selected,100)).toThrow();
+    expect(()=>verifyStandaloneRequiredReport(report,process.cwd(),selected,100)).toThrow();
+    const authority=read("docs/architecture/opencode-integration.md");
+    const inventory=standaloneCaseInventory(authority);
+    expect(inventory).toHaveLength(requiredCaseNames(authority).length+requiredOpenCodeCaseNames.length+requiredInstallerCaseNames.length);
+    expect(resolveStandaloneCase(authority,openCodeIntegrationSuite,selected.fullName)).toMatchObject(selected);
+    expect(resolveStandaloneCase(authority,mandatorySuite,"Order required certification OC-01").suite).toBe(mandatorySuite);
     const release=read(".github/workflows/release.yml"),ci=read(".github/workflows/ci.yml");
     for(const workflow of [release,ci])expect(workflow).toContain("run: bun tests/run-required-gate.ts");
     expect(release).toContain("verification?.test");

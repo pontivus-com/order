@@ -1,19 +1,23 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type {
   ArtifactRef,
   CandidateReviewEvent,
   ExecutionTask,
+  ExecutionTaskId,
   Run,
   RunEvent,
+  RunId,
   ValidationStage,
   WorkItem,
 } from "../../src/core/contracts.ts";
 import {
+  deriveExecutionTaskStates,
   executionTaskRuns,
   terminalExecutionFailureEvent,
   type ExecutionOwner,
+  type ExecutionTaskStateTag,
   type ValidationBoundary,
 } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
@@ -26,6 +30,8 @@ import {
 import {
   agentActivityRunEvents,
   executionQaSubmissionEvents,
+  executionTaskStateLabel,
+  executionTaskStateTone,
   lifecycleArtifactLabel,
   runEventPresentation,
   runIsActive,
@@ -67,26 +73,14 @@ const validationBoundaryLabel = (
           ? scope + " boundary: complete"
           : scope + " boundary: not started";
 
-const taskTone = (
-  task: ExecutionTask,
-): "danger" | "success" | "info" | "neutral" =>
-  task.state === "BLOCKED"
-    ? "danger"
-    : task.state === "CANDIDATE_DONE" || task.state === "ALREADY_SATISFIED"
-      ? "success"
-      : task.state === "RUNNING"
-        ? "info"
-        : "neutral";
+const taskStateToneFor = (
+  tag: ExecutionTaskStateTag | undefined,
+): "neutral" | "info" | "success" | "warning" | "danger" =>
+  tag === undefined ? "neutral" : executionTaskStateTone(tag);
 
-const taskStateLabel = (task: ExecutionTask): string => {
-  switch (task.state) {
-    case "TODO": return "Ready to start";
-    case "RUNNING": return "Processing";
-    case "CANDIDATE_DONE": return "Candidate ready";
-    case "ALREADY_SATISFIED": return "No change required";
-    case "BLOCKED": return "Blocked";
-  }
-};
+const taskStateLabelFor = (
+  tag: ExecutionTaskStateTag | undefined,
+): string => tag === undefined ? "Updating" : executionTaskStateLabel(tag);
 
 const runTone = (
   run: Run,
@@ -277,29 +271,31 @@ export const ExecutionWorkspace = ({
 }>) => {
   const queryClient = useQueryClient();
 
+  // deriveExecutionOwner is the current-attention/default selector only; it
+  // must not hide or retarget any other task's own observation or control.
   const currentOwnerTask =
     executionOwner.tag === "NONE"
       ? null
       : tasks.find((task) => task.id === executionOwner.taskId) ?? null;
-  const latestOwnerRun = currentOwnerTask === null
-    ? null
-    : executionTaskRuns(currentOwnerTask.id, runs).at(-1) ?? null;
-  const currentOwnerRun = latestOwnerRun !== null && runIsActive(latestOwnerRun)
-    ? latestOwnerRun
-    : null;
+  const taskStates = deriveExecutionTaskStates(tasks, runs);
+  const stateByTaskId = new Map(
+    taskStates.map((state) => [state.taskId, state] as const),
+  );
 
   const materialTask =
     material.kind === "EXECUTION_TASK"
       ? tasks.find((task) => task.id === material.taskId) ?? null
       : null;
   const selectedTask = materialTask ?? currentOwnerTask ?? tasks[0] ?? null;
+  const selectedState =
+    selectedTask === null ? null : stateByTaskId.get(selectedTask.id) ?? null;
   const taskRuns =
     selectedTask === null
       ? []
       : executionTaskRuns(selectedTask.id, runs);
   const latestSelectedTaskRun = taskRuns.at(-1) ?? null;
-  const activeTaskRun = latestSelectedTaskRun !== null && runIsActive(latestSelectedTaskRun)
-    ? latestSelectedTaskRun : null;
+  const activeTaskRun =
+    taskRuns.find((run) => runIsActive(run)) ?? null;
   const materialRun =
     material.kind === "EXECUTION_TASK"
       ? taskRuns.find((run) => run.id === material.runId) ?? null
@@ -309,6 +305,11 @@ export const ExecutionWorkspace = ({
     activeTaskRun ??
     latestSelectedTaskRun ??
     null;
+
+  const selectedTaskIdRef = useRef<ExecutionTaskId | null>(selectedTask?.id ?? null);
+  const selectedRunIdRef = useRef<RunId | null>(selectedRun?.id ?? null);
+  selectedTaskIdRef.current = selectedTask?.id ?? null;
+  selectedRunIdRef.current = selectedRun?.id ?? null;
 
   useEffect(() => {
     if (selectedTask === null || material.kind === "EVIDENCE") return;
@@ -331,10 +332,13 @@ export const ExecutionWorkspace = ({
     queryKey: eventKey,
     queryFn: async () => {
       if (selectedRun === null) return [];
+      const requestedRunId = selectedRun.id;
       const current =
         queryClient.getQueryData<readonly RunEvent[]>(eventKey) ?? [];
       const after = current.at(-1)?.sequence ?? 0;
-      const next = await api.listRunEvents(selectedRun.id, after);
+      const next = await api.listRunEvents(requestedRunId, after);
+      // Ignore an in-flight poll for a Run that is no longer selected.
+      if (selectedRunIdRef.current !== requestedRunId) return current;
       return after === 0 ? next : [...current, ...next];
     },
     enabled: selectedRun !== null,
@@ -352,81 +356,87 @@ export const ExecutionWorkspace = ({
   };
 
   const start = useMutation({
-    mutationFn: () => {
-      if (currentOwnerTask === null) {
-        throw new TypeError("current execution owner has no task");
-      }
-      return api.startExecutionTask(workItem.id, currentOwnerTask.id);
-    },
+    mutationFn: (taskId: ExecutionTaskId) =>
+      api.startExecutionTask(workItem.id, taskId),
     onSuccess: invalidate,
-    onError: reportError,
+    onError: (error, taskId) => {
+      if (selectedTaskIdRef.current !== taskId) return;
+      void reportError(error);
+    },
   });
   const cancel = useMutation({
-    mutationFn: () => {
-      if (currentOwnerRun === null) {
-        throw new TypeError("current implementation owner has no active attempt");
-      }
-      return api.cancelRun(currentOwnerRun.id);
-    },
+    mutationFn: (runId: RunId) => api.cancelRun(runId),
     onSuccess: invalidate,
-    onError: reportError,
+    onError: (error, runId) => {
+      if (selectedRunIdRef.current !== runId) return;
+      void reportError(error);
+    },
   });
   const resume = useMutation({
-    mutationFn: () => api.resumeWorkItem(workItem.id),
+    mutationFn: (taskId: ExecutionTaskId) =>
+      api.resumeExecutionTask(workItem.id, taskId),
     onSuccess: invalidate,
-    onError: reportError,
+    onError: (error, taskId) => {
+      if (selectedTaskIdRef.current !== taskId) return;
+      void reportError(error);
+    },
   });
 
+  const observationReady =
+    workItem.stage === "EXECUTION" && !statePending && stateError === null;
   const canStart =
-    workItem.stage === "EXECUTION" &&
+    observationReady &&
     workItem.status === "ACTIVE" &&
-    executionOwner.tag === "CURRENT_TASK" &&
-    currentOwnerTask?.state === "TODO" &&
-    currentOwnerRun === null;
+    selectedTask !== null &&
+    selectedState?.tag === "ELIGIBLE_TODO" &&
+    activeTaskRun === null;
+  const canCancel = observationReady && activeTaskRun !== null;
   const canResume =
-    workItem.stage === "EXECUTION" &&
+    observationReady &&
     workItem.status === "BLOCKED" &&
-    executionOwner.tag === "BLOCKED_TASK";
+    selectedTask !== null &&
+    selectedState?.tag === "BLOCKED";
 
-  const currentAction =
-    currentOwnerRun !== null ? (
+  const selectedAction =
+    canCancel && activeTaskRun !== null ? (
       <WorkbenchAction
-        label="Cancel current implementation attempt"
+        label={"Cancel attempt " + activeTaskRun.attempt}
         tone="destructive"
-        loading={cancel.isPending}
-        disabled={mutationsDisabled || cancel.isPending}
-        onClick={() => cancel.mutate()}
+        loading={cancel.isPending && cancel.variables === activeTaskRun.id}
+        disabled={mutationsDisabled || (cancel.isPending && cancel.variables === activeTaskRun.id)}
+        onClick={() => cancel.mutate(activeTaskRun.id)}
       />
-    ) : canResume ? (
+    ) : canResume && selectedTask !== null ? (
       <WorkbenchAction
-        label="Resume resolved blocker"
+        label="Resume resolved blocker for selected task"
         tone="primary"
-        loading={resume.isPending}
-        disabled={mutationsDisabled || resume.isPending}
-        onClick={() => resume.mutate()}
+        loading={resume.isPending && resume.variables === selectedTask.id}
+        disabled={mutationsDisabled || (resume.isPending && resume.variables === selectedTask.id)}
+        onClick={() => resume.mutate(selectedTask.id)}
       />
-    ) : canStart ? (
+    ) : canStart && selectedTask !== null ? (
       <WorkbenchAction
-        label="Start current task"
+        label="Start selected task"
         tone="primary"
-        loading={start.isPending}
-        disabled={mutationsDisabled || start.isPending}
-        onClick={() => start.mutate()}
+        loading={start.isPending && start.variables === selectedTask.id}
+        disabled={mutationsDisabled || (start.isPending && start.variables === selectedTask.id)}
+        onClick={() => start.mutate(selectedTask.id)}
       />
     ) : undefined;
 
-  const mutationError = start.error ?? cancel.error ?? resume.error;
-  const ownerFailure = latestOwnerRun === null
+  const mutationError =
+    start.error !== null && start.variables === selectedTask?.id ? start.error
+      : cancel.error !== null && cancel.variables === selectedRun?.id ? cancel.error
+        : resume.error !== null && resume.variables === selectedTask?.id ? resume.error
+          : null;
+  const ownerFailure = latestSelectedTaskRun === null
     ? null
-    : terminalExecutionFailureEvent(latestOwnerRun, runEvents);
+    : terminalExecutionFailureEvent(latestSelectedTaskRun, runEvents);
   const blockerReason = ownerFailure !== null
     ? runEventPresentation(ownerFailure).detail
-    : latestOwnerRun === null
-      ? "The approved task is blocked."
-      : runTerminalClassificationLabel(latestOwnerRun.terminalClassification);
-  const otherTaskBoundary = currentOwnerTask !== null && selectedTask?.id !== currentOwnerTask.id
-    ? " " + validationBoundaryLabel(validationBoundary, "Current") + "."
-    : "";
+    : latestSelectedTaskRun === null
+      ? "The selected task is blocked."
+      : runTerminalClassificationLabel(latestSelectedTaskRun.terminalClassification);
   const attention =
     mutationError !== null ? (
       <WorkbenchAttention
@@ -436,27 +446,29 @@ export const ExecutionWorkspace = ({
             ? mutationError.message
             : String(mutationError)
         }
-        action={currentAction}
+        action={selectedAction}
       />
-    ) : executionOwner.tag === "BLOCKED_TASK" ? (
+    ) : selectedState?.tag === "BLOCKED" ? (
       <WorkbenchAttention
         title={
-          currentOwnerTask === null
+          selectedTask === null
             ? "Implementation is blocked"
-            : currentOwnerTask.objective + " is blocked"
+            : selectedTask.objective + " is blocked"
         }
-        description={blockerReason + " Resolve this blocker before resuming the approved task." + otherTaskBoundary}
-        action={currentAction}
+        description={blockerReason + " Resolve this blocker before resuming the selected task."}
+        action={selectedAction}
       />
-    ) : currentAction === undefined ? undefined : (
+    ) : selectedAction === undefined ? undefined : (
       <WorkbenchAttention
-        title={canStart ? "Ready to start current task" : "Current implementation attempt"}
-        description={currentOwnerTask === null ? undefined : (
+        title={canStart ? "Ready to start selected task" : canCancel ? "Selected task attempt is active" : "Selected task action available"}
+        description={selectedTask === null ? undefined : (
           canStart
-            ? currentOwnerTask.objective + " — the exact approved task is current and has no active Run."
-            : currentOwnerTask.objective
-        ) + otherTaskBoundary}
-        action={currentAction}
+            ? selectedTask.objective + " — this exact task is eligible and has no active Run."
+            : canCancel
+              ? selectedTask.objective + " — cancel the exact active attempt."
+              : selectedTask.objective
+        )}
+        action={selectedAction}
       />
     );
 
@@ -468,7 +480,10 @@ export const ExecutionWorkspace = ({
         id: task.id,
         label: task.objective,
         detail: selected && taskRuns.length === 0 ? "No attempts yet" : undefined,
-        state: <WorkbenchStatus tone={taskTone(task)} label={(currentOwnerTask?.id === task.id ? "Current · " : "") + taskStateLabel(task)} />,
+        state: <WorkbenchStatus
+          tone={taskStateToneFor(stateByTaskId.get(task.id)?.tag)}
+          label={(currentOwnerTask?.id === task.id ? "Current · " : "") + taskStateLabelFor(stateByTaskId.get(task.id)?.tag)}
+        />,
         selected: selected && selectedRun === null,
         containsSelection: selected,
         onSelect: () => onSelectMaterial({
@@ -522,7 +537,10 @@ export const ExecutionWorkspace = ({
     ) : (
       <section className="order-implementation-detail" data-testid="execution-task-detail">
         <WorkbenchSectionHeader title="Implementation" description="Approved implementation task"
-          action={<WorkbenchStatus tone={taskTone(selectedTask)} label={taskStateLabel(selectedTask)} />} />
+          action={<WorkbenchStatus
+            tone={taskStateToneFor(selectedState?.tag)}
+            label={taskStateLabelFor(selectedState?.tag)}
+          />} />
         <WorkbenchFacts label="Task overview" items={[
           { id: "objective", label: "Objective", value: selectedTask.objective, emphasis: "strong" },
           { id: "attempt", label: "Current attempt", value: activeTaskRun === null

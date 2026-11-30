@@ -1,12 +1,15 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { TextInput } from "@astryxdesign/core/TextInput";
 
 import type {
+  Approval,
+  ExecutionTask,
   WorkItem,
   WorkItemId,
   WorkItemSchemaCatalogEntry,
   WorkItemSourceDiagnostic,
 } from "../../src/core/contracts.ts";
+import { deriveExecutionTaskStates } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import {
   invalidateWorkbenchMutation,
@@ -95,11 +98,99 @@ export const WorkItemQueue = ({
     },
   });
 
+  // Observe the existing task/current-Approval keys only: no per-row Run,
+  // event or authority fetch and no new query key or timer. Cached data may be
+  // absent; that is reported honestly instead of being fabricated.
+  const executionItems = workItems.filter((item) => item.stage === "EXECUTION");
+  const taskObservations = useQueries({
+    queries: executionItems.map((item) => ({
+      queryKey: workbenchQueryKeys.tasks(item.id),
+      queryFn: () => api.listExecutionTasks(item.id),
+      enabled: false,
+    })),
+  });
+  const approvalObservations = useQueries({
+    queries: executionItems.map((item) => ({
+      queryKey: workbenchQueryKeys.currentApproval(item.id),
+      queryFn: () => api.getCurrentApproval(item.id),
+      enabled: false,
+    })),
+  });
+  const observationByItem = new Map(
+    executionItems.map((item, index) => [item.id, {
+      tasks: taskObservations[index],
+      approval: approvalObservations[index],
+    }] as const),
+  );
+
+  type TaskActivity = Readonly<{
+    testId: string;
+    label: string;
+    tone: "neutral" | "info" | "danger";
+  }>;
+
+  const taskCounts = (
+    testId: string,
+    tasks: readonly ExecutionTask[],
+    approval: Approval | null,
+  ): TaskActivity => {
+    if (approval === null) {
+      return {
+        testId,
+        label: "Task activity unavailable — no current approval",
+        tone: "neutral",
+      };
+    }
+    const currentTasks = tasks.filter((task) => task.approvalId === approval.id);
+    if (currentTasks.length === 0) {
+      return { testId, label: "Task activity unavailable", tone: "neutral" };
+    }
+    const states = deriveExecutionTaskStates(currentTasks, []);
+    const active = states.filter((state) =>
+      state.tag === "RUNNING_WITH_ACTIVE_RUN" ||
+      state.tag === "RUNNING_BETWEEN_ROLES").length;
+    const blocked = states.filter((state) => state.tag === "BLOCKED").length;
+    return {
+      testId,
+      label: `Tasks: ${active} active · ${blocked} blocked`,
+      tone: blocked > 0 ? "danger" : active > 0 ? "info" : "neutral",
+    };
+  };
+
+  const taskActivity = (item: WorkItem): TaskActivity => {
+    const testId = "work-item-tasks-" + item.id;
+    const observation = observationByItem.get(item.id);
+    if (observation === undefined) {
+      return { testId, label: "Task activity unavailable", tone: "neutral" };
+    }
+    const { tasks: tasksObservation, approval: approvalObservation } = observation;
+    if (tasksObservation?.isError || approvalObservation?.isError) {
+      return { testId, label: "Task activity unavailable", tone: "danger" };
+    }
+    if (
+      tasksObservation?.data !== undefined &&
+      approvalObservation?.data !== undefined
+    ) {
+      // Cached observations remain authoritative even while a refresh is idle.
+      return taskCounts(testId, tasksObservation.data, approvalObservation.data);
+    }
+    if (
+      tasksObservation === undefined ||
+      approvalObservation === undefined ||
+      tasksObservation.fetchStatus === "idle" ||
+      approvalObservation.fetchStatus === "idle"
+    ) {
+      return { testId, label: "Task activity unavailable", tone: "neutral" };
+    }
+    return { testId, label: "Loading task activity…", tone: "neutral" };
+  };
+
   const rows = workItems.map((item) => {
     const kind = humanKindLabel(
       schemas.find((schema) => schema.schemaId === item.schemaId)?.kind,
     );
     const selectable = !item.archived;
+    const activity = item.stage === "EXECUTION" ? taskActivity(item) : null;
 
     return {
       id: item.id,
@@ -132,6 +223,15 @@ export const WorkItemQueue = ({
               }
               label={statusLabel(item)}
             />
+            {activity === null ? null : (
+              <span
+                className="order-queue-task-activity"
+                data-testid={activity.testId}
+                data-tone={activity.tone}
+              >
+                {activity.label}
+              </span>
+            )}
           </div>
         ),
         concerns: (
