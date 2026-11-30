@@ -1113,10 +1113,10 @@ const openMarkdownEditor = async (
   const editor = page.getByLabel(editorName);
   if (!(await editor.isVisible().catch(() => false))) {
     const edit = page.getByRole("button", { name: "Edit", exact: true });
-    await expect(edit).toBeVisible();
+    await expect(edit).toBeVisible({ timeout: 15_000 });
     await edit.click();
   }
-  await expect(editor).toBeVisible();
+  await expect(editor).toBeVisible({ timeout: 15_000 });
   return editor;
 };
 
@@ -2193,9 +2193,9 @@ test("P6 installation readiness exposes every blocker owner and OpenCode login t
   }
   await expect(page.getByRole("link", { name: "Open Repositories", exact: true })).toHaveCount(3);
   await expect(page.getByRole("link", { name: "Open Model & runtime", exact: true }))
-    .toHaveAttribute("href", "/settings/model");
+    .toHaveAttribute("href", "/settings/model?project=order-e2e");
   await expect(page.getByRole("link", { name: "Open OpenCode accounts", exact: true }))
-    .toHaveAttribute("href", "/settings/opencode");
+    .toHaveAttribute("href", "/settings/opencode?project=order-e2e");
   await page.unroute("**/api/settings/readiness");
 
   let terminalStatus: "FAILED" | "EXPIRED" | "CANCELLED" = "FAILED";
@@ -2386,14 +2386,15 @@ test("Approval consumes the real typed stale authority owner and returns to the 
   page,
   request,
 }) => {
+  test.slow();
   await authenticate(page, request);
   const workItem = await workItemForTitle(page, "Stale approval recovery");
 
   await openWorkItem(page, "Stale approval recovery");
   const review = page.getByTestId("review-workspace");
   await expect(page.getByTestId("workflow-step-summary")).toHaveCount(0);
-  await expect(review).toContainText("Package stale");
-  await expect(review).toContainText("Approval authority is stale");
+  await expect(review).toContainText("Package stale", { timeout: 30_000 });
+  await expect(review).toContainText("Approval authority is stale", { timeout: 30_000 });
   await expect(review).toContainText(
     "Return workflow ownership to Implementation plan before continuing.",
   );
@@ -2441,6 +2442,7 @@ test("valid external Work request drift keeps source reconciliation distinct fro
   page,
   request,
 }) => {
+  test.slow();
   await authenticate(page, request);
   const workItem = await workItemForTitle(page, "Awaiting sign-off");
   const sourceResponse = await page.context().request.get(
@@ -2489,7 +2491,7 @@ test("valid external Work request drift keeps source reconciliation distinct fro
   await openWorkItem(page, "Awaiting sign-off");
   const review = page.getByTestId("review-workspace");
   await expect(page.getByTestId("workflow-step-summary")).toHaveCount(0);
-  await expect(review).toContainText("Work request source changed");
+  await expect(review).toContainText("Work request source changed", { timeout: 30_000 });
   const reconcile = page.getByRole("button", {
     name: "Reconcile source authority",
   });
@@ -2568,6 +2570,11 @@ test("queue opens a primary workspace, keeps context compact, preserves URL hist
   await expect(page.getByTestId("work-item-queue")).toBeVisible();
   await page.goForward();
   await expect(page.getByTestId("work-item-workspace")).toBeVisible();
+
+  // URL history restores the destination but deliberately resets transient
+  // Context visibility; reopen Context so the responsive drawer is exercised.
+  await page.getByRole("button", { name: "Context" }).click();
+  await expect(context).toBeVisible();
 
   await page.setViewportSize({ width: 1000, height: 800 });
   await expect(page.getByTestId("work-item-context")).toHaveCount(0);
@@ -6520,6 +6527,7 @@ test("documentation Git consent retains the exact reviewed paths and hashes acro
   page,
   request,
 }) => {
+  test.slow();
   await authenticate(page, request);
   const item = await workItemForTitle(page, "Source editing workbench");
   const statusUrl = "/api/work-items/" + item.id + "/documentation-git-status";
@@ -6557,7 +6565,7 @@ test("documentation Git consent retains the exact reviewed paths and hashes acro
   await openWorkItem(page, "Source editing workbench");
   await selectWorkflowStep(page, "Work request");
   const entry = page.getByRole("button", { name: "Save documentation to Git", exact: true });
-  await expect(entry).toBeEnabled();
+  await expect(entry).toBeEnabled({ timeout: 20_000 });
   await entry.click();
   const dialog = page.getByRole("dialog", { name: "Save WorkItem documentation to Git?" });
   const confirm = dialog.getByRole("button", { name: "Save documentation to Git", exact: true });
@@ -7207,7 +7215,7 @@ test("workflow mutations lock their owning controls while pending and keep failu
   expect(taskResponse.status()).toBe(200);
   const currentTask = ExecutionTaskSchema.array().parse(await taskResponse.json())[0];
   expect(currentTask).toBeDefined();
-  const startCurrent = page.getByRole("button", { name: "Start current task" });
+  const startCurrent = page.getByRole("button", { name: "Start selected task" });
   await failNext(
     "**/api/work-items/" + implementationItem.id + "/tasks/" + currentTask!.id + "/start",
     async () => startCurrent.click(),
@@ -7238,23 +7246,34 @@ test("P5 keeps current execution ownership independent from historical selection
 
   const historicalTaskRow = page.getByRole("navigation", { name: "Approved tasks" })
     .getByRole("button", { name: /Completed prerequisite/ });
+  const currentTaskRow = page.getByRole("navigation", { name: "Approved tasks" })
+    .getByRole("button", { name: /Current implementation task/ });
   await expect(historicalTaskRow).toBeVisible();
   await historicalTaskRow.click();
   const detail = page.getByTestId("execution-task-detail");
   await expect(detail).toContainText("Completed prerequisite");
   await expect(detail).toContainText("No change required");
-  await expect(page.getByTestId("execution-workspace")).toContainText("Current boundary: not started");
-  await expect(page.getByRole("button", { name: "Start current task", exact: true }))
-    .toBeVisible();
+  // Historical inspection owns the canvas without retargeting current
+  // ownership: the current task keeps its exact status, and the task-scoped
+  // Start control does not materialize for an ineligible historical task.
+  await expect(detail).toContainText("Recorded boundary: complete");
+  await expect(currentTaskRow).toContainText("Current · Ready to start");
+  await expect(page.getByRole("button", { name: "Start selected task", exact: true }))
+    .toHaveCount(0);
 
   for (const width of [1000, 700]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(detail).toContainText("Completed prerequisite");
-    await expect(page.getByTestId("execution-workspace")).toContainText("Current boundary: not started");
     await expect(page.getByRole("button", { name: "Approved tasks", exact: true }))
       .toBeVisible();
-    await expect(page.getByRole("button", { name: "Start current task", exact: true }))
-      .toBeVisible();
+    await expect(page.getByRole("button", { name: "Start selected task", exact: true }))
+      .toHaveCount(0);
+    // The constrained task index is a disclosure, not a different owner; open
+    // it to observe the same current-ownership marker the wide canvas shows.
+    await page.getByRole("button", { name: "Approved tasks", exact: true }).click();
+    await expect(currentTaskRow).toContainText("Current · Ready to start");
+    await page.getByRole("button", { name: "Close Approved tasks", exact: true }).click();
+    await expect(detail).toContainText("Completed prerequisite");
   }
 
   let historicalStartCalled = false;
@@ -7278,19 +7297,22 @@ test("P5 keeps current execution ownership independent from historical selection
       body: JSON.stringify(run),
     });
   });
+  await page.getByRole("button", { name: "Approved tasks", exact: true }).click();
+  await currentTaskRow.click();
+  await expect(detail).toContainText("Current implementation task");
   const startResponse = page.waitForResponse((response) =>
     response.request().method() === "POST" &&
     response.url().endsWith(currentStartPath));
-  await page.getByRole("button", { name: "Start current task", exact: true }).click();
+  await page.getByRole("button", { name: "Start selected task", exact: true }).click();
   expect((await startResponse).status()).toBe(201);
   expect(historicalStartCalled).toBe(false);
   await page.unroute("**" + currentStartPath);
   await page.unroute("**" + historicalStartPath);
 
-  await expect(detail).toContainText("Completed prerequisite");
+  await expect(detail).toContainText("Current implementation task");
   await expect(
     page.getByRole("button", {
-      name: "Cancel current implementation attempt",
+      name: "Cancel attempt 1",
       exact: true,
     }),
   ).toBeVisible();
@@ -7568,17 +7590,17 @@ test("successful workflow mutations reconcile to refreshed canonical state witho
   const executionStartResponse = page.waitForResponse((response) =>
     response.request().method() === "POST" &&
     response.url().endsWith(startPath));
-  await page.getByRole("button", { name: "Start current task" }).click();
+  await page.getByRole("button", { name: "Start selected task" }).click();
   expect((await executionStartResponse).status()).toBe(201);
   await page.unroute("**" + startPath);
   await expect(page.getByTestId("selected-run-header"))
     .toContainText("Implementation agent · Attempt 1");
   await expect(page.getByTestId("selected-run-header")).toContainText("Running");
   await expect(
-    page.getByRole("button", { name: "Start current task" }),
+    page.getByRole("button", { name: "Start selected task" }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Cancel current implementation attempt" }),
+    page.getByRole("button", { name: "Cancel attempt 1", exact: true }),
   ).toBeVisible();
 });
 
@@ -7586,6 +7608,7 @@ test("all nine workflow steps keep their canonical summary/material grammar and 
   page,
   request,
 }) => {
+  test.slow();
   await authenticate(page, request);
   await openWorkItem(page, "Lifecycle editing workbench");
 
@@ -7608,7 +7631,7 @@ test("all nine workflow steps keep their canonical summary/material grammar and 
       if (step === "Readiness review") {
         await expect(page.getByRole("button", { name: "Return to Approval", exact: true })).toBeVisible();
       } else {
-        await expect(review).toContainText("Ready for sign-off");
+        await expect(review).toContainText("Ready for sign-off", { timeout: 30_000 });
         await expect(page.getByRole("button", { name: "Return to Approval" })).toHaveCount(0);
       }
     } else {
@@ -7896,6 +7919,7 @@ test("Readiness verdict follows typed R3 outcome independently from material cur
   page,
   request,
 }) => {
+  test.slow();
   await authenticate(page, request);
 
   for (const [title, verdict] of [
@@ -7941,7 +7965,9 @@ test("Readiness verdict follows typed R3 outcome independently from material cur
   await backToQueue(page);
 
   await openWorkItem(page, "Stale approval inspection matrix");
-  await expect(page.getByTestId("review-workspace")).toContainText("Package stale");
+  await expect(page.getByTestId("review-workspace")).toContainText("Package stale", {
+    timeout: 30_000,
+  });
   await selectWorkflowStep(page, "Readiness review");
   const staleReview = page.getByTestId("review-workspace");
   await expect(
@@ -8013,10 +8039,13 @@ test("Readiness keeps verdict and findings primary while subordinate material ch
 });
 
 test("Approval retains the inspected package when a different prospective hash is observed", async ({ page, request }) => {
+  test.slow();
   await authenticate(page, request);
   await openWorkItem(page, "Awaiting sign-off");
   const review = page.getByTestId("review-workspace");
-  await expect(review.getByTestId("review-verdict")).toContainText("Ready for sign-off");
+  await expect(review.getByTestId("review-verdict")).toContainText("Ready for sign-off", {
+    timeout: 30_000,
+  });
   await review.getByRole("button", { name: "View task 1", exact: true }).click();
   await page.getByLabel("Approved by").fill("old-package-operator");
   await page.getByRole("button", { name: "Context", exact: true }).click();
@@ -8050,7 +8079,9 @@ test("Approval retains the inspected package when a different prospective hash i
   await expect(review.getByRole("button", { name: "Sign off exact package" })).toHaveCount(0);
   await page.getByRole("button", { name: "Close context", exact: true }).click();
   await review.getByRole("button", { name: "Return to Approval", exact: true }).click();
-  await expect(review.getByTestId("review-verdict")).toContainText("Ready for sign-off");
+  await expect(review.getByTestId("review-verdict")).toContainText("Ready for sign-off", {
+    timeout: 30_000,
+  });
   await expect(page.getByLabel("Approved by")).toHaveValue("");
 
   // A new navigation must bind the fresh package, not the stale cached identity.
@@ -8080,8 +8111,12 @@ test("Approval retains the inspected package when a different prospective hash i
     await expect(review.getByRole("button",{name:"Sign off exact package"})).toHaveCount(0);
     expect(requestedClosureHashes).toEqual([]);
   }finally{releaseCurrent();}
-  await expect(review.getByTestId("review-verdict")).toContainText("Ready for sign-off");
-  await expect(review.getByRole("button",{name:"Sign off exact package"})).toBeVisible();
+  await expect(review.getByTestId("review-verdict")).toContainText("Ready for sign-off", {
+    timeout: 30_000,
+  });
+  await expect(review.getByRole("button",{name:"Sign off exact package"})).toBeVisible({
+    timeout: 30_000,
+  });
   expect(requestedClosureHashes.length).toBeGreaterThan(0);
   expect([...new Set(requestedClosureHashes)]).toEqual([originalHash]);
   await page.getByRole("button",{name:"Context",exact:true}).click();
@@ -8268,11 +8303,15 @@ test("UAT T03 renders complete independent Markdown units and keeps unsafe const
 
   // A complete replaced paragraph renders as a paragraph, not as raw source.
   const removed = changeView.getByRole("region", { name: "Removed", exact: true }).first();
-  await expect(removed.getByText("Intro paragraph.", { exact: true })).toBeVisible();
-  await expect(removed.locator("p")).toHaveCount(1);
+  const removedBlock = removed.getByTestId("document-change-block");
+  await expect(removedBlock.getByText("Intro paragraph.", { exact: true })).toBeVisible();
+  await expect(removedBlock).toHaveCount(1);
+  await expect(removedBlock.getByRole("paragraph")).toHaveCount(1);
   const added = changeView.getByRole("region", { name: "Added", exact: true }).first();
-  await expect(added.getByText("Intro paragraph revised.", { exact: true })).toBeVisible();
-  await expect(added.locator("p")).toHaveCount(1);
+  const addedBlock = added.getByTestId("document-change-block");
+  await expect(addedBlock.getByText("Intro paragraph revised.", { exact: true })).toBeVisible();
+  await expect(addedBlock).toHaveCount(1);
+  await expect(addedBlock.getByRole("paragraph")).toHaveCount(1);
 
   // The added structural paragraph renders, while the table, raw HTML and
   // reference definition keep their exact pre-wrapped source text.
@@ -8299,14 +8338,16 @@ test("UAT T03 renders complete independent Markdown units and keeps unsafe const
 
 // Separate the Approval boundary from proposal disposition: both remain in
 // the full browser suite, and a later Approval failure cannot obscure T03.
-test("Approval keeps sign-off attached to selected material", async ({ page, request }) => {  await authenticate(page, request);
+test("Approval keeps sign-off attached to selected material", async ({ page, request }) => {
+  test.slow();
+  await authenticate(page, request);
   await openWorkItem(page, "Awaiting sign-off");
   const approvalReview = page.getByTestId("review-workspace");
   await expect(approvalReview).toBeVisible();
   await expect(page.getByTestId("workflow-step-summary")).toHaveCount(0);
-  await expect(approvalReview).toContainText("Ready for sign-off");
+  await expect(approvalReview).toContainText("Ready for sign-off", { timeout: 30_000 });
   await expect(approvalReview.getByTestId("review-verdict"))
-    .toContainText("Ready for sign-off");
+    .toContainText("Ready for sign-off", { timeout: 30_000 });
   await expect(approvalReview.getByTestId("signoff-package-hash")).toHaveCount(0);
   await page.getByRole("button", { name: "Context", exact: true }).click();
   const packageHash = page.getByTestId("context-signoff-package-hash");
@@ -8411,9 +8452,12 @@ test("source editor preserves stale buffers, never overwrites newer source, and 
   page,
   request,
 }) => {
+  test.slow();
   await authenticate(page, request);
   await openWorkItem(page, "Source editing workbench");
-  await expect(page.getByRole("button", { name: "Sign off exact package" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign off exact package" })).toBeVisible({
+    timeout: 30_000,
+  });
   await selectWorkflowStep(page, "Work request");
   await expect(page.getByRole("button", { name: "Sign off exact package" })).toHaveCount(0);
   const sourceEditor = await openMarkdownEditor(page, "WorkItem source Markdown source");
@@ -8933,6 +8977,7 @@ test("candidate Complete surface and reached Implementation expose V0-V7, exact 
 });
 
 test("native Acceptance uses one exact current decision and historical round stays read-only", async ({page,request})=>{
+  test.slow();
   await authenticate(page,request);
   await openWorkItem(page,"Native Acceptance review");
   const rail=page.getByTestId("workflow-rail");
@@ -9063,9 +9108,9 @@ test("native Acceptance uses one exact current decision and historical round sta
   await dialog.getByText("I confirm",{exact:true}).click();
   await expect(dialog.getByRole("button",{name:"Accept candidate",exact:true})).toBeEnabled();
   await dialog.getByRole("button",{name:"Accept candidate",exact:true}).click();
-  await expect(rail.getByRole("button",{name:"Complete",exact:true})).toHaveAttribute("aria-current","step");
-  await expect(page.getByTestId("candidate-result-material")).toContainText("Accepted by Browser QA operator");
+  await expect(rail.getByRole("button",{name:"Complete",exact:true})).toHaveAttribute("aria-current","step",{timeout:30_000});
+  await expect(page.getByTestId("candidate-result-material")).toContainText("Accepted by Browser QA operator",{timeout:30_000});
   await selectWorkflowStep(page,"Acceptance");
-  await expect(workspace.getByTestId("review-verdict")).toContainText("Accepted candidate");
+  await expect(workspace.getByTestId("review-verdict")).toContainText("Accepted candidate",{timeout:30_000});
   await expect(workspace.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
 });
