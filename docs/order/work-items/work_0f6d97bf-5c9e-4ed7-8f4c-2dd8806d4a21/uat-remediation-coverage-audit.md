@@ -4,7 +4,7 @@
 **Baseline:** release/v0.6.0, `7c686470756d35a52ea5f13ffaeaef872f63b231` (retained green PR #91 CI 46220469994).
 **Control:** [governing remediation plan](uat-remediation-specification.md). Operator-directed expedited UAT remediation is governed by this dedicated package, not the ordinary native WorkItem/campaign path. The original signed artifacts remain historical and unchanged. Resolve material remediation decisions in the dedicated requirements/design before dependent implementation; T11 integrates the verified delta into the permanent canonical functional and technical design owners after remediation.
 
-This is factual baseline evidence plus the required investigation/closure matrix. It does not claim all later workflows are broken or declare any gate closed. Baseline source was inspected on the PR #92 tree, unchanged from 7c686470 for production/test files. Actual local installation, exact-provider scenarios and remaining route-by-route inventory have not been executed in this documentation change.
+This is factual baseline evidence plus the required investigation/closure matrix. It does not claim all later workflows are broken or declare any gate closed. Baseline source was inspected on the PR #92 tree, unchanged from 7c686470 for production/test files. The opening findings describe the initial baseline observation; later source inventories and executed observations are explicitly revision-bound below. Current completion is not inferred from the initial review.
 
 ## 1. Findings and evidence
 
@@ -573,7 +573,7 @@ Source reviews at `a694b49067c34a9119c16d065ae61243d8fbbb52`, `a80730e23e5c0a1d5
 | T4-01 | Order pins https://opencode.ai/console; actual login offers no alternate server. Pinned Console access and device/token/user/org/config/Library contracts require controlled default-origin TLS. | SD-07F.1/2; namespace/TLS compatibility requires actual evidence. |
 | T4-02 | shell/opencode.ts:63,1510–1548 production deadline 3,600,000 ms exceeded the prior local and outer gate/workflow budgets. | SD-07F.1; actual stall/deadline/cleanup proof outstanding. |
 | T4-03/05 | Seeded Playwright is not installed product proof; inner suite invoking its own governed test gate recurses. shell/process.ts:327–336 and manifest env law require outer actual gate binding. | SD-07D/F.3, T04.3/T08. |
-| T4-04/T5 | Unconditional six-ref runtime injection and broad contractsV3 §§36–39 introduced irrelevant execution/storage law. Range changes for same signed logical identity violate closure law. Retained V1 §7 aggregate conflicts with current Acceptance; old V1/V2 §7 path scope/lookup require current project-origin replacements. P1 mixed clauses need per-rule selection. | SD-03F/G/H/H.1 exact selector; retained bytes preserved. |
+| T4-04/T5 | Unconditional six-ref runtime injection and broad contractsV3 §§36–39 introduced irrelevant execution/storage law. Range changes for same signed logical identity violate closure law. Retained V1 §7 aggregate conflicts with current Acceptance; retained §7 path-scope clauses and V1/V2 lifecycle §11 project-only lookup require their respective current replacements. P1 mixed clauses need per-rule selection. | SD-03F/G/H/H.1 exact selector; retained bytes preserved. |
 | T5 | Pinned MCP/model/skill schemas, default catalog and asynchronous Library publication require actual nested payloads, namespace normalization, observed native contributions and controlled timing. No complete mid-turn raw-server context attestation is exposed. | SD-07F.2, T07 continuation and OC-61 first prompt observation. |
 | T6 | T04.1/T08 previously overlapped; T05.1 current source preparation precedes selectors; packaging is not installation; setup/model control and detached provider teardown require actual effects and supervision. | PLAN §§4/4.1, SD-07D/F.1–3, T10 actual host install. |
 
@@ -643,7 +643,7 @@ Applied SD-03H.1 current-owner clause splits and five exact concern mappings in 
 - `### 38.4 ` — line 3700
 - `## 39.` — line 3717
 
-No selector execution, migration proof, build, or verification run. T05.2–4 and final reconciliation remain open.
+At this T05.1 source-preparation revision no selector execution, migration, build or verification was performed. Later source reconciliation is in W; subsequent integration results are in X. No current closure follows from these anchors.
 
 ## U. T03 SD-02C structured presentation implementation — 2026-11-30 (source only)
 
@@ -655,7 +655,7 @@ Implemented the remaining T03 presentation deficiency identified as F-04 in §T 
 - `ui/src/theme.css` adds only the structural-block container rules inside the existing change canvas.
 - Authored tests: `tests/workbench-presentation.test.ts` covers exact byte/order preservation, mixed heading/paragraph rendering, unsafe table/HTML/reference fallback, cross-run paragraph and cross-run fence/list fallback, both-document context safety, CRLF and missing-EOF-newline bytes, and deletion-only rendering with the real pinned parser. `tests/browser.spec.ts` adds a mixed structural proposal fixture (exact base and diff in `tests/e2e-server.ts`) asserting rendered context headings, rendered added/removed paragraphs, exact fallback bytes for the table/HTML/reference tail, an unopened exact-diff disclosure and unchanged Adopt/Reject eligibility across Dark/Light/System.
 
-No verification was performed for this source change. The 17 missing identities at that revision were subsequently registered (W3/V.5); constituent proof and executed results remain governed by SD-07F.3 and X.
+No verification was performed for this source change. The 17 missing identities at that revision were subsequently registered (V.5); constituent proof and executed results remain governed by SD-07F.3 and X.
 
 ## V. Implementation batch separation and executable-suite findings — 2026-11-30
 
@@ -675,7 +675,7 @@ Historical installer result: 212 passing, 10 failing (workspace cwd), then sourc
 
 ### V.1 Open material decision — project mappings for mandatory Order concerns
 
-Observed on the current candidate with an isolated adopter fixture (temp repository, current `change-v2`/`change-v1` schemas, real coordinator and resolution):
+Recorded at the source review retained in `fed78b9255127f90ad65a1cd4edd851d231484cc` with an isolated adopter fixture (temp repository, current `change-v2`/`change-v1` schemas, real coordinator and resolution):
 
 - `resolveCurrentStageAuthority` lists the project's declared `p3` documents in `layers.p3.sources`.
 - The resolved stage context materialises the mandatory pins from the installed Order catalog (`docs/requirements/lifecycle-context.v2.md`, `docs/requirements/lifecycle-context.md`, `docs/requirements/work-lifecycle.v1.md` for `change-v2`).
@@ -684,14 +684,7 @@ Observed on the current candidate with an isolated adopter fixture (temp reposit
 
 This is consistent with SD-03H's "mandatory Order refs resolve from the catalog irrespective of a same-spelled project binding", and it is the intended UAT-04 correction. It is not consistent with an explicit project declaration being silently inert.
 
-Open decision for the owning design (SD-03H), required before the Wave 1 certification body is rewritten and before any production change:
-
-1. **Diagnose (preferred disposition if admitted):** a project `refs` entry whose logical key is a mandatory Order concern is rejected with an exact diagnostic, so an operator cannot believe a project file governs when it does not. This needs a canonical failure classification and no-effect proof, and it changes the adopter fixture in the existing certification test.
-2. **Tolerate:** the declaration is admissible and intentionally non-binding, in which case the certification test asserts non-substitution and the absence of any authority effect, and the behaviour must be documented where an adopter reads it.
-
-Until this is decided, the Wave 1 `certifies schema-pinned material authority through the production STAGE path` body stays failing and is **not** reconciled by weakening its assertions. No production change was made for this question.
-
-At this observation other certification.test.ts cases passed; daemon failures were triage inputs. V.5/X record later source/execution observations, not current PASS.
+The exact Wave 1 assertion `certifies schema-pinned material authority through the production STAGE path` failed at this observation. SD-03H owns the unresolved declaration-disposition decision; this observation does not authorize changing or weakening the assertion. No production change was made for that question. Other certification.test.ts cases passed at the observation recorded in [fed78b92](https://github.com/pontivus-com/order/blob/fed78b9255127f90ad65a1cd4edd851d231484cc/docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-coverage-audit.md). See V.5/X for later source and execution evidence.
 
 ### V.2 Test-execution cost finding — 2026-11-30
 
@@ -699,15 +692,13 @@ The daemon stage-filter sweep took 247 seconds because eight failures consumed t
 
 ### V.4 Daemon-suite reconciliation is gated on an authorized L2 run
 
-The 20 `tests/daemon.test.ts` failures found on the current candidate are not one defect. Sampling the two Settings failures shows they encode the *pre-remediation* contract:
+The 20 `tests/daemon.test.ts` failures recorded in the `fed78b92` review are not one defect. Sampling the two Settings failures shows they encode the *pre-remediation* contract:
 
 - `restores the old config/runtime when activation fails after candidate reconciliation` expects `connectRepository` to fail and roll back when the provider binary is missing. SD-04D requires the opposite: "missing provider or future WorkItem-specific authority does not undo valid connected setup; report readiness independently". On the candidate the connect succeeds (`failure: null`) and the runtime/config are replaced, which is the admitted behavior. The test's expectations are stale, not the production code.
 - `binds current-v2 and historical schema pins to its exact lifecycle authority refs` expects project fixture paths for mandatory Order pins; the candidate resolves the exact Order catalog paths (SD-03H), which is the intended UAT-04 correction.
 - The Wave 1 certification failure is the same class.
 
-Consequence: closing the daemon-suite reconciliation is a B-TEST body rewrite across many tests, and each rewrite must be confirmed against the actual run. That run is L2 and is prohibited without operator instruction under §4.4. Until it is authorized, the daemon suite cannot be declared reconciled, and a completion claim is not possible. Inspection-only rewriting is possible but carries materially higher risk of encoding a wrong expectation, so it is not proposed as the default.
-
-V.5 records subsequent source reconciliation; X records the later authorized mandatory invocation. Further execution is governed by plan §4.4, not a new cadence decision.
+The then-required B-TEST reconciliation and L2 confirmation are historical inputs to V.5/X; plan §4.4 governs further execution.
 
 ## W. T11.1 canonical reconciliation at source level — 2026-11-30
 
@@ -731,16 +722,11 @@ Each owner below was checked against the implemented source for a concrete contr
 | `GW-DOC-SPECIFICATION-STANDARD` (`docs/requirements/specification-standard.md`) | Reference resolution, R2 disposition and topology/traceability law is version-agnostic and consistent with the source-aware selectors. |
 | `GW-DOC-INSTALLATION-READINESS` (`docs/requirements/installation-readiness.md`) | §2 already blocks only the productive behavior that depends on missing readiness and forbids a false READY; consistent with per-operation readiness. No global-READY claim to remove. |
 
-### W3. Outstanding execution status (not verified)
-
-- **At the T11.1 source-review revision, 121 required identities were registered; no required invocation was executed on that revision.** V.5 records limitations and X subsequent integration evidence. The 17 previously unregistered identities (OC-42, OC-65, OC-67, OC-68, OC-73, PV-INTAKE, PV-QA, PV-TASK, PV-STAGE, PV-RUN, PV-PROPOSAL, PV-EXECUTION, PV-MIGRATION, PV-UI, PV-V0, PV-V1 and PV-V2) were added with substantive source assertions and harness evidence: a real model-binding provider fault for OC-42, controlled Console skill/MCP/native results for OC-65/67/68/73, exact HTTP ingress guards and lineage for the PV cases, a genuine frozen-v4 database migration/rollback scenario for PV-MIGRATION, and a real pinned-Chromium rendered scenario for PV-UI. Several identities remain guard/lineage-only where a genuine positive effect cannot be sourced safely without an executed feedback loop: OC-65/67 denied native invocation in the controlled tier, PV-QA successful `retest-failed`/`reanalysis`, PV-TASK successful manual start, and PV-STAGE positive `resume`/`reconcile-authority`. Their disposition is recorded here, not waived; final evidence remains outstanding.
-- **Daemon reconciliation:** V.4 records stale expectations, V.5 later source corrections and X subsequent invocation. An earlier unrelated working-tree edit to tests/daemon.test.ts was not touched. No current PASS inferred.
-- **Open SD-03H project-refs decision.** A project `refs` entry for a mandatory Order concern is currently inert (§V.1): diagnose with an exact rejection, or tolerate as explicitly non-binding. Undecided; it blocks rewriting the Wave 1 certification body and any production change for that question. No weakening of assertions or silent design choice was made.
-- **No final technical PASS, installation or QA:** this source review established none of AC-01–14/10A, T11.1 technical PASS or human acceptance. §§M–S bind historical heads; X records subsequent failing integration evidence.
+The W review establishes source-level owner reconciliation only. For the later registration and constituent evidence see V.5; for actual invocation evidence see X. The open design question is owned by SD-03H, with the originating observation in V.1.
 
 ### V.5 Required identity registration and incomplete constituent proof
 
-All 98 OC/PV identities, the 20 independently maintained OpenCode integration cases and the 3 named installer transaction constituents are now bound (121/121). The last fifteen plus PV-MIGRATION and PV-UI were registered in that source batch. Registration is not complete constituent proof or PASS; retain the limitations below and W3. §X records subsequent execution.
+At the later registration review recorded in [cb7bf7cc](https://github.com/pontivus-com/order/commit/cb7bf7cc957bc34b871ed269a0bd0bebf3d672fd), all 98 OC/PV identities, 20 independently maintained OpenCode integration cases and 3 named installer constituents were bound (121/121). The 17 previously unregistered identities were OC-42, OC-65, OC-67, OC-68, OC-73, PV-INTAKE, PV-QA, PV-TASK, PV-STAGE, PV-RUN, PV-PROPOSAL, PV-EXECUTION, PV-MIGRATION, PV-UI, PV-V0, PV-V1 and PV-V2. The source additions include a real model-binding fault, controlled Console native results, HTTP ingress/lineage, frozen-v4 migration/rollback and rendered Chromium assertions. No execution or constituent completeness follows from registration. Besides the limitations below, OC-65/67 denied native invocation, PV-QA successful retest-failed/reanalysis, PV-TASK successful manual start and PV-STAGE positive resume/reconcile-authority remain guard/lineage-only in that record. X owns subsequent invocation evidence.
 
 Bounded limitations recorded by the implementing batch, not silently omitted:
 
@@ -749,11 +735,11 @@ Bounded limitations recorded by the implementing batch, not silently omitted:
 - PV-UI binds navigation, history, proposal adopt/reject through the real handlers, Settings recovery, theme and responsive coverage. Approval browser handlers belong to PV-APPROVAL; pixel/geometry parity remains the seeded visual gate; the second project is the read-only project projection, because a second connected repository is a PV-SETTINGS mutation.
 - v1–v3 predecessor routes, installer service quiescence and the IA25 marker transaction remain proven by `tests/installer.test.ts` and `tests/order-migration.test.ts`, not re-proven in the packaged scenario.
 
-Also recorded from the B-TEST batch: twelve daemon and Wave 1 bodies were reconciled to the admitted contracts; six execution-chain breadth tests remain genuinely unmeasured (timeout without reaching an assertion) and two hit a catalog/HEAD quiescence condition. Those eight are inputs to the authorized final run, not evidence of pass.
+The same registration record reports twelve daemon/Wave 1 body reconciliations, six execution-chain tests that timed out before assertion and two catalog/HEAD quiescence cases. It does not identify which reconciled bodies include the assertion in V.1; do not infer its closure or equate those eight earlier observations with the later X inventory.
 
-## X. Final integration feedback disposition — exact candidate `cb7bf7cc` (source analysis; no further integration execution)
+## X. Integration feedback — exact candidate `cb7bf7cc` and successor
 
-One authorized mandatory invocation ran on the exact candidate. It produced 642 passing and 67 failing named tests; the full failure inventory is in the invocation report. No later integration execution has been performed. The 67 failures decompose into eight root-cause groups:
+One authorized mandatory invocation ran on the exact candidate. It produced 642 passing and 67 failing named tests; the full failure inventory is in the invocation report. The historical correction record groups the failures as follows; these are not eight independently proven causes or an exact disjoint identity inventory:
 
 | Group | Cases | Established root cause | Owner / disposition |
 |---|---|---|---|
@@ -766,4 +752,4 @@ One authorized mandatory invocation ran on the exact candidate. It produced 642 
 | Drive scenario settlement | OC-19, OC-22, OC-33, OC-34, OC-35, OC-27, OC-36 | The controller waited 150 s for the product to request settlement and never observed completion. The same pinned control-API decoding fault is the leading cause, but no end-to-end proof was obtained | B-HARNESS: not closed. Must be re-observed only in the operator-authorized final run; no superficial timeout or settlement injection was added |
 | Stage readiness reset cascade | 46 OC/PV cases | The first authenticated `GET /api/settings/readiness` reset its socket inside `installationReadiness` → `openCodeAccountState` → account-control startup. The owner (harness fixture, account-control process, or Bun connection reuse) was not established from source | Open. No fix or masking applied. Requires the authorized final diagnostic before any owning correction |
 
-All fixes above were validated with the exact pinned toolchain using unit/sensor tests only: 248 unit/sensor tests pass, plus the focused deletion, header and stale-expectation tests. Drive-settlement and readiness-reset groups remain unproven. The listed groups contain seven and 46 cases respectively, inconsistent with the previous concluding count of eight; reconcile exact unresolved case identities/count against the actual invocation report before claiming closure. No integration execution was performed after the operator's instruction.
+The correction record reports 248 passing unit/sensor tests with the pinned toolchain, plus focused deletion, header and stale-expectation tests. These do not validate every correction end to end; the narrow Console result is a worker report as stated above. Drive-settlement and readiness-reset groups remain unproven. The seven named settlement identities and reported 46 readiness cases belong to this invocation, not the eight earlier observations in V.5. Exact identity reconciliation requires the original invocation report; the group summary alone cannot establish disjoint membership or closure. Subsequent [run 46373592597](https://github.com/pontivus-com/order/actions/runs/46373592597) is evidence on `d9240e49`, not on its successors. The later test-harness transport change `abbb08d7` and assertion `b77d275d` do not establish integrated closure. Plan §4.4 governs any further execution.
