@@ -199,7 +199,7 @@ One coordinator manages the batches of §4.2. The coordinator is an operating ro
    - **verification status** — each relied-on suite is executed on the batch head or explicitly recorded as not executed; no result is carried from a different head;
    - **traceability** — requirement → design section → task/milestone → production owner → verification proposition → acceptance criterion is complete for the batch.
 3. Open-defect inventory: maintain the outstanding items per batch; an item leaves only with evidence on the current head.
-4. Serialization: hold the §4.2 verification time lock and refuse a second concurrent required run.
+4. Serialization: hold the §4.2 verification time lock and refuse a second concurrent run. The coordinator may not issue any run outside the §4.4 allowlist, and may not authorize one merely because a batch would benefit from it; only the operator authorizes L2–L4 execution.
 5. Escalation: a material design or authority contradiction is returned to its existing design owner; the coordinator does not decide it.
 
 **Prohibitions.** The coordinator does not write product source, does not edit a batch's files, does not self-certify T11.2, and does not record anything as verified without an executed result on the exact head.
@@ -212,21 +212,22 @@ An implementation edit is proven by the smallest test that owns the changed law.
 
 | Level | Meaning | Cost target | When it runs |
 |---|---|---|---|
-| L0 | pure law: no process, no filesystem, deterministic | seconds, whole level | every edit to the owning module |
-| L1 | bounded effect: one shell/SQLite/sensor owner with real local effects | under a minute per file | edits to that owner |
-| L2 | bounded component: one daemon subsystem in-process, scoped to that subsystem | under two minutes per file | edits to that subsystem |
-| L3 | integrated: installer transaction, pinned provider, rendered browser | minutes | **completion only** |
-| L4 | acceptance: required certification, installed host, QA | hours | final candidate and independent QA only |
+| L0 | pure law: no process, no filesystem, deterministic | seconds, whole level | **default: every edit** |
+| L1 | bounded effect: one shell/SQLite/sensor owner with real local effects | under 5 seconds per file | **default: edits to that owner** |
+| L2 | bounded component: one daemon subsystem in-process | minutes | **operator authorization only** |
+| L3 | integrated: installer transaction, pinned provider, rendered browser | minutes | **operator authorization only; normally completion** |
+| L4 | acceptance: required certification, installed host, QA | hours | **operator authorization only; final QA** |
 
 Rules:
 
-1. **During implementation, run L0 plus the one L1/L2 file that owns the change.** Nothing else. This is the default and the expectation.
-2. **A batch gate selects only the owning rows.** It does not run L3 or L4. Integration evidence is produced once, at completion, on the exact final candidate.
-3. **L3/L4 are never used to discover whether an edit works.** If an edit can only be judged by L3, the bounded proof is missing and that is the defect to fix.
-4. **Thirty-second rule**: no implementation-loop run may exceed 30 seconds. Anything slower is a completion activity, not a check. A run that exceeds the rule is stopped, not awaited.
-4a. **A failing test burns its timeout budget.** Sweeping an area that contains known failures multiplies the timeout by the failure count and is therefore forbidden: an area sweep is only admissible when the area is known green, which is established by the single-test checks that fixed it.
-5. **Agents receive a file whitelist and a wall-clock budget.** "Run the tests" is a briefing defect; the coordinator must issue the selected file(s). The coordinator also forbids named commands outright for the duration of a batch.
-5a. **Named forbidden commands during implementation**: `tests/daemon.test.ts` without a name filter, `tests/installer.test.ts`, `tests/opencode.test.ts`, `tests/browser.spec.ts`, `tests/productive-certification.test.ts`, `tests/run-required-verification.ts`, `tests/run-required-gate.ts`, and any multi-file ordinary-suite invocation.
+1. **Only L0 and L1 run during implementation, and only for the owning module.** Nothing else, ever, without explicit operator instruction.
+2. **L2, L3 and L4 are prohibited unless the operator instructs that exact run.** That includes every daemon, installer, provider, browser, productive-certification and required-verification invocation, and every CI dispatch.
+3. **A batch gate selects only L0/L1.** Integration evidence is produced once, when the operator directs it, on the exact candidate.
+4. **Thirty-second rule**: no implementation-loop run may exceed 30 seconds. A run that exceeds it is stopped, not awaited.
+4a. **A failing test burns its timeout budget.** An area sweep containing known failures multiplies the timeout by the failure count and is forbidden.
+5. **Agents receive a file whitelist.** "Run the tests" is a briefing defect.
+5a. **Permitted without instruction — the complete allowlist**: `tests/core.test.ts`, `tests/markdown-proposal.test.ts`, `tests/markdown-source-formatting.test.ts`, `tests/workbench-presentation.test.ts`, `tests/required-report.test.ts`, `tests/architecture.test.ts`, `tests/certification.test.ts`, `tests/process.test.ts`, `tests/shell.test.ts`, `tests/sqlite.test.ts`, `tests/order-migration.test.ts`, plus `bun run tsc --noEmit`.
+5b. **Prohibited without instruction — the complete list**: `tests/daemon.test.ts` (any invocation, filtered or not), `tests/installer.test.ts`, `tests/opencode.test.ts`, `tests/browser.spec.ts`, `tests/productive-certification.test.ts`, `tests/run-required-verification.ts`, `tests/run-required-gate.ts`, `tests/run-stage-certification.ts`, `tests/run-drive-scenario.ts`, any multi-file ordinary-suite invocation, and any `gh workflow run` or push that triggers CI.
 6. **No whole-suite invocation during implementation.** The ordinary suite in one command exists for candidate verification and for the required runner, not for iteration.
 7. **A new test is registered at its level in this section in the same change.** An unregistered test file, or one registered twice, fails the architecture sensor.
 8. **Level is a property of what the test owns, not of its filename.** A test that must stand up the daemon, an installer transaction or a browser is L2/L3 even if it checks one assertion.
@@ -256,6 +257,8 @@ L4	tests/run-required-gate.ts
 L4	tests/run-required-verification.ts
 ~~~
 
+**Binding test-execution prohibition (operator direction 2026-11-30, second amendment; supersedes every earlier test-cadence instruction in this plan).** No test command outside the §4.4 allowlist (5a) runs unless the operator explicitly instructs that run. Integration, component, installer, provider, browser and acceptance proof is deferred until the operator directs it, and remediation QA remains the single final phase. A prohibited run is a process defect regardless of outcome, and a run that exceeds 30 seconds is stopped rather than awaited. CI is not triggered without explicit instruction. Implementation progress relies on unit proof, source review and the permanent sensors, not on repeatedly executing the integrated system.
+
 **Investigated defects in the current strategy (B-TEST, required before completion).**
 
 - `tests/daemon.test.ts` holds 109 tests in one 9,134-line file. Vitest parallelises files, not tests, so this single file dominates wall clock (~15 minutes) and makes every daemon edit pay for every subsystem. It must be split into bounded L2 files by subsystem — admission/authority, Settings/activation/readiness, source/documentation, Approval/sign-off, stage/continuation, execution/validation, recovery/cancellation — behind one shared support fixture, with a residual cross-subsystem file registered as L3 and run only at completion.
@@ -272,12 +275,12 @@ L4	tests/run-required-verification.ts
 | `src/core/markdown-proposal.ts`, `ui/src/{DocumentChangeView,ProposalReview,workbench-presentation}.tsx?` | `tests/markdown-proposal.test.ts`, `tests/workbench-presentation.test.ts` | L0 |
 | `src/shell/{sqlite,runtime}.ts` | `tests/sqlite.test.ts` | L1 |
 | `src/shell/{project,setup,repository}.ts` | `tests/shell.test.ts` | L1 |
-| `src/daemon/settings.ts`, `src/daemon/server.ts` | the Settings/activation L2 file (after the split) | L2 |
-| `src/daemon/{authority,stage,run,coordinator}.ts` | the stage/continuation L2 file (after the split) | L2 |
-| `src/daemon/{execution,validation}.ts` | the execution/validation L2 file (after the split) | L2 |
-| `src/installer.ts`, `src/cli.ts` | `tests/order-migration.test.ts` for migration logic; L3 installer only at completion | L1 / L3 |
-| `src/shell/opencode.ts` | provider contract tests at completion | L3 |
-| `ui/src/**` | `tests/workbench-presentation.test.ts` for logic; rendered proof at completion | L0 / L3 |
+| `src/daemon/settings.ts`, `src/daemon/server.ts` | `tests/core.test.ts`, `tests/shell.test.ts`; L2 daemon file only when the operator authorizes it | L0/L1 |
+| `src/daemon/{authority,stage,run,coordinator}.ts` | `tests/core.test.ts`; L2 daemon file only when the operator authorizes it | L0 |
+| `src/daemon/{execution,validation}.ts` | `tests/core.test.ts`; L2 daemon file only when the operator authorizes it | L0 |
+| `src/installer.ts`, `src/cli.ts` | `tests/order-migration.test.ts`, `tests/sqlite.test.ts`; L3 installer only when the operator authorizes it | L1 |
+| `src/shell/opencode.ts` | no default run; L3 provider only when the operator authorizes it | — |
+| `ui/src/**` | `tests/workbench-presentation.test.ts`, `tests/markdown-source-formatting.test.ts`; rendered proof only when the operator authorizes it | L0 |
 | `tests/**`, `docs/**`, `.github/**`, `pontivus-order.toml` | `tests/architecture.test.ts`, `tests/certification.test.ts` | L1 |
 
 ### Expected source/test surfaces (forecast, not authorized scope)

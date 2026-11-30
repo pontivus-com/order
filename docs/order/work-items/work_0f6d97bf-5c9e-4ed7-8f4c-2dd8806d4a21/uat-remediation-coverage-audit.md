@@ -785,3 +785,9 @@ Open decision for the owning design (SD-03H), required before the Wave 1 certifi
 Until this is decided, the Wave 1 `certifies schema-pinned material authority through the production STAGE path` body stays failing and is **not** reconciled by weakening its assertions. No production change was made for this question.
 
 Everything else in `tests/certification.test.ts` passes on the current candidate; the remaining `tests/daemon.test.ts` failures are the coordinator's triage input and are not yet dispositioned.
+
+### V.2 Operator test-execution prohibition — 2026-11-30
+
+The operator has prohibited long test execution during implementation. The governing rule is plan §4.4: only L0/L1 unit and sensor owners are permitted without instruction (the complete allowlist is listed there), and every L2/L3/L4 invocation — daemon, installer, provider, browser, productive certification, required runners, CI dispatch — requires explicit operator instruction. Remediation QA remains the single final phase.
+
+Recorded cause: an area sweep of the daemon stage filter took 247 seconds because eight failing tests each consumed the full 30-second budget; runtime is dominated by timeout budgets, not by work. The prohibition replaces area sweeping, not assertion strength: propositions stay at their owning boundary and are executed when the operator directs the integrated run.
