@@ -851,3 +851,20 @@ Bounded limitations recorded by the implementing batch, not silently omitted:
 - v1–v3 predecessor routes, installer service quiescence and the IA25 marker transaction remain proven by `tests/installer.test.ts` and `tests/order-migration.test.ts`, not re-proven in the packaged scenario.
 
 Also recorded from the B-TEST batch: twelve daemon and Wave 1 bodies were reconciled to the admitted contracts; six execution-chain breadth tests remain genuinely unmeasured (timeout without reaching an assertion) and two hit a catalog/HEAD quiescence condition. Those eight are inputs to the authorized final run, not evidence of pass.
+
+## X. Final integration feedback disposition — exact candidate `cb7bf7cc` (source analysis; no further integration execution)
+
+One authorized mandatory invocation ran on the exact candidate. It produced 642 passing and 67 failing named tests; the full failure inventory is in the invocation report. No later integration execution has been performed. The 67 failures decompose into eight root-cause groups:
+
+| Group | Cases | Established root cause | Owner / disposition |
+|---|---|---|---|
+| Daemon test timeout | 1 | The test had no explicit Vitest timeout while its fixture has a 30 s budget | B-TEST: timeout added; locally verified |
+| Daemon state-root custody | 1 | The QA prompt probe omitted `runtime.stateRoot`, so Order material could not be read | B-TEST: argument added; locally verified |
+| OpenCode exposed keys | 1 | A stale expectation omitted the production `startupDeadline` key | B-TEST: expectation reconciled; locally verified |
+| Structured proposal deletion capture | OC-06, OC-26 | `captureCandidate` used `git add --intent-to-add --all` with a working-tree diff, which silently hid tracked deletions; the workspace therefore still contained the deleted instruction and the patch omitted it | B-SETUP: private index now stages `git add --all` and diffs `--cached` against HEAD; focused unit test added and exact OC-06/OC-26 outcomes reproduced locally |
+| Pinned provider Brotli | OC-54, OC-61, OC-70, PV-ACCOUNT, OC-65, OC-67, OC-68, OC-73 | OpenCode 2.2.6 advertises `Content-Encoding: br` on JSON control endpoints that the pinned Bun 1.4.4 client cannot reconstruct | B-SETUP: control client now requests `Accept-Encoding: identity` on JSON control paths and leaves `/api/event` untouched; pure header rule unit-tested |
+| Controlled Console session contract | PV-BOOT, plus the Brotli group above | The scheduling listener parsed a flat session object, but pinned OpenCode returns `{data: session}`; a background title-generation model request also embedded the R1 marker and was misclassified as a productive turn | B-HARNESS: envelope unwrap and title-request discrimination added; a narrow Console scenario was reported passing by the correction worker before the operator's no-further-integration direction |
+| Drive scenario settlement | OC-19, OC-22, OC-33, OC-34, OC-35, OC-27, OC-36 | The controller waited 150 s for the product to request settlement and never observed completion. The same pinned control-API decoding fault is the leading cause, but no end-to-end proof was obtained | B-HARNESS: not closed. Must be re-observed only in the operator-authorized final run; no superficial timeout or settlement injection was added |
+| Stage readiness reset cascade | 46 OC/PV cases | The first authenticated `GET /api/settings/readiness` reset its socket inside `installationReadiness` → `openCodeAccountState` → account-control startup. The owner (harness fixture, account-control process, or Bun connection reuse) was not established from source | Open. No fix or masking applied. Requires the authorized final diagnostic before any owning correction |
+
+All fixes above were validated with the exact pinned toolchain using unit/sensor tests only: 248 unit/sensor tests pass, plus the focused deletion, header and stale-expectation tests. The remaining two groups (8 cases) are explicitly NOT proven and must not be represented as resolved. No integration execution was performed after the operator's instruction.
