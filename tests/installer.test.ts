@@ -139,6 +139,20 @@ const server = Bun.serve({
         }],
       });
     }
+    // Saved-account observation is a distinct readiness fact. A fixture that
+    // declares connections models a successful observation; truly failed
+    // observation must remain a failure and never an empty inventory.
+    if (request.method === "GET" && url.pathname === "/api/integration/opencode") {
+      return json({
+        location: { directory: process.cwd() },
+        data: {
+          id: "opencode",
+          name: "OpenCode",
+          methods: [{ id: "device", type: "oauth", name: "Device" }],
+          connections: config.accountConnections ?? [],
+        },
+      });
+    }
     return json({ message: "not found" }, 404);
   },
 });
@@ -1215,7 +1229,11 @@ const transactionFixture = (): Omit<InstallerTransactionFixture, "readiness"> =>
   home: tempDir("order-transaction-home-"),
   stateRoot: tempDir("order-transaction-state-"),
   project: createProject(),
-  binary: createFakeOpenCode(tempDir("order-transaction-provider-"), {}),
+  binary: createFakeOpenCode(tempDir("order-transaction-provider-"), {
+    accountConnections: [{
+      id: "fixture-account", type: "credential", method: "oauth", label: "Fixture account",
+    }],
+  }),
 });
 
 const nativeV2Predecessor = (
