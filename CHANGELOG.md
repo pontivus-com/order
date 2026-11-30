@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Reobserve all guided-setup Git identities before configuration admission, and extend retained setup source tests to prove ambiguous and invalid direct-local values are never silently overwritten. Final verification remains outstanding.
+
 - Route bare setup with a valid retained model through the existing repository-local Git attribution transaction rather than returning before identity admission; retain existing configuration choices and cover missing values and cancelled consent in guided setup tests. Final verification remains outstanding.
 
 - Revalidate UAT implementation readiness and reconcile exact stage authority projection, task/source prerequisites, installer versus packaged proof, controlled-provider teardown and bound MCP continuation. Documentation only; final verification remains outstanding.

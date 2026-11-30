@@ -1323,7 +1323,25 @@ materialRefs = ["AGENTS.md"]
         async () => bothAnswers.shift() ?? "",
       );
       const bothIdentity = await repository.repositoryLocalIdentity(root);
+      git("--add", "user.name", "Duplicate Name");
+      const ambiguousBefore = await repository.repositoryLocalIdentity(root);
+      let ambiguousError = "";
+      try {
+        await cli.runCli(["setup"], env, (value) => stdout.push(value), () => {},
+          async () => { throw new Error("ambiguous identity must not prompt for replacement"); });
+      } catch (error) { ambiguousError = String(error); }
+      const ambiguousAfter = await repository.repositoryLocalIdentity(root);
+      git("--fixed-value", "--unset-all", "user.name", "Duplicate Name");
+      git("user.email", "invalid" + String.fromCharCode(9) + "identity");
+      const invalidBefore = await repository.repositoryLocalIdentity(root);
+      let invalidError = "";
+      try {
+        await cli.runCli(["setup"], env, (value) => stdout.push(value), () => {},
+          async () => { throw new Error("invalid identity must not prompt for replacement"); });
+      } catch (error) { invalidError = String(error); }
+      const invalidAfter = await repository.repositoryLocalIdentity(root);
       console.log(JSON.stringify({ first, second, config, stdout, repaired, repairPrompts,
+        ambiguousBefore, ambiguousAfter, ambiguousError, invalidBefore, invalidAfter, invalidError,
         repairedIdentity, cancelled, cancelledIdentity, bothRepaired, bothIdentity,
         retainedConfig: cfg.readOrderConfig(${JSON.stringify(state)}) }));
     `, providerEnvironment(binary)) as {
@@ -1344,6 +1362,12 @@ materialRefs = ["AGENTS.md"]
       bothRepaired: number;
       bothIdentity: unknown;
       retainedConfig: unknown;
+      ambiguousBefore: unknown;
+      ambiguousAfter: unknown;
+      ambiguousError: string;
+      invalidBefore: unknown;
+      invalidAfter: unknown;
+      invalidError: string;
     };
 
     expect(output.first).toBe(0);
@@ -1362,6 +1386,17 @@ materialRefs = ["AGENTS.md"]
     expect(output.bothIdentity).toEqual({
       authorNameValues: ["Restored Name"], authorEmailValues: ["restored@example.invalid"],
     });
+    expect(output.ambiguousBefore).toEqual({
+      authorNameValues: ["Restored Name", "Duplicate Name"],
+      authorEmailValues: ["restored@example.invalid"],
+    });
+    expect(output.ambiguousError).toContain("Repair ambiguous or invalid repository-local Git identity");
+    expect(output.ambiguousAfter).toEqual(output.ambiguousBefore);
+    expect(output.invalidBefore).toEqual({
+      authorNameValues: ["Restored Name"], authorEmailValues: ["invalid\tidentity"],
+    });
+    expect(output.invalidError).toContain("Repair ambiguous or invalid repository-local Git identity");
+    expect(output.invalidAfter).toEqual(output.invalidBefore);
     expect(output.retainedConfig).toEqual(output.config);
     expect(output.config.model).toEqual({ providerID: "opencode", id: "glm-5.3-flash-free" });
     expect(output.config.version).toBe(4);

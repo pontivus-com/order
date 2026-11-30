@@ -471,6 +471,7 @@ const runGuidedSetupInternal = async (
     // Establish local attribution only after the operator sees the exact root
     // and the observed/proposed values; established recovery remains nonmutating.
     const identities: [string,RepositoryGitIdentity,RepositoryGitIdentity][]=[];
+    const observedIdentities = new Map<string, RepositoryGitIdentity>();
     const restoreIdentities=async()=>{
       const failures:unknown[]=[];
       while(identities.length>0){
@@ -485,7 +486,10 @@ const runGuidedSetupInternal = async (
         const before = await repositoryLocalIdentity(root);
         const name = admittedGitIdentityValue(before.authorNameValues);
         const email = admittedGitIdentityValue(before.authorEmailValues);
-        if (name !== null && email !== null) continue;
+        if (name !== null && email !== null) {
+          observedIdentities.set(root, before);
+          continue;
+        }
         if ([before.authorNameValues, before.authorEmailValues].some(values =>
           ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values))))
           throw new TypeError("Repair ambiguous or invalid repository-local Git identity for " + root);
@@ -497,6 +501,14 @@ const runGuidedSetupInternal = async (
           { await restoreIdentities(); return 130; }
         const written=await repairRepositoryLocalIdentity(root, before, desiredName, desiredEmail);
         identities.push([root,before,written]);
+        observedIdentities.set(root, written);
+      }
+      // Earlier roots may have changed while the operator was answering
+      // questions about later roots. Never publish a stale admission.
+      for (const [root, admitted] of observedIdentities) {
+        const observed = await repositoryLocalIdentity(root);
+        if (JSON.stringify(observed) !== JSON.stringify(admitted))
+          throw new TypeError("Repository-local Git identity changed during guided setup: " + root);
       }
       await publish();
       for(const [root,before,written] of identities)identityWritten(root,before,written);
