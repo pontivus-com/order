@@ -65,7 +65,7 @@ Binding operating rule for this remediation. This section is the sole current-st
 **Every batch is an implementation batch.** A batch exists to change admitted source, tests, harness or documentation and to prove that change with the permitted L0/L1 owners of §4.4. A batch does not run, require, or wait for integrated, installed or acceptance execution, and no batch exit is conditioned on one. Integrated and acceptance execution is the separate final QA phase below, executed only when the operator directs it.
 
 1. **One writer per path.** Every admitted envelope path belongs to exactly one batch. The register below is the complete partition and the architecture fitness sensor enforces it mechanically; a path in no batch, in two batches, or outside the envelope fails the candidate.
-2. **Agent identity is the batch ID.** Every remediation commit carries a `Batch: B-<name>` trailer and touches only paths that batch owns. One documented exception exists: B-DOC owns this register, and when it changes the register it may also change the single `enforces the admitted implementation batch ownership partition` assertion in `tests/architecture.test.ts`, which is the enforcement artifact of the same edit and nothing else. Every other cross-batch commit is a delivery defect.
+2. **Agent identity is the batch ID.** Every remediation commit carries a `Batch: B-<name>` trailer and touches only paths that batch owns. One documented exception exists: B-DOC owns this register and the exact candidate envelope; a governed change to either may update only its corresponding partition assertion or exact envelope hash pin in `tests/architecture.test.ts` in the same commit. Preserve all assertion semantics and unrelated test content. Every other cross-batch commit is a delivery defect.
 3. **Concurrency.** Batches are sequential by default. Two batches may run concurrently only while their path sets are disjoint, which the partition guarantees. Batches never share a file "for a small change"; that requires an ownership transfer (rule 5).
 4. **Time locks, not file locks.** Exactly one required-verification run may execute at a time; its holder owns the bound candidate HEAD and report directory. While a run is in flight no batch commits or pushes, and no batch changes `pontivus-order.toml` or `.github/workflows/**` (B-CI), because the candidate identity is bound before and after the run.
 5. **Ownership transfer.** Taking a path from another batch requires editing this register in the same commit that first writes the path. A batch may not edit a path it does not own, once, for any reason.
@@ -74,7 +74,7 @@ Binding operating rule for this remediation. This section is the sole current-st
 
 | Batch | Concern | Owns |
 |---|---|---|
-| B-DOC | Permanent canonical reconciliation (T11.1), remediation package evidence, release notes | all `docs/**` and `CHANGELOG.md` |
+| B-DOC | Permanent canonical reconciliation (T11.1), remediation package evidence, authorized preparatory addendum documentation and agent operating rules, release notes | admitted `docs/**`, `AGENTS.md` and `CHANGELOG.md` |
 | B-CI | Required-verification invocation, manifest gate configuration, release/retry policy | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `pontivus-order.toml` |
 | B-AUTH | T05 source-aware authority, canonical identity, SQLite v5, migration, installer transaction, catalog generation, CLI entry | `src/core/*` authority/identity owners, `src/daemon/*` authority/stage/run/validation/execution/coordinator, authority shell owners, `src/installer.ts`, `src/cli.ts`, `scripts/*.ts` |
 | B-SETUP | T06/T07 Git identity, guided setup, readiness, provider admission, HTTP routes | `src/shell/{setup,repository,work-item-source,opencode}.ts`, `src/daemon/{settings,server}.ts` |
@@ -87,6 +87,7 @@ Binding operating rule for this remediation. This section is the sole current-st
 The exact partition is canonical in the block below. It is generated from the envelope and must stay a strict, sorted, duplicate-free cover of it.
 
 ~~~uat-batch-ownership
+B-DOC	AGENTS.md
 B-DOC	CHANGELOG.md
 B-DOC	docs/README.md
 B-DOC	docs/architecture/opencode-integration.md
@@ -101,6 +102,11 @@ B-DOC	docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remedi
 B-DOC	docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-requirements.md
 B-DOC	docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-solution-design.md
 B-DOC	docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-specification.md
+B-DOC	docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/implementation-plan.md
+B-DOC	docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/requirements.md
+B-DOC	docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/research.md
+B-DOC	docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/solution-design.md
+B-DOC	docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/work-request.md
 B-DOC	docs/product/system-brief.md
 B-DOC	docs/references/workbench-ui/reference-atlas.html
 B-DOC	docs/references/workbench-ui/reference-manifest.json
@@ -446,11 +452,12 @@ This records the remote baseline and bounded design admissions, not an installat
 
 The separately operator-authorized remediation is bound to historical release integration baseline `7c686470756d35a52ea5f13ffaeaef872f63b231` (PR #91 verification run 46220469994). The existing original campaign sensor must prove the original T1 candidate against that exact historical tree, including its frozen review, authorization, R3, scope, and ancestry checks. The current candidate must contain that baseline and preserve the original campaign control, signed WorkItem materials, ledger and every other path not expressly admitted below. Neither a branch name nor the mere presence of the remediation package is authorization to change the original campaign. The separately scoped comparison includes all tracked path identities, including additions, deletions and file modes; no original exclusions are carried into the remediation scope. This is the local INV-08 integration obligation, not a native lifecycle transition. Keep normal original-campaign verification when no remediation package is present. A later material scope change requires explicit governing disposition and proof before mutation; T11 reconciles permanent owners and final proof, not historical signed bytes.
 
-The exact candidate path envelope below covers the current admitted T00–T11 task surfaces (including retained authority versions, the existing verification owners and specified remaining migration, rendered-reference and canonical reconciliation surfaces). It is an upper bound, not approval of every existing change or a substitute for §8.1 task-level evidence. No unrelated mutation; design-admitted source work may proceed without waiting for executable verification. No current task exit is asserted here.
+The exact candidate path envelope below covers the admitted T00–T11 surfaces and the operator-directed 2026-11-30 source-only documentation consolidation onto draft PR #92 before UAT sign-off: the five preparatory WorkItem documents from [PR #93](https://github.com/pontivus-com/order/pull/93) at `3854b40e5c951af6d719aada0ac67a9d18724872`, plus the agent-only editing discipline from [PR #94](https://github.com/pontivus-com/order/pull/94) at `5d4e47c1b21085e16ebe00d2f214a27db70a69aa`. B-DOC reconciles their changelog, exact P3 owner references and this envelope pin without changing UAT product scope or historical evidence. The separate addendum's work request owns its post-UAT admission boundary; inclusion does not authorize its implementation or establish UAT acceptance. All integrated bytes are subject to §§4.4 and 7 final verification and QA before PR #92 merges to `release/v0.6.0`. The envelope is an upper bound, not approval of unrelated mutation or a substitute for §8.1 evidence.
 
 ~~~uat-remediation-paths
 .github/workflows/ci.yml
 .github/workflows/release.yml
+AGENTS.md
 CHANGELOG.md
 docs/README.md
 docs/architecture/opencode-integration.md
@@ -465,6 +472,11 @@ docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-
 docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-requirements.md
 docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-solution-design.md
 docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-specification.md
+docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/implementation-plan.md
+docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/requirements.md
+docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/research.md
+docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/solution-design.md
+docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/work-request.md
 docs/product/system-brief.md
 docs/references/workbench-ui/reference-atlas.html
 docs/references/workbench-ui/reference-manifest.json

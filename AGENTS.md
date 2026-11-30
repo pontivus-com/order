@@ -36,6 +36,20 @@ For every governed concern:
 - use Git history, merged pull requests, releases and `CHANGELOG.md` as completed implementation provenance; do not retain superseded/completed copies in the live canonical documentation tree unless an older semantic version must remain independently selectable under `GW-P1-DOC-CANONICALITY`.
 
 
+### Mandatory documentation editing discipline
+
+For every coherent documentation change set, follow **Read → Apply → Edit → Audit diff → Commit** under `GW-P1-DOC-CANONICALITY` and `GW-P1-DRY`.
+
+1. **Read:** pin the target branch HEAD and read the complete affected documents, canonical owners and dependent references at that revision. Preserve the original bytes and distinguish current authority from protected history.
+2. **Apply:** understand the authorized semantic delta and applicable governance. Identify the owning passages, valid obligations, affected consumers and redundant, obsolete or contradictory material across the complete change set. Consolidate meaning at its existing owner; dependent documents retain only their local consequences and references.
+3. **Edit:** use exact, unique anchor-based text replacement. Each anchor must match the pinned source or current staged document exactly once; if absent or ambiguous, reread and resolve it before editing. Rewrite existing passages concisely and holistically, including affected tables, task definitions and traceability. Never append corrective explanations or duplicate meaning. Remove superseded material, preserve unrelated content, document identity and protected history. Add material only for genuinely new authorized concerns or required evidence/history.
+4. **Audit diff:** compare the complete staged change set against the pinned originals before committing. Verify actual changed paths, exact replacements, semantic preservation, canonical ownership, completeness, consistency, reference integrity, scope and required task/verification coverage. Read affected documents together, eliminate repetition and contradictions, and correct and re-audit any deficiency. Run applicable checks without bypassing mandatory verification or milestone boundaries.
+5. **Commit:** commit only the audited coherent change set, then verify the committed tree and diff.
+
+**GitHub API environments:** this procedure is mandatory for remote repository editing. Prepare all affected document contents in memory using the exact unique-anchor replacements above. Stage coordinated changes as Git blobs/tree entries and construct a candidate tree from the pinned base tree using the Git Data API. Inspect the complete candidate tree diff and read back the exact changed blob contents **before creating the commit**. Create one coherent commit for the audited change set with the pinned parent and candidate tree; advance only the authorized PR branch using a non-force expected-head update or equivalent race-safe operation. Read back the published commit/tree and diff. If the head changes or an audit fails, reconcile the complete set and repeat the audit before publishing. Do not use successive per-file Contents API commits, intermediate incomplete revisions, force-pushes or additive editing as substitutes. If the available interface cannot stage and audit the candidate, use an authorized atomic equivalent or report the blocker rather than bypass the procedure.
+
+Local Git uses the equivalent complete working/staged diff audit. This procedure does not authorize changes outside the current stage, signed scope or PR delivery boundary, rewriting protected evidence, or unrelated documentation cleanup. Existing authorized change-set and verification cadence remains binding.
+
 ## Public repository pull-request delivery
 
 Public repository delivery is governed by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`.

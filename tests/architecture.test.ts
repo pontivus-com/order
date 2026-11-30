@@ -2286,7 +2286,7 @@ describe("architecture fitness", () => {
       // envelope is a governed change: update the document and this hash in the
       // same commit so the current-tree comparison below stays authoritative.
       if (sections.length !== 1 || bytes === undefined ||
-          hashBlob(Buffer.from(bytes, "utf8")) !== "62539695438e105770163bda3c2a7de2e96fd624") {
+          hashBlob(Buffer.from(bytes, "utf8")) !== "194ce439b3c6a939108ddf270517bf6cc3e2b717") {
         throw new Error("missing or changed exact UAT remediation path admission");
       }
       const paths = bytes.trimEnd().split("\n");
