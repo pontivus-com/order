@@ -749,3 +749,19 @@ Implemented the remaining T03 presentation deficiency identified as F-04 in §T 
 - Authored tests: `tests/workbench-presentation.test.ts` covers exact byte/order preservation, mixed heading/paragraph rendering, unsafe table/HTML/reference fallback, cross-run paragraph and cross-run fence/list fallback, both-document context safety, CRLF and missing-EOF-newline bytes, and deletion-only rendering with the real pinned parser. `tests/browser.spec.ts` adds a mixed structural proposal fixture (exact base and diff in `tests/e2e-server.ts`) asserting rendered context headings, rendered added/removed paragraphs, exact fallback bytes for the table/HTML/reference tail, an unopened exact-diff disclosure and unchanged Adopt/Reject eligibility across Dark/Light/System.
 
 No typecheck, build, browser, unit or integration execution was performed for this change; the tests above are authored source, not verified PASS. The T04/T08 gap is unchanged: 17 required identities (OC-42, OC-65, OC-67, OC-68, OC-73, PV-INTAKE, PV-QA, PV-TASK, PV-STAGE, PV-RUN, PV-PROPOSAL, PV-EXECUTION, PV-MIGRATION, PV-UI, PV-V0, PV-V1, PV-V2) remain without registered assertion bodies in `tests/productive-certification.test.ts`. They were not added as partial or smoke assertions; closing them still requires the corresponding actual scenario source and constituent evidence named in SD-07F.3 and §T1.
+
+## V. Implementation batch separation and executable-suite findings — 2026-11-30
+
+The remediation now has one current-state owner for concurrent write claims: plan §4.2, with the exact 98-path partition in its `~~~uat-batch-ownership` block and the `enforces the admitted implementation batch ownership partition` architecture assertion as the mechanical enforcement (every admitted path owned exactly once, no unadmitted owner, no empty batch). The register applies from its own commit forward; earlier commits on this branch carry no batch trailer.
+
+Executing the ordinary suites for the first time on this branch established that it was not merely unverified but not executable. Found and corrected, each as its own class:
+
+- `src/core/work-item-source.ts` carried the required T05.2 all-pin inventory projection without an admitted scope disposition; the plan now records the exact disposition and the envelope member is admitted.
+- The campaign sensor still pinned the superseded 97-path digest, so it rejected the admitted envelope.
+- The installer transaction fixture embedded the frozen predecessor DDL with `\n` escapes inside a template literal, producing an unterminated string literal in every generated installer script and failing 212 of 222 installer tests.
+- The genuine-v4 migration fixture wrote a non-canonical review-event row that a v4 writer would have stored canonically.
+- The manifest schema test still required project-only resolution of stage/dependency refs, contradicting the admitted combined-resolution law that keeps exact Order catalog concerns admissible.
+- The installer fixture did not model saved-account observation, and its login created no credential, so the corrected failure-vs-empty distinction was reported as an observation failure; guided and explicit login also run in the private account-control workspace, which the assertions did not yet reflect.
+- The migrated candidate database version assertion still bound v4 instead of v5.
+
+Installer suite after corrections: 212 passing, 10 remaining in one class (workspace cwd), then corrected. A combined run of installer, daemon, shell, core, SQLite, migration, Markdown/presentation, report, process, architecture and certification suites was started to obtain a complete remaining-failure inventory; its outcome is recorded when it settles. No required-certification identity was executed and no verification claim is made here.

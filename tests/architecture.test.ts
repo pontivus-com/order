@@ -2199,6 +2199,41 @@ describe("architecture fitness", () => {
   });
 
 
+  it("enforces the admitted implementation batch ownership partition", () => {
+    const remediationPath =
+      "docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-specification.md";
+    if (!existsSync(join(repositoryRoot, remediationPath))) return;
+    const source = sourceText(remediationPath);
+    const envelope = [...source.matchAll(/^~~~uat-remediation-paths\r?\n([\s\S]*?)^~~~$/gm)];
+    const ownership = [...source.matchAll(/^~~~uat-batch-ownership\r?\n([\s\S]*?)^~~~$/gm)];
+    if (envelope.length !== 1 || ownership.length !== 1) {
+      throw new Error("exactly one envelope and one batch ownership block are required");
+    }
+    const admitted = new Set(envelope[0]![1]!.trimEnd().split("\n"));
+    const declared = new Set(
+      [...source.matchAll(/^\| (B-[A-Z]+) \|/gm)].map(match => match[1]!),
+    );
+    const owner = new Map<string, string>();
+    for (const line of ownership[0]![1]!.trimEnd().split("\n")) {
+      const match = /^(B-[A-Z]+)\t([^\t]+)$/.exec(line);
+      if (!match?.[1] || !match[2]) throw new Error("malformed batch ownership row: " + line);
+      const [, batch, path] = match;
+      if (!declared.has(batch)) throw new Error("undeclared batch in ownership register: " + batch);
+      if (!admitted.has(path)) throw new Error("batch owns an unadmitted path: " + path);
+      const previous = owner.get(path);
+      if (previous !== undefined) {
+        throw new Error("path owned by two batches: " + path + " (" + previous + ", " + batch + ")");
+      }
+      owner.set(path, batch);
+    }
+    const unowned = [...admitted].filter(path => !owner.has(path)).sort();
+    if (unowned.length !== 0) throw new Error("admitted paths without a batch owner: " + unowned.join(", "));
+    // Every batch in the human-readable table must own at least one path.
+    for (const batch of declared) {
+      if (![...owner.values()].includes(batch)) throw new Error("declared batch owns no path: " + batch);
+    }
+  });
+
   it("enforces single-owned campaign state and pre-delivery foundation ancestry", () => {
     const campaignPlanPath =
       "docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/0.6.0-design-campaign-plan.md";

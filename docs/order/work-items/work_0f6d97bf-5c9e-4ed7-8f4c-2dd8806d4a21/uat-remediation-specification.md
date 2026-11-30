@@ -56,6 +56,131 @@ Internal exits of existing tasks, not new top-level tasks or native execution ta
 
 Source milestones proceed in the binding implementation order below. All outstanding executable evidence is deferred to final verification.
 
+### 4.2 Implementation batch separation and write-ownership register
+
+Binding operating rule for this remediation. This section is the sole current-state owner of "which agent may write which admitted path". No branch convention, PR comment, verbal instruction or prior model output creates or changes a write claim outside this register.
+
+1. **One writer per path.** Every admitted envelope path belongs to exactly one batch. The register below is the complete partition and the architecture fitness sensor enforces it mechanically; a path in no batch, in two batches, or outside the envelope fails the candidate.
+2. **Agent identity is the batch ID.** Every remediation commit carries a `Batch: B-<name>` trailer and touches only paths that batch owns. One documented exception exists: B-DOC owns this register, and when it changes the register it may also change the single `enforces the admitted implementation batch ownership partition` assertion in `tests/architecture.test.ts`, which is the enforcement artifact of the same edit and nothing else. Every other cross-batch commit is a delivery defect.
+3. **Concurrency.** Batches are sequential by default. Two batches may run concurrently only while their path sets are disjoint, which the partition guarantees. Batches never share a file "for a small change"; that requires an ownership transfer (rule 5).
+4. **Time locks, not file locks.** Exactly one required-verification run may execute at a time; its holder owns the bound candidate HEAD and report directory. While a run is in flight no batch commits or pushes, and no batch changes `pontivus-order.toml` or `.github/workflows/**` (B-CI), because the candidate identity is bound before and after the run.
+5. **Ownership transfer.** Taking a path from another batch requires editing this register in the same commit that first writes the path. A batch may not edit a path it does not own, once, for any reason.
+6. **Commit boundary for dirty-tree-refusing suites.** The installer and migration suites refuse a checkout with unstaged changes, so work that those suites must exercise is committed before the run. All other ordinary suites run against the working tree and can be batched freely.
+7. **Verification owns no product path.** Final technical verification and installation observe and report; every correction it finds returns to the owning batch and is committed there.
+
+| Batch | Concern | Owns |
+|---|---|---|
+| B-DOC | Permanent canonical reconciliation (T11.1), remediation package evidence, release notes | all `docs/**` and `CHANGELOG.md` |
+| B-CI | Required-verification invocation, manifest gate configuration, release/retry policy | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `pontivus-order.toml` |
+| B-AUTH | T05 source-aware authority, canonical identity, SQLite v5, migration, installer transaction, catalog generation, CLI entry | `src/core/*` authority/identity owners, `src/daemon/*` authority/stage/run/validation/execution/coordinator, authority shell owners, `src/installer.ts`, `src/cli.ts`, `scripts/*.ts` |
+| B-SETUP | T06/T07 Git identity, guided setup, readiness, provider admission, HTTP routes | `src/shell/{setup,repository,work-item-source,opencode}.ts`, `src/daemon/{settings,server}.ts` |
+| B-UI | T01–T03 Workbench header, navigation, document review, Settings, browser transport | all `ui/src/**` |
+| B-HARNESS | T04.2/T04.3/T08 pinned scenario mechanisms, packaged candidate, required runner/report/inventory | the twelve designated required-verification owners under `tests/` |
+| B-TEST | Ordinary regression suites and the permanent architecture/governance sensors | every remaining `tests/**` owner |
+
+The exact partition is canonical in the block below. It is generated from the envelope and must stay a strict, sorted, duplicate-free cover of it.
+
+~~~uat-batch-ownership
+B-DOC	CHANGELOG.md
+B-DOC	docs/README.md
+B-DOC	docs/architecture/opencode-integration.md
+B-DOC	docs/architecture/technical-architecture.md
+B-DOC	docs/architecture/technical-architecture.v2.md
+B-DOC	docs/architecture/workbench-theme.md
+B-DOC	docs/architecture/workbench.md
+B-DOC	docs/contracts/canonical-contracts.md
+B-DOC	docs/contracts/canonical-contracts.v2.md
+B-DOC	docs/governance/systems-governance.md
+B-DOC	docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-coverage-audit.md
+B-DOC	docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-requirements.md
+B-DOC	docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-solution-design.md
+B-DOC	docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-specification.md
+B-DOC	docs/product/system-brief.md
+B-DOC	docs/references/workbench-ui/reference-atlas.html
+B-DOC	docs/references/workbench-ui/reference-manifest.json
+B-DOC	docs/requirements/installation-readiness.md
+B-DOC	docs/requirements/lifecycle-context.md
+B-DOC	docs/requirements/lifecycle-context.v2.md
+B-DOC	docs/requirements/markdown-workbench.md
+B-DOC	docs/requirements/project-governance-integration.md
+B-DOC	docs/requirements/specification-standard.md
+B-DOC	docs/requirements/validation-standard.md
+B-DOC	docs/requirements/work-item-documents.md
+B-DOC	docs/requirements/work-lifecycle.md
+B-DOC	docs/requirements/work-lifecycle.v1.md
+B-DOC	docs/requirements/workbench.md
+B-CI	.github/workflows/ci.yml
+B-CI	.github/workflows/release.yml
+B-CI	pontivus-order.toml
+B-AUTH	scripts/generate-authority-catalog.ts
+B-AUTH	scripts/package-release.ts
+B-AUTH	src/cli.ts
+B-AUTH	src/core/authority-selection.ts
+B-AUTH	src/core/canonical.ts
+B-AUTH	src/core/contracts.ts
+B-AUTH	src/core/governance.ts
+B-AUTH	src/core/lifecycle.ts
+B-AUTH	src/core/markdown-proposal.ts
+B-AUTH	src/core/work-item-source.ts
+B-AUTH	src/daemon/authority.ts
+B-AUTH	src/daemon/coordinator.ts
+B-AUTH	src/daemon/execution.ts
+B-AUTH	src/daemon/run.ts
+B-AUTH	src/daemon/stage.ts
+B-AUTH	src/daemon/validation.ts
+B-AUTH	src/installer.ts
+B-AUTH	src/shell/authority-bytes.ts
+B-AUTH	src/shell/authority-catalog.ts
+B-AUTH	src/shell/project.ts
+B-AUTH	src/shell/runtime.ts
+B-AUTH	src/shell/sqlite.ts
+B-SETUP	src/daemon/server.ts
+B-SETUP	src/daemon/settings.ts
+B-SETUP	src/shell/opencode.ts
+B-SETUP	src/shell/repository.ts
+B-SETUP	src/shell/setup.ts
+B-SETUP	src/shell/work-item-source.ts
+B-UI	ui/src/DocumentChangeView.tsx
+B-UI	ui/src/DocumentWorkspace.tsx
+B-UI	ui/src/ProposalReview.tsx
+B-UI	ui/src/SettingsWorkspace.tsx
+B-UI	ui/src/WorkItemIdentityRow.tsx
+B-UI	ui/src/WorkItemWorkspace.tsx
+B-UI	ui/src/app.tsx
+B-UI	ui/src/http.ts
+B-UI	ui/src/primitives/WorkbenchIdentity.tsx
+B-UI	ui/src/primitives/WorkbenchToolbar.tsx
+B-UI	ui/src/theme.css
+B-UI	ui/src/workbench-presentation.ts
+B-HARNESS	tests/console-protocol-fixture.ts
+B-HARNESS	tests/drive-scenario-contract.ts
+B-HARNESS	tests/fixtures/opencode-drive-wrapper.sh
+B-HARNESS	tests/opencode-drive-controller.ts
+B-HARNESS	tests/packaged-candidate.ts
+B-HARNESS	tests/productive-certification.test.ts
+B-HARNESS	tests/required-case-inventory.ts
+B-HARNESS	tests/required-report.ts
+B-HARNESS	tests/run-drive-scenario.ts
+B-HARNESS	tests/run-required-gate.ts
+B-HARNESS	tests/run-required-verification.ts
+B-HARNESS	tests/run-stage-certification.ts
+B-TEST	tests/architecture.test.ts
+B-TEST	tests/browser.spec.ts
+B-TEST	tests/certification.test.ts
+B-TEST	tests/core.test.ts
+B-TEST	tests/daemon.test.ts
+B-TEST	tests/e2e-server.ts
+B-TEST	tests/installer.test.ts
+B-TEST	tests/markdown-proposal.test.ts
+B-TEST	tests/opencode.test.ts
+B-TEST	tests/order-migration.test.ts
+B-TEST	tests/process.test.ts
+B-TEST	tests/required-report.test.ts
+B-TEST	tests/shell.test.ts
+B-TEST	tests/sqlite.test.ts
+B-TEST	tests/workbench-presentation.test.ts
+~~~
+
 ### Expected source/test surfaces (forecast, not authorized scope)
 
 - Header: ui/src/app.tsx, ui/src/primitives/WorkbenchToolbar.tsx, WorkbenchAppShell.tsx and WorkbenchUtilityLink.tsx if required by approved composition, theme.css, browser/certification and reference atlas/manifest.
