@@ -78,7 +78,6 @@ const nativeEvidenceSchema=z.object({
   refs:z.array(ArtifactRefSchema),
   permissions:z.array(z.object({action:z.string(),resource:z.string(),effect:z.string()})),
   events:z.array(RunEventPayloadSchema),
-  skillIds:z.array(z.string()),mcpNames:z.array(z.string()),
   before:z.object({patchSha256:z.string(),changedPaths:z.array(z.string())}),
   after:z.object({patchSha256:z.string(),changedPaths:z.array(z.string()),patch:z.string()}),
   diagnostics:z.array(z.object({outcome:z.string(),failurePhase:z.string().nullable()})),
@@ -87,6 +86,12 @@ const nativeEvidenceSchema=z.object({
     z.object({kind:z.literal("tool-result"),id:z.string(),tool:z.string(),content:z.string()}),
   ])),
 });
+const providerPromptObservationSchema=z.object({
+  kind:z.literal("first-prompt-observation"),
+  session:z.object({id:z.string().min(1),model:z.object({providerID:z.string(),id:z.string()}),
+    permissions:z.array(z.object({action:z.string(),resource:z.string(),effect:z.string()}))}).passthrough(),
+  entries:z.array(z.unknown()),
+}).passthrough();
 const ignoredMarker="ORDER_IGNORED_BYTES_8E1FCA";
 const nearbyMarker="ORDER_EXTERNAL_INSTRUCTION_6A840D";
 const referenceMarker="ORDER_EXTERNAL_REFERENCE_08B05A";
@@ -288,6 +293,7 @@ const stageCertification=()=>{
       tables:z.array(z.string()),beforeMigration:z.record(z.string(),z.string()),afterMigration:z.record(z.string(),z.string()),
       archiveBefore:z.record(z.string(),z.string().nullable()),archiveAfter:z.record(z.string(),z.string().nullable()),
       orderSourceColumns:z.array(z.string()),orderSourceNonNull:z.number(),integrity:z.string(),
+      foreignKeyViolations:z.array(z.unknown()),
       artifacts:z.object({count:z.number(),rows:z.array(z.object({id:z.string(),workItemId:z.string(),repositoryPath:z.string(),
         role:z.string(),authorityLayer:z.string(),sha256:z.string(),gitCommit:z.string()}))}),
       approvals:z.array(z.object({id:z.string(),workItemId:z.string(),baselineCommit:z.string(),packageHash:z.string(),
@@ -1097,7 +1103,7 @@ describe(mandatoryTitle, () => {
   },920_000);
   it("OC-65",()=>{
     const proof=accountProtocol().outcomes[0];
-    const first=proof.providerObservations.find(row=>row.kind==="first-prompt-observation")!;
+    const first=providerPromptObservationSchema.parse(proof.providerObservations.find(row=>row.kind==="first-prompt-observation"));
     expect(first.session.permissions).toContainEqual({action:"skill",resource:"order-proof-skill",effect:"allow"});
     expect(first.session.permissions).toContainEqual({action:"order-proof_*",resource:"*",effect:"allow"});
     expect(proof.observations.filter(row=>row.kind==="skill-request")).toHaveLength(1);
@@ -1109,7 +1115,7 @@ describe(mandatoryTitle, () => {
   },1_520_000);
   it("OC-67",()=>{
     const proof=accountProtocol().outcomes[0];
-    const first=proof.providerObservations.find(row=>row.kind==="first-prompt-observation")!;
+    const first=providerPromptObservationSchema.parse(proof.providerObservations.find(row=>row.kind==="first-prompt-observation"));
     expect(first.session.permissions).toContainEqual({action:"order-proof_*",resource:"*",effect:"allow"});
     expect(proof.nativeResults).toContainEqual({id:"order-controlled-mcp",content:expect.stringContaining(consoleMcpResultMarker)});
     expect(proof.observations.filter(row=>row.kind==="mcp:order-proof"&&row.detail==="tools/call")).toHaveLength(1);
@@ -1272,39 +1278,137 @@ describe(mandatoryTitle, () => {
   },920_000);
   it("PV-MIGRATION",()=>{
     const proof=stageEvidence().migrationProof;
+    // Genuine frozen-v4 predecessor bytes; the installer, not a downgraded v5
+    // database, establishes the additive v5 schema.
     expect(proof.versionBefore).toBe(4);
-    expect(proof.migratedVersion).toBe(5);
-    expect(proof.archiveSuffix).toMatch(/^\.legacy-v4\./);
-    expect(proof.rollbackSuffix).toMatch(/^\.legacy-v4\./);
-    expect(proof.tables).toEqual(["approvals","artifactDependencies","artifactRefs","candidateReviewEvents","executionTasks","runEvents","runs","sentinel","workItemSources","workItems"]);
-    expect(Object.keys(proof.rowHashes).sort()).toEqual(proof.tables);
-    for(const value of Object.values(proof.rowHashes))expect(value).toMatch(/^sha256:[a-f0-9]{64}$/);
-    expect(proof.archiveBefore).toEqual(proof.archiveAfter);
-    expect(Object.keys(proof.archiveBefore).length).toBeGreaterThan(0);
-    expect(proof.rollbackBefore).toEqual(proof.rollbackAfter);
-    expect(proof.rollbackBefore.some(value=>value!==null)).toBe(true);
+    expect(proof.versionAfter).toBe(5);
+    expect(proof.unopenedRefusal).toBe("unsupported Order SQLite schema version: 4; installer migration required");
+    expect(proof.archiveSuffix).toMatch(/^\.legacy-v4\.[0-9a-f-]{36}$/);
+    expect(proof.integrity).toBe("ok");
+    expect(proof.foreignKeyViolations).toEqual([]);
+    expect(proof.orderSourceColumns).toEqual(["orderSourceJson"]);
     expect(proof.orderSourceNonNull).toBe(0);
-    expect(proof.reviewCount).toBe(1);
-    expect(proof.stageMembership).toContainEqual({id:"work_m_completed",stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:0});
-    expect(proof.stageMembership).toContainEqual({id:"work_m_archived",stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:1});
-    expect(proof.stageMembership).toContainEqual({id:"work_m_idea",stage:"IDEA",status:"ACTIVE",outcome:null,archived:0});
-    expect(proof.stageMembership).toContainEqual({id:"work_m_presignoff",stage:"AWAITING_SIGNOFF",status:"ACTIVE",outcome:null,archived:0});
-    expect(proof.stageMembership).toContainEqual({id:"work_m_execution",stage:"EXECUTION",status:"ACTIVE",outcome:null,archived:0});
-    expect(proof.stageMembership).toContainEqual({id:"work_m_acceptance",stage:"AWAITING_ACCEPTANCE",status:"ACTIVE",outcome:null,archived:0});
-    expect(proof.terminalRuns).toContainEqual({id:"run_m_interrupted",status:"FAILED",classification:"COORDINATOR_INTERRUPTED"});
-    expect(proof.terminalRuns).toContainEqual({id:"run_m_adoption",status:"WAITING_FOR_INPUT",classification:null});
-  },920_000);
+    expect(proof.tables).toEqual(["approvals","artifactRefs","candidateReviewEvents","executionTasks",
+      "runEvents","runs","sentinel","workItemSources","workItems"]);
+    // Every historical projection and archived original is byte-identical
+    // after the migration.
+    for(const table of proof.tables)expect(proof.afterMigration[table],"migration changed "+table).toBe(proof.beforeMigration[table]);
+    expect(proof.archiveAfter).toEqual(proof.archiveBefore);
+    expect(Object.keys(proof.archiveBefore).length).toBeGreaterThan(0);
+    // Old seven-field artifacts keep a null Order source, and the signed
+    // Approval package hash plus closure membership survive unchanged.
+    expect(proof.artifacts.count).toBe(9);
+    expect(proof.artifacts.rows).toHaveLength(9);
+    for(const artifact of proof.artifacts.rows){
+      expect(Object.keys(artifact).sort()).toEqual(["authorityLayer","gitCommit","id","repositoryPath","role","sha256","workItemId"]);
+      expect(artifact.sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+      expect(artifact.gitCommit).toMatch(/^[a-f0-9]{40}$/);
+    }
+    expect(proof.artifacts.rows.map(artifact=>artifact.role).sort()).toEqual(
+      ["GOVERNANCE","PLAN","PLAN","PLAN","PLAN","R3","R3","R3","R3"]);
+    expect(new Set(proof.artifacts.rows.map(artifact=>artifact.gitCommit)).size).toBe(1);
+    expect(proof.approvals).toHaveLength(4);
+    const executionApproval=proof.approvals.find(row=>row.id===proof.execution.approvalId);
+    expect(executionApproval).toMatchObject({packageHash:proof.execution.packageHash,
+      planArtifactRefId:proof.execution.planArtifactRefId,r3ArtifactRefId:proof.execution.r3ArtifactRefId});
+    expect(executionApproval?.baselineCommit).toBe(proof.artifacts.rows[0]!.gitCommit);
+    expect(executionApproval?.sourceSha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(proof.execution.closureMembers).toHaveLength(3);
+    expect([...proof.execution.closureMembers].sort()).toEqual([...proof.execution.closureMembers]);
+    expect(proof.execution.closureMembers).toContain(proof.execution.planArtifactRefId);
+    expect(proof.execution.closureMembers).toContain(proof.execution.r3ArtifactRefId);
+    const closureArtifacts=proof.artifacts.rows.filter(row=>proof.execution.closureMembers.includes(row.id));
+    expect(closureArtifacts.map(row=>row.role).sort()).toEqual(["GOVERNANCE","PLAN","R3"]);
+    expect(new Set(closureArtifacts.map(row=>row.workItemId)).size).toBe(1);
+    expect(closureArtifacts.every(row=>row.workItemId===executionApproval?.workItemId)).toBe(true);
+    // Exact SD-03G post-upgrade law for each enumerated state.
+    const byStage=(stage:string)=>proof.stages.filter(row=>row.stage===stage);
+    expect(proof.stages).toHaveLength(8);
+    const terminal=byStage("COMPLETE");
+    expect(terminal.map(row=>({status:row.status,outcome:row.outcome,archived:row.archived}))).toEqual(
+      [{status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:false},
+        {status:"COMPLETE",outcome:"CANDIDATE_DONE",archived:true}]);
+    expect(terminal.map(row=>row.runs)).toEqual([1,0]);
+    expect(terminal.every(row=>row.sourceSha256.startsWith("sha256:"))).toBe(true);
+    expect(proof.terminalRefusal).toBe("WorkItem cannot start a lifecycle Run in its current state");
+    const idea=byStage("IDEA");
+    expect(idea).toHaveLength(1);
+    expect(idea[0]).toMatchObject({status:"ACTIVE",outcome:null,archived:false,schemaId:"change-v2",runs:0});
+    expect(idea[0]!.sourcePath).toMatch(/\.md$/);
+    const presignoff=byStage("AWAITING_SIGNOFF");
+    expect(presignoff).toHaveLength(1);
+    expect(presignoff[0]).toMatchObject({status:"ACTIVE",outcome:null,runs:0});
+    expect(proof.presignoffRefusal).toBe("no conformed R3 root exists for sign-off");
+    expect(proof.approvals.every(row=>row.workItemId!==presignoff[0]!.id)).toBe(true);
+    const execution=byStage("EXECUTION");
+    expect(execution).toHaveLength(1);
+    expect(execution[0]).toMatchObject({status:"ACTIVE",outcome:null,runs:0});
+    expect(proof.approvals.filter(row=>row.workItemId===execution[0]!.id)).toHaveLength(1);
+    const acceptance=byStage("AWAITING_ACCEPTANCE");
+    expect(acceptance).toHaveLength(1);
+    expect(acceptance[0]).toMatchObject({status:"ACTIVE",outcome:null,runs:1});
+    expect(proof.acceptance.approvalId).toBe(proof.approvals.find(row=>row.workItemId===acceptance[0]!.id)?.id);
+    expect(proof.acceptance.history).toHaveLength(1);
+    expect(proof.acceptance.history[0]!.sequence).toBe(1);
+    expect(proof.acceptance.history[0]!.event).toMatchObject({tag:"OPENED",
+      candidateHash:expect.stringMatching(/^sha256:[a-f0-9]{64}$/)});
+    expect(proof.acceptance.history[0]!.event.tag).not.toBe("ACCEPT");
+    // Interrupted Run and interrupted adoption are classified by the existing
+    // recovery owner, without provider-session reuse, rebind or fabricated
+    // adoption.
+    expect(proof.recovery.before.map(row=>row.status)).toEqual(["RUNNING","RUNNING"]);
+    expect(proof.recovery.before.map(row=>row.providerSessionId)).toEqual(
+      ["ses_predecessor_interrupted","ses_predecessor_adoption"]);
+    expect(proof.recovery.after).toEqual([]);
+    expect(proof.recovery.runs).toHaveLength(2);
+    for(const run of proof.recovery.runs)
+      expect(run).toMatchObject({status:"FAILED",classification:"COORDINATOR_INTERRUPTED",providerSessionId:null});
+    expect(proof.recovery.runs.map(run=>run.events)).toEqual([
+      ["STAGE_STARTED"],["STAGE_STARTED","ARTIFACT_PROPOSAL_CREATED"]]);
+    expect(proof.recovery.adoptionEvents).toEqual(["STAGE_STARTED","ARTIFACT_PROPOSAL_CREATED"]);
+    expect(proof.recovery.adoptionEvents).not.toContain("ARTIFACT_PROPOSAL_DISPOSITIONED");
+    expect(proof.recovery.adoptionArtifacts).toBe(0);
+    expect(proof.recovery.adoptionStage).toBe("R2");
+    // No migration or post-upgrade read created a Run, Approval, event,
+    // review event or artifact.
+    expect(proof.postUpgrade.end).toEqual(proof.postUpgrade.start);
+    expect(proof.postUpgrade.start).toEqual({runs:4,approvals:4,events:5,reviews:1,artifacts:9});
+    // Genuine rollback restores the exact predecessor namespace.
+    expect(proof.rollback.version).toBe(4);
+    expect(proof.rollback.after).toEqual(proof.rollback.before);
+    expect(proof.rollback.archiveBytes).toBe(proof.rollback.before[0]);
+  },1_520_000);
   it("PV-UI",()=>{
-    const proof=stageEvidence().browserProof;
-    expect(proof.observations.queueLabel).toBe("productive-adopter");
-    expect(proof.observations.settingsUrl).toBe("/settings/repositories");
-    expect(String(proof.observations.switchedUrl)).toContain("project=other-certification-project");
-    expect(proof.observations.backProjectLabel).toBe("productive-adopter");
-    expect(proof.observations.reviewRegionCount).toBeGreaterThan(0);
-    expect(proof.observations.reviewAdditionVisible).toBe(true);
-    expect(proof.observations.rejectionDisposition).toBe("REJECTED");
-    expect(proof.observations.mutationsDuringNavigation).toEqual([]);
-    expect(proof.mutations).toHaveLength(1);
-    expect(proof.mutations[0]).toMatch(/^POST \/api\/run-events\/.+\/reject$/);
-  },920_000);
+    // Real pinned Chromium against the installed daemon. The browser is a
+    // mandatory prerequisite: an unavailable Chromium fails the scenario and
+    // therefore this identity, and nothing here is skipped.
+    const proof=stageEvidence().browserProof,observed=proof.observations;
+    expect(observed.queueLabel).toBe("productive-adopter");
+    expect(observed.settingsUrl).toBe("/settings/repositories");
+    expect(new URL(observed.switchedUrl).searchParams.get("project")).toBe("other-certification-project");
+    expect(new URL(observed.backUrl).searchParams.get("project")).toBe("productive-adopter");
+    expect(observed.backProjectLabel).toBe("productive-adopter");
+    // Explicit themes, narrow width and keyboard focus on the real controls.
+    expect(observed.appearance.lightSurface).not.toBe(observed.appearance.darkSurface);
+    expect(observed.appearance.narrowThemeControl).toBe("Theme: System");
+    expect(observed.settingsResponsive).toEqual(["medium","narrow"]);
+    expect(observed.workItemResponsive).toEqual(["medium","wide"]);
+    expect(observed.mutationsDuringNavigation).toEqual([]);
+    // Exact structured review rendering and both real decision handlers.
+    expect(observed.reviewRegionCount).toBeGreaterThan(0);
+    expect(observed.reviewAdditionVisible).toBe(true);
+    expect(observed.rejectionDisposition).toBe("REJECTED");
+    expect(observed.rejectionMutations).toContainEqual(expect.stringMatching(/^POST \/api\/run-events\/event_[0-9a-f-]{36}\/reject$/));
+    expect(observed.adoption.repositoryPath).toMatch(/^docs\/order\/work-items\/work_[0-9a-f-]{36}\/r1\.md$/);
+    expect(observed.adoption.adoptedArtifactRefId).toMatch(/^artifact_[0-9a-f-]{36}$/);
+    expect(observed.adoption.sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(observed.adoption.mutations).toContainEqual(expect.stringMatching(/^POST \/api\/run-events\/event_[0-9a-f-]{36}\/adopt$/));
+    expect(proof.mutations).toContainEqual(expect.stringMatching(/^POST \/api\/run-events\/event_[0-9a-f-]{36}\/adopt$/));
+    // Settings recovery renders the exact manifest diagnosis and admits no
+    // repository connect from the legacy manifest.
+    expect(observed.settingsRecovery.diagnosis).toBe("Project manifest is invalid");
+    expect(observed.settingsRecovery.connectDisabled).toBe(true);
+    expect(observed.settingsRecovery.repositories).toHaveLength(1);
+    expect(observed.settingsRecovery.repositories[0]).toMatch(/adopter$/);
+  },1_520_000);
 });
