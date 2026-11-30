@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Consolidate 0.6.0 parallel execution and governed instruction specification: close G01–G11 candidate design gaps, supply exact independently authored default content and assignment payload, and replace supplementary planning tables with singular A01–A05 implementation definitions. Preserve post-UAT, qualification, runtime proof and R3 blockers. No production change.
+
 - Tighten F05 functional and candidate solution design: separate discipline methods and per-category workflow assignments, deterministic existing concern selection, bounded editable configuration, retained causal method bindings and actual prompt evidence, two existing Settings extensions, explicit exclusions and qualification gates. No production change.
 
 - Screen external discipline skill prior art for F05 and record reuse/adapt/original/reject, licensing, exact provenance, governed capability and matched evaluation obligations. No skill installation or runtime change.
