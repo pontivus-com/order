@@ -112,6 +112,20 @@ License observations: [Superpowers MIT](https://github.com/obra/superpowers/blob
 
 ### Default content selection and qualification
 
+On 2026-12-01, inspected all 12 [Daniel Moka skill definitions](https://github.com/dmoka/skills/tree/d1006e14b02b3aa8ea2c4e7532eeeb6db1b41ede/skills) and the [MIT license](https://github.com/dmoka/skills/blob/d1006e14b02b3aa8ea2c4e7532eeeb6db1b41ede/LICENSE) at that revision; supporting scripts, dependencies and published evaluation claims were not independently executed or qualified. The operator selected methodological enrichment of the existing F05 defaults, not external skill installation.
+
+| Prior-art method | Disposition |
+|---|---|
+| adversarial-tester; pr-tour | Independent defect challenge, intent/evidence mapping and attribution inform QC/QA; no alternate verdict, reviewer mutation, subagent dispatch or HTML viewer. |
+| property-testing; mutation-testing | Independent expected results, meaningful generated boundaries, reproducible counterexamples and assertion sensitivity inform engineering/planning/QC. No new dependency, mandatory mutation score, production mutation, forced suites or expected-failure concealment. |
+| model-check-design | Invariant, atomicity and interleaving reasoning informs architecture/backend/planning. No required TLA+/TLC installation or executable pre-admission proof. |
+| bug-triage; grill-me | Evidence-led defect analysis and material decision challenge inform research/requirements; no report-to-PR shortcut, autonomous fix or unnecessary interviews. |
+| agent-safety-audit | Input/data/egress exposure analysis informs DevOps; no external probes or permission grants. |
+| write-great-skill; legacy-testing | Precise procedures and behavior-focused testability inform documentation/planning; no trigger-based loading, new script framework, current-behavior preservation target or blanket refactor. |
+| bounded-model-check; pr-triage | Not selected for Order: upstream routes TypeScript to property testing; PR queue tooling is outside this concern. |
+
+The exact implementation source at [d9e192d5](https://github.com/pontivus-com/order/tree/d9e192d559ccf2859e873d040fb1bd91444976c0) ships the original 12/13/22 resource, with DevOps/documentation unassigned by default and no core/foundation/verification selectors. The manifest's foundation paths cover packaging, delivery and configuration; verification owns test surfaces. Required methods already cover pure-core and verification implementation/design/review; use the existing exact pairs for additional specialist coverage, as defined in D05.7. No global taxonomy or new assignment key.
+
 The competency screening above informs the independently authored candidate resource in DESIGN D05.7, the sole exact inventory and assignment definition.
 
 Disposition: original authored Markdown methodology informed by professional prior art, not external textual adaptation or installation. If an owner later proposes direct reuse, verify exact upstream commit/path/hash, transitive files, license/notice, capabilities, conflicts and redistribution rights before adoption; no mutable runtime fetch or unlicensed copying. The current payload includes no such copied material.

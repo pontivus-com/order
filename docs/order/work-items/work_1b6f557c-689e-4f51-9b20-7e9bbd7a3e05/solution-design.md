@@ -177,11 +177,11 @@ Reuse SettingsWorkspace/SettingsSection, WorkbenchSettingsLayout, WorkbenchMaste
 
 #### D05.6 — Qualification, boundaries and readiness
 
-Use research shortlist as prior art only. D05.7 supplies exact independently authored initial texts and assignments for DESIGN source review/adoption before sign-off; no copying or third-party dependency. Actual qualification belongs to final PLAN A05, not an intermediate execution prerequisite. Existing verification owners test every category/step/role variant; actual productive prompt, deterministic reference selection, no duplicate injection, exact fresh/default/edit/conflict, current/retained binding across concurrent roles/retry/QA/restart, fail-closed corruption, exact submitted evidence and existing mechanical boundaries. Use existing productive certification and D02.2 matched comparisons for representative research, requirements, architecture, planning, engineering, backend, UX/UI, DevOps, documentation and QA/QC. Assess actual outcome and evidence quality, minimum change, authority/contract compliance, forbidden effects and context cost; qualify every category/role/QA variant and negative applicability case. No new benchmark engine. Validate package resource inclusion, upgrade retention, typed configuration/auth and rendered two Settings views/selected Run. Original F01–F04 unchanged; F03 performance proof includes method bytes, not just authority material. No expanded requirements, runtime/provider model or generic infrastructure. Source adoption and exact accepted-source integration are admission prerequisites; actual method quality, pinned-runtime and rendered proof are final acceptance obligations. Material incompatibility or needed content change returns to DESIGN, with affected PLAN/R3 renewed before correction; no speculative additions.
+Use research shortlist as prior art only. D05.7 supplies exact independently authored initial texts and assignments for DESIGN source review/adoption before sign-off; no copying or third-party dependency. Actual qualification belongs to final PLAN A05, not an intermediate execution prerequisite. Existing verification owners test every category/step/role variant; actual productive prompt, deterministic reference selection, no duplicate injection, exact fresh/default/edit/conflict, current/retained binding across concurrent roles/retry/QA/restart, fail-closed corruption, exact submitted evidence and existing mechanical boundaries. Use existing productive certification and D02.2 matched comparisons for representative research, requirements, architecture, planning, engineering, backend, UX/UI, DevOps, documentation and QA/QC. Compare the enriched D05.7 methods with the prior shipped resource at `d9e192d559ccf2859e873d040fb1bd91444976c0` on matched representative cases through D02.2, holding authority, task, provider/model, available capabilities and environment constant; vary only the controlled effective method configuration. Judge against the same authority-derived criteria and independent review: correct outcomes, substantive defect detection, assertion/counterexample quality, evidence attribution, minimum change, forbidden effects, method bytes, elapsed time and actual usage where observable. Report regressions, inconclusive evidence and limitations rather than assume improvement. Qualify exact foundation/verification selection and unrelated-project omission; preserve operator-saved configurations and existing bound chains. Qualify every category/role/QA variant and negative applicability case. No new benchmark engine. Validate package resource inclusion, upgrade retention, typed configuration/auth and rendered two Settings views/selected Run. Original F01–F04 unchanged; F03 performance proof includes method bytes, not just authority material. No expanded requirements, runtime/provider model or generic infrastructure. Source adoption and exact accepted-source integration are admission prerequisites; actual method quality, pinned-runtime and rendered proof are final acceptance obligations. Material incompatibility or needed content change returns to DESIGN, with affected PLAN/R3 renewed before correction; no speculative additions.
 
 #### D05.7 — Exact initial authored resource (G07)
 
-The following JSON is the sole exact change-specific default-content payload, to be realized byte-for-byte (UTF-8, LF, final LF) as the shipped `resources/agent-instructions.json` under A01 after admission. It contains 12 independently authored method skills, 13 shared or kind-specific prompt resources, and 22 independent category/step/role/QA assignments. No external skill text, code, scripts or unlicensed adaptation is included; the prior-art shortlist informs professional principles only. No external dependency is required. The exact text is a proposed DESIGN decision ready for review and qualification, not evidence of measured best-practice quality or admitted P3/P4/P6 authority. Changes required by final qualification must be adopted here and independently reviewed before corrective implementation, never invented by the worker. The existing canonical mandatory decision rules, conformance questions, task/event contract, permissions and output protocol remain separate and unchanged except for approved F01/F02 changes. IDs, names and assignment keys are fixed in v1; operator may edit Markdown and assignment references, including required/conditional selection; no new resource creation. The conditional seed set uses only verified Order project `order` concerns `ui`, `daemon`, `shell`; no `core`, DevOps or documentation mapping is inferred. Generic methods work without project configuration; deliberate specialist assignment is available for actual concerns.
+The following JSON is the sole exact change-specific default-content payload, to be realized byte-for-byte (UTF-8, LF, final LF) as the shipped `resources/agent-instructions.json` under A01 after admission. It contains 12 independently authored method skills, 13 shared or kind-specific prompt resources, and 22 independent category/step/role/QA assignments. No external skill text, code, scripts or unlicensed adaptation is included; the prior-art shortlist informs professional principles only. No external dependency is required. The exact text is a proposed DESIGN decision ready for review and qualification, not evidence of measured best-practice quality or admitted P3/P4/P6 authority. Changes required by final qualification must be adopted here and independently reviewed before corrective implementation, never invented by the worker. The existing canonical mandatory decision rules, conformance questions, task/event contract, permissions and output protocol remain separate and unchanged except for approved F01/F02 changes. IDs, names and assignment keys are fixed in v1; operator may edit Markdown and assignment references, including required/conditional selection; no new resource creation. The seed assignments use exact Order manifest pairs: existing UI/daemon/shell methods, foundation-specific delivery/document methods where relevant to the step, and verification-specific QC for research (unless already required). Core invariants and verification engineering/plan/review are covered by the required methods; no redundant specialist injection or inferred project taxonomy. Other projects retain general defaults and deliberate assignments.
 
 ```json
 {
@@ -190,32 +190,32 @@ The following JSON is the sole exact change-specific default-content payload, to
     {
       "id": "research",
       "name": "Research",
-      "markdown": "# Research\n\nRead the actual subject and its governing sources before forming a conclusion. Separate direct observation, supported inference and unknowns. For failures, establish expected versus observed behavior, trace the causal chain to the earliest responsible boundary, and test competing explanations against evidence. Record exact evidence locations, limitations and disconfirming facts. Do not treat a workaround or downstream symptom as root cause.\n"
+      "markdown": "# Research\n\nRead the actual subject and governing sources. Identify the expected outcome, observed divergence and exact conditions; follow the causal path to its earliest responsible boundary. Compare alternative causes against discriminating evidence, including counterexamples and relevant baseline behavior. Rank unknowns by impact; request only missing material facts. Record revision-bound observations, inference, uncertainty and reproduction limitations separately. A report or current behavior is not authority; do not turn investigation into a fix.\n"
     },
     {
       "id": "requirements",
       "name": "Requirements engineering",
-      "markdown": "# Requirements engineering\n\nIdentify the intended user or operational outcome and the initiating problem. Express the minimum observable behavior, scope, exclusions, failure and negative cases, and acceptance evidence. Compare each change to the current governing requirement; distinguish a new requirement from an existing one. Resolve material ambiguities with the owning authority rather than prescribing a technical solution. Check bidirectional coverage and contradictions.\n"
+      "markdown": "# Requirements engineering\n\nDefine the initiating problem and minimum observable outcome. Compare the delta with governing requirements; identify exclusions and acceptance propositions in both directions. Challenge each material decision with boundary, negative, ambiguous and conflicting cases; resolve questions from sources first, then ask the responsible owner only for consequential unresolved choices, with alternatives and recommendation. Do not invent expected behavior from existing code or prescribe realization.\n"
     },
     {
       "id": "architecture",
       "name": "Solution architecture",
-      "markdown": "# Solution architecture\n\nInspect existing owners, interfaces, state, dependencies, effect boundaries and verification before proposing change. Compare no change, reuse, correction, and minimum extension in that order; justify any new responsibility. Trace decisions to requirements and specify data, identity, failure, compatibility, downstream consumers and verification. Keep pure decisions separate from external effects where required by project authority. Do not choose a pattern or technology merely by preference.\n"
+      "markdown": "# Solution architecture\n\nInspect actual owners, interfaces, state, dependencies, effects and proof. Compare no change, reuse, correction and minimum extension; justify any new responsibility. Derive invariants from requirements and map them to identity, atomic operations, asynchronous gaps, failure, compatibility and downstream consumers. Where state can interleave, repeat or arrive late, enumerate admissible sequences and challenge guards with counterexamples; distinguish a model assumption from a real constraint. Specify focused proof for each material invariant, including what the analysis cannot establish. Preserve required pure/effect boundaries; do not prescribe tools or patterns without justification.\n"
     },
     {
       "id": "planning",
       "name": "Implementation planning",
-      "markdown": "# Implementation planning\n\nTranslate resolved requirements and design into the smallest cohesive executable units. For each unit specify objective, scope/exclusions, existing owner, expected production/test changes, exact dependencies and completion evidence. Test independence against the actual starting baseline and semantic/effect overlap; keep coupled changes together and justify ordering edges. Avoid repeating unrelated authority or verification. Trace every outcome to work or an explicit no-change disposition; return unresolved design to its owner.\n"
+      "markdown": "# Implementation planning\n\nTranslate resolved design into minimum cohesive units with objective, scope/exclusions, owner, expected production/test changes, dependencies and completion evidence. Challenge each dependency against the actual starting baseline and semantic/effect overlap; keep genuinely coupled changes together. Allocate each invariant and negative path to an independently executable proof, with exact prerequisites, case-local state and an accountable owner. Separate authoring from execution under the admitted cadence; no unnecessary full-suite diagnosis. Trace outcomes to work or no-change disposition; return unresolved design upstream rather than duplicate authority.\n"
     },
     {
       "id": "engineering",
       "name": "Engineering",
-      "markdown": "# Engineering\n\nRead the assigned task, applicable sources and actual baseline. Establish whether the outcome already holds before changing anything. Modify the existing owning implementation with the minimum sufficient changes; preserve contracts, types, cohesion, dependencies and relevant unaffected behavior. Use the project's prescribed tests and checkpoints, inspect the actual diff and record evidence of outcomes and limitations. Do not compensate for an upstream specification defect with local workarounds.\n"
+      "markdown": "# Engineering\n\nInspect the assigned task, authority and baseline; establish whether change is necessary. Extend the existing owner minimally, preserving contracts, types, dependencies and unaffected behavior. For required tests derive expectations independently from the governing rule, select boundary and invalid inputs, and use round-trip, independent oracle, invariant or state-sequence checks where meaningful. Preserve reproducible counterexamples; design assertions that would fail if the relevant guard or decision were wrong. Use existing tools, exact case selection and admitted execution cadence; do not install tools, weaken tests or fix upstream ambiguity locally. Inspect the diff and report evidence and limitations.\n"
     },
     {
       "id": "backend",
       "name": "Backend engineering",
-      "markdown": "# Backend engineering\n\nTrace input, canonical identity, invariants, data ownership and output across actual boundaries. Check validation, transaction atomicity, concurrency, retries, cancellation, idempotence, failure and resource lifetime wherever material. Reuse existing persistence, transport and effect mechanisms; preserve authorization and data isolation. Evaluate error and race paths with targeted evidence, not successful examples alone.\n"
+      "markdown": "# Backend engineering\n\nTrace canonical identity, invariants and ownership from input to output. Locate transaction boundaries and check/act gaps, including asynchronous calls; reason through competing admission, duplicate or reordered delivery, retry, cancellation, stale effects and crash recovery. Check validation, idempotence, resource lifetime, permissions and isolation at the owning effect. Identify a concrete counterexample sequence and focused proof for each material race or failure. Reuse existing mechanisms; distinguish modeled sequences from observed runtime evidence.\n"
     },
     {
       "id": "ux-design",
@@ -230,22 +230,22 @@ The following JSON is the sole exact change-specific default-content payload, to
     {
       "id": "devops",
       "name": "DevOps",
-      "markdown": "# DevOps\n\nIdentify the exact environment, build inputs, pinned dependencies, configuration, identity and deployment boundary. Favor reproducible and reversible changes; check isolation, permissions, secret handling, startup/shutdown, health, rollback and failure recovery. Verify actual packaged or deployed behavior using the project's admitted procedure. Do not infer authorization to publish, deploy or modify credentials from a technical task.\n"
+      "markdown": "# DevOps\n\nIdentify exact environment, build inputs, pins, configuration and deployment boundary. Where relevant trace untrusted input, access to confidential data and possible external outputs through actual tools, connectors, mounted state and automatic delivery; prefer removing unnecessary access or egress to prompt-only mitigation. Check isolation, secret handling, startup/shutdown, health, rollback and recovery with reproducible admitted procedures. Scope prerequisites and reports to the actual invocation. Do not infer authority to probe external systems, install tools, publish, deploy or modify credentials.\n"
     },
     {
       "id": "documentation",
       "name": "Technical documentation",
-      "markdown": "# Technical documentation\n\nRead the exact current governing document and its dependent references. Locate the single owner of each proposition; amend the owner, reference it from consumers and remove contradictory or redundant copies. Preserve terminology, scope, versioned identities, history and exact traceability. Distinguish desired behavior from implementation evidence and unresolved findings. Check downstream readers, templates and references for consistency; avoid gratuitous restatement.\n"
+      "markdown": "# Technical documentation\n\nWhere the assigned decision or change concerns documentation, inspect exact governing text and dependent references. Locate each proposition's single owner; when authorized to edit, revise that owner, retain only local consequences elsewhere, remove superseded meaning and preserve terminology, scope, versioned identities and history. Distinguish requirements from evidence and unknowns. For procedures specify the decision, inputs, action, observable completion and failure boundary; keep mechanical checks at existing executable owners rather than repeat them as prose. Check downstream readers and references; omit instructions that add no decision value.\n"
     },
     {
       "id": "qa",
       "name": "Quality assurance",
-      "markdown": "# Quality assurance\n\nTrace the required user or operational outcome to observable acceptance criteria. Reproduce each reported finding against the exact admitted candidate and conditions; distinguish a verified correction, a non-reproduced issue, an upstream defect and an unresolved failure using actual evidence. Cover applicable negative and regression cases. Do not conflate a passing check with acceptance or make a human disposition.\n"
+      "markdown": "# Quality assurance\n\nTrace each acceptance outcome to its governing criterion and exact admitted candidate. Challenge normal behavior with relevant boundaries, invalid inputs, stale state, reordered actions and recovery; retain a minimal reproducible example and actual versus expected evidence when available. Classify each finding as verified, non-reproduced, upstream or unresolved under existing dispositions; distinguish reasoned risk from executed proof and name missing decisions. Do not infer acceptance from green checks or make human dispositions.\n"
     },
     {
       "id": "qc",
       "name": "Quality control",
-      "markdown": "# Quality control\n\nIndependently inspect the actual candidate and its governing requirements, design, scope and verification evidence. Trace each material change to an obligation; check correctness, failure paths, regression, ownership, minimum change and exact evidence identity. Identify the earliest responsible owner of a defect. Distinguish proven pass from missing proof; do not edit, broaden scope or certify on another agent's assertion.\n"
+      "markdown": "# Quality control\n\nIndependently inspect the exact candidate, governing intent, scope and evidence. Map actual changes to obligations; challenge assumptions, omitted behavior, boundary values, races and negative paths. Inspect whether assertions would detect the wrong outcome independently of implementation-derived expectations; identify specific guard or invariant weaknesses rather than chase coverage scores. Attribute defects to the earliest owner and distinguish introduced regressions, pre-existing defects and unresolved authority. Separate executed proof from reasoned findings and state evidence gaps. Do not edit, self-certify, broaden scope or manufacture a verdict.\n"
     }
   ],
   "prompts": [
@@ -340,6 +340,21 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "qc",
+          "projectId": "order",
+          "concernId": "verification"
         }
       ]
     },
@@ -384,6 +399,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -411,6 +436,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -439,6 +474,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -466,6 +511,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ui-engineering",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -498,6 +553,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -525,6 +590,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ui-engineering",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -558,6 +633,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -591,6 +676,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -618,6 +713,21 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "qc",
+          "projectId": "order",
+          "concernId": "verification"
         }
       ]
     },
@@ -662,6 +772,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -689,6 +809,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -717,6 +847,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -744,6 +884,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ui-engineering",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -776,6 +926,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -803,6 +963,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ui-engineering",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -836,6 +1006,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -869,6 +1049,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     },
@@ -896,6 +1086,21 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "qc",
+          "projectId": "order",
+          "concernId": "verification"
         }
       ]
     },
@@ -924,6 +1129,16 @@ The following JSON is the sole exact change-specific default-content payload, to
           "skillId": "ux-design",
           "projectId": "order",
           "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
         }
       ]
     }

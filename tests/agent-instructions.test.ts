@@ -10,6 +10,7 @@ import {
 
 const resourcePath = new URL("../resources/agent-instructions.json", import.meta.url);
 const raw = readFileSync(resourcePath, "utf8");
+const designPath = new URL("../docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/solution-design.md", import.meta.url);
 const config = JSON.parse(raw) as {
   version: number;
   skills: { id: string; name: string; markdown: string }[];
@@ -31,6 +32,11 @@ describe("shipped agent-instructions resource (D05.7)", () => {
     expect(raw.includes("\r")).toBe(false);
     expect(raw.includes("\0")).toBe(false);
     expect(config.version).toBe(1);
+    const design = readFileSync(designPath, "utf8");
+    const section = design.slice(design.indexOf("#### D05.7 — Exact initial authored resource"));
+    const payload = section.match(/```json\n([\s\S]*?)\n```/);
+    expect(payload).not.toBeNull();
+    expect(raw).toBe(payload![1] + "\n");
   });
 
   it("ships the exact fixed inventory", () => {
@@ -115,6 +121,28 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
       sha256Text,
     });
     expect(method.skills.map((s) => s.id)).toEqual(["engineering"]);
+  });
+
+  it("selects foundation methods for an exact Order execution concern", () => {
+    const method = resolveInstructionMethod({
+      config, kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false,
+      projectId: "order", concernIds: ["foundation"], sha256Text,
+    });
+    expect(method.skills.map(s => s.id)).toEqual(["engineering", "devops", "documentation"]);
+  });
+
+  it("selects verification QC for defect research but does not duplicate required audit QC", () => {
+    const facts = { stage: "R1", role: "STAGE", qa: false, projectId: "order", concernIds: ["verification"], sha256Text } as const;
+    expect(resolveInstructionMethod({ config, ...facts, kind: "DEFECT" }).skills.map(s => s.id)).toEqual(["research", "qc"]);
+    expect(resolveInstructionMethod({ config, ...facts, kind: "AUDIT" }).skills.map(s => s.id)).toEqual(["research", "qc"]);
+  });
+
+  it("does not infer foundation methods for another project", () => {
+    const method = resolveInstructionMethod({
+      config, kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false,
+      projectId: "adopter", concernIds: ["foundation", "verification"], sha256Text,
+    });
+    expect(method.skills.map(s => s.id)).toEqual(["engineering"]);
   });
 
   it("rejects missing assignment and renders labelled non-authority method text", () => {
