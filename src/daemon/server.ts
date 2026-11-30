@@ -1150,6 +1150,10 @@ export const startDaemonServer = (
     hostname: bind.hostname,
     port: bind.port,
     development: false,
+    // Readiness and sign-off observations legitimately spawn provider
+    // processes and can exceed Bun.serve's 10s default request timeout.
+    // Align with the 180s bound already used by the guided setup owner.
+    idleTimeout: 180,
     async fetch(request) {
       const url = new URL(request.url);
 
