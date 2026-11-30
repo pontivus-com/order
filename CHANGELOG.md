@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Audit the existing WorkItem/task/Run workflow state machine for the parallel-execution addendum, preserving stage order and exact sign-off/Acceptance while closing concurrent transition, invalidation, recovery and observation obligations. No new requirements or state model.
+
 - Audit the four-requirement parallel execution addendum end to end against existing coordinator, readiness/configuration, recovery, provider, gates, authority, Workbench and certification paths; clarify required minimal integration corrections and existing capabilities to reuse. No new functional scope or runtime change.
 
 - Narrow the separate 0.6.0 parallel execution addendum to four functional deltas grounded in existing task/Run, approval, workspace, context, lifecycle and Workbench owners; remove speculative dependency composition, scheduling/persistence and UI expansion. Retain conditional integration-impact assessment and post-UAT design admission.
