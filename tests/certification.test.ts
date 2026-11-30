@@ -2384,10 +2384,12 @@ materialRefs = []
           runtime, retainedWork, "R1",
         );
         const currentPrompt = await stage.stagePrompt(
-          currentWork, "R1", current.context, [], [],
+          currentWork, "R1", current.context, [], [], undefined, undefined,
+          undefined, undefined, stateRoot,
         );
         const retainedPrompt = await stage.stagePrompt(
-          retainedWork, "R1", retained.context, [], [],
+          retainedWork, "R1", retained.context, [], [], undefined, undefined,
+          undefined, undefined, stateRoot,
         );
         const p2 = reachable.layers.find(
           (entry) => entry.layer === "p2",
@@ -2572,7 +2574,8 @@ materialRefs = []
       authority.indexOf("export type StageContextResolution"),
     );
     expect(stageAuthority).toContain("resolveAuthoritySources");
-    expect(stageAuthority).toContain("resolveProjectAuthority(manifest, sources)");
+    expect(stageAuthority).toContain("resolveProjectAuthority(manifest, sources,");
+    expect(stageAuthority).toContain("orderSource.ref");
     const materiality = authority.slice(
       authority.indexOf("const applicableAuthorityPaths"),
       authority.indexOf("export type StageContextResolution"),
@@ -2637,7 +2640,7 @@ describe("0.6.0 composed closure certification", () => {
     expect(setup).toContain("publication !== undefined && established");
     expect(setup).toContain("readInstallerConfigForUpgrade(stateRoot, publication.snapshot)");
     expect(setup).toContain("writeOrderConfig(stateRoot, retained, publication)");
-    expect(setup.indexOf("publication !== undefined && established")).toBeLessThan(setup.indexOf("let models = existing === null"));
+    expect(setup.indexOf("publication !== undefined && established")).toBeLessThan(setup.indexOf("const models = await observeModels()"));
     const installer = read("src/installer.ts");
     expect(installer).toContain("await confirmInstallationHistory(historyRoot, question)");
     expect(installer).toContain("if (!established) await configuredSetup.setupModule.requireFreshInstallerReadiness");
@@ -2973,8 +2976,9 @@ describe("public release delivery certification", () => {
     expect(browser).not.toContain("huxPriorityCaptureIds");
     expect(
       [...ci.matchAll(/^\s*uses:\s*(\S+)\s*$/gm)].map((match) => match[1]),
-    ).toEqual(Array.from({ length: signedPhases.length + 3 },
+    ).toEqual(Array.from({ length: signedPhases.length + 4 },
       () => "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"));
+    expect(ci).toContain("name: Upload required certification evidence");
 
     expect(release).toContain("name: Release");
     expect(release).toContain("scripts/verify-release.ts --mode release-commit");
@@ -2994,7 +2998,11 @@ describe("public release delivery certification", () => {
     expect(release).not.toContain('test "$(git rev-parse refs/remotes/origin/master)" = "${TARGET_SHA}"');
     expect(release).toContain('Accept: application/octet-stream');
     expect(release).toContain('cmp -s "release/${asset}" "${existing_asset}"');
-    expect(release).not.toContain("uses:");
+    // Release provisioning is raw git/curl; the only admitted action is the
+    // pinned certification-evidence upload, and it must be exactly that one.
+    expect(
+      [...release.matchAll(/^\s*uses:\s*(\S+)\s*$/gm)].map((match) => match[1]),
+    ).toEqual(["actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"]);
 
     const browserHarness = read("tests/e2e-server.ts");
     expect(browserHarness).toContain('providerID: "opencode", id: "glm-5.3-flash-free"');
