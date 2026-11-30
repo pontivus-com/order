@@ -40,7 +40,7 @@ export const isolatedConsoleCommand = (root:string,argv:readonly string[]):reado
     'mount --make-rprivate /',
     'mount --bind "$scratch/hosts" /etc/hosts',
     'ip link set lo up',
-    'test "$(ls -1 /sys/class/net)" = lo',
+    "test \"$(ip -o link show | cut -d: -f2 | tr -d ' ' | cut -d@ -f1)\" = lo",
     'test -z "$(ip -4 route show default)"',
     'test -z "$(ip -6 route show default)"',
     'test "$(readlink /proc/1/ns/pid)" = "$(readlink /proc/self/ns/pid)"',
@@ -76,7 +76,7 @@ export const startConsoleProtocolFixture=(root:string,modelResponse:ModelRespons
   const scratch=realpathSync(root);
   // Fail before binding either service unless this process is in the private
   // namespace prepared by isolatedConsoleCommand.
-  if(checked(["bash","-euc",'test "$(ls -1 /sys/class/net)" = lo; test -z "$(ip -4 route show default)"; test -z "$(ip -6 route show default)"; cat /etc/hosts'],scratch)!==readFileSync(join(scratch,"hosts"),"utf8").trim())
+  if(checked(["bash","-euc","test \"$(ip -o link show | cut -d: -f2 | tr -d ' ' | cut -d@ -f1)\" = lo; test -z \"$(ip -4 route show default)\"; test -z \"$(ip -6 route show default)\"; cat /etc/hosts"],scratch)!==readFileSync(join(scratch,"hosts"),"utf8").trim())
     throw new Error("controlled fixture isolation mismatch");
   const observations:ConsoleProtocolObservation[]=[];
   const observe=(kind:string,detail:string)=>{observations.push({kind,detail});};
@@ -197,8 +197,23 @@ export const startConsoleProtocolFixture=(root:string,modelResponse:ModelRespons
         cost:{input:0,output:0},limit:{context:4000000,output:1000000}},
     }};
   writeFileSync(join(scratch,"protocol-provider.json"),JSON.stringify(providerConfig),{mode:0o600});
+  const preflight = async ():Promise<void>=>{
+    const curl=async(args:readonly string[],success:boolean)=>{
+      const child=Bun.spawn(["curl","--silent","--show-error","--fail","--max-time","5","--noproxy","*",...args],
+        {stdout:"ignore",stderr:"ignore",env:{PATH:process.env.PATH,HOME:scratch}});
+      const exit=await child.exited;
+      if((exit===0)!==success)throw new Error("controlled TLS/network preflight failed");
+    };
+    const catalog="https://models.opencode.ai/experimental/v2.0/api.json";
+    await curl(["--cacert",join(scratch,"ca.pem"),catalog],true);
+    await curl([catalog],false);
+    await curl(["--cacert",join(scratch,"ca.pem"),"--resolve","foreign.invalid:443:127.0.0.1","https://foreign.invalid/"],false);
+    await curl(["--connect-timeout","1","https://192.0.2.1/"],false);
+    observe("isolation-preflight","trusted catalog; untrusted, foreign SAN and nonloopback denied");
+  };
   return {
     observations,
+    preflight,
     approveLatestDevice:()=>{const last=[...devices.values()].at(-1);if(!last)throw new Error("no device request to approve");allowedDevice=last.code;},
     releaseSkill:()=>releaseSkill(),
     revealLateMcp:()=>{lateMcpVisible=true;},
