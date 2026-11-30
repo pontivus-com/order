@@ -11,6 +11,19 @@ export const consoleMcpInstructionMarker = "ORDER_CERTIFIED_MCP_SERVER_INSTRUCTI
 export const consoleMcpResultMarker = "ORDER_CERTIFIED_MCP_NATIVE_RESULT";
 export const consoleModel = {providerID:"certification-local",id:"order-protocol-model"} as const;
 
+/**
+ * Test-harness transport rule. Each certification probe owns its own HTTP
+ * request; reusing a keep-alive socket after the daemon closes an idle
+ * connection produced an unattributable ECONNRESET in the packaged scenario.
+ * Closing per request keeps each observation independent without changing the
+ * product or any assertion.
+ */
+export const certificationRequestHeaders = (original?: HeadersInit): Headers => {
+  const headers = new Headers(original);
+  headers.set("Connection", "close");
+  return headers;
+};
+
 const checked = (argv:readonly string[],cwd:string):string=>{
   const result=spawnSync(argv[0]!,argv.slice(1),{cwd,encoding:"utf8",timeout:30_000});
   if(result.error||result.status!==0)throw new Error("controlled fixture prerequisite failed: "+argv[0]+": "+(result.stderr||String(result.error)));

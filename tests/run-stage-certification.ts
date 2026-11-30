@@ -16,7 +16,7 @@ import { driveScenarioSchema, type DriveScenario } from "./drive-scenario-contra
 import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
 import { chromium } from "@playwright/test";
-import { consoleModel, consoleInstructionMarker, consoleSkillMarker, consoleMcpInstructionMarker, consoleMcpResultMarker, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, startConsoleProtocolFixture, runConsoleTerminal } from "./console-protocol-fixture.ts";
+import { certificationRequestHeaders, consoleModel, consoleInstructionMarker, consoleSkillMarker, consoleMcpInstructionMarker, consoleMcpResultMarker, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, startConsoleProtocolFixture, runConsoleTerminal } from "./console-protocol-fixture.ts";
 
 const root=process.argv[2];
 if(!root)throw new Error("Private scenario root is required");
@@ -382,10 +382,10 @@ let cookie="";
 const children=new Set<ReturnType<typeof Bun.spawn>>();
 const observations:unknown[]=[];
 const request=async(method:string,path:string,body?:unknown,extra:Record<string,string>={})=>{
-  return fetch(base+path,{method,redirect:"manual",headers:{
+  return fetch(base+path,{method,redirect:"manual",headers:certificationRequestHeaders({
     ...(cookie?{Cookie:cookie}:{}),...(method==="GET"?{}:{Origin:base,"Content-Type":"application/json"}),
     ...extra,
-  },...(body===undefined?{}:{body:JSON.stringify(body)})});
+  }),...(body===undefined?{}:{body:JSON.stringify(body)})});
 };
 const json=async(method:string,path:string,body?:unknown,expected=200):Promise<unknown>=>{
   const result=await request(method,path,body);
