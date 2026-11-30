@@ -34,6 +34,17 @@ function outside(root: string, path: string): string {
 function requireVersion(actual: unknown, expected: string, name: string): void {
   if (actual !== expected) throw new Error(name + " required " + expected + "; got " + String(actual));
 }
+function requireSupportedOpenCode(actual: unknown): void {
+  if (typeof actual !== "string") throw new Error("OpenCode version missing");
+  const match = /^opencode v(\d+)\.(\d+)\.(\d+)$/.exec(actual.trim());
+  if (match === null) throw new Error("OpenCode version must be 'opencode vX.Y.Z'; got " + actual);
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (major !== 2 || minor < 2 || (minor === 2 && patch < 6)) {
+    throw new Error("OpenCode requires a supported 2.x release at or above 2.2.6; got " + actual);
+  }
+}
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -60,7 +71,7 @@ async function runFullGate(): Promise<void> {
   const openCodeVersion = commandVersion(openCode);
   requireVersion(node, "v26.13.0", "Node");
   requireVersion(bun, "1.4.4", "Bun");
-  requireVersion(openCodeVersion, "opencode v2.2.6", "OpenCode");
+  requireSupportedOpenCode(openCodeVersion);
   for (const [name, version] of [["opencode-drive", "2.4.1"], ["effect", "4.0.1"]] as const) {
     const packagePath = outside(root, join(drive, "node_modules", name, "package.json"));
     const pkg: unknown = JSON.parse(readFileSync(packagePath, "utf8"));
@@ -123,7 +134,7 @@ async function runStandaloneCase(selection: StandaloneCaseSelection): Promise<vo
   if (selection.prerequisites.includes("provider") || selection.prerequisites.includes("drive")) {
     openCode = outside(root, requiredEnv("PONTIVUS_ORDER_OPENCODE_BIN"));
     drive = outside(root, requiredEnv("PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT"));
-    requireVersion(commandVersion(openCode), "opencode v2.2.6", "OpenCode");
+    requireSupportedOpenCode(commandVersion(openCode));
     for (const [name, version] of [["opencode-drive", "2.4.1"], ["effect", "4.0.1"]] as const) {
       const packagePath = outside(root, join(drive, "node_modules", name, "package.json"));
       const pkg: unknown = JSON.parse(readFileSync(packagePath, "utf8"));

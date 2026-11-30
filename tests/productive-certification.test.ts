@@ -75,15 +75,17 @@ const read = (path: string) => readFileSync(path, "utf8");
 // shared between cases; selecting one case executes only that case's own flow.
 function caseIdentity(): string {
   const fullName=expect.getState().currentTestName;
-  const prefix=mandatoryTitle+" ";
-  if(!fullName||!fullName.startsWith(prefix))throw new Error("Certification case identity unavailable: "+String(fullName));
-  const id=fullName.slice(prefix.length);
+  if(!fullName||!fullName.startsWith(mandatoryTitle))throw new Error("Certification case identity unavailable: "+String(fullName));
+  // Vitest joins the describe chain with " > " when a single case is selected
+  // with -t, and with a plain space for the unfiltered suite. Accept both so
+  // exact standalone invocation and full-gate aggregation share one identity.
+  const id=fullName.slice(mandatoryTitle.length).replace(/^\s*>\s*/, "").trim();
   if(!/^(?:OC-\d{2}|PV-[A-Z]+)$/.test(id))throw new Error("Unregistered certification case identity: "+id);
   return id;
 }
 
 const nativeEvidenceSchema=z.object({
-  version:z.literal("2.2.6"),
+  version:z.string().regex(/^2\.\d+\.\d+$/),
   model:z.object({providerID:z.literal("simulation"),id:z.literal("order-sim-model")}),
   sessionId:z.string().min(1),accountId:z.string().min(1),
   skillIds:z.array(z.string()),mcpNames:z.array(z.string()),

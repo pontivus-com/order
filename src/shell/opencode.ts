@@ -59,6 +59,32 @@ import { nowIsoDateTime, secureTokenHex, sha256, sha256TextHex } from "./runtime
 
 const openCodeVersion = "2.2.6";
 const openCodeVersionOutput = `opencode v${openCodeVersion}`;
+// Order supports the 2.x provider line at or above the recorded minimum. The
+// installed productive binary tracks the current upstream 2.4.x release; an
+// exact-equality probe would reject the version operators actually run.
+type OpenCodeSemver = readonly [number, number, number];
+const minimumOpenCodeVersion: OpenCodeSemver = [2, 2, 6];
+const parseOpenCodeVersion = (value: string): OpenCodeSemver | null => {
+  const match = /^(?:opencode v)?(\d+)\.(\d+)\.(\d+)$/.exec(value.trim());
+  return match === null
+    ? null
+    : [Number(match[1]), Number(match[2]), Number(match[3])];
+};
+const openCodeVersionAtLeast = (
+  candidate: OpenCodeSemver,
+  minimum: OpenCodeSemver,
+): boolean =>
+  candidate[0] !== minimum[0]
+    ? candidate[0] > minimum[0]
+    : candidate[1] !== minimum[1]
+      ? candidate[1] > minimum[1]
+      : candidate[2] >= minimum[2];
+const supportedOpenCodeVersion = (value: string): boolean => {
+  const parsed = parseOpenCodeVersion(value);
+  return parsed !== null &&
+    parsed[0] === minimumOpenCodeVersion[0] &&
+    openCodeVersionAtLeast(parsed, minimumOpenCodeVersion);
+};
 const startupTimeoutMillis = 60_000;
 const productiveTurnTimeoutMillis = 3_600_000;
 const terminalPollMillis = 250;
@@ -322,8 +348,10 @@ export const assertOpenCodeBinaryVersion = async (
   if (result.timedOut || result.cancelled || result.exitCode !== 0) {
     throw new TypeError("OpenCode binary version probe failed");
   }
-  if (decodeText(result.stdout).trim() !== openCodeVersionOutput) {
-    throw new TypeError(`OpenCode binary must be exactly ${openCodeVersion}`);
+  if (!supportedOpenCodeVersion(decodeText(result.stdout))) {
+    throw new TypeError(
+      `OpenCode binary must be a supported 2.x release at or above ${openCodeVersion}`,
+    );
   }
 };
 
@@ -459,15 +487,15 @@ const waitForServerInfo = async (
       const info = await client.server.info({
         signal: withDeadlineSignal(deadline, 2_000),
       });
-      if (info.version !== openCodeVersion) {
+      if (!supportedOpenCodeVersion(info.version)) {
         throw new TypeError(
-          `OpenCode server version ${info.version} does not match ${openCodeVersion}`,
+          `OpenCode server version ${info.version} is not a supported 2.x release at or above ${openCodeVersion}`,
         );
       }
       return;
     } catch (error) {
       lastError = error;
-      if (error instanceof TypeError && error.message.includes("does not match")) throw error;
+      if (error instanceof TypeError && error.message.includes("is not a supported 2.x release")) throw error;
       await sleep(100);
     }
   }

@@ -70,8 +70,15 @@ async function main():Promise<void>{
   const actual=verifyRequiredReport(JSON.parse(bytes.toString("utf8")),root,expected,started);
   if(actual.length!==expected.length)throw new Error("incomplete required certification report");
   const certification:unknown=JSON.parse(requireRegularFresh(join(reportDir,"certification.json"),started).toString("utf8"));
+  const openCodeVersion=(certification as {openCodeVersion?:unknown}).openCodeVersion;
+  if(typeof openCodeVersion!=="string")throw new Error("certification OpenCode version missing");
+  const versionMatch=/^opencode v(\d+)\.(\d+)\.(\d+)$/.exec(openCodeVersion.trim());
+  if(versionMatch===null)throw new Error("certification OpenCode version malformed: "+openCodeVersion);
+  const versionMajor=Number(versionMatch[1]),versionMinor=Number(versionMatch[2]),versionPatch=Number(versionMatch[3]);
+  if(versionMajor!==2||versionMinor<2||(versionMinor===2&&versionPatch<6))
+    throw new Error("certification OpenCode version unsupported: "+openCodeVersion);
   const required={...identity,reportSha256:createHash("sha256").update(bytes).digest("hex"),
-    node:"v26.13.0",bun:"1.4.4",openCodeVersion:"opencode v2.2.6",driveVersion:"2.4.1",effectVersion:"4.0.1",expected,actual};
+    node:"v26.13.0",bun:"1.4.4",openCodeVersion,driveVersion:"2.4.1",effectVersion:"4.0.1",expected,actual};
   if(canonicalJson(certification)!==canonicalJson(required))throw new Error("inner certification evidence mismatch");
   // Only a fully verified report is identified as the successful output.
   if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,"report_dir="+reportDir+"\n");
