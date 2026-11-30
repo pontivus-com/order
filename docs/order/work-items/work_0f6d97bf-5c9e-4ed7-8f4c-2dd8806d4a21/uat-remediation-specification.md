@@ -206,47 +206,77 @@ One coordinator manages the batches of §4.2. The coordinator is an operating ro
 
 **Reporting.** Per batch: `ADMITTED` or `RETURNED`, the deciding criterion, the exact evidence inspected, and the remaining items. Coordinator verdicts are admission control; they are not technical PASS and not acceptance.
 
-### 4.4 Verification selection and cost discipline
+### 4.4 Verification strategy: bounded module proof, integration at completion
 
-The full ordinary suite is an **integration** suite, not a unit suite: it builds Git repositories, SQLite state and provider processes per test. Running all of it per edit is the wrong instrument and does not scale. Selection is therefore part of the binding method, and running the wrong tier is a process defect even when it passes.
+An implementation edit is proven by the smallest test that owns the changed law. Integration, installed and acceptance proof is a **completion activity**, never a development loop. A run of the wrong level is a process defect even when it passes, because it consumes the only resource the plan cannot recover.
 
-| Tier | Owner files | Purpose | When |
+| Level | Meaning | Cost target | When it runs |
 |---|---|---|---|
-| 0 pure | `core`, `markdown-proposal`, `workbench-presentation`, `required-report` | canonical law, parsing, presentation classification | every edit to the owning module, seconds |
-| 1 effect | `shell`, `sqlite`, `order-migration` | shell/SQLite/migration effects | edits to those owners, under a minute |
-| 2 integration | `daemon` | in-process daemon, HTTP, lifecycle, roles | the affected area only; whole file at a batch gate |
-| 3 transaction | `installer` | real installer transaction, rollback, migration | installer/setup/readiness edits; whole file at a batch gate |
-| 4 sensors | `architecture`, `certification` | scope, ownership, fitness, identity | every commit, seconds |
-| 5 external | `opencode`, productive certification, browser | pinned provider, required identities, rendered UI | batch gate or candidate verification only |
-| 6 required | required-verification entrypoint | the 121 mandatory identities | final candidate only |
+| L0 | pure law: no process, no filesystem, deterministic | seconds, whole level | every edit to the owning module |
+| L1 | bounded effect: one shell/SQLite/sensor owner with real local effects | under a minute per file | edits to that owner |
+| L2 | bounded component: one daemon subsystem in-process, scoped to that subsystem | under two minutes per file | edits to that subsystem |
+| L3 | integrated: installer transaction, pinned provider, rendered browser | minutes | completion only, or a batch that changes that exact boundary |
+| L4 | acceptance: required certification, installed host, QA | hours | final candidate and independent QA only |
 
 Rules:
 
-1. **Default per-edit command** is `node node_modules/vitest/vitest.mjs related <changed files>` or the tier-0/1 file that owns the change. It must finish in seconds.
-2. **Batch gate** is the tier-0..4 files the batch can affect. It is not the whole suite.
-3. **Whole ordinary suite** runs only when a batch is proposed for admission and the coordinator requires a cross-batch signal, and then once.
-4. **Tier 5** runs at batch gate where the batch touches those owners; **tier 6** runs only on the final candidate.
-5. A run whose expected duration exceeds two minutes must name the file, the purpose and the budget before it starts.
-6. Agents receive an explicit file whitelist and a wall-clock budget with the task. An unbounded "run the tests" instruction is a briefing defect by the coordinator.
-7. The installer suite refuses a dirty checkout, so its tier-3 run is scheduled after the commit, never used as an edit loop.
+1. **During implementation, run L0 plus the one L1/L2 file that owns the change.** Nothing else. This is the default and the expectation.
+2. **A batch gate selects only the owning rows.** It does not run L3 or L4. Integration evidence is produced once, at completion, on the exact final candidate.
+3. **L3/L4 are never used to discover whether an edit works.** If an edit can only be judged by L3, the bounded proof is missing and that is the defect to fix.
+4. **Two-minute rule**: any run expected to exceed two minutes names the file, the purpose and the budget before it starts.
+5. **Agents receive a file whitelist and a wall-clock budget.** "Run the tests" is a briefing defect; the coordinator must issue the selected file(s).
+6. **No whole-suite invocation during implementation.** The ordinary suite in one command exists for candidate verification and for the required runner, not for iteration.
+7. **A new test is registered at its level in this section in the same change.** An unregistered test file, or one registered twice, fails the architecture sensor.
+8. **Level is a property of what the test owns, not of its filename.** A test that must stand up the daemon, an installer transaction or a browser is L2/L3 even if it checks one assertion.
+9. **Level-appropriate assertion strength is unchanged.** Moving a test to a faster level never permits a weaker proposition; it moves the proposition to its owning boundary.
+10. **Installer dirty-tree boundary**: L3 installer work is committed before it runs, so it is never the edit loop.
 
-**Module → selection map.** An edit selects the row that owns it, not the suite.
+**Registered test levels.** Canonical, sorted, duplicate-free; the architecture sensor enforces that every test owner appears exactly once.
 
-| Changed production owner | Test selection | Typical cost |
+~~~uat-test-levels
+L0	tests/core.test.ts
+L0	tests/markdown-proposal.test.ts
+L0	tests/markdown-source-formatting.test.ts
+L0	tests/required-report.test.ts
+L0	tests/workbench-presentation.test.ts
+L1	tests/architecture.test.ts
+L1	tests/certification.test.ts
+L1	tests/order-migration.test.ts
+L1	tests/process.test.ts
+L1	tests/shell.test.ts
+L1	tests/sqlite.test.ts
+L2	tests/daemon.test.ts
+L3	tests/browser.spec.ts
+L3	tests/installer.test.ts
+L3	tests/opencode.test.ts
+L4	tests/productive-certification.test.ts
+L4	tests/run-required-gate.ts
+L4	tests/run-required-verification.ts
+~~~
+
+**Investigated defects in the current strategy (B-TEST, required before completion).**
+
+- `tests/daemon.test.ts` holds 109 tests in one 9,134-line file. Vitest parallelises files, not tests, so this single file dominates wall clock (~15 minutes) and makes every daemon edit pay for every subsystem. It must be split into bounded L2 files by subsystem — admission/authority, Settings/activation/readiness, source/documentation, Approval/sign-off, stage/continuation, execution/validation, recovery/cancellation — behind one shared support fixture, with a residual cross-subsystem file registered as L3 and run only at completion.
+- `tests/installer.test.ts` is registered L3 because each test performs a real installer transaction. Only the three named installer constituents are required evidence; the rest is supporting coverage and must not be on any implementation path.
+- `tests/certification.test.ts` mixes cheap source sensors with at least one test that spawns a full coordinator evaluation. It is registered L1 and must stay under a minute; a test that needs a running coordinator belongs in L2.
+- `tests/productive-certification.test.ts` is L4 by definition and must never be invoked to check an edit.
+- The required runner invokes the whole ordinary suite by design; that is the completion instrument and it is why L0–L2 must stay fast.
+
+**Module → bounded selection.** An edit selects the row that owns it, not the suite.
+
+| Changed production owner | Bounded selection | Level |
 |---|---|---|
-| `src/core/{contracts,canonical,governance,authority-selection,lifecycle,work-item-source}.ts` | `tests/core.test.ts`, `tests/architecture.test.ts` | seconds |
-| `src/core/markdown-proposal.ts`, `ui/src/{DocumentChangeView,ProposalReview,workbench-presentation}.tsx?` | `tests/markdown-proposal.test.ts`, `tests/workbench-presentation.test.ts` | seconds |
-| `src/shell/{sqlite,runtime}.ts`, `src/installer.ts` migration | `tests/sqlite.test.ts`, `tests/order-migration.test.ts` | under a minute |
-| `src/shell/{project,setup,repository}.ts`, `src/daemon/settings.ts` | `tests/shell.test.ts`, `tests/installer.test.ts`, `tests/daemon.test.ts -t "repository\|root\|identity\|Settings\|readiness"` | 3–4 min |
-| `src/daemon/{authority,stage,run,coordinator}.ts` | `tests/daemon.test.ts -t "STAGE\|stage\|Run\|Approval\|authority\|context"` | 2–4 min |
-| `src/daemon/{execution,validation}.ts` | `tests/daemon.test.ts -t "V0\|V5\|V6\|BUILDER\|REVIEWER\|REMEDIATOR\|candidate"` | 2–4 min |
-| `src/shell/opencode.ts` | `tests/opencode.test.ts` (pinned provider, tier 5) | minutes |
-| `ui/src/**` | `tests/workbench-presentation.test.ts`, `tests/browser.spec.ts -g "<surface>"` | seconds to minutes |
-| `tests/**` harness owners | `tests/required-report.test.ts`, `tests/architecture.test.ts` | seconds |
-| `docs/**` | `tests/architecture.test.ts`, `tests/certification.test.ts` | seconds |
-| `.github/workflows/**`, `pontivus-order.toml` | `tests/architecture.test.ts`, `tests/certification.test.ts` | seconds |
-
-**Known scaling defect (tracked, B-TEST).** `tests/daemon.test.ts` is one file of 106 integration tests and dominates wall clock because Vitest parallelises files, not tests inside a file. It must be split by concern (admission, Settings/activation, source, Approval, stage/continuation, execution/validation, recovery) behind one shared test-support fixture, so file-level parallelism applies and a batch pays only its own area. Until that split lands, tier 2 is selected by name filter, never wholesale.
+| `src/core/{contracts,canonical,governance,authority-selection,lifecycle,work-item-source}.ts` | `tests/core.test.ts` + `tests/architecture.test.ts` | L0 + L1 |
+| `src/core/markdown-proposal.ts`, `ui/src/{DocumentChangeView,ProposalReview,workbench-presentation}.tsx?` | `tests/markdown-proposal.test.ts`, `tests/workbench-presentation.test.ts` | L0 |
+| `src/shell/{sqlite,runtime}.ts` | `tests/sqlite.test.ts` | L1 |
+| `src/shell/{project,setup,repository}.ts` | `tests/shell.test.ts` | L1 |
+| `src/daemon/settings.ts`, `src/daemon/server.ts` | the Settings/activation L2 file (after the split) | L2 |
+| `src/daemon/{authority,stage,run,coordinator}.ts` | the stage/continuation L2 file (after the split) | L2 |
+| `src/daemon/{execution,validation}.ts` | the execution/validation L2 file (after the split) | L2 |
+| `src/installer.ts`, `src/cli.ts` | `tests/order-migration.test.ts` for migration logic; L3 installer only at completion | L1 / L3 |
+| `src/shell/opencode.ts` | provider contract tests at completion | L3 |
+| `ui/src/**` | `tests/workbench-presentation.test.ts` for logic; rendered proof at completion | L0 / L3 |
+| `tests/**`, `docs/**`, `.github/**`, `pontivus-order.toml` | `tests/architecture.test.ts`, `tests/certification.test.ts` | L1 |
 
 ### Expected source/test surfaces (forecast, not authorized scope)
 
