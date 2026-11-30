@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Bind the final required certification identities to genuine predecessor migration and to the installed Chromium application, so all 121 mandatory named cases have substantive assertion bodies. Source only; no required invocation executed.
+
 - Complete the 17 previously unregistered required certification identities with substantive assertion bodies and supporting harness evidence, including a real model-binding provider fault, exact HTTP ingress guards, genuine frozen-v4 migration/rollback custody and a real pinned-Chromium rendered proposal/rejection scenario. Several identities remain guard/lineage-only where no genuine positive effect could be sourced without execution. Authored source only; no executable verification performed.
 
 - Reconcile the current canonical implementation-contract P7 boundary from the SQLite v4 schema to the productive v5 schema; retained v1–v4 owners and historical sections are unchanged. Source documentation only; no executable verification performed.
