@@ -2406,6 +2406,14 @@ materialRefs = []
         const materialP3 = (context) => context.artifacts
           .filter((artifact) => artifact.authorityLayer === "P3")
           .map((artifact) => artifact.repositoryPath);
+        const boundP3 = (context) => context.artifacts
+          .filter((artifact) => artifact.authorityLayer === "P3")
+          .map((artifact) => ({
+            repositoryPath: artifact.repositoryPath,
+            ref: artifact.orderSource?.ref ?? null,
+            ownerVersion: artifact.orderSource?.ownerVersion ?? null,
+            gitCommit: artifact.orderSource === undefined ? null : artifact.gitCommit,
+          }));
         const materialP2 = current.context.artifacts
           .filter((artifact) => artifact.authorityLayer === "P2")
           .map((artifact) => artifact.repositoryPath);
@@ -2414,21 +2422,29 @@ materialRefs = []
           .map((artifact) => artifact.repositoryPath);
 
         const manifestPath = repositoryRoot + "/pontivus-order.toml";
-        fs.writeFileSync(
-          manifestPath,
-          fs.readFileSync(manifestPath, "utf8").replace(
-            'GW-DOC-LIFECYCLE-CONTEXT-V2 = "docs/lifecycle-context-current.md"\\n',
-            "",
-          ),
+        const withoutProjectMapping = fs.readFileSync(manifestPath, "utf8").replace(
+          'GW-DOC-LIFECYCLE-CONTEXT-V2 = "docs/lifecycle-context-current.md"\\n',
+          "",
         );
-        let blockedBeforeProvider = false;
-        let rejection = "";
-        try {
-          await coord.startStageRun(runtime, currentCreated.id, "INTERACTIVE");
-        } catch (error) {
-          rejection = error instanceof Error ? error.message : String(error);
-          blockedBeforeProvider = coord.listRuns(runtime, currentCreated.id).length === 0;
-        }
+        if (withoutProjectMapping === fs.readFileSync(manifestPath, "utf8"))
+          throw new TypeError("fixture did not remove the project mapping");
+        fs.writeFileSync(manifestPath, withoutProjectMapping);
+        const afterRemoval = await authority.resolveStageContextState(
+          runtime,
+          coord.getWorkItem(runtime, currentCreated.id),
+          "R1",
+        );
+        const started = await coord.startStageRun(
+          runtime,
+          currentCreated.id,
+          "INTERACTIVE",
+        );
+        await Promise.all(
+          [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
+        );
+        const startedRun = coord.getRun(runtime, started.id);
+        const startedEvents = coord.listRunEvents(runtime, started.id);
+        const startedWorkItem = coord.getWorkItem(runtime, currentCreated.id);
         console.log(JSON.stringify({
           p2,
           p3,
@@ -2438,6 +2454,10 @@ materialRefs = []
           retainedMaterialP3,
           currentP3: materialP3(current.context),
           retainedP3: materialP3(retained.context),
+          currentP3Bindings: boundP3(current.context),
+          retainedP3Bindings: boundP3(retained.context),
+          afterRemovalStale: afterRemoval.staleStage,
+          currentP3AfterRemoval: materialP3(afterRemoval.context),
           currentAuthorityRefs: current.context.authority.authorityRefs,
           retainedAuthorityRefs: retained.context.authority.authorityRefs,
           inherited: current.context.authority.inheritedDefaultRuleIds,
@@ -2446,15 +2466,24 @@ materialRefs = []
             currentPrompt.includes("Resolved project authority projection:"),
           retainedPromptHasProjection:
             retainedPrompt.includes("Resolved project authority projection:"),
-          blockedBeforeProvider,
-          rejection,
+          startedStage: startedWorkItem.stage,
+          startedRunStatus: startedRun.status,
+          startedRunClassification: startedRun.terminalClassification,
+          startedFailureDetails: startedEvents
+            .flatMap((event) =>
+              event.event.tag === "PRODUCTIVE_INVOCATION_FAILED" ||
+              event.event.tag === "PROVIDER_FAILED"
+                ? [event.event.detail] : []),
         }));
         database.close();
       `;
       const result = spawnSync("bun", ["-e", script], {
         cwd: root,
         encoding: "utf8",
-        env: process.env,
+        env: {
+          ...process.env,
+          PONTIVUS_ORDER_OPENCODE_BIN: join(state, "missing-opencode"),
+        },
       });
       if (result.status !== 0) {
         throw new Error(`production authority certification failed: ${result.stderr}`);
@@ -2468,14 +2497,30 @@ materialRefs = []
         retainedMaterialP3: { layer: string; sources: string[]; precedence: string[] };
         currentP3: string[];
         retainedP3: string[];
+        currentP3Bindings: Array<{
+          repositoryPath: string;
+          ref: string | null;
+          ownerVersion: string | null;
+          gitCommit: string | null;
+        }>;
+        retainedP3Bindings: Array<{
+          repositoryPath: string;
+          ref: string | null;
+          ownerVersion: string | null;
+          gitCommit: string | null;
+        }>;
+        afterRemovalStale: string | null;
+        currentP3AfterRemoval: string[];
         currentAuthorityRefs: Array<[string, string]>;
         retainedAuthorityRefs: Array<[string, string]>;
         inherited: string[];
         fitness: string[];
         currentPromptHasProjection: boolean;
         retainedPromptHasProjection: boolean;
-        blockedBeforeProvider: boolean;
-        rejection: string;
+        startedStage: string;
+        startedRunStatus: string;
+        startedRunClassification: string | null;
+        startedFailureDetails: string[];
       };
       expect(output.p2).toEqual({
         layer: "p2",
@@ -2497,60 +2542,110 @@ materialRefs = []
       });
       expect(output.materialP2).toEqual(["docs/product-b.md", "docs/product-a.md"]);
       expect(output.retainedP2).toEqual([]);
+      // Project p3 declarations remain reachable for governance, but they are
+      // not materialized: mandatory Order pins resolve from the installed
+      // catalog (SD-03H), and a same-spelled project binding never substitutes.
       expect(output.currentMaterialP3).toEqual({
         layer: "p3",
-        sources: [
-          "docs/lifecycle-context-current.md",
-          "docs/work-lifecycle.md",
-        ],
-        precedence: [
-          "docs/lifecycle-context-current.md",
-          "docs/work-lifecycle.md",
-        ],
+        sources: [],
+        precedence: [],
       });
       expect(output.retainedMaterialP3).toEqual({
         layer: "p3",
-        sources: [
-          "docs/lifecycle-context-v1.md",
-          "docs/work-lifecycle.md",
-        ],
-        precedence: [
-          "docs/lifecycle-context-v1.md",
-          "docs/work-lifecycle.md",
-        ],
+        sources: [],
+        precedence: [],
       });
-      expect(output.currentAuthorityRefs).toContainEqual([
-        "GW-DOC-LIFECYCLE-CONTEXT-V2",
-        "docs/lifecycle-context-current.md",
+      const bindings = (
+        value: typeof output.currentP3Bindings,
+      ) => value.map(({ repositoryPath, ref, ownerVersion }) => ({
+        repositoryPath, ref, ownerVersion,
+      }));
+      expect(bindings(output.currentP3Bindings)).toEqual([
+        {
+          repositoryPath: "docs/requirements/lifecycle-context.v2.md",
+          ref: "GW-DOC-LIFECYCLE-CONTEXT-V2",
+          ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V2",
+        },
+        {
+          repositoryPath: "docs/requirements/lifecycle-context.md",
+          ref: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+          ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+        },
+        {
+          repositoryPath: "docs/requirements/work-lifecycle.v1.md",
+          ref: "GW-DOC-WORK-LIFECYCLE-V1",
+          ownerVersion: "GW-DOC-WORK-LIFECYCLE-V1",
+        },
       ]);
-      expect(output.currentAuthorityRefs).not.toContainEqual([
-        "GW-DOC-LIFECYCLE-CONTEXT-V1",
-        "docs/lifecycle-context-v1.md",
-      ]);
-      expect(output.retainedAuthorityRefs).toContainEqual([
-        "GW-DOC-LIFECYCLE-CONTEXT-V1",
-        "docs/lifecycle-context-v1.md",
-      ]);
-      expect(output.retainedAuthorityRefs).not.toContainEqual([
-        "GW-DOC-LIFECYCLE-CONTEXT-V2",
-        "docs/lifecycle-context-current.md",
+      expect(bindings(output.retainedP3Bindings)).toEqual([
+        {
+          repositoryPath: "docs/requirements/lifecycle-context.v1.md",
+          ref: "GW-DOC-LIFECYCLE-CONTEXT-V1",
+          ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V1",
+        },
+        {
+          repositoryPath: "docs/requirements/lifecycle-context.md",
+          ref: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+          ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+        },
+        {
+          repositoryPath: "docs/requirements/work-lifecycle.v1.md",
+          ref: "GW-DOC-WORK-LIFECYCLE-V1",
+          ownerVersion: "GW-DOC-WORK-LIFECYCLE-V1",
+        },
       ]);
       expect(output.currentP3).toEqual([
-        "docs/lifecycle-context-current.md",
-        "docs/work-lifecycle.md",
+        "docs/requirements/lifecycle-context.v2.md",
+        "docs/requirements/lifecycle-context.md",
+        "docs/requirements/work-lifecycle.v1.md",
       ]);
       expect(output.retainedP3).toEqual([
-        "docs/lifecycle-context-v1.md",
-        "docs/work-lifecycle.md",
+        "docs/requirements/lifecycle-context.v1.md",
+        "docs/requirements/lifecycle-context.md",
+        "docs/requirements/work-lifecycle.v1.md",
+      ]);
+      expect(output.currentP3Bindings.every((value) =>
+        value.ref !== null &&
+        value.ownerVersion !== null &&
+        /^[0-9a-f]{40}$/.test(value.gitCommit ?? "")
+      )).toBe(true);
+      expect(output.retainedP3Bindings.every((value) =>
+        value.ref !== null &&
+        value.ownerVersion !== null &&
+        /^[0-9a-f]{40}$/.test(value.gitCommit ?? "")
+      )).toBe(true);
+      expect(new Set(
+        [...output.currentP3Bindings, ...output.retainedP3Bindings]
+          .map((value) => value.gitCommit),
+      ).size).toBe(1);
+      expect(output.currentP3).not.toContain("docs/lifecycle-context-current.md");
+      expect(output.retainedP3).not.toContain("docs/lifecycle-context-v1.md");
+      // The material authority projection carries only project-sourced
+      // material; no project GW-DOC-* binding substitutes for a catalog pin.
+      expect(output.currentAuthorityRefs).toEqual([
+        ["P1-FCIS-EXT", "AGENTS.md"],
+        ["P1-STRICT", "docs/principles.md"],
+        ["PRODUCT-A", "docs/product-a.md"],
+        ["PRODUCT-B", "docs/product-b.md"],
+      ]);
+      expect(output.retainedAuthorityRefs).toEqual([
+        ["P1-FCIS-EXT", "AGENTS.md"],
+        ["P1-STRICT", "docs/principles.md"],
       ]);
       expect(output.inherited).toContain("GW-P1-FCIS");
       expect(output.inherited).not.toContain("GW-P1-STRICT-TYPING");
       expect(output.fitness).toEqual(["architecture", "test"]);
       expect(output.currentPromptHasProjection).toBe(true);
       expect(output.retainedPromptHasProjection).toBe(true);
-      expect(output.blockedBeforeProvider).toBe(true);
-      expect(output.rejection).toContain(
-        "stage template AuthorityRef is not reachable in R1 context: GW-DOC-LIFECYCLE-CONTEXT-V2",
+      // Removing the tolerated project mapping neither refuses Start Research
+      // nor changes the catalog-backed material.
+      expect(output.afterRemovalStale).toBeNull();
+      expect(output.currentP3AfterRemoval).toEqual(output.currentP3);
+      expect(output.startedStage).toBe("R1");
+      expect(output.startedRunStatus).toBe("FAILED");
+      expect(output.startedFailureDetails.length).toBeGreaterThan(0);
+      expect(output.startedFailureDetails.join("\n")).not.toMatch(
+        /AuthorityRef|mandatory Order authority|authority is unavailable/,
       );
     } finally {
       rmSync(repository, { recursive: true, force: true });
