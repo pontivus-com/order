@@ -28,6 +28,13 @@ export const requiredOpenCodeCaseNames = [
   "upgrades broad v1 target roots from persisted WorkItem repository evidence",
   "executes provider login through exact standalone argv in the private namespace",
 ].map(title => openCodeIntegrationTitle + " " + title);
+export const installerSuite = "tests/installer.test.ts";
+export const requiredInstallerCaseNames = [
+  "commits only after fresh canonical readiness; established incomplete update retains choices",
+  "fresh blocker rolls back actual activated paths without publishing a marker",
+  "interrupted first installation has no admission marker and must pass fresh readiness on retry",
+].map(title => "actual IA25 installer transaction " + title);
+
 export const additionalCaseIds = [
   "PV-BOOT", "PV-AUTH", "PV-SETTINGS", "PV-ACCOUNT", "PV-INTAKE",
   "PV-SOURCE", "PV-GIT", "PV-APPROVAL", "PV-QA", "PV-TASK",

@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Require the three named installer transaction constituents alongside the 98 OC/PV and 20 OpenCode integration identities in the same fresh certification report.
+
 - Construct the installer v4 migration and rollback fixture from the immutable predecessor DDL rather than relabeling a current v5 database.
 
 - Share exact explicit-reference origin selection and signed authority membership across current stage resolution, task admission and criterion observation. Reject wrong-layer, ambiguous or missing signed members without falling back to the installed catalog. Final verification remains outstanding.

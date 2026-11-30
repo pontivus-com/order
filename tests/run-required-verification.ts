@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { captureCandidate, proveRepositoryRoot, resolveHeadCommit } from "../src/shell/repository.ts";
-import { requiredCaseNames, requiredOpenCodeCaseNames } from "./required-case-inventory.ts";
+import { requiredCaseNames, requiredOpenCodeCaseNames, requiredInstallerCaseNames } from "./required-case-inventory.ts";
 import { verifyRequiredReport } from "./required-report.ts";
 
 function requiredEnv(key: string): string {
@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     requireVersion(pkg.version, version, name);
   }
   const expected = [...requiredCaseNames(readFileSync(join(root, "docs/architecture/opencode-integration.md"), "utf8")),
-    ...requiredOpenCodeCaseNames];
+    ...requiredOpenCodeCaseNames, ...requiredInstallerCaseNames];
   writeFileSync(join(reportDir, "expected.json"), JSON.stringify(expected, null, 2));
   if (existsSync(reportPath)) throw new Error("Report path must not pre-exist");
   const started = Date.now();
