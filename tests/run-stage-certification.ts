@@ -42,9 +42,24 @@ if(mode==="--console-parent"){
   console.log(JSON.stringify({candidate:packaged,outcomes}));
   process.exit(0);
 }
-if(mode!==undefined&&mode!=="--console-child")throw new Error("Unknown certification mode");
-const candidate=mode==="--console-child"?candidateSchema.parse(JSON.parse(readFileSync(process.argv[4]!,"utf8"))):await packageCandidate(root,resolve("."));
-if(mode==="--console-child"&&JSON.parse(readFileSync(join(candidate.app,"RELEASE.json"),"utf8")).gitCommit!==candidate.sourceCommit)throw new Error("isolated package identity mismatch");
+if(mode==="--stall-parent"){
+  const packaged=await packageCandidate(root,resolve("."));
+  const descriptor=join(root,"stall-candidate.json"),caseRoot=join(root,"stall");
+  mkdirSync(caseRoot,{mode:0o700});
+  writeFileSync(descriptor,JSON.stringify(packaged),{mode:0o600});
+  const child=Bun.spawn(["unshare","--user","--map-root-user","--pid","--fork","--kill-child=SIGKILL","--mount","--mount-proc",
+    "bun",resolve("tests/run-stage-certification.ts"),caseRoot,"--stall-child",descriptor],{stdout:"pipe",stderr:"inherit"});
+  const deadline=setTimeout(()=>child.kill("SIGKILL"),3_840_000);
+  try{
+    const [output,exit]=await Promise.all([new Response(child.stdout).text(),child.exited]);
+    if(exit!==0)throw new Error("supervised productive stall failed: "+exit);
+    console.log(output.trim());
+  }finally{clearTimeout(deadline);child.kill();await child.exited;}
+  process.exit(0);
+}
+if(mode!==undefined&&mode!=="--console-child"&&mode!=="--stall-child")throw new Error("Unknown certification mode");
+const candidate=mode!==undefined?candidateSchema.parse(JSON.parse(readFileSync(process.argv[4]!,"utf8"))):await packageCandidate(root,resolve("."));
+if(mode!==undefined&&JSON.parse(readFileSync(join(candidate.app,"RELEASE.json"),"utf8")).gitCommit!==candidate.sourceCommit)throw new Error("isolated package identity mismatch");
 const installed=(path:string)=>pathToFileURL(join(candidate.app,path)).href;
 const cli:typeof import("../src/cli.ts")=await import(installed("src/cli.ts"));
 const config:typeof import("../src/shell/config.ts")=await import(installed("src/shell/config.ts"));
@@ -262,8 +277,8 @@ const json=async(method:string,path:string,body?:unknown,expected=200):Promise<u
 const workPath=(id:string)=>"/api/work-items/"+id;
 const events=async(run:Run):Promise<readonly RunEvent[]>=>RunEventSchema.array().parse(await json("GET","/api/runs/"+run.id+"/events"));
 const runs=async(work:WorkItem):Promise<readonly Run[]>=>RunSchema.array().parse(await json("GET",workPath(work.id)+"/runs"));
-const wait=async<T>(label:string,check:()=>Promise<T|null>):Promise<T>=>{
-  const deadline=Date.now()+120_000;
+const wait=async<T>(label:string,check:()=>Promise<T|null>,budget=120_000):Promise<T>=>{
+  const deadline=Date.now()+budget;
   while(Date.now()<deadline){
     const value=await check();if(value!==null)return value;
     await Bun.sleep(100);
@@ -271,14 +286,14 @@ const wait=async<T>(label:string,check:()=>Promise<T|null>):Promise<T>=>{
   throw new Error("Timed out: "+label);
 };
 const currentRun=async(work:WorkItem,run:Run)=>(await runs(work)).find(value=>value.id===run.id)!;
-const waitRun=async(work:WorkItem,run:Run,status:Run["status"])=>
+const waitRun=async(work:WorkItem,run:Run,status:Run["status"],budget=120_000)=>
   wait(status+" for "+run.id,async()=>{
     const value=await currentRun(work,run);
     if(value.status===status)return value;
     if(["FAILED","BLOCKED","CANCELLED","COMPLETED"].includes(value.status))
       throw new Error("Unexpected terminal Run "+JSON.stringify(value)+" events "+JSON.stringify(await events(run)));
     return null;
-  });
+  },budget);
 const waitEvent=async(work:WorkItem,run:Run,tag:RunEvent["event"]["tag"])=>
   wait(tag+" for "+run.id,async()=>{
     const value=(await events(run)).find(event=>event.event.tag===tag);
@@ -295,7 +310,7 @@ const launch=(value:unknown,queued=false)=>{
   const endpoints={ui:"ws://127.0.0.1:"+ui.port,backend:"ws://127.0.0.1:"+backend.port};
   writeFileSync(join(dir,"certification.json"),JSON.stringify({endpoints}));
   ui.stop(true);backend.stop(true);
-  writeFileSync(join(dir,"scenario.json"),JSON.stringify({...scenario,autoSettle:true}));
+  writeFileSync(join(dir,"scenario.json"),JSON.stringify({...scenario,autoSettle:scenario.fault===undefined}));
   if(queued)appendFileSync(join(harness,"case-queue"),name+"\n");
   else writeFileSync(join(harness,"active-case"),name+"\n");
   const child=Bun.spawn(["bun",resolve("tests/opencode-drive-controller.ts")],{
@@ -508,8 +523,8 @@ try{
   // Run isolated failure-origin probes before the happy chain: a failed
   // downstream stage must not masquerade as successful baseline reproduction.
   const providerFailures: Record<string,{run:Run;events:readonly RunEvent[];diagnostics:unknown[];trace:unknown[]}>={};
-  const assertProviderFailure=async(item:WorkItem,run:Run,trace:unknown[]=[])=>{
-    const failed=await waitRun(item,run,"FAILED");
+  const assertProviderFailure=async(item:WorkItem,run:Run,trace:unknown[]=[],budget=120_000)=>{
+    const failed=await waitRun(item,run,"FAILED",budget);
     const history=await events(run);
     const detail=history.find(event=>event.event.tag==="PROVIDER_FAILED");
     assert(failed.terminalClassification==="PROVIDER_FAILURE"&&detail?.event.tag==="PROVIDER_FAILED"&&detail.event.detail.length>0,
@@ -530,6 +545,50 @@ try{
     }
     return {run:failed,events:history,diagnostics,trace};
   };
+  const exerciseTransportFault=async(fault:"disconnect"|"stall")=>{
+    const item=await create("Productive "+fault+" certification");
+    const source=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(item.id)+"/source"));
+    const scenario=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],fault});
+    const run=await begin(item);
+    const tracePath=join(scenario.dir,"requests.jsonl");
+    const requestEvidence=await wait("actual fault request",async()=>{
+      if(!existsSync(tracePath))return null;
+      const rows=readFileSync(tracePath,"utf8").trim().split("\n").map(line=>JSON.parse(line));
+      return rows.find(row=>row.kind==="fault-request")??null;
+    });
+    const failed=await assertProviderFailure(item,run,[],fault==="stall"?3_660_000:120_000);
+    assert(failed.diagnostics.length===1&&failed.run.providerSessionId!==null,"fault lacks exact productive session/diagnostic");
+    const diagnostic=ProviderDiagnosticRecordSchema.parse(failed.diagnostics[0]);
+    if(fault==="stall"){
+      const elapsed=Date.parse(diagnostic.endedAt)-requestEvidence.startedAt;
+      assert(diagnostic.outcome==="TIMEOUT"&&elapsed>=3_590_000&&elapsed<=3_660_000,"production timeout not actually observed: "+JSON.stringify({diagnostic,elapsed}));
+    }else{
+      assert(diagnostic.outcome==="TRANSPORT_ERROR"||diagnostic.outcome==="FAILED","disconnect did not cause a productive provider failure");
+      assert(diagnostic.failurePhase==="TRANSPORT"||diagnostic.failurePhase==="PROVIDER","disconnect failure phase differs");
+    }
+    await wait("retired productive provider",async()=>daemon.coordinator.activeProviders.has(run.id)?null:true);
+    assert((await runs(item)).length===1,"fault silently retried the stage");
+    const after=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(item.id)+"/source"));
+    assert(after.sha256===source.sha256,"fault changed the canonical source");
+    writeFileSync(join(scenario.dir,"fault-observed"),JSON.stringify({run:failed.run.id,outcome:diagnostic.outcome}));
+    writeFileSync(join(scenario.dir,"settle"),"settle\n");
+    const trace=await settle(scenario);
+    assert(trace.filter(row=>row.kind==="fault-request").length===1,"fault request was not unique");
+    const retryCase=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],finalEvents:[{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Fresh retry after provider fault."}]});
+    const retry=await begin(item);
+    const recovered=await waitRun(item,retry,"WAITING_FOR_INPUT");
+    await settle(retryCase);
+    assert(recovered.id!==failed.run.id&&recovered.providerSessionId!==failed.run.providerSessionId&&(await runs(item)).length===2,"recovery did not use one fresh Run/session");
+    const cancelled=RunSchema.parse(await json("POST","/api/runs/"+retry.id+"/cancel",{}));
+    assert(cancelled.status==="CANCELLED","retry not retired");
+    return {...failed,trace,recovered,cancelled,sourceHash:source.sha256,afterHash:after.sha256};
+  };
+  if(mode==="--stall-child"){
+    const stall=await exerciseTransportFault("stall");
+    console.log(JSON.stringify({candidate,stall}));
+  }else{
+  const disconnect=await exerciseTransportFault("disconnect");
+  providerFailures["OC-43"]=disconnect;
   {
     const item=await create("Productive process startup failure");
     const name="case-"+crypto.randomUUID(),dir=join(harness,name);mkdirSync(dir);
@@ -917,6 +976,7 @@ try{
     accountWorkspacePaths,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status,
       switched,switchedRun:switchedRun.run,boundBefore,boundAfter,controlFailureStatus,controlFailureBody,accountControlWorkspaces},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
   console.log(JSON.stringify(observations[0]));
+  }
 }finally{
   try{await daemon.stop();}finally{for(const child of children){child.kill();await child.exited;}}
 }

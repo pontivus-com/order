@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Add actual pinned Drive disconnect and production-duration stall scenario source, with isolated stall supervision, exact durable diagnostic, no-effect and fresh-session recovery assertions. No executable verification performed.
+
 - Separate saved-account observation from model discovery in guided setup; preserve local identity repair during retained provider failures, distinguish missing accounts from empty catalogs, and reprove selected account/model and roots before fresh publication.
 
 - Correct the frozen v4 fixture source syntax, preserve required-gate failure diagnostics in the outer invocation directory, inherit exact candidate and browser environment, and align the current SQLite initialization version.

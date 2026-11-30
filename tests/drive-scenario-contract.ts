@@ -14,6 +14,7 @@ const turnShape = {
   steps: z.array(stepSchema),
   finalEvents: z.array(RunEventPayloadSchema).min(1).default(defaultEvents),
   rawOutput: z.string().optional(),
+  fault: z.enum(["disconnect","stall"]).optional(),
   completion: z.strictObject({
     completion: StageCompletionSchema,
     path: RepositoryPathSchema,
@@ -31,7 +32,10 @@ export const driveScenarioSchema = z.strictObject({
   protectedPaths: z.array(RepositoryPathSchema).default([]),
   instructionPaths: z.array(RepositoryPathSchema).default(["AGENTS.md","nested/AGENTS.md"]),
 }).refine(scenario=>(scenario.role==="STAGE")===(scenario.task===null),"Scenario role/task mismatch")
-  .refine(turn=>!(turn.rawOutput!==undefined&&turn.completion!==undefined),"raw output and completion binding are mutually exclusive");
+  .refine(turn=>!(turn.rawOutput!==undefined&&turn.completion!==undefined),"raw output and completion binding are mutually exclusive")
+  .refine(scenario=>scenario.fault===undefined ? scenario.continuations.every(turn=>turn.fault===undefined) :
+    scenario.steps.length===0&&scenario.continuations.length===0&&scenario.completion===undefined&&scenario.rawOutput===undefined&&!scenario.autoSettle,
+    "fault scenario must be one independently matched non-settling request");
 export type DriveScenario = z.infer<typeof driveScenarioSchema>;
 export type DriveTurn = z.infer<typeof turnSchema>;
 export const completionOutput = (turn:DriveTurn,userText:string):string => {

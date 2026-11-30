@@ -14,6 +14,8 @@ const SimulationConnector = await import(moduleUrl("node_modules/opencode-drive/
 const LlmController = await import(moduleUrl("node_modules/opencode-drive/src/driver/llm-controller.ts"));
 
 const turns=[scenario,...scenario.continuations];
+const faultBudget=scenario.fault==="stall"?3_660_000:60_000;
+let faultStarted:number|null=null;
 const total=turns.reduce((sum,turn)=>sum+turn.steps.length+1,0);
 let observed=0;
 let turnIndex=0;
@@ -68,6 +70,13 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
         Llm.finish("tool-calls"),
       );
     }
+    if(turn.fault!==undefined){
+      faultStarted=Date.now();
+      record({kind:"fault-request",fault:turn.fault,id:request.id,startedAt:faultStarted});
+      turnIndex++; stepIndex=0;
+      return turn.fault==="disconnect" ? LlmController.response(Llm.disconnect()) :
+        LlmController.response(Llm.pause(faultBudget),Llm.disconnect());
+    }
     const output=completionOutput(turn,userText);
     turnIndex++;
     stepIndex=0;
@@ -80,19 +89,27 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
 const program=Effect.scoped(Effect.gen(function*(){
   while(!attached&&Date.now()<deadline){
     const cycle=Effect.scoped(Effect.gen(function*(){
-      const controller=yield* LlmController.make({requestTimeout:60_000,settlementTimeout:60_000});
+      const controller=yield* LlmController.make({requestTimeout:faultBudget,settlementTimeout:faultBudget});
       yield* controller.title(()=>Effect.succeed("Order certification"));
       yield* controller.serve(response);
-      const backend=yield* SimulationConnector.backend(endpoint,{connectTimeout:1_000,requestTimeout:60_000,compatibility:"required"});
+      const backend=yield* SimulationConnector.backend(endpoint,{connectTimeout:1_000,requestTimeout:faultBudget,compatibility:"required"});
       yield* backend.attachTools([]);
       const attachment=yield* controller.attach(backend);
       attached=true;
       yield* Effect.promise(()=>Bun.write(join(harness,"drive-compatible"),"attached\n"));
-      const settleDeadline=Date.now()+150_000;
+      const startupSettlementDeadline=Date.now()+150_000;
       const settlementRequested=()=>existsSync(join(harness,"settle"))||(scenario.autoSettle&&observed===total);
-      while(!settlementRequested()&&Date.now()<settleDeadline)yield* Effect.sleep("10 millis");
+      while(!settlementRequested()&&Date.now()<(faultStarted===null?startupSettlementDeadline:faultStarted+faultBudget))yield* Effect.sleep("10 millis");
       if(!settlementRequested())return yield* Effect.die(new Error("Scenario settlement was not requested"));
-      yield* controller.settle();
+      if(scenario.fault===undefined){
+        yield* controller.settle();
+      }else{
+        // The real Order failure and provider retirement are observed by the
+        // parent before it requests settlement. No model completion is sent.
+        if(!existsSync(join(harness,"fault-observed")))return yield* Effect.die(new Error("fault not observed at product boundary"));
+        yield* attachment.detach();
+        yield* controller.shutdown();
+      }
       if(observed!==total||turnIndex!==turns.length)return yield* Effect.die(new Error("Incomplete native tool scenario"));
       yield* Effect.promise(()=>Bun.write(join(harness,"settled"),"settled\n"));
       yield* attachment.detach();
