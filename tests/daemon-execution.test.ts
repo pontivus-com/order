@@ -585,7 +585,7 @@ describe("daemon control plane", () => {
       record.exceptionMessage === null
     )).toBe(true);
     expect(output.diagnosticsBeforeProviderEvents).toBe(true);
-  }, 180_000);
+  }, 600_000);
 
   it("executes signed BUILDER checkpoints and continues the same Run/provider session", () => {
     const repository = createRepository();

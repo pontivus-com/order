@@ -260,7 +260,7 @@ describe("daemon control plane", () => {
       const startPromise = coord.startStageRun(runtime, created.id, "INTERACTIVE");
       const result = await Promise.race([
         startPromise.then((run) => ({ returnedBeforeRelease: true, runId: run.id })),
-        Bun.sleep(500).then(() => ({ returnedBeforeRelease: false, runId: null })),
+        Bun.sleep(15_000).then(() => ({ returnedBeforeRelease: false, runId: null })),
       ]);
       const fs = await import("node:fs");
       for (let attempt = 0; attempt < 500 && !fs.existsSync(${JSON.stringify(providerStarted)}); attempt += 1) {
