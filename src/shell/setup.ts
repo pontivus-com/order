@@ -388,7 +388,7 @@ const runGuidedSetupInternal = async (
 ): Promise<number> => {
   const allowLegacyUpdate = publication !== undefined;
   const stateRoot = resolveStateRoot(environment);
-  const home = requireSetupHome(environment);
+  requireSetupHome(environment);
   const configured = publication !== undefined
     ? readInstallerConfigForUpgrade(stateRoot, publication.snapshot)
     : readOrderConfigIfPresent(stateRoot);
@@ -601,26 +601,23 @@ const runGuidedSetupInternal = async (
     return true;
   };
   const providerOperation = async <T>(
-    operation: (workspace: string) => Promise<T>,
-    onProviderFailure?: () => T,
+    operation: () => Promise<T>,
   ): Promise<T> => {
     for (;;) {
       // A correction can itself be invalidated while answering another
       // root question. Re-prove the complete repaired set before using it.
       while (await repairStartupDrift()) { /* repeat guided correction */ }
-      const workspace = installerRoots?.repositoryRoots[0] ?? existing?.repositoryRoots[0] ?? home;
       try {
-        return await operation(workspace);
+        return await operation();
       } catch (error) {
         if (await repairStartupDrift()) continue;
-        if (onProviderFailure !== undefined) return onProviderFailure();
         throw error;
       }
     }
   };
   let models = existing === null
     ? []
-    : await providerOperation(() => listAvailableOpenCodeModels(stateRoot, environment), () => []);
+    : await providerOperation(() => listAvailableOpenCodeModels(stateRoot, environment));
   if (installerRoots !== null && models.length > 0) {
     const choice = (await question("Retain saved OpenCode credentials or login again? [retain/login]: ")).trim().toLowerCase();
     if (choice === "login") models = [];
@@ -665,9 +662,8 @@ const runGuidedSetupInternal = async (
   }
 
   if (models.length === 0) {
-    const login = await providerOperation(workspace => loginOpenCodeProviderInteractive(
+    const login = await providerOperation(() => loginOpenCodeProviderInteractive(
       stateRoot,
-      workspace,
       environment,
     ));
     if (login.cancelled) return 130;

@@ -67,6 +67,7 @@ if (
       config.loginRecordPath,
       JSON.stringify({
         argv: args,
+        cwd: process.cwd(),
         HOME: process.env.HOME,
         XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
         XDG_DATA_HOME: process.env.XDG_DATA_HOME,
@@ -1213,17 +1214,17 @@ describe("OpenCode shell", () => {
       const o = await import("./src/shell/opencode.ts");
       const result = await o.loginOpenCodeProviderInteractive(
         ${JSON.stringify(state)},
-        ${JSON.stringify(workspace)},
         process.env,
       );
       console.log(JSON.stringify({ result, record: JSON.parse(await Bun.file(${JSON.stringify(record)}).text()) }));
     `, providerEnvironment(binary)) as {
       result: { exitCode: number };
-      record: { argv: string[]; OPENCODE_DB: string };
+      record: { argv: string[]; cwd: string; OPENCODE_DB: string };
     };
 
     expect(output.result.exitCode).toBe(0);
     expect(output.record.argv).toEqual(["--standalone", "auth", "login"]);
+    expect(output.record.cwd).toBe(join(state, "opencode", "account-control"));
     expect(output.record.OPENCODE_DB).toBe(join(state, "opencode", "opencode.db"));
   });
 
@@ -1721,7 +1722,6 @@ materialRefs = ["AGENTS.md"]
       const o = await import("./src/shell/opencode.ts");
       const result = await o.loginOpenCodeProvider(
         ${JSON.stringify(state)},
-        ${JSON.stringify(workspace)},
         "openai",
         process.env,
       );
@@ -1730,6 +1730,7 @@ materialRefs = ["AGENTS.md"]
 
     const recordValue = JSON.parse(readFileSync(record, "utf8")) as {
       argv: string[];
+      cwd: string;
       HOME: string;
       XDG_CONFIG_HOME: string;
       XDG_DATA_HOME: string;
@@ -1741,6 +1742,7 @@ materialRefs = ["AGENTS.md"]
 
     expect(output).toEqual({ exitCode: 0, cancelled: false });
     expect(recordValue.argv).toEqual(["--standalone", "auth", "login", "openai"]);
+    expect(recordValue.cwd).toBe(join(state, "opencode", "account-control"));
     expect(recordValue.HOME).toBe(join(state, "opencode", "home"));
     expect(recordValue.XDG_CONFIG_HOME).toBe(join(state, "opencode", "config"));
     expect(recordValue.XDG_DATA_HOME).toBe(join(state, "opencode", "data"));

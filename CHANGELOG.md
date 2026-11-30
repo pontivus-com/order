@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Run guided and explicit provider login in the private account-control directory and propagate model observation failures rather than converting them to an empty catalog and triggering login.
+
 - Require productive location integration registration before model discovery, then bound account, skill, MCP and session admission by the original provider startup deadline. Distinguish failed account/model observations from proven missing prerequisites in readiness.
 
 - Require the three named installer transaction constituents alongside the 98 OC/PV and 20 OpenCode integration identities in the same fresh certification report.

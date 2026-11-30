@@ -1740,13 +1740,13 @@ export const runOpenCodeTurn = async (
 
 export const loginOpenCodeProviderInteractive = async (
   stateRoot: string,
-  cwd: string,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
   cancellationSignal?: AbortSignal,
 ): Promise<TerminalProcessResult> => {
   assertNoOpenCodeSystemConfig();
   const binary = resolveOpenCodeBinary(sourceEnvironment);
   const environment = buildOpenCodeEnvironment(stateRoot, sourceEnvironment);
+  const cwd = accountControlWorkspace(stateRoot);
   await assertOpenCodeBinaryVersion(binary, cwd, environment);
   return runTerminalProcess(
     [binary, "--standalone", "auth", "login"],
@@ -1757,7 +1757,6 @@ export const loginOpenCodeProviderInteractive = async (
 };
 export const loginOpenCodeProvider = async (
   stateRoot: string,
-  cwd: string,
   provider: string,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
   cancellationSignal?: AbortSignal,
@@ -1766,6 +1765,7 @@ export const loginOpenCodeProvider = async (
   const canonicalProvider = requireNonEmpty("provider", provider);
   const binary = resolveOpenCodeBinary(sourceEnvironment);
   const environment = buildOpenCodeEnvironment(stateRoot, sourceEnvironment);
+  const cwd = accountControlWorkspace(stateRoot);
   await assertOpenCodeBinaryVersion(binary, cwd, environment);
   return runTerminalProcess(
     [binary, "--standalone", "auth", "login", canonicalProvider],
