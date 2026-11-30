@@ -1,0 +1,67 @@
+---
+{
+  "formatVersion": 1,
+  "id": "work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05",
+  "projectId": "order",
+  "concernIds": [
+    "core",
+    "daemon",
+    "foundation",
+    "shell",
+    "ui",
+    "verification"
+  ],
+  "schemaId": "change-v2"
+}
+---
+# Order 0.6.0 addendum — parallel, context-efficient implementation
+
+<!-- Order template: change-intake-v2; authority: GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V2, GW-DOC-WORK-LIFECYCLE-V1 -->
+
+## Requested outcome
+
+Operator direction (2026-11-30): establish parallel implementation as a mandatory foundational addition to the official Order 0.6.0 implementation scope. Govern it as a separate Change WorkItem and release-campaign addendum, not as an extension of the existing expedited UAT defect-remediation task set and not as an optional later release feature.
+
+Order must efficiently execute multiple approved implementation plans at the same time, and multiple independently executable tasks within each plan at the same time. Both dimensions must operate together, including across configured projects and, where safe, multiple WorkItems against the same repository. The intended outcome is correct, fast implementation and targeted remediation of approved work with minimum sufficient token expenditure; implementation must not itself become the bottleneck. Correctness, approved authority, traceability and evidence must not be traded for speed.
+
+This intake records product intent and the dependency on the preceding UAT remediation. It does not constitute R2 functional design, technical DESIGN, P7 implementation authority, R3 readiness, or approval of a particular scheduling, storage, composition or UI solution.
+
+## Current context
+
+The original 0.6.0 campaign is WorkItem [work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21](../work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/work-request.md). Its original signed implementation artifacts and historical evidence remain unchanged. The existing operator-directed UAT remediation is governed by [PR #92](https://github.com/pontivus-com/order/pull/92) and its dedicated functional requirements, solution design, implementation plan and coverage audit. The operator directs preparatory documentation to travel in the UAT branch and its eventual integration into `release/v0.6.0`; this does not change the T00–T11 product scope, final-only verification/QA cadence or the separate addendum admission boundary below.
+
+The observed pre-remediation release commit is `7c686470756d35a52ea5f13ffaeaef872f63b231`. This is the **intake provenance only**, not the future implementation or design baseline. At intake, PR #92 is an open draft with outstanding final closure; do not infer resolution, acceptance or a final commit from branch names or interim source changes.
+
+Earlier inspection found intentional global single-task admission, eligibility-only task dependencies, full approval-closure materialization for execution context, and singular Workbench execution ownership. These are investigation inputs, not desired-product definitions or claims about the eventual corrected baseline. R1 must reobserve all relevant current authority and actual producer/carrier/consumer paths after UAT closure.
+
+### Mandatory predecessor and release boundary
+
+1. Complete the existing UAT remediation under its own authority: all required findings resolved, permanent owners reconciled, exact-candidate technical verification and installation proof, final independent remediation QA and required operator disposition. Preserve its independent evidence and protected historical artifacts.
+2. Identify the exact accepted and integrated UAT successor on the designated 0.6.0 integration branch. Prove ancestry and correspondence to the actually verified/accepted candidate, including any integration changes and required re-verification. Record the exact commit/tree, applicable current manifest/ref identities, relevant verification/QA evidence and remaining unresolved obligations in R1. A pending or unverified candidate is not an eligible design/implementation baseline.
+3. Reconstruct this addendum's R1/R2/DESIGN/PLAN/R3 against that established baseline and the then-current canonical authority. Preparatory investigation and intake may be recorded now, but no final design admission, sign-off or production implementation may rely on presumed UAT closure. Revalidate affected artifacts if predecessor material changes.
+4. Govern the addendum independently through the normal Change authoring and conformance stages, with its own exact scope, verification, review and approval. Do not assume that the not-yet-implemented concurrent runtime can execute its own enabling work. Use the existing separately governed repository delivery/implementation mechanism where the current runtime lacks a required prerequisite; no manufactured native approval or self-bootstrap.
+5. Completion of existing UAT remediation is not final 0.6.0 product acceptance. Both the existing remediation and this addendum must satisfy their independently governed acceptance obligations, followed by exact integrated release-candidate regression/installation and explicit applicable human acceptance before public 0.6.0 delivery. Retain evidence independently; do not reopen or repeat unchanged proof without material cause.
+
+### Functional outcome boundary to resolve in R2
+
+Operator direction (2026-11-30): require application-wide best-practice workflow prompts and independently editable discipline skills for research, requirements, architecture, planning, UX/UI, engineering, DevOps, documentation and QA/QC, alongside concurrent implementation and context efficiency. Preserve independent future-work customization and actual invocation visibility. [R2](requirements.md) owns the observable delta and exclusions; [DESIGN](solution-design.md) owns realization.
+
+### Required independent document and design outputs
+
+Apply `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` and `GW-DOC-SPECIFICATION-STANDARD` to the independent [R1](research.md), [R2](requirements.md), [DESIGN](solution-design.md), [PLAN](implementation-plan.md) and R3. The predecessor boundary above governs their admission and canonical-owner reconciliation.
+
+## Constraints/non-goals
+
+Apply `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-MINIMUM-CHANGE-V1` within the predecessor/release boundary. This intake grants no implementation, release or version change. R2 owns functional exclusions; DESIGN owns technical alternatives.
+
+## Evidence/references
+
+Resolve current canonical identifiers through the post-UAT `pontivus-order.toml [refs]` before R1/R2/DESIGN/PLAN/R3. The relevant owner inventory to verify includes:
+
+- `GW-DOC-SYSTEM-BRIEF`, `GW-DOC-PRODUCT-IDENTITY`
+- `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1`, `GW-DOC-MINIMUM-CHANGE`, `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`
+- `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, `GW-DOC-WORK-LIFECYCLE`, `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-VALIDATION-STANDARD`, `GW-DOC-PROJECT-GOVERNANCE-INTEGRATION`, `GW-DOC-INSTALLATION-READINESS`
+- `GW-DOC-EXECUTION-CONTROL-PLANE`, `GW-DOC-TECHNICAL-ARCHITECTURE`, `GW-DOC-OPENCODE-INTEGRATION`, `GW-DOC-TECHNICAL-DECISIONS`, `GW-DOC-CANONICAL-CONTRACTS`
+- `GW-DOC-WORKBENCH-UX`, `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE`, `GW-DOC-WORKBENCH-THEME`
+
+Historical investigation inputs: [UAT remediation PR #92](https://github.com/pontivus-com/order/pull/92); pre-remediation release commit `7c686470756d35a52ea5f13ffaeaef872f63b231`; original 0.6.0 WorkItem linked above. Exact successor and current source evidence are deliberately not asserted until predecessor closure.

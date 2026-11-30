@@ -6,6 +6,9 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Define the mandatory post-UAT 0.6.0 parallel execution and governed instruction addendum: concurrent task admission/lifecycle, baseline-independent planning, minimum task context, existing Workbench controls, independently editable workflow prompts/discipline skills and exact invocation evidence. Document implementation and verification scope; no production change or sign-off claimed.
+- Require concise, unique-anchor documentation replacements and complete pre-commit audits, with mandatory atomic Git Data API change sets in remote editing environments.
+
 - Reconstruct the compact Workbench header, guarded Project navigation/switching and exact document-oriented proposal review, preserving safe structured Markdown, exact byte/patch and independent mutation admission.
 - Resolve applicable Order framework authority independently of adopter project authority with source-aware identity, retained pins, immutable custody, project-only mutation/scope and transactional SQLite v4→v5 continuity. Preserve historical signed evidence.
 - Correct operation-specific readiness, guided local Git identity and repository setup/recovery; bind productive provider and account control to pinned location, startup, credential, namespace and session law.
