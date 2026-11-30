@@ -319,6 +319,8 @@ const stageCertification=()=>{
         appearance:z.object({lightSurface:z.string(),darkSurface:z.string(),narrowThemeControl:z.string()}),
         settingsResponsive:z.array(z.string()),workItemResponsive:z.array(z.string()),
         settingsRecovery:z.object({diagnosis:z.string(),connectDisabled:z.boolean(),repositories:z.array(z.string())}),
+        workItemNavigation:z.object({workItemId:z.string(),heading:z.string()}),
+        unsavedGuard:z.object({cancelUrl:z.string(),confirmedProject:z.string().nullable(),searchFocusRestored:z.boolean()}),
         adoption:z.object({adoptedArtifactRefId:z.string(),repositoryPath:z.string(),sha256:z.string(),mutations:z.array(z.string())}),
         rejectionDisposition:z.literal("REJECTED"),rejectionMutations:z.array(z.string()),
         mutationsDuringNavigation:z.array(z.string()),reviewRegionCount:z.number(),reviewAdditionVisible:z.literal(true),
@@ -1393,6 +1395,11 @@ describe(mandatoryTitle, () => {
     expect(observed.appearance.narrowThemeControl).toBe("Theme: System");
     expect(observed.settingsResponsive).toEqual(["medium","narrow","medium"]);
     expect(observed.workItemResponsive).toEqual(["medium","wide","medium"]);
+    expect(observed.workItemNavigation.workItemId).toMatch(/^work_[0-9a-f-]{36}$/);
+    expect(observed.workItemNavigation.heading.length).toBeGreaterThan(0);
+    expect(observed.unsavedGuard.confirmedProject).toBe("other-certification-project");
+    expect(observed.unsavedGuard.searchFocusRestored).toBe(true);
+    expect(new URL(observed.unsavedGuard.cancelUrl).searchParams.get("workItem")).toMatch(/^work_/);
     expect(observed.mutationsDuringNavigation).toEqual([]);
     // Exact structured review rendering and both real decision handlers.
     expect(observed.reviewRegionCount).toBeGreaterThan(0);

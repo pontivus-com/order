@@ -1628,6 +1628,10 @@ CREATE TABLE candidateReviewEvents (
     }).first();
     await row.click();
     await page.getByTestId("work-item-workspace").waitFor({state:"visible",timeout:30_000});
+    const workItemHeading=page.getByTestId("work-item-heading");
+    await workItemHeading.waitFor({state:"visible",timeout:30_000});
+    assert((await workItemHeading.textContent())===work.title,"rendered WorkItem heading differs from the selected queue row");
+    browserObservations.workItemNavigation={workItemId:work.id,heading:await workItemHeading.textContent()};
     const workItemResponsive=[await waitResponsive("workbench-workitem-shell","medium")];
     await page.setViewportSize({width:1400,height:800});
     workItemResponsive.push(await waitResponsive("workbench-workitem-shell","wide"));
@@ -1659,9 +1663,11 @@ CREATE TABLE candidateReviewEvents (
     await page.getByRole("alertdialog",{name:"Discard unsaved Markdown?"}).getByRole("button",{name:"Discard unsaved changes"}).click();
     await queue.waitFor({state:"visible",timeout:30_000});
     await page.getByTestId("workbench-search").locator("input").waitFor({state:"visible",timeout:30_000});
-    assert(await page.getByTestId("workbench-search").locator("input").evaluate(node=>document.activeElement===node),
-      "dirty confirm did not restore queue search focus");
+    const searchFocusRestored=await page.getByTestId("workbench-search").locator("input").evaluate(node=>document.activeElement===node);
+    assert(searchFocusRestored,"dirty confirm did not restore queue search focus");
     assert(new URL(page.url()).searchParams.get("project")===browserOther,"dirty confirm did not complete project switch");
+    browserObservations.unsavedGuard={cancelUrl:editsUrl,confirmedProject:new URL(page.url()).searchParams.get("project"),
+      searchFocusRestored};
     browserObservations.mutationsDuringNavigation=[...browserMutations];
     const mutationsDuringNavigation=browserMutations.slice();
     assert(mutationsDuringNavigation.length===0,"unsaved navigation issued an HTTP mutation");
