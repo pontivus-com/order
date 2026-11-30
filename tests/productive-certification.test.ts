@@ -270,7 +270,7 @@ const stageCertification=()=>{
     restart:z.object({interrupted:RunSchema,interruptedEvents:z.array(RunEventSchema),retry:RunSchema}),
     account:z.object({blockedAccounts:OpenCodeAccountStateSchema,activeRejections:z.array(z.number()),renamed:OpenCodeAccountStateSchema,removed:OpenCodeAccountStateSchema,unready:InstallationReadinessSchema,missingAccountStatus:z.number(),
       switched:OpenCodeAccountStateSchema,switchedRun:RunSchema,boundBefore:z.string(),boundAfter:z.string(),
-      controlFailureStatus:z.number(),controlFailureBody:z.string(),accountControlWorkspaces:z.array(z.string()).min(1)}),
+      controlFailureStatus:z.number(),controlFailureBody:z.string(),observationFailureReadiness:InstallationReadinessSchema,missingAccountFailure:z.object({code:z.string(),message:z.string()}),accountControlWorkspaces:z.array(z.string()).min(1)}),
     execution:z.object({executionHistory:z.array(z.object({run:RunSchema,events:z.array(RunEventSchema)})),stages:z.array(z.string()).length(8),qaHistory:z.array(CandidateReviewEventSchema),accepted:CandidateReviewEventSchema,prematureStatus:z.number(),staleSubmitStatus:z.number(),duplicateAcceptStatus:z.number(),copyValue:z.string(),targetValue:z.string()}),
   }).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
   return result;
@@ -293,7 +293,7 @@ const controlledAccountEvidence=()=>{
       renamed:OpenCodeAccountStateSchema,selected:OpenCodeAccountStateSchema,readiness:InstallationReadinessSchema,waiting:RunSchema,
       bound:z.string(),before:OpenCodeAccountStateSchema,after:OpenCodeAccountStateSchema,rejected:z.array(z.number()),
       stopped:RunSchema,removed:OpenCodeAccountStateSchema,accountWorkspaces:z.array(z.string()).min(1),
-      observations,providerObservations:z.array(z.record(z.string(),z.unknown())),nativeResults:z.array(z.object({id:z.string(),content:z.string()})),productiveRequestCount:z.literal(3)}),
+      observations,providerObservations:z.array(z.record(z.string(),z.unknown())),nativeResults:z.array(z.object({id:z.string(),content:z.string()})),authorityContent:z.array(z.object({id:z.string(),sha256:z.string()})).min(1),productiveRequestCount:z.literal(3)}),
     z.object({scenario:z.literal("foreign-origin"),status:z.literal(409),code:z.literal("CURRENT_STATE_CONFLICT"),observations}),
   ])}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
 };
@@ -312,6 +312,14 @@ describe(mandatoryTitle, () => {
     expect(observed).toHaveLength(1);
     expect(observed[0]).toMatchObject({session:{id:proof.waiting.providerSessionId,model:{providerID:"certification-local",id:"order-protocol-model"}},entries:[]});
     expect(proof.providerObservations.findIndex(row=>row.kind==="skill-visible")).toBeLessThan(proof.providerObservations.findIndex(row=>row.kind==="first-prompt-observation"));
+  },1_520_000);
+  it("OC-70",()=>{
+    const proof=accountProtocol().outcomes[0];
+    expect(proof.nativeResults).toContainEqual({id:"order-controlled-skill",content:expect.stringContaining("ORDER_CERTIFIED_CONSOLE_LIBRARY_SKILL")});
+    expect(proof.observations.some(row=>row.kind==="console-config")).toBe(true);
+    expect(proof.observations.some(row=>row.kind==="skill-bundle")).toBe(true);
+    expect(proof.authorityContent.length).toBeGreaterThan(0);
+    expect(proof.productiveRequestCount).toBe(3);
   },1_520_000);
   it("PV-ACCOUNT",()=>{
     const [proof,foreign]=accountProtocol().outcomes;
@@ -786,7 +794,8 @@ describe(mandatoryTitle, () => {
     const proof=stageEvidence().account;
     expect(proof.unready.ready).toBe(false);
     expect(proof.unready.blockers).toContain("OPENCODE_ACCOUNT_REQUIRED");
-    expect(proof.missingAccountStatus).toBeGreaterThanOrEqual(400);
+    expect(proof.missingAccountStatus).toBe(409);
+    expect(proof.missingAccountFailure).toEqual({code:"CURRENT_STATE_CONFLICT",message:expect.stringContaining("OPENCODE_ACCOUNT_REQUIRED")});
   },920_000);
   for(const id of ["OC-46","OC-51"] as const)it(id,()=>{
     const proof=stageEvidence().restart;
@@ -799,12 +808,15 @@ describe(mandatoryTitle, () => {
     const proof=stageEvidence().account;
     expect(proof.blockedAccounts.activeAccountId).not.toBeNull();
     expect(proof.blockedAccounts.mutationBlockers).toContain("ACTIVE_RUN");
-    expect(proof.activeRejections.every(status=>status>=400)).toBe(true);
+    expect(proof.activeRejections).toEqual([409,409,409,409]);
   },920_000);
   it("OC-55",()=>{
     const proof=stageEvidence().account;
-    expect(proof.controlFailureStatus).toBeGreaterThanOrEqual(400);
-    expect(proof.controlFailureBody).not.toMatch(/unresolved.*AGENTS|instruction.*admission/i);
+    expect(proof.controlFailureStatus).toBe(409);
+    expect(JSON.parse(proof.controlFailureBody)).toMatchObject({code:"CURRENT_STATE_CONFLICT",message:expect.stringMatching(/OpenCode (exited|stdout closed|server readiness|startup)/)});
+    expect(proof.observationFailureReadiness.blockers).toContain("OPENCODE_ACCOUNT_OBSERVATION_FAILED");
+    expect(proof.observationFailureReadiness.blockers).not.toContain("OPENCODE_ACCOUNT_REQUIRED");
+    expect(proof.observationFailureReadiness.blockers).not.toContain("MODEL_INVALID");
     expect(new Set(proof.accountControlWorkspaces).size).toBe(1);
     expect(proof.accountControlWorkspaces[0]).toMatch(/\/opencode\/account-control$/);
     expect(proof.renamed.activeAccountId).toBe(proof.boundBefore);
@@ -812,7 +824,7 @@ describe(mandatoryTitle, () => {
   it("OC-71",()=>{
     const result=stageEvidence(),proof=result.account;
     expect(proof.activeRejections).toHaveLength(4);
-    expect(proof.activeRejections.every(status=>status>=400)).toBe(true);
+    expect(proof.activeRejections).toEqual([409,409,409,409]);
     expect(proof.boundBefore).toBe(proof.blockedAccounts.activeAccountId);
     expect(proof.boundAfter).toBe(proof.switched.activeAccountId);
     expect(proof.boundAfter).not.toBe(proof.boundBefore);

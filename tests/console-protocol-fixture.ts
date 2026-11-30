@@ -268,9 +268,9 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
               const destination=new URL(incoming.pathname+incoming.search,endpoint);
               const auth=request.headers.get("authorization");
               if(!auth?.startsWith("Basic "))throw new Error("unauthenticated scheduling observation");
-              const readNative=async(path:string)=>{
+              const readNative=async(path:string,observationDeadline=deadline)=>{
                 const response=await fetch(new URL(path,endpoint),{headers:{Authorization:auth,Accept:"application/json"},
-                  redirect:"manual",signal:AbortSignal.timeout(Math.max(1,deadline-Date.now()))});
+                  redirect:"manual",signal:AbortSignal.timeout(Math.max(1,observationDeadline-Date.now()))});
                 if(!response.ok)throw new Error("actual provider observation failed: "+path+" "+response.status);
                 return response.json();
               };
@@ -288,12 +288,13 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
               const prompt=/^\/api\/session\/([^/]+)\/prompt$/.exec(incoming.pathname);
               if(request.method==="POST"&&prompt&&!firstPrompt){
                 const id=prompt[1]!;
-                const session=sessionSchema.parse(await readNative("/api/session/"+id));
-                const entries=z.object({data:z.array(z.unknown())}).parse(await readNative("/api/experimental/session/"+id+"/instructions/entries"));
+                const promptDeadline=Date.now()+10_000;
+                const session=sessionSchema.parse(await readNative("/api/session/"+id,promptDeadline));
+                const entries=z.object({data:z.array(z.unknown())}).parse(await readNative("/api/experimental/session/"+id+"/instructions/entries",promptDeadline));
                 if(session.id!==id||session.model.providerID!==consoleModel.providerID||session.model.id!==consoleModel.id||entries.data.length!==0)
                   throw new Error("fresh productive binding or instruction inventory differs");
                 if(!skillObserved||!session.permissions.some(rule=>rule.action==="skill"&&rule.resource==="order-proof-skill"&&rule.effect==="allow")||
-                    !session.permissions.some(rule=>rule.action==="order_proof_*"&&rule.resource==="*"&&rule.effect==="allow"))
+                    !session.permissions.some(rule=>rule.action==="order-proof_*"&&rule.resource==="*"&&rule.effect==="allow"))
                   throw new Error("exact admitted contribution permission missing");
                 record({kind:"first-prompt-observation",session,entries:entries.data});
                 firstPrompt=true;

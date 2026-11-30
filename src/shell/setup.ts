@@ -469,6 +469,7 @@ const runGuidedSetupInternal = async (
 
   const completeIdentityAdmission = async (
     config: OrderConfig, publish: () => void | Promise<void>,
+    preparePublication: () => void | Promise<void> = () => {},
   ): Promise<number> => {
     // Establish local attribution only after the operator sees the exact root
     // and the observed/proposed values; established recovery remains nonmutating.
@@ -505,6 +506,7 @@ const runGuidedSetupInternal = async (
         identities.push([root,before,written]);
         observedIdentities.set(root, written);
       }
+      await preparePublication();
       // Earlier roots may have changed while the operator was answering
       // questions about later roots. Never publish a stale admission.
       for (const [root, admitted] of observedIdentities) {
@@ -765,7 +767,9 @@ const runGuidedSetupInternal = async (
     : OrderConfigSchema.parse({
         version: 4, model: selectedModel, repositoryRoots, referenceRoots,
       });
-  const identityResult = await completeIdentityAdmission(config, async () => {
+  const identityResult = await completeIdentityAdmission(config, () => {
+    writeOrderConfig(stateRoot, config, publication);
+  }, async () => {
     const currentAccount = await observeAccount();
     if (currentAccount?.id !== account?.id || currentAccount === undefined)
       throw new TypeError("OPENCODE_ACCOUNT_REQUIRED: selected account changed during setup");
@@ -778,7 +782,6 @@ const runGuidedSetupInternal = async (
     if (JSON.stringify(exact) !== JSON.stringify(config))
       throw new TypeError("configured root identity changed during setup");
     await loadConfiguredProjects(config.repositoryRoots);
-    writeOrderConfig(stateRoot, config, publication);
   });
   if (identityResult !== 0) return identityResult;
   writeStdout(

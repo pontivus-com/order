@@ -134,8 +134,8 @@ if(mode==="--console-child"){
     }
     if(step===2){
       result(callSkill,consoleSkillMarker);
-      assert(message.tools?.some(tool=>tool.function.name==="order_proof_echo"),"admitted native MCP tool not advertised");
-      return controlledModelSse(crypto.randomUUID(),{tool:"order_proof_echo",callId:callMcp,args:{text:"controlled native proof"}});
+      assert(message.tools?.some(tool=>tool.function.name==="order-proof_echo"),"admitted native MCP tool not advertised");
+      return controlledModelSse(crypto.randomUUID(),{tool:"order-proof_echo",callId:callMcp,args:{text:"controlled native proof"}});
     }
     assert(step===3,"unexpected productive model exchange");
     result(callMcp,consoleMcpResultMarker);
@@ -228,6 +228,16 @@ if(mode==="--console-child"){
         assert(history.some(row=>row.event.tag==="HUMAN_INPUT_REQUESTED"&&row.event.question===question),"actual model response was not persisted");
         const bound=daemon.coordinator.activeProviders.get(run.id)?.trustedAccountId;
         assert(bound===first.id,"session not bound to selected actual identity");
+        const artifacts=ArtifactRefSchema.array().parse(await json("GET","/api/work-items/"+item.id+"/artifacts"));
+        const authorityContent=[];
+        for(const artifact of artifacts.filter(row=>row.role==="GOVERNANCE"||row.role==="PROJECT_MANIFEST")){
+          const response=await request("GET","/api/artifacts/"+artifact.id+"/content");
+          assert(response.status===200,"exact admitted authority unavailable");
+          const text=await response.text();
+          assert(![consoleInstructionMarker,consoleSkillMarker,consoleMcpInstructionMarker].some(marker=>text.includes(marker)),"provider context promoted to canonical authority");
+          authorityContent.push({id:artifact.id,sha256:artifact.sha256});
+        }
+        assert(authorityContent.length>0,"no canonical authority observed");
         const before=await accountState();
         assert(before.mutationBlockers.includes("ACTIVE_RUN"),"active account mutation blocker absent");
         const rejected=[];
@@ -238,7 +248,8 @@ if(mode==="--console-child"){
           ["POST",loginPath,{label:"Forbidden login"}],
         ] as const){
           const response=await request(method,path,body);
-          assert(response.status===409,"active account mutation admitted: "+method+" "+path);
+          const failure=z.object({code:z.string(),message:z.string()}).parse(await response.json());
+          assert(response.status===409&&failure.code==="CURRENT_STATE_CONFLICT"&&failure.message.includes("ACTIVE_RUN"),"active account mutation was not rejected by exact owner: "+method+" "+path);
           rejected.push(response.status);
         }
         const after=await accountState();
@@ -256,7 +267,7 @@ if(mode==="--console-child"){
         assert(fixture.observations.filter(row=>row.kind==="native-tool:order-proof"&&row.detail==="controlled native proof").length===1,"native MCP effect absent or duplicated");
         const accountWorkspaces=readFileSync(join(harness,"account-control-workspaces"),"utf8").trim().split("\n");
         assert(accountWorkspaces.length>0&&accountWorkspaces.every(workspace=>workspace===join(state,"opencode","account-control")),"account control escaped private workspace");
-        console.log(JSON.stringify({scenario,initial,first,second,renamed,selected,readiness,waiting,bound,before,after,rejected,stopped,removed,accountWorkspaces,providerObservations,nativeResults,observations:fixture.observations,productiveRequestCount:productiveRequests.length}));
+        console.log(JSON.stringify({scenario,initial,first,second,renamed,selected,readiness,waiting,bound,before,after,rejected,stopped,removed,accountWorkspaces,providerObservations,nativeResults,authorityContent,observations:fixture.observations,productiveRequestCount:productiveRequests.length}));
       }
     }finally{await daemon.stop();}
   }finally{fixture.stop();}
@@ -938,8 +949,12 @@ try{
     request("DELETE",accountUrl,{expectedActiveAccountId:accountId}),
     request("POST","/api/opencode/accounts/login",{label:"Blocked account"}),
     request("PATCH",accountUrl,{label:"Blocked rename"}),
-  ]).then(responses=>responses.map(response=>response.status));
-  assert(activeRejections.every(status=>status>=400),"active Run allowed account mutation");
+  ]).then(responses=>Promise.all(responses.map(async response=>{
+    const failure=z.object({code:z.string(),message:z.string()}).parse(await response.json());
+    assert(response.status===409&&failure.code==="CURRENT_STATE_CONFLICT"&&failure.message.includes("ACTIVE_RUN"),"active account mutation bypassed its owner");
+    return response.status;
+  })));
+  assert(activeRejections.length===4,"active Run rejection proof incomplete");
   assert((await accountState()).activeAccountId===accountId&&
     daemon.coordinator.activeProviders.get(restart.run.id)?.trustedAccountId===boundBefore,
     "blocked mutation altered active integration");
@@ -972,10 +987,14 @@ try{
   writeFileSync(join(harness,"account-control-failure"),"fault\n");
   let controlFailureStatus:number;
   let controlFailureBody:string;
+  let observationFailureReadiness:ReturnType<typeof InstallationReadinessSchema.parse>;
   try{
     const response=await request("GET","/api/opencode/accounts");
     controlFailureStatus=response.status;controlFailureBody=await response.text();
-    assert(controlFailureStatus>=400&&!/unresolved.*AGENTS|instruction.*admission/i.test(controlFailureBody),"account control fault mislabeled as project admission");
+    const failure=z.object({code:z.string(),message:z.string()}).parse(JSON.parse(controlFailureBody));
+    assert(controlFailureStatus===409&&failure.code==="CURRENT_STATE_CONFLICT"&&/OpenCode (exited|stdout closed|server readiness|startup)/.test(failure.message),"account control fault mislabeled as project admission");
+    observationFailureReadiness=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
+    assert(!observationFailureReadiness.ready&&observationFailureReadiness.blockers.includes("OPENCODE_ACCOUNT_OBSERVATION_FAILED")&&!observationFailureReadiness.blockers.includes("OPENCODE_ACCOUNT_REQUIRED")&&!observationFailureReadiness.blockers.includes("MODEL_INVALID"),"account observation failure confused with absent prerequisites");
     assert(JSON.stringify(await runs(restart.item))===runsBeforeControlFailure,"account control fault mutated Run history");
   }finally{rmSync(join(harness,"account-control-failure"));}
   assert((await accountState()).activeAccountId===accountId,"account control did not recover exact selected identity");
@@ -993,14 +1012,15 @@ try{
   assert(!unready.ready&&unready.blockers.includes("OPENCODE_ACCOUNT_REQUIRED"),"missing account readiness not exposed");
   const missingAccount=await create("Research without ready Console account");
   const missingAccountResponse=await request("POST",workPath(missingAccount.id)+"/runs",{mode:"INTERACTIVE"});
-  assert(missingAccountResponse.status>=400&&(await runs(missingAccount)).length===0,"missing account admitted productive Run");
+  const missingAccountFailure=z.object({code:z.string(),message:z.string()}).parse(await missingAccountResponse.json());
+  assert(missingAccountResponse.status===409&&missingAccountFailure.code==="CURRENT_STATE_CONFLICT"&&missingAccountFailure.message.includes("OPENCODE_ACCOUNT_REQUIRED")&&(await runs(missingAccount)).length===0&&WorkItemSchema.parse(await json("GET",workPath(missingAccount.id))).stage==="IDEA","missing account did not reject through exact readiness owner");
   observations.push({candidate,readiness,setupExit,stageResults,work:finalWork,failureCases,providerFailures,
     auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status,
       unauthorizedToken:unauthorizedToken.status,invalidToken:invalidToken.status,invalidReadiness:invalidReadiness.status,bearerWork:bearerWork.status,
       expired:expiredStatus,bearerReadiness:bearerReadiness.status,browserOnlyToken:browserOnlyToken.status,browserReady:browserReadiness.ready},
     settingsProof,sourceProof,gitProof,activeMutationProof,currentDocuments,allDocuments,approvalProof,missingAuthorityStatus,staleQaObservation:staleQaObservation.status,
     accountWorkspacePaths,restart:{interrupted,interruptedEvents,retry},account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status,
-      switched,switchedRun:switchedRun.run,boundBefore,boundAfter,controlFailureStatus,controlFailureBody,accountControlWorkspaces},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
+      switched,switchedRun:switchedRun.run,boundBefore,boundAfter,controlFailureStatus,controlFailureBody,observationFailureReadiness,missingAccountFailure,accountControlWorkspaces},recorded,signoff,approval,tasks,execution:{firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),targetValue:readFileSync(join(target,"src/value.ts"),"utf8")},ignoredStillExists:existsSync(join(target,ignored))});
   console.log(JSON.stringify(observations[0]));
   }
 }finally{
