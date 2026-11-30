@@ -66,29 +66,10 @@ if [[ "${1:-}" == "serve" ]]; then
   export OPENCODE_DRIVE=certification
   export DRIVE_REGISTRY_DIR="${root}"
 
-  primed=0
-  "${real}" "$@" | while IFS= read -r line; do
-    if [[ "${primed}" -eq 0 && "${line}" =~ (http://127\.0\.0\.1:[0-9]+) ]]; then
-      endpoint="${BASH_REMATCH[1]}"
-      curl --fail --silent --show-error --max-time 15 -u "opencode:${OPENCODE_PASSWORD}" \
-        --get \
-        --data-urlencode "location[directory]=${PWD}" \
-        "${endpoint}/api/integration/opencode" \
-        >/dev/null
-      deadline=$((SECONDS + 30))
-      until [[ -s "${root}/drive-compatible" ]]; do
-        if (( SECONDS >= deadline )); then
-          echo "Drive attachment deadline exceeded" >&2
-          exit 91
-        fi
-        sleep 0.1
-      done
-      test "$(cat "${root}/drive-compatible")" = attached
-      primed=1
-    fi
-    printf '%s\n' "${line}"
-  done
-  exit "${PIPESTATUS[0]}"
+  # Pass the actual provider endpoint through immediately. Only Order may
+  # activate the productive location; the controller independently attaches
+  # to the published Drive registry as it becomes available.
+  exec "${real}" "$@"
 fi
 
 exec "${real}" "$@"
