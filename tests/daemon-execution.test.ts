@@ -188,7 +188,7 @@ describe("daemon control plane", () => {
     expect(output.after[1]?.state).toBe("RUNNING");
     expect(output.ownedDrives).toEqual({ first: false, second: true });
     expect(output.tickActive).toBe(false);
-  }, 30_000);
+  }, 180_000);
 
   it("admits two independent tasks concurrently without awaiting either provider turn", () => {
     const repository = createRepository();

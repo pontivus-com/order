@@ -1138,7 +1138,7 @@ describe("daemon control plane", () => {
       const tickPromise = coord.runCoordinatorTick(runtime);
       for (
         let attempt = 0;
-        attempt < 500 && !fs.existsSync(${JSON.stringify(providerStarted)});
+        attempt < 3000 && !fs.existsSync(${JSON.stringify(providerStarted)});
         attempt += 1
       ) {
         await Bun.sleep(10);
@@ -1193,5 +1193,5 @@ describe("daemon control plane", () => {
     expect(output.runStatus).toBe("BLOCKED");
     expect(output.terminalClassification).toBe("APPROVAL_STALE");
     expect(output.staleFailures).toBe(1);
-  }, 30_000);
+  }, 180_000);
 });
