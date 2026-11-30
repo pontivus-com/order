@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Tighten F05 functional and candidate solution design: separate discipline methods and per-category workflow assignments, deterministic existing concern selection, bounded editable configuration, retained causal method bindings and actual prompt evidence, two existing Settings extensions, explicit exclusions and qualification gates. No production change.
+
 - Screen external discipline skill prior art for F05 and record reuse/adapt/original/reject, licensing, exact provenance, governed capability and matched evaluation obligations. No skill installation or runtime change.
 
 - Clarify F05 loose coupling: independent discipline skill ownership and workflow-owned one-way references, separate Settings management surfaces and immutable invocation inspection. No runtime change.
