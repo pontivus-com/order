@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Add substantive preparatory research, functional requirements, candidate solution design and implementation work-package/verification drafts for the separate 0.6.0 parallel implementation addendum, including explicit producer/carrier/consumer integration closure and complete Workbench scope. Final design admission and exact signed PLAN remain blocked on the accepted post-UAT baseline; no implementation or executable proof implied.
+
 - Establish a separately governed 0.6.0 parallel, context-efficient implementation addendum as a mandatory product acceptance prerequisite after verified UAT remediation; require independent functional design, solution design, implementation specification, complete Workbench integration and efficiency certification. Intake only; no runtime change or approval implied.
 
 - Keep native keyboard focus within the visible workflow-rail scrollport at constrained widths using the existing rail stylesheet; preserve cell geometry, manual scrolling and historical/current selection semantics.
