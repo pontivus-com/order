@@ -1,7 +1,7 @@
 // Test-only external effect owner for SD-07F.1/2. The production provider,
 // client, origin, TLS verification and native tool execution remain unchanged.
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 
@@ -231,3 +231,98 @@ export const controlledModelSse=(id:string,output:Readonly<{text:string}>|Readon
     +chunk({},tool?"tool_calls":"stop")+"data: [DONE]\n\n";
   return new Response(body,{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache"}});
 };
+
+// Positive-only timing listener: Order still performs real startup,
+// location activation and model discovery. The listener only schedules the
+// first actual skill read and observes the exact fresh session before prompt.
+export const runConsoleSchedulingListener=async(scratch:string,binary:string,argv:readonly string[]):Promise<number>=>{
+  const record=(value:unknown)=>appendFileSync(join(scratch,"provider-observations.jsonl"),JSON.stringify(value)+"\n");
+  const child=Bun.spawn([binary,...argv],{stdout:"pipe",stderr:"inherit",stdin:"ignore"});
+  let proxy:ReturnType<typeof Bun.serve>|undefined;
+  let failure:unknown;
+  const deadline=Date.now()+60_000;
+  const inventorySchema=z.object({data:z.array(z.object({id:z.string(),content:z.string()}))});
+  const sessionSchema=z.object({id:z.string(),model:z.object({providerID:z.string(),id:z.string()}),
+    permissions:z.array(z.object({action:z.string(),resource:z.string(),effect:z.string()}))});
+  const onSignal=()=>child.kill();
+  process.on("SIGTERM",onSignal);process.on("SIGINT",onSignal);
+  try{
+    const reader=child.stdout.getReader();
+    const decoder=new TextDecoder();
+    let pending="",skillObserved=false,firstPrompt=false;
+    const drain=async()=>{
+      for(;;){
+        const {done,value}=await reader.read();if(done)break;
+        pending+=decoder.decode(value,{stream:true});
+        let end:number;
+        while((end=pending.indexOf("\n"))>=0){
+          const line=pending.slice(0,end).replace(/\r$/,"");pending=pending.slice(end+1);
+          const native=/^server listening on (http:\/\/127\.0\.0\.1:[0-9]+)$/.exec(line);
+          if(!native){process.stdout.write(line+"\n");continue;}
+          if(proxy)throw new Error("duplicate native provider endpoint");
+          const endpoint=new URL(native[1]!);
+          if(endpoint.port===""||endpoint.hostname!=="127.0.0.1")throw new Error("invalid native provider endpoint");
+          proxy=Bun.serve({hostname:"127.0.0.1",port:0,async fetch(request){
+            try{
+              const incoming=new URL(request.url);
+              const destination=new URL(incoming.pathname+incoming.search,endpoint);
+              const auth=request.headers.get("authorization");
+              if(!auth?.startsWith("Basic "))throw new Error("unauthenticated scheduling observation");
+              const readNative=async(path:string)=>{
+                const response=await fetch(new URL(path,endpoint),{headers:{Authorization:auth,Accept:"application/json"},
+                  redirect:"manual",signal:AbortSignal.timeout(Math.max(1,deadline-Date.now()))});
+                if(!response.ok)throw new Error("actual provider observation failed: "+path+" "+response.status);
+                return response.json();
+              };
+              if(request.method==="GET"&&incoming.pathname==="/api/skill"&&!skillObserved){
+                record({kind:"skill-read-arrived"});
+                for(;;){
+                  if(Date.now()>=deadline)throw new Error("actual skill never became visible before startup deadline");
+                  const data=inventorySchema.parse(await readNative(incoming.pathname+incoming.search)).data;
+                  const skill=data.find(row=>row.id==="order-proof-skill"&&row.content.includes(consoleSkillMarker));
+                  if(skill){record({kind:"skill-visible",id:skill.id});break;}
+                  await Bun.sleep(50);
+                }
+                skillObserved=true;
+              }
+              const prompt=/^\/api\/session\/([^/]+)\/prompt$/.exec(incoming.pathname);
+              if(request.method==="POST"&&prompt&&!firstPrompt){
+                const id=prompt[1]!;
+                const session=sessionSchema.parse(await readNative("/api/session/"+id));
+                const entries=z.object({data:z.array(z.unknown())}).parse(await readNative("/api/experimental/session/"+id+"/instructions/entries"));
+                if(session.id!==id||session.model.providerID!==consoleModel.providerID||session.model.id!==consoleModel.id||entries.data.length!==0)
+                  throw new Error("fresh productive binding or instruction inventory differs");
+                if(!skillObserved||!session.permissions.some(rule=>rule.action==="skill"&&rule.resource==="order-proof-skill"&&rule.effect==="allow")||
+                    !session.permissions.some(rule=>rule.action==="order_proof_*"&&rule.resource==="*"&&rule.effect==="allow"))
+                  throw new Error("exact admitted contribution permission missing");
+                record({kind:"first-prompt-observation",session,entries:entries.data});
+                firstPrompt=true;
+              }
+              // The native request and response body/status are not manufactured.
+              // Only hop-by-hop transport headers are reconstructed.
+              const headers=new Headers(request.headers);
+              for(const name of ["host","connection","transfer-encoding","content-length"])headers.delete(name);
+              const body=request.method==="GET"||request.method==="HEAD"?undefined:await request.arrayBuffer();
+              const response=await fetch(destination,{method:request.method,headers,body,redirect:"manual",signal:request.signal});
+              if(request.method==="GET"&&incoming.pathname==="/api/skill"&&skillObserved)
+                record({kind:"skill-read-forwarded",status:response.status});
+              return response;
+            }catch(error){failure=error;child.kill();return new Response("controlled observation failed",{status:502});}
+          }});
+          process.stdout.write("server listening on http://127.0.0.1:"+proxy.port+"\n");
+        }
+      }
+    };
+    const [exit]=await Promise.all([child.exited,drain()]);
+    if(failure!==undefined)throw failure;
+    return exit;
+  }finally{
+    proxy?.stop(true);child.kill();await child.exited;
+    process.off("SIGTERM",onSignal);process.off("SIGINT",onSignal);
+  }
+};
+if(import.meta.main){
+  const [mode,scratch,binary,...argv]=process.argv.slice(2);
+  if(mode!=="--schedule"||!scratch||!binary||argv[0]!=="serve")throw new Error("invalid controlled scheduling invocation");
+  process.exitCode=await runConsoleSchedulingListener(scratch,binary,argv);
+}

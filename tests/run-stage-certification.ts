@@ -15,7 +15,7 @@ import { command, packageCandidate } from "./packaged-candidate.ts";
 import { driveScenarioSchema, type DriveScenario } from "./drive-scenario-contract.ts";
 import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
-import { consoleModel, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, startConsoleProtocolFixture } from "./console-protocol-fixture.ts";
+import { consoleModel, consoleInstructionMarker, consoleSkillMarker, consoleMcpInstructionMarker, consoleMcpResultMarker, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, startConsoleProtocolFixture } from "./console-protocol-fixture.ts";
 
 const root=process.argv[2];
 if(!root)throw new Error("Private scenario root is required");
@@ -111,15 +111,37 @@ if(mode==="--console-child"){
   const promptMarker="Order lifecycle stage: R1";
   const question="Confirm the controlled account admission.";
   const productiveRequests:string[]=[];
+  const nativeResults:{id:string;content:string}[]=[];
+  const callSkill="order-controlled-skill",callMcp="order-controlled-mcp";
   const fixture=startConsoleProtocolFixture(scratch,raw=>{
-    const message=z.object({model:z.string(),messages:z.array(z.object({role:z.string(),content:z.unknown()}))}).parse(raw);
+    const message=z.object({model:z.string(),messages:z.array(z.object({role:z.string(),content:z.unknown().optional(),tool_call_id:z.string().optional()})),
+      tools:z.array(z.object({function:z.object({name:z.string()})})).optional()}).parse(raw);
     assert(message.model===consoleModel.id,"unexpected external model");
     const actual=JSON.stringify(message.messages);
     if(!actual.includes(promptMarker))return controlledModelSse(crypto.randomUUID(),{text:"Controlled account certification"});
     assert(actual.includes(sourceMarker)&&actual.includes(productMarker),"actual productive authority not present");
+    assert(actual.includes(consoleInstructionMarker)&&actual.includes(consoleMcpInstructionMarker),"actual trusted integration instructions missing");
     productiveRequests.push(actual);
+    const step=productiveRequests.length;
+    const result=(id:string,marker:string)=>{
+      const matches=message.messages.filter(row=>row.role==="tool"&&row.tool_call_id===id);
+      assert(matches.length===1&&JSON.stringify(matches[0]!.content).includes(marker),"actual native result missing: "+id);
+      nativeResults.push({id,content:JSON.stringify(matches[0]!.content)});
+    };
+    if(step===1){
+      assert(message.tools?.some(tool=>tool.function.name==="skill"),"native skill not advertised");
+      return controlledModelSse(crypto.randomUUID(),{tool:"skill",callId:callSkill,args:{id:"order-proof-skill"}});
+    }
+    if(step===2){
+      result(callSkill,consoleSkillMarker);
+      assert(message.tools?.some(tool=>tool.function.name==="order_proof_echo"),"admitted native MCP tool not advertised");
+      return controlledModelSse(crypto.randomUUID(),{tool:"order_proof_echo",callId:callMcp,args:{text:"controlled native proof"}});
+    }
+    assert(step===3,"unexpected productive model exchange");
+    result(callMcp,consoleMcpResultMarker);
     return controlledModelSse(crypto.randomUUID(),{text:JSON.stringify([{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question}])});
   },{foreignAuthorizationOrigin:scenario==="foreign-origin"});
+  if(scenario==="accounts")writeFileSync(join(scratch,"schedule-source"),resolve("tests/console-protocol-fixture.ts")+"\n");
   writeFileSync(join(harness,"console-protocol-root"),scratch+"\n");
   try{
     await fixture.preflight();
@@ -201,7 +223,7 @@ if(mode==="--console-child"){
           assert(!["FAILED","BLOCKED","CANCELLED","COMPLETED"].includes(observed.status),"actual account Run terminated: "+JSON.stringify(observed));
           await Bun.sleep(100);
         }
-        assert(waiting?.providerSessionId&&productiveRequests.length>0,"actual productive account session absent");
+        assert(waiting?.providerSessionId&&productiveRequests.length===3&&nativeResults.length===2,"actual productive native contribution sequence absent");
         const history=RunEventSchema.array().parse(await json("GET","/api/runs/"+run.id+"/events"));
         assert(history.some(row=>row.event.tag==="HUMAN_INPUT_REQUESTED"&&row.event.question===question),"actual model response was not persisted");
         const bound=daemon.coordinator.activeProviders.get(run.id)?.trustedAccountId;
@@ -228,9 +250,13 @@ if(mode==="--console-child"){
         assert(fixture.observations.filter(row=>row.kind==="device-issued").length>=2,"actual device token exchange missing");
         assert(fixture.observations.some(row=>row.kind==="console-config")&&fixture.observations.some(row=>row.kind==="catalog"),"controlled external protocol not exercised");
         assert(!fixture.observations.some(row=>row.kind.startsWith("unexpected:")),"unexpected external protocol requests: "+JSON.stringify(fixture.observations));
+        const providerObservations=z.array(z.record(z.string(),z.unknown())).parse(readFileSync(join(scratch,"provider-observations.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line)));
+        const promptObservation=providerObservations.filter(row=>row.kind==="first-prompt-observation");
+        assert(promptObservation.length===1&&JSON.stringify(promptObservation[0]).includes(waiting.providerSessionId!),"fresh exact session observation missing");
+        assert(fixture.observations.filter(row=>row.kind==="native-tool:order-proof"&&row.detail==="controlled native proof").length===1,"native MCP effect absent or duplicated");
         const accountWorkspaces=readFileSync(join(harness,"account-control-workspaces"),"utf8").trim().split("\n");
         assert(accountWorkspaces.length>0&&accountWorkspaces.every(workspace=>workspace===join(state,"opencode","account-control")),"account control escaped private workspace");
-        console.log(JSON.stringify({scenario,initial,first,second,renamed,selected,readiness,waiting,bound,before,after,rejected,stopped,removed,accountWorkspaces,observations:fixture.observations,productiveRequestCount:productiveRequests.length}));
+        console.log(JSON.stringify({scenario,initial,first,second,renamed,selected,readiness,waiting,bound,before,after,rejected,stopped,removed,accountWorkspaces,providerObservations,nativeResults,observations:fixture.observations,productiveRequestCount:productiveRequests.length}));
       }
     }finally{await daemon.stop();}
   }finally{fixture.stop();}

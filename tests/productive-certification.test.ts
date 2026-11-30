@@ -293,7 +293,7 @@ const controlledAccountEvidence=()=>{
       renamed:OpenCodeAccountStateSchema,selected:OpenCodeAccountStateSchema,readiness:InstallationReadinessSchema,waiting:RunSchema,
       bound:z.string(),before:OpenCodeAccountStateSchema,after:OpenCodeAccountStateSchema,rejected:z.array(z.number()),
       stopped:RunSchema,removed:OpenCodeAccountStateSchema,accountWorkspaces:z.array(z.string()).min(1),
-      observations,productiveRequestCount:z.number().int().positive()}),
+      observations,providerObservations:z.array(z.record(z.string(),z.unknown())),nativeResults:z.array(z.object({id:z.string(),content:z.string()})),productiveRequestCount:z.literal(3)}),
     z.object({scenario:z.literal("foreign-origin"),status:z.literal(409),code:z.literal("CURRENT_STATE_CONFLICT"),observations}),
   ])}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
 };
@@ -306,6 +306,13 @@ const accountProtocol=()=>{
 };
 
 describe(mandatoryTitle, () => {
+  it("OC-61",()=>{
+    const proof=accountProtocol().outcomes[0];
+    const observed=proof.providerObservations.filter(row=>row.kind==="first-prompt-observation");
+    expect(observed).toHaveLength(1);
+    expect(observed[0]).toMatchObject({session:{id:proof.waiting.providerSessionId,model:{providerID:"certification-local",id:"order-protocol-model"}},entries:[]});
+    expect(proof.providerObservations.findIndex(row=>row.kind==="skill-visible")).toBeLessThan(proof.providerObservations.findIndex(row=>row.kind==="first-prompt-observation"));
+  },1_520_000);
   it("PV-ACCOUNT",()=>{
     const [proof,foreign]=accountProtocol().outcomes;
     expect(proof.initial.accounts).toEqual([]);

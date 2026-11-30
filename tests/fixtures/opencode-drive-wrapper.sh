@@ -24,6 +24,9 @@ if [[ -f "${root}/console-protocol-root" ]]; then
   if [[ "${1:-}" == "serve" && -z "${OPENCODE_CONFIG_DIR:-}" ]] || [[ "${1:-}" == "auth" ]]; then
     printf '%s\n' "$PWD" >> "${root}/account-control-workspaces"
   fi
+  if [[ "${1:-}" == "serve" && -n "${OPENCODE_CONFIG_DIR:-}" && -f "${scratch}/schedule-source" ]]; then
+    exec bun "$(cat "${scratch}/schedule-source")" --schedule "${scratch}" "${real}" "$@"
+  fi
   exec "${real}" "$@"
 fi
 
