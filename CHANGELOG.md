@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Render complete independently renderable Markdown units inside the primary proposal review while preserving exact pre-wrapped source for tables, raw HTML, reference definitions, footnotes and any construct that crosses a change-run boundary; unchanged context must delimit the same complete block in the original and the postimage. The exact interpreter, Adopt/Reject admission and independent Git application are unchanged. Source implementation and authored tests only; no executable verification performed.
+
 - Separate failed-gate diagnostic artifacts from verified report outputs and bind the isolated account lifecycle observations to OC-54.
 
 - Bind actual fresh and retained setup, standalone login, CLI status/version and historical refusal to the bootstrap proof; preserve the canonical gate environment boundary.

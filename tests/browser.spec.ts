@@ -8250,10 +8250,56 @@ test("UAT T03 proposal decisions are primary and mutation-safe", async ({
   expect(await afterReject.text()).toBe(exactBase);
 });
 
+test("UAT T03 renders complete independent Markdown units and keeps unsafe constructs exact", async ({
+  page,
+  request,
+}) => {
+  await authenticate(page, request);
+  await openWorkItem(page, "Structured proposal review");
+  const review = page.getByTestId("proposal-review-workspace");
+  await expect(review).toBeVisible();
+  const changeView = review.getByTestId("document-change-view");
+
+  // Unchanged context renders structurally in both documents: the two complete
+  // headings are independently renderable units.
+  const context = changeView.locator(".order-document-change-context");
+  await expect(context.getByRole("heading", { name: "Plan", exact: true })).toBeVisible();
+  await expect(context.getByRole("heading", { name: "Steps", exact: true })).toBeVisible();
+
+  // A complete replaced paragraph renders as a paragraph, not as raw source.
+  const removed = changeView.getByRole("region", { name: "Removed", exact: true }).first();
+  await expect(removed.getByText("Intro paragraph.", { exact: true })).toBeVisible();
+  await expect(removed.locator("p")).toHaveCount(1);
+  const added = changeView.getByRole("region", { name: "Added", exact: true }).first();
+  await expect(added.getByText("Intro paragraph revised.", { exact: true })).toBeVisible();
+  await expect(added.locator("p")).toHaveCount(1);
+
+  // The added structural paragraph renders, while the table, raw HTML and
+  // reference definition keep their exact pre-wrapped source text.
+  const addedRegions = changeView.getByRole("region", { name: "Added", exact: true });
+  const lastAdded = addedRegions.last();
+  await expect(lastAdded.getByText("Step three.", { exact: true })).toBeVisible();
+  const exactText = lastAdded.locator(".order-document-change-text");
+  await expect(exactText).toHaveCount(1);
+  expect(await exactText.textContent()).toBe(
+    "| a | b |\n| - | - |\n\n<div>unsafe</div>\n\n[ref]: https://x.test\n",
+  );
+  // Nothing is hidden behind a disclosure: the rendered block is primary.
+  await expect(changeView.getByRole("button", { name: "View exact diff", exact: true }))
+    .toHaveAttribute("aria-expanded", "false");
+
+  for (const theme of ["Dark", "Light", "System"] as const) {
+    await chooseToolbarTheme(page, theme);
+    await expect(context.getByRole("heading", { name: "Plan", exact: true })).toBeVisible();
+    await expect(lastAdded.getByText("Step three.", { exact: true })).toBeVisible();
+  }
+  await expect(review.getByRole("button", { name: "Adopt", exact: true })).toBeEnabled();
+  await expect(review.getByRole("button", { name: "Reject", exact: true })).toBeEnabled();
+});
+
 // Separate the Approval boundary from proposal disposition: both remain in
 // the full browser suite, and a later Approval failure cannot obscure T03.
-test("Approval keeps sign-off attached to selected material", async ({ page, request }) => {
-  await authenticate(page, request);
+test("Approval keeps sign-off attached to selected material", async ({ page, request }) => {  await authenticate(page, request);
   await openWorkItem(page, "Awaiting sign-off");
   const approvalReview = page.getByTestId("review-workspace");
   await expect(approvalReview).toBeVisible();

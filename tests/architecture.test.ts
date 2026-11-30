@@ -1326,7 +1326,13 @@ describe("architecture fitness", () => {
       "@codemirror/language",
       "@codemirror/state",
       "@lezer/highlight",
+      "@lezer/markdown",
     ]);
+    // SD-02C admits exactly one additional presentation-only edge: the change
+    // canvas classifies already reconstructed runs with the pinned Markdown
+    // language parser. Every editor/view/command/state package stays isolated to
+    // the Markdown source editor.
+    const admittedMarkdownParserOwner = "ui/src/DocumentChangeView.tsx";
 
     for (const sourcePath of uiFiles) {
       const source = sourceText(sourcePath);
@@ -1378,7 +1384,8 @@ describe("architecture fitness", () => {
         }
         if (
           codeMirrorPackages.has(specifier) &&
-          sourcePath !== "ui/src/MarkdownSourceEditor.tsx"
+          sourcePath !== "ui/src/MarkdownSourceEditor.tsx" &&
+          !(sourcePath === admittedMarkdownParserOwner && specifier === "@codemirror/lang-markdown")
         ) {
           violations.push(
             sourcePath + ": CodeMirror production imports must remain isolated to ui/src/MarkdownSourceEditor.tsx: " + specifier,

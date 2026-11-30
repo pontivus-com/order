@@ -1447,6 +1447,13 @@
   min-width: 0;
   gap: var(--spacing-2);
 }
+/* SD-02C structural units render through the canonical Markdown leaf inside the
+   existing change canvas; exact-source segments keep the pre-wrapped code style. */
+.order-document-change-block {
+  min-width: 0;
+}
+.order-document-change-block > :first-child { margin-top: 0; }
+.order-document-change-block > :last-child { margin-bottom: 0; }
 .order-markdown-document-view {
   flex: 1 1 0;
   min-width: 0;

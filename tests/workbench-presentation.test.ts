@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { markdownLanguage } from "@codemirror/lang-markdown";
 import { latestApprovalTasks } from "../src/core/lifecycle.ts";
 import { describe, expect, it } from "vitest";
 
@@ -39,6 +40,11 @@ import {
   runTerminalClassificationLabel,
   workOutcomeProductLabel,
   workflowStepState,
+  classifyProposalChangeSegments,
+  type MarkdownBlockParser,
+  type MarkdownStructuralBlock,
+  type ProposalChangeRun,
+  type ProposalChangeSegment,
   type ProposalSelection,
   type WorkflowMaterial,
 } from "../ui/src/workbench-presentation.ts";
@@ -1091,5 +1097,129 @@ describe("exact Acceptance history selection", () => {
     expect(resolveAcceptanceSelection(current,[old,approval],[opened],null,true).approval).toBeNull();
     expect(resolveAcceptanceSelection({...current,approvalId:old.id},[old,approval],[opened],approval,true).round?.id).toBe(opened.id);
     expect(resolveAcceptanceSelection(current,[old,approval],[opened],null).approval?.id).toBe(old.id);
+  });
+});
+
+describe("SD-02C structural change presentation", () => {
+  // The same pinned public Markdown language parser used by DocumentChangeView.
+  const blocks: MarkdownBlockParser = (text) => {
+    if (text.length === 0) return [];
+    const result: MarkdownStructuralBlock[] = [];
+    const tree = markdownLanguage.parser.parse(text);
+    for (let node = tree.topNode.firstChild; node !== null; node = node.nextSibling) {
+      result.push({ from: node.from, to: node.to, type: node.type.name });
+    }
+    return result;
+  };
+  const classify = (runs: readonly ProposalChangeRun[]) =>
+    classifyProposalChangeSegments(runs, blocks);
+  const joined = (segments: readonly ProposalChangeSegment[]) =>
+    segments.map((segment) => segment.text).join("");
+  const shape = (segments: readonly ProposalChangeSegment[]) =>
+    segments.map((segment) => (segment.structural ? "STRUCT:" : "TEXT:") + segment.text);
+
+  it("preserves every run byte and order while splitting only at complete block boundaries", () => {
+    const runs: readonly ProposalChangeRun[] = [
+      { kind: "context", text: "# Plan\n\n" },
+      { kind: "removed", text: "Intro paragraph.\n" },
+      { kind: "added", text: "Intro paragraph revised.\n" },
+      { kind: "context", text: "\n## Steps\n\nStep one.\nStep two.\n" },
+      { kind: "added", text: "Step three.\n\n| a | b |\n| - | - |\n\n<div>unsafe</div>\n\n[ref]: https://x.test\n" },
+    ];
+    const segments = classify(runs);
+    expect(segments).toHaveLength(runs.length);
+    runs.forEach((run, index) => {
+      expect(joined(segments[index]!)).toBe(run.text);
+      expect(segments[index]!.every((segment) => segment.kind === run.kind)).toBe(true);
+      expect(segments[index]!.every((segment) => segment.text.length > 0)).toBe(true);
+    });
+    expect(segments.map(joined).join("")).toBe(
+      runs.map((run) => run.text).join(""),
+    );
+  });
+
+  it("renders complete independent headings and paragraphs but keeps unsafe constructs exact", () => {
+    const segments = classify([
+      { kind: "context", text: "# Plan\n\n" },
+      { kind: "removed", text: "Intro paragraph.\n" },
+      { kind: "added", text: "Intro paragraph revised.\n" },
+      { kind: "context", text: "\n## Steps\n\n" },
+      { kind: "added", text: "Step three.\n\n| a | b |\n| - | - |\n\n<div>unsafe</div>\n\n[ref]: https://x.test\n" },
+    ]);
+    expect(shape(segments[0]!)).toEqual(["STRUCT:# Plan\n\n"]);
+    expect(shape(segments[1]!)).toEqual(["STRUCT:Intro paragraph.\n"]);
+    expect(shape(segments[2]!)).toEqual(["STRUCT:Intro paragraph revised.\n"]);
+    expect(shape(segments[3]!)).toEqual(["STRUCT:\n## Steps\n\n"]);
+    // One complete paragraph renders; the table, raw HTML and reference
+    // definition keep exact pre-wrapped source instead of being interpreted.
+    expect(shape(segments[4]!)).toEqual([
+      "STRUCT:Step three.\n\n",
+      "TEXT:| a | b |\n| - | - |\n\n<div>unsafe</div>\n\n[ref]: https://x.test\n",
+    ]);
+  });
+
+  it("keeps a continuation dependency exact when a paragraph spans change runs", () => {
+    const segments = classify([
+      { kind: "context", text: "Retained before\n" },
+      { kind: "removed", text: "remove this line\n" },
+      { kind: "context", text: "Retained after\n" },
+    ]);
+    expect(shape(segments[0]!)).toEqual(["TEXT:Retained before\n"]);
+    expect(shape(segments[1]!)).toEqual(["TEXT:remove this line\n"]);
+    expect(shape(segments[2]!)).toEqual(["TEXT:Retained after\n"]);
+  });
+
+  it("requires unchanged context to delimit the same complete block in both documents", () => {
+    // The heading is complete in both documents; the trailing paragraph becomes
+    // a continuation of the added line in the postimage, so only it falls back.
+    const segments = classify([
+      { kind: "context", text: "# Plan\n\n" },
+      { kind: "context", text: "\n## Steps\n\nStep one.\nStep two.\n" },
+      { kind: "added", text: "Step three.\n" },
+    ]);
+    expect(shape(segments[0]!)).toEqual(["STRUCT:# Plan\n\n"]);
+    expect(segments[1]!.filter((segment) => segment.structural).map((segment) => segment.text))
+      .toEqual(["\n## Steps\n\n"]);
+    expect(segments[1]!.at(-1)).toMatchObject({ structural: false, text: "Step one.\nStep two.\n" });
+  });
+
+  it("preserves exact bytes for CRLF and a missing final newline", () => {
+    const runs: readonly ProposalChangeRun[] = [
+      { kind: "removed", text: "## Title\r\n\r\nBody without newline" },
+      { kind: "added", text: "## Title\r\n\r\nBody with newline\r\n" },
+    ];
+    const segments = classify(runs);
+    expect(joined(segments[0]!)).toBe("## Title\r\n\r\nBody without newline");
+    expect(joined(segments[1]!)).toBe("## Title\r\n\r\nBody with newline\r\n");
+    expect(segments[0]!.some((segment) => segment.structural)).toBe(true);
+  });
+
+  it("renders a deletion-only paragraph and an unchanged heading independently", () => {
+    const segments = classify([
+      { kind: "context", text: "# Plan\n\n" },
+      { kind: "removed", text: "Only paragraph.\n" },
+      { kind: "context", text: "\nClosing paragraph.\n" },
+    ]);
+    expect(shape(segments[0]!)).toEqual(["STRUCT:# Plan\n\n"]);
+    expect(shape(segments[1]!)).toEqual(["STRUCT:Only paragraph.\n"]);
+    expect(shape(segments[2]!)).toEqual(["STRUCT:\nClosing paragraph.\n"]);
+  });
+
+  it("never fabricates structure for an incomplete fence or a cross-run list", () => {
+    const fence = classify([
+      { kind: "context", text: "```ts\n" },
+      { kind: "removed", text: "const value = 1;\n" },
+      { kind: "context", text: "```\n" },
+    ]);
+    for (const segments of fence) {
+      expect(segments.every((segment) => !segment.structural)).toBe(true);
+    }
+    const list = classify([
+      { kind: "context", text: "- item one\n" },
+      { kind: "added", text: "- item two\n" },
+    ]);
+    for (const segments of list) {
+      expect(segments.every((segment) => !segment.structural)).toBe(true);
+    }
   });
 });
