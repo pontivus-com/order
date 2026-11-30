@@ -391,11 +391,25 @@ export const runCoordinatorTick = async (
       trackExecutionDrive(runtime, running.task.id, repositoryRoots);
     }
 
-    // Each refill pass starts with an empty fairness set: one task per
-    // WorkItem per pass, with the next pass free to admit a sibling.
+    // First traversal admits at most one eligible task per WorkItem, so a
+    // single plan cannot monopolise the bounded slots. Only when that fair
+    // traversal is exhausted do spare slots fill by repeated traversal.
+    const admittedFirstTraversal = new Set<WorkItemId>();
+    let firstTraversal = true;
     while (executionAdmissionHasCapacity(runtime)) {
-      const started = await startEligibleTask(runtime, repositoryRoots);
-      if (started === null) break;
+      const started = await startEligibleTask(
+        runtime,
+        repositoryRoots,
+        firstTraversal ? admittedFirstTraversal : new Set<WorkItemId>(),
+      );
+      if (started === null) {
+        if (firstTraversal) {
+          firstTraversal = false;
+          continue;
+        }
+        break;
+      }
+      if (firstTraversal) admittedFirstTraversal.add(started.workItem.id);
       trackExecutionDrive(runtime, started.task.id, repositoryRoots);
       if (dispatched === null) {
         dispatched = {
