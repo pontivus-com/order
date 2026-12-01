@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Remove elapsed-time budgets from test cases and the required-case runner: cases prove their propositions or fail, with no per-case timeout arguments, runner timeout field, or inflated web-server budget. Exclude mutable task state from ordinary execution context identity so admission and reconstruction hash the same immutable signed task.
+
 - Derive aggregate execution blocking from current task facts so task-local failures and cancellations no longer block independent approved work; prefer WorkItems with no admitted task during refill, resolve the selected task's actual blocker class on Resume, narrow retained Order authority by baseline-resolved ranges and compare ordinary Run context hashes before invocation.
 - Show exact retained method binding and prepared/confirmed/unconfirmed turn evidence in the existing Technical Context, and observe concurrent task activity in the existing Workbench queue without per-row Run/event reads.
 - Make required certification cases independently executable with case-local evidence scope and individual reports, remove compulsory omnibus scenario execution, add migration identities, and derive browser fixture addresses/state per invocation while preserving the unfiltered full-gate proof.

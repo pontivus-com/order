@@ -1554,7 +1554,10 @@ export const approvalContext = async (
       role,
       workItemId: approval.workItemId,
       sourceSha256: approval.sourceSha256,
-      task: qaContext === undefined ? task : immutableTask,
+      // Mutable task state is excluded for every role: admission computes the
+      // hash on an eligible TODO task while reconstruction sees RUNNING, and
+      // both must consume the same immutable signed identity.
+      task: immutableTask,
       ...(qaContext === undefined ? {} : { triggerEventId: qaContext.triggerEventId, qaEvents: qaContext.events }),
       resolvedAuthority: authority,
       materialArtifacts: sortedMaterialProjection(material),

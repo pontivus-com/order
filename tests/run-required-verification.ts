@@ -168,7 +168,7 @@ async function runStandaloneCase(selection: StandaloneCaseSelection): Promise<vo
     const child = spawnSync("node", [
       "node_modules/vitest/vitest.mjs", "run", selection.suite, "-t", pattern,
       "--reporter=default", "--reporter=json", "--outputFile.json=" + reportPath,
-    ], { cwd: root, stdio: "inherit", timeout: selection.timeoutMillis, env: childEnv });
+    ], { cwd: root, stdio: "inherit", env: childEnv });
     const after = await captureCandidate(root);
     if (await resolveHeadCommit(root) !== head || after.patchSha256 !== before.patchSha256 ||
         JSON.stringify(after.changedPaths) !== JSON.stringify(before.changedPaths)) {

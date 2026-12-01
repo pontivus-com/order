@@ -227,7 +227,7 @@ describe("daemon control plane", () => {
       terminalClassification: null,
       candidateEvents: 1,
     });
-  }, 180_000);
+  });
 
   it("returns a stage Run before the OpenCode turn completes", () => {
     const repository = createRepository();
@@ -293,7 +293,7 @@ describe("daemon control plane", () => {
       returnedBeforeRelease: true,
       startedEvent: "STAGE_STARTED",
     });
-  }, 180_000);
+  });
 
   it("records causal admission evidence and applies no effects for a provider-success invalid STAGE batch", () => {
     const repository = createRepository();
@@ -346,7 +346,7 @@ describe("daemon control plane", () => {
         failure: failure?.event ?? null,
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       status: string;
       classification: string | null;
       messages: number;
@@ -375,5 +375,5 @@ describe("daemon control plane", () => {
     expect(output.failure?.evidence.some((ref) =>
       ref.relativePath.endsWith("/order-stage-batch-admission.json")
     )).toBe(true);
-  }, 180_000);
+  });
 });

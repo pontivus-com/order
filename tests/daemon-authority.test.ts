@@ -187,7 +187,7 @@ describe("daemon control plane", () => {
     expect(output.fitness).toEqual(["architecture", "test"]);
     expect(output.promptHasProjection).toBe(true);
     expect(output.blockedBeforeRun).toBe(true);
-  }, 180_000);
+  });
 
   it("binds current-v2 and historical schema pins to their exact lifecycle authority refs", () => {
     const resolve = (schema: "change-v1" | "change-v2") => {
@@ -368,7 +368,7 @@ describe("daemon control plane", () => {
       precedence: [],
     });
     expect(retained.projectBindings).toEqual(projectBindings);
-  }, 60_000);
+  });
 
   it("requires fresh producing context for new exact declarations and excludes prose-only authority", () => {
     const repository = createRepository();
@@ -430,7 +430,7 @@ describe("daemon control plane", () => {
         downstreamStale: downstream.staleStage,
       }));
       database.close();
-    `, providerEnvironment(binary, state), 60_000) as {
+    `, providerEnvironment(binary, state)) as {
       initial: string[]; producing: string[]; firstStatus: string; secondStatus: string;
       firstFailed: boolean; secondConformed: boolean; stage: string; downstream: string[];
       outputPath: string; downstreamStale: string | null;
@@ -449,7 +449,7 @@ describe("daemon control plane", () => {
     expect(output.downstream).toContain("docs/additional.md");
     expect(output.downstream).toContain("docs/dependency.md");
     expect(output.downstream).not.toContain("docs/historical.md");
-  }, 60_000);
+  });
 
   it("satisfies a mandatory pinned template authority from the installed Order catalog when the project mapping is absent", () => {
     const repository = createRepository();
@@ -571,7 +571,7 @@ describe("daemon control plane", () => {
       "mandatory Order authority is unavailable: GW-DOC-LIFECYCLE-CONTEXT-V2",
     );
     expect(output.runCount).toBe(0);
-  }, 180_000);
+  });
 
   it.each([
     ["R2", "P2", "ordinary"],
@@ -860,7 +860,7 @@ describe("daemon control plane", () => {
       expect(value.preserved).toBe(true);
       expect(value.intent).toBe(false);
     }
-  }, 180_000);
+  });
 
   it("rejects STAGE completion after durable decision input without later adoption", () => {
     const repository = createRepository();
@@ -926,7 +926,7 @@ describe("daemon control plane", () => {
         workItem: coord.getWorkItem(runtime, created.id),
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       status: string;
       retryEvidence: boolean;
       terminalClassification: string | null;
@@ -943,7 +943,7 @@ describe("daemon control plane", () => {
       "later adopted canonical authority proposal",
     );
     expect(output.workItem).toMatchObject({ stage: "R1", status: "ACTIVE" });
-  }, 180_000);
+  });
 
   it("carries exact owning-stage decisions and adoption chronology into a fresh Run after explicit source Save", () => {
     const repository = createRepository();
@@ -1036,7 +1036,7 @@ describe("daemon control plane", () => {
           event.event.text === "history captured for inspection"),
         completed: events.some(event => event.event.tag === "STAGE_COMPLETED") }));
       database.close();
-    `, providerEnvironment(binary, state), 60_000) as {
+    `, providerEnvironment(binary, state)) as {
       prompt: string; saved: { tag: string; sha256: string }; sourceHash: string; artifactId: string;
       artifactHash: string; firstAnswerId: string; providerObserved: boolean; completed: boolean;
     };
@@ -1056,7 +1056,7 @@ describe("daemon control plane", () => {
       "ordinary information only", "ordinary evidence only", "unanswered question excluded",
       "foreign-stage decision", "foreign-item decision",
     ]) expect(output.prompt).not.toContain(excluded);
-  }, 60_000);
+  });
 
   it("rejects sign-off when material authority changes after R3", () => {
     const repository = createRepository();
@@ -1079,7 +1079,7 @@ describe("daemon control plane", () => {
 
     expect(output.rejected).toBe(true);
     expect(output.message).toContain("current R3 conformance is missing or stale");
-  }, 180_000);
+  });
 
   it("does not stale an Approval for newly reachable but non-material authority", () => {
     const repository = createRepository();
@@ -1104,7 +1104,7 @@ describe("daemon control plane", () => {
     `) as { fresh: boolean; changedOwners: string[] };
 
     expect(output).toEqual({ fresh: true, changedOwners: [] });
-  }, 180_000);
+  });
 
   it("stales an Approval when material P1 authority changes post-signoff", () => {
     const repository = createRepository();
@@ -1123,7 +1123,7 @@ describe("daemon control plane", () => {
     // the owning return is R1, not the changed artifact's p1 layer label.
     expect(output.fresh).toBe(false);
     expect(output.changedOwners).toEqual(["R1"]);
-  }, 180_000);
+  });
 
   it("does not let a running execution Run overwrite an observed source-drift return", () => {
     const repository = createRepository();
@@ -1174,7 +1174,7 @@ describe("daemon control plane", () => {
         ).length,
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       tick: { result: string };
       workItem: { stage: string; status: string; outcome: string | null };
       taskState: string | null;
@@ -1193,7 +1193,7 @@ describe("daemon control plane", () => {
     expect(output.runStatus).toBe("BLOCKED");
     expect(output.terminalClassification).toBe("APPROVAL_STALE");
     expect(output.staleFailures).toBe(1);
-  }, 180_000);
+  });
 
   it("fails closed on an ordinary execution Run whose context hash no longer matches", () => {
     const repository = createRepository();
@@ -1224,7 +1224,7 @@ describe("daemon control plane", () => {
     };
     expect(output.error).toMatch(/context hash mismatch/);
     expect(output.replayed).toBe(output.expected);
-  }, 180_000);
+  });
 
   it("narrows retained Order authority by baseline-resolved ranges in execution context", () => {
     const repository = createRepository();
@@ -1267,5 +1267,5 @@ describe("daemon control plane", () => {
     expect(output.selected).toBe(output.retained);
     expect(output.reprojected).toBe(true);
     expect(output.layers).toContain("p1");
-  }, 180_000);
+  });
 });

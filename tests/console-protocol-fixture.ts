@@ -24,7 +24,7 @@ export const consoleModel = {providerID:"certification-local",id:"order-protocol
 export const simulationConsoleServer = "https://models.opencode.ai/experimental/v2.0/api.json#";
 
 const checked = (argv:readonly string[],cwd:string):string=>{
-  const result=spawnSync(argv[0]!,argv.slice(1),{cwd,encoding:"utf8",timeout:30_000});
+  const result=spawnSync(argv[0]!,argv.slice(1),{cwd,encoding:"utf8"});
   if(result.error||result.status!==0)throw new Error("controlled fixture prerequisite failed: "+argv[0]+": "+(result.stderr||String(result.error)));
   return result.stdout.trim();
 };

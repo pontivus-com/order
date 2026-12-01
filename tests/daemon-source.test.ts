@@ -92,7 +92,7 @@ describe("daemon control plane", () => {
     expect(output.repositoryRoot).toBe(originalRepository);
     expect(output.startError).toContain("reconciliation is required");
     expect(output.runCount).toBe(0);
-  }, 180_000);
+  });
 
   it.each([
     ["investigation-v1", "INVESTIGATION_COMPLETE"],
@@ -881,7 +881,7 @@ describe("daemon control plane", () => {
     expect(output.beforeRecovery.receivedCount).toBe(0);
     expect(output.beforeRecovery.conformanceFailures).toBe(0);
     expect(output.afterRecovery).toMatchObject({ stage: "R1", status: "ACTIVE" });
-  }, 180_000);
+  });
 
   it("rejects a resumed STAGE session after a clean source HEAD advance", () => {
     const repository = createRepository();
@@ -967,7 +967,7 @@ describe("daemon control plane", () => {
     ]);
     expect(output.providerFailures).toBe(0);
     expect(output.activeProvider).toBe(false);
-  }, 180_000);
+  });
 
   it("routes an externally changed source through approval staleness to R1", () => {
     const repository = createRepository();
@@ -1010,7 +1010,7 @@ describe("daemon control plane", () => {
     expect(output.stage).toBe("R1");
     expect(output.status).toBe("ACTIVE");
     expect(output.taskStates.every((stateValue) => stateValue === "BLOCKED")).toBe(true);
-  }, 180_000);
+  });
 
   it("converges created and discovered sources through the same registered WorkItem semantics", () => {
     const repository = createRepository();

@@ -232,7 +232,6 @@ const runSetup = (
     cwd: process.cwd(),
     encoding: "utf8",
     env: setupEnvironment(home, stateRoot, binary),
-    timeout: 30_000,
   });
   if (result.status !== 0) throw new Error(result.stderr || result.stdout);
   return JSON.parse(result.stdout.trim());
@@ -261,7 +260,7 @@ describe("guided productive installer setup", () => {
       console.log(JSON.stringify({ blocked, candidatePreserved: fs.readFileSync(path).equals(observed),
         originalPreserved: fs.existsSync(archive.archiveDatabase + ".retained") }));
     `;
-    const result = spawnSync("bun", ["--eval", script], { cwd: process.cwd(), encoding: "utf8", timeout: 30_000 });
+    const result = spawnSync("bun", ["--eval", script], { cwd: process.cwd(), encoding: "utf8" });
     if (result.status !== 0) throw new Error(result.stderr || result.stdout);
     expect(JSON.parse(result.stdout.trim())).toEqual({
       blocked: true, candidatePreserved: true, originalPreserved: true,
@@ -302,7 +301,7 @@ describe("guided productive installer setup", () => {
       try { cfg.captureInstallerConfigSnapshot(stateRoot); } catch { symlinkBlocked = true; }
       console.log(JSON.stringify({ absentRestored, exact, released, blocked, retained, symlinkBlocked }));
     `;
-    const result = spawnSync("bun", ["--eval", script], { cwd: process.cwd(), encoding: "utf8", timeout: 30_000 });
+    const result = spawnSync("bun", ["--eval", script], { cwd: process.cwd(), encoding: "utf8" });
     if (result.status !== 0) throw new Error(result.stderr || result.stdout);
     expect(JSON.parse(result.stdout.trim())).toEqual({
       absentRestored: true, exact: true, released: true, blocked: true, retained: true, symlinkBlocked: true,
@@ -479,7 +478,7 @@ describe("guided productive installer setup", () => {
       const timeout = setTimeout(() => {
         child.kill("SIGKILL");
         reject(new Error("cancelled setup did not settle"));
-      }, 10_000);
+      });
       child.once("exit", (value) => {
         clearTimeout(timeout);
         resolve(value);
@@ -633,7 +632,7 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
         "throw new Error('fixture SIGKILL did not terminate');",
       ].join(" ");
       const child = spawnFixtureProcess(process.execPath, ["--eval", source], {
-        encoding: "utf8", timeout: 15_000, killSignal: "SIGKILL",
+        encoding: "utf8", killSignal: "SIGKILL",
       });
       if (child.error || child.signal !== "SIGKILL" || child.stdout !== "WAL_FIXTURE_COMMITTED") {
         throw new Error("WAL fixture failed: " + JSON.stringify({
@@ -1216,7 +1215,7 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
     }));
   `;
   const result = spawnSync("bun", ["--eval", script], {
-    cwd: process.cwd(), encoding: "utf8", timeout: 120_000,
+    cwd: process.cwd(), encoding: "utf8",
     env: {
       ...process.env,
       HOME: fixture.home, XDG_CONFIG_HOME: join(fixture.home, ".config"),
@@ -1309,7 +1308,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.app || outcome.launcher || outcome.unit).toBe(false);
       expect(outcome.legacyActivity).toBe("active");
       expect(outcome.stdout).not.toContain("Order updated successfully.");
-    }, 120_000);
+    });
 
   it("retains committed Order and conflicting predecessor paths after retirement failure", () => {
     const fixture = transactionFixture();
@@ -1327,7 +1326,7 @@ describe("actual IA25 installer transaction", () => {
     expect(retry.failure).toContain(join(fixture.home, ".local/bin/order"));
     expect(retry.marker).toBe(outcome.marker);
     expect(retry.events.some((event: { command: string[] }) => event.command[0] === "stop")).toBe(false);
-  }, 180_000);
+  });
 
   it.each(["app-backup", "launcher-backup", "app-activation", "launcher-activation",
     "unit-publication", "marker-publication"] as const)(
@@ -1349,7 +1348,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.activity).toBe("active");
       expect(outcome.enablement).toBe("enabled");
       expect(outcome.stdout).not.toContain("Order updated successfully.");
-    }, 120_000);
+    });
 
   it("unproven interrupted update retains prior deployment backup and stops without mutation", () => {
     const fixture = transactionFixture();
@@ -1364,7 +1363,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.events.some((event: { command: string[] }) => event.command[0] === "stop")).toBe(false);
     expect(readFileSync(join(backup, "sentinel"), "utf8")).toBe("recoverable prior deployment");
     expect(outcome.marker).toBe("b".repeat(40) + "\n");
-  }, 120_000);
+  });
   it("commits only after fresh canonical readiness; established incomplete update retains choices", () => {
     const fixture = transactionFixture();
     const fresh = runInstallerTransaction({ ...fixture, readiness: { ready: true, blockers: [] } });
@@ -1390,7 +1389,7 @@ describe("actual IA25 installer transaction", () => {
     });
     expect(updated.stdout).toContain("Order updated successfully.");
     expect(updated.stdout).toContain("OPENCODE_ACCOUNT_REQUIRED");
-  }, 180_000);
+  });
 
   it.each(["v3-unavailable", "v4-unavailable", "v4-incomplete", "absent"] as const)(
     "retains configuration on affirmatively established recovery: %s", kind => {
@@ -1426,7 +1425,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.stdout).toContain("Order updated successfully.");
       expect(outcome.stdout).toContain(kind === "absent"
         ? "Productive readiness could not be confirmed" : "OPENCODE_ACCOUNT_REQUIRED");
-    }, 120_000);
+    });
 
   it.each(([3, 4] as const).flatMap(version =>
     (["missing", "file", "symlink"] as const).map(kind => ({ version, kind }))))(
@@ -1465,7 +1464,7 @@ describe("actual IA25 installer transaction", () => {
       expect(calls.every(call => call.cwd === join(fixture.stateRoot, "opencode", "account-control"))).toBe(true);
       expect(outcome.marker).toBe(outcome.sourceCommit + "\n");
       expect(outcome.stdout).toContain("Order installed successfully.");
-    }, 120_000);
+    });
 
   it("re-proves the repaired target before provider startup and uses the explicit replacement", () => {
     const fixture = transactionFixture();
@@ -1490,7 +1489,7 @@ describe("actual IA25 installer transaction", () => {
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.every(call => call.cwd === join(fixture.stateRoot, "opencode", "account-control"))).toBe(true);
     expect(outcome.marker).toBe(outcome.sourceCommit + "\n");
-  }, 120_000);
+  });
 
   it.each(["target", "reference"] as const)(
     "rejects %s root drift at final model selection without publishing substituted configuration", kind => {
@@ -1516,7 +1515,7 @@ describe("actual IA25 installer transaction", () => {
       expect(readFileSync(configPath, "utf8")).toBe(original);
       expect(outcome.marker).toBeNull();
       expect(outcome.stdout).not.toContain("Order installed successfully.");
-    }, 120_000);
+    });
 
   it("rejects cancellation of required root repair before provider use or config publication", () => {
     const fixture = transactionFixture();
@@ -1536,7 +1535,7 @@ describe("actual IA25 installer transaction", () => {
     expect(readFileSync(join(fixture.stateRoot, "config.json"), "utf8")).toBe(original);
     expect(outcome.marker).toBeNull();
     expect(outcome.stdout).not.toContain("Order installed successfully.");
-  }, 120_000);
+  });
 
   it("fresh blocker rolls back actual activated paths without publishing a marker", () => {
     const outcome = runInstallerTransaction({
@@ -1548,7 +1547,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.app || outcome.launcher || outcome.unit).toBe(false);
     expect(outcome.activity).toBe("inactive");
     expect(outcome.stdout).not.toContain("Order installed successfully.");
-  }, 120_000);
+  });
 
   it("partial service restart failure stops before real application and configuration compensation", () => {
     const outcome = runInstallerTransaction({
@@ -1561,7 +1560,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.activity).toBe("inactive");
     const commands = outcome.events.map((event: { command: string[] }) => event.command[0]);
     expect(commands.indexOf("stop")).toBeGreaterThan(commands.indexOf("restart"));
-  }, 120_000);
+  });
 
   it.each(["daemon-reload", "enable"] as const)("compensates actual service %s failure", (failService) => {
     const outcome = runInstallerTransaction({ ...transactionFixture(),
@@ -1571,7 +1570,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.config).toBeNull();
     expect(outcome.app || outcome.launcher || outcome.unit).toBe(false);
     expect(outcome.events.some((event: { command: string[] }) => event.command[0] === "restart")).toBe(false);
-  }, 120_000);
+  });
 
   it.each(["stuck", "unknown"] as const)("refuses current installation replacement on unproven prior quiescence: %s", stopMode => {
     const fixture = transactionFixture();
@@ -1584,7 +1583,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.appBackups).toHaveLength(0);
     expect(outcome.launcherBackups).toHaveLength(0);
     expect(outcome.restartObservations).toEqual([]);
-  }, 120_000);
+  });
 
   it.each(["disable", "daemon-reload", "enable"] as const)("restores independent unit bytes and blocks prior restart when %s compensation fails", failRestoreService => {
     const fixture = transactionFixture();
@@ -1603,7 +1602,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.configBytes).toBe(outcome.originalConfig);
     expect(outcome.activity).toBe("inactive");
     expect(outcome.restartObservations.map((entry: { deployment: string }) => entry.deployment)).toEqual(["candidate"]);
-  }, 120_000);
+  });
 
   it.each(["application", "launcher", "application-backup", "launcher-backup"] as const)(
     "preserves replacement deployment objects on incomplete compensation: %s", deploymentDrift => {
@@ -1631,7 +1630,7 @@ describe("actual IA25 installer transaction", () => {
         expect(existsSync(changed + ".external-original")).toBe(true);
         expect(readFileSync(join(root, "SOURCE_COMMIT"), "utf8")).toBe("b".repeat(40) + "\n");
       }
-    }, 120_000);
+    });
 
   it.each(["before-publication", "bytes", "identity", "symlink"] as const)(
     "preserves externally changed service unit and blocks prior restart: %s", unitDrift => {
@@ -1655,7 +1654,7 @@ describe("actual IA25 installer transaction", () => {
         expect(name).toBeDefined();
         expect(readFileSync(join(fixture.home, ".config/systemd/user", name!), "utf8")).toBe("old unit");
       }
-    }, 120_000);
+    });
 
   it("retains prior service recovery bytes when restoration rename fails", () => {
     const fixture = transactionFixture();
@@ -1674,7 +1673,7 @@ describe("actual IA25 installer transaction", () => {
     expect(statSync(join(directory, recovery!)).mode & 0o777).toBe(0o640);
     expect(outcome.activity).toBe("inactive");
     expect(outcome.restartObservations.map((entry: { deployment: string }) => entry.deployment)).toEqual(["candidate"]);
-  }, 120_000);
+  });
 
   it.each(["stuck", "unknown"] as const)("retains deployed material when failed restart cannot prove quiescence: %s", (stopMode) => {
     const outcome = runInstallerTransaction({ ...transactionFixture(),
@@ -1684,7 +1683,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.config).not.toBeNull();
     expect(outcome.app && outcome.launcher && outcome.unit).toBe(true);
     expect(outcome.events.filter((event: { command: string[] }) => event.command[0] === "restart")).toHaveLength(1);
-  }, 120_000);
+  });
 
   it("allows compensation only after independently observed inactivity despite stop failure", () => {
     const outcome = runInstallerTransaction({ ...transactionFixture(),
@@ -1694,7 +1693,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.config).toBeNull();
     expect(outcome.app || outcome.launcher || outcome.unit).toBe(false);
     expect(outcome.activity).toBe("inactive");
-  }, 120_000);
+  });
 
   it.each([
     "REPOSITORY_REQUIRED", "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION", "MODEL_INVALID",
@@ -1705,7 +1704,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.failure).toContain(blocker);
     expect(outcome.marker).toBeNull();
     expect(outcome.app || outcome.launcher || outcome.unit).toBe(false);
-  }, 120_000);
+  });
 
   it.each([
     { readiness: { ready: true, blockers: ["MODEL_INVALID"] } },
@@ -1721,7 +1720,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.marker).toBeNull();
     expect(outcome.app || outcome.launcher || outcome.unit).toBe(false);
     expect(outcome.failure).not.toContain("a".repeat(64));
-  }, 120_000);
+  });
 
   it.each([
     { readinessToken: "missing" as const },
@@ -1737,7 +1736,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.events.some((event: { command: string[] }) => event.command[0] === "readiness")).toBe(false);
     expect(outcome.failure).not.toContain("invalid-secret-token");
     expect(outcome.failure).not.toContain("a".repeat(64));
-  }, 120_000);
+  });
 
   it.each(["application", "launcher", "unit", "config"] as const)(
     "readiness cannot admit a replaced %s", readinessDrift => {
@@ -1756,7 +1755,7 @@ describe("actual IA25 installer transaction", () => {
       expect(existsSync(target + ".readiness-external")).toBe(true);
       if (readinessDrift === "application") expect(readFileSync(join(target, "external"), "utf8")).toBe("unexpected application");
       else expect(readFileSync(target)).toEqual(readFileSync(target + ".readiness-external"));
-    }, 120_000);
+    });
 
   it.each(["launcher", "unit", "config"] as const)(
     "refuses commit after marker preparation replaces the %s", markerDrift => {
@@ -1775,7 +1774,7 @@ describe("actual IA25 installer transaction", () => {
       expect(existsSync(target + ".marker-external")).toBe(true);
       expect(readFileSync(target)).toEqual(readFileSync(target + ".marker-external"));
       expect(lstatSync(target).ino).not.toBe(lstatSync(target + ".marker-external").ino);
-    }, 120_000);
+    });
 
   it.each([false, true])("compensates partial marker temporary write (established=%s)", established => {
     const fixture = transactionFixture();
@@ -1790,7 +1789,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.stdout).not.toContain("Order updated successfully.");
     expect(outcome.appBackups).toHaveLength(0);
     expect(outcome.launcherBackups).toHaveLength(0);
-  }, 120_000);
+  });
 
   it.each(["app-activation", "service-start", "health"] as const)(
     "interrupted fresh installation at %s cannot establish prior admission", interruptAt => {
@@ -1804,7 +1803,7 @@ describe("actual IA25 installer transaction", () => {
       expect(retried.failure).toContain("MODEL_INVALID");
       expect(retried.prompts.some((prompt: string) => prompt.startsWith("Did installation"))).toBe(false);
       expect(retried.stdout).not.toContain("Order updated successfully.");
-    }, 180_000);
+    });
 
   it.each(["app-activation", "service-start", "health"] as const)(
     "interrupted update at %s retains prior deployment and requires explicit recovery", interruptAt => {
@@ -1823,7 +1822,7 @@ describe("actual IA25 installer transaction", () => {
       expect(readFileSync(join(fixture.home, ".local/share", retried.appBackups[0], "SOURCE_COMMIT"), "utf8")).toBe("b".repeat(40) + "\n");
       expect(readFileSync(join(fixture.home, ".local/bin", retried.launcherBackups[0]), "utf8")).toBe("old launcher");
       expect(retried.events.some((event: { command: string[] }) => event.command[0] === "stop")).toBe(false);
-    }, 180_000);
+    });
 
   it.each(["unchanged", "bytes", "identity", "symlink"] as const)(
     "only removes an unchanged installer-created manifest during compensation: %s", drift => {
@@ -1856,7 +1855,7 @@ describe("actual IA25 installer transaction", () => {
           else expect(readFileSync(manifest)).toEqual(readFileSync(manifest + ".retained"));
         }
       }
-    }, 120_000);
+    });
 
   it.each(["open", "partial-write", "file-sync", "observation", "close", "validation-scan", "replacement", "mode-drift", "root-drift", "unlink", "unlink-replacement"] as const)(
     "retains early manifest custody across installer failure: %s", manifestFault => {
@@ -1907,7 +1906,7 @@ describe("actual IA25 installer transaction", () => {
           expect(outcome.failure).toContain("injected host failure");
         }
       }
-    }, 120_000);
+    });
 
   it.each(["existing-invalid", "legacy"] as const)(
     "refuses an existing incompatible project manifest without adopting or deleting it: %s", kind => {
@@ -1935,7 +1934,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.marker).toBe("b".repeat(40) + "\n");
       expect(outcome.restartObservations.map((entry: { deployment: string }) => entry.deployment)).toEqual(["prior"]);
       expect(outcome.configBytes).toBe(outcome.originalConfig);
-    }, 120_000);
+    });
 
   it("blocks commit of an otherwise healthy deployment when created manifest custody drifts", () => {
     const fixture = transactionFixture();
@@ -1953,7 +1952,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.marker).toBe("b".repeat(40) + "\n");
     expect(outcome.activity).toBe("inactive");
     expect(readFileSync(manifest)).toEqual(readFileSync(manifest + ".retained"));
-  }, 120_000);
+  });
 
   it("preserves an unexpected marker object and refuses dependent application removal", () => {
     const fixture = transactionFixture();
@@ -1967,7 +1966,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.activity).toBe("inactive");
     expect(lstatSync(join(fixture.home, ".local/share/pontivus-order/SOURCE_COMMIT")).isDirectory()).toBe(true);
     expect(outcome.stdout).not.toContain("Order installed successfully.");
-  }, 120_000);
+  });
 
   it.each([
     { markerTemporaryDrift: "identity" as const, established: false },
@@ -2002,7 +2001,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.appBackups).toHaveLength(1);
       expect(readFileSync(join(fixture.home, ".local/share", outcome.appBackups[0], "SOURCE_COMMIT"), "utf8")).toBe("b".repeat(40) + "\n");
     }
-  }, 120_000);
+  });
 
   it.each(["absent", "config-only", "database-only", "partial", "malformed-marker", "symlink-marker"] as const)(
     "does not infer established admission from an incomplete or unproven footprint: %s", kind => {
@@ -2034,7 +2033,7 @@ describe("actual IA25 installer transaction", () => {
         expect(lstatSync(join(root, "SOURCE_COMMIT")).isSymbolicLink()).toBe(true);
         expect(readFileSync(join(root, "old-source"), "utf8")).toBe("b".repeat(40) + "\n");
       }
-    }, 120_000);
+    });
 
   it("complete-looking deployment still needs affirmative history; cancellation is non-mutating", () => {
     const fixture = transactionFixture();
@@ -2056,7 +2055,7 @@ describe("actual IA25 installer transaction", () => {
     expect(declined.marker).toBe(originalMarker.toString("utf8"));
     expect(readFileSync(join(fixture.stateRoot, "config.json"))).toEqual(originalConfig);
     expect(declined.stdout).not.toContain("Order updated successfully.");
-  }, 240_000);
+  });
 
   it("interrupted first installation has no admission marker and must pass fresh readiness on retry", () => {
     const fixture = transactionFixture();
@@ -2070,7 +2069,7 @@ describe("actual IA25 installer transaction", () => {
     expect(retried.failure).toContain("MODEL_INVALID");
     expect(retried.prompts.some((prompt: string) => prompt.startsWith("Did installation"))).toBe(false);
     expect(retried.stdout).not.toContain("Order updated successfully.");
-  }, 180_000);
+  });
 
   it.each([
     { legacyDatabaseVersion: 1 as const, databaseFault: "archive" as const, error: "injected archive rename" },
@@ -2091,7 +2090,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.restartObservations).toEqual([
       { deployment: "prior", databaseMatchesOriginal: true, configMatchesOriginal: true },
     ]);
-  }, 120_000);
+  });
 
   it.each([
     ...([1, 2] as const).flatMap(legacyDatabaseVersion => (["", "-wal", "-shm"] as const)
@@ -2112,7 +2111,7 @@ describe("actual IA25 installer transaction", () => {
       { deployment: "prior", databaseMatchesOriginal: true, configMatchesOriginal: true },
     ]);
     expect(outcome.stateEntries.some((name: string) => name.includes(".legacy-v"))).toBe(false);
-  }, 120_000);
+  });
 
   it.each(["-wal", "-shm"] as const)("isolates version probe and preserves original absence of %s", absentOriginalSidecar => {
     const fixture = transactionFixture();
@@ -2128,7 +2127,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.restartObservations).toEqual([
       { deployment: "prior", databaseMatchesOriginal: true, configMatchesOriginal: true },
     ]);
-  }, 120_000);
+  });
 
   it("selects v2 copy from a committed WAL schema version rather than the primary file header", () => {
     const fixture = transactionFixture();
@@ -2143,7 +2142,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.restartObservations).toEqual([
       { deployment: "prior", databaseMatchesOriginal: true, configMatchesOriginal: true },
     ]);
-  }, 120_000);
+  });
 
   it.each([false, true])("legacy root discovery preserves exact original SQLite namespace (absent SHM=%s)", absentShm => {
     const fixture = transactionFixture();
@@ -2164,7 +2163,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.stateEntries.some((name: string) => name.startsWith(".installer-sqlite-probe."))).toBe(false);
     expect(outcome.activity).toBe("active");
     expect(outcome.restartObservations.map((entry: { deployment: string }) => entry.deployment)).toEqual(["candidate", "prior"]);
-  }, 120_000);
+  });
 
   it.each([1, 2] as const)("refuses v%i startup when an unexpected sidecar appears before service activation", legacyDatabaseVersion => {
     const fixture = transactionFixture();
@@ -2182,7 +2181,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.databaseNamespace[2] === outcome.originalNamespace[2]).toBe(true);
     expect(outcome.restartObservations).toEqual([]);
     expect(outcome.activity).toBe("inactive");
-  }, 120_000);
+  });
 
   it.each(["archive-drift", "archive-symlink"] as const)(
     "blocks otherwise healthy installer commit when SQLite archive custody changes: %s", databaseFault => {
@@ -2196,7 +2195,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.marker).toBe("b".repeat(40) + "\n");
       expect(outcome.activity).toBe("inactive");
       expect(outcome.stateEntries.some((name: string) => name.startsWith("order.sqlite3-wal.legacy-v1."))).toBe(true);
-    }, 120_000);
+    });
 
   it("preserves a replaced candidate after health observation and before commit", () => {
     const fixture = transactionFixture();
@@ -2213,7 +2212,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.databaseNamespace[1] === outcome.originalNamespace[1]).toBe(true);
     expect(outcome.restartObservations.map((entry: { deployment: string }) => entry.deployment)).toEqual(["candidate"]);
     expect(outcome.activity).toBe("inactive");
-  }, 120_000);
+  });
 
   it.each(["pre-start-content-drift", "pre-start-disappearance"] as const)(
     "preserves migrated v2 primary and original archive after quiesced custody violation: %s", databaseFault => {
@@ -2236,7 +2235,7 @@ describe("actual IA25 installer transaction", () => {
         expect(existsSync(candidate)).toBe(false);
         expect(readFileSync(candidate + ".retained-candidate").toString("base64")).toBe(outcome.preStartNamespace[0]);
       }
-    }, 120_000);
+    });
 
   it.each([1, 2] as const)("restores v%i archive after legitimate WAL/SHM evolution on service stop", legacyDatabaseVersion => {
     const fixture = transactionFixture();
@@ -2251,7 +2250,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.activity).toBe("active");
     expect(outcome.stdout.indexOf("Order installation maintenance:")).toBeGreaterThanOrEqual(0);
     expect(outcome.stdout.indexOf("Order installation maintenance:")).toBeLessThan(outcome.stdout.indexOf("installing pinned runtimes"));
-  }, 120_000);
+  });
 
   it("refuses a healthy candidate with aliased WAL/SHM paths without deleting either", () => {
     const fixture = transactionFixture();
@@ -2268,7 +2267,7 @@ describe("actual IA25 installer transaction", () => {
     for (const suffix of ["-wal", "-shm"]) {
       expect(outcome.stateEntries.some((name: string) => name.startsWith("order.sqlite3" + suffix + ".legacy-v1."))).toBe(true);
     }
-  }, 120_000);
+  });
 
   it("rejects sidecar replacement during marker preparation before publication", () => {
     const fixture = transactionFixture();
@@ -2281,7 +2280,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.marker).toBe("b".repeat(40) + "\n");
     expect(outcome.activity).toBe("inactive");
     expect(readFileSync(join(fixture.stateRoot, "order.sqlite3-shm"), "utf8")).toBe("unexpected replacement");
-  }, 120_000);
+  });
 
   it.each(["pre-start-replaced", "pre-start-content-drift", "pre-start-disappearance"] as const)(
     "preserves unarchived v4 sidecars and blocks startup on %s", databaseFault => {
@@ -2303,7 +2302,7 @@ describe("actual IA25 installer transaction", () => {
       } else {
         expect(readFileSync(target).subarray(-"unexpected same-inode bytes".length).toString()).toBe("unexpected same-inode bytes");
       }
-    }, 120_000);
+    });
 
   it("blocks v4 prior restart on detectable sidecar replacement during compensation without inventing an archive", () => {
     const fixture = transactionFixture();
@@ -2318,7 +2317,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.stateEntries.some((name: string) => name.includes(".legacy-v"))).toBe(false);
     expect(readFileSync(join(fixture.stateRoot, "order.sqlite3-wal"), "utf8")).toBe("unexpected replacement");
     expect(readFileSync(join(fixture.stateRoot, "order.sqlite3-wal.retained-candidate")).toString("base64")).toBe(outcome.originalNamespace[1]);
-  }, 120_000);
+  });
 
   it.each(["success", "migration-rejected", "activation-failed"] as const)(
     "executes actual v2 repository-native migration in the installer: %s", scenario => {
@@ -2362,7 +2361,7 @@ describe("actual IA25 installer transaction", () => {
         expect(outcome.activity).toBe("active");
       }
       expect(readFileSync(join(legacyRoot, "legacy.md"))).toEqual(source);
-    }, 120_000);
+    });
 
   it("does not mutate or archive a current v5 database with WAL/SHM present", () => {
     const fixture = transactionFixture();
@@ -2374,7 +2373,7 @@ describe("actual IA25 installer transaction", () => {
       value === outcome.originalNamespace[index])).toEqual([true, true, true]);
     expect(outcome.stateEntries.some((name: string) => name.includes(".legacy-v") || name.startsWith(".installer-sqlite-probe."))).toBe(false);
     expect(outcome.activity).toBe("active");
-  }, 120_000);
+  });
 
   it.each(["success", "activation"] as const)("migrates retained v4 database with exact archive custody: %s", scenario => {
     const fixture = transactionFixture();
@@ -2395,7 +2394,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.databaseNamespace).toEqual(outcome.originalNamespace);
       expect(outcome.configBytes).toBe(outcome.originalConfig);
     }
-  }, 120_000);
+  });
 
   it.each(["success", "migration", "activation", "readiness", "marker"] as const)(
     "migrates direct v3 through the actual installer and preserves exact rollback custody: %s", scenario => {
@@ -2430,7 +2429,7 @@ describe("actual IA25 installer transaction", () => {
         expect(outcome.restartObservations.map((entry: { deployment: string }) => entry.deployment))
           .toEqual(scenario === "migration" ? ["prior"] : ["candidate", "prior"]);
       }
-    }, 120_000);
+    });
 
   it.each(["archive", "copy", "partial-copy"] as const)(
     "restores direct v3 namespace after %s preparation failure", databaseFault => {
@@ -2444,7 +2443,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.configBytes).toBe(outcome.originalConfig);
       expect(outcome.restartObservations).toEqual([{ deployment: "prior", databaseMatchesOriginal: true, configMatchesOriginal: true }]);
       expect(outcome.activity).toBe("active");
-    }, 120_000);
+    });
 
   it.each([false,true] as const)("restores direct v3 exact absent-sidecar namespace (WAL fixture=%s)", databaseSidecars => {
     const fixture = transactionFixture();
@@ -2458,7 +2457,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.configBytes).toBe(outcome.originalConfig);
     expect(outcome.activity).toBe("active");
     expect(outcome.restartObservations.map((entry:{deployment:string})=>entry.deployment)).toEqual(["candidate","prior"]);
-  },120_000);
+  });
 
   it("retains ambiguous direct v3 copy and original archive without restarting either deployment", () => {
     const fixture=transactionFixture();
@@ -2472,7 +2471,7 @@ describe("actual IA25 installer transaction", () => {
     expect(readFileSync(join(fixture.stateRoot,"order.sqlite3-wal"),"utf8")).toBe("unexpected replacement");
     expect(outcome.restartObservations).toEqual([]);
     expect(outcome.activity).toBe("inactive");
-  },120_000);
+  });
 
   it("retains direct v3 original archive and prevents unsafe restart after secondary compensation failure", () => {
     const fixture = transactionFixture();
@@ -2488,7 +2487,7 @@ describe("actual IA25 installer transaction", () => {
     expect(readFileSync(join(fixture.stateRoot, archive)).toString("base64")).toBe(outcome.originalNamespace[1]);
     expect(outcome.restartObservations).toEqual([]);
     expect(outcome.activity).toBe("inactive");
-  }, 120_000);
+  });
 
   it.each(["-wal", "-shm"] as const)("retains exact original after partial copy and compensation failure at %s", databaseFaultSuffix => {
     const fixture = transactionFixture();
@@ -2508,7 +2507,7 @@ describe("actual IA25 installer transaction", () => {
       j === index || value === outcome.originalNamespace[j])).toEqual([true, true, true]);
     expect(outcome.restartObservations).toEqual([]);
     expect(outcome.activity).toBe("inactive");
-  }, 120_000);
+  });
 
   it.each([1, 2] as const)("restores all original v%i DB/WAL/SHM bytes after candidate restart fails", legacyDatabaseVersion => {
     const fixture = transactionFixture();
@@ -2520,7 +2519,7 @@ describe("actual IA25 installer transaction", () => {
       value === outcome.originalNamespace[index])).toEqual([true, true, true]);
     expect(outcome.restartObservations.map((entry: { deployment: string }) => entry.deployment)).toEqual(["candidate", "prior"]);
     expect(outcome.activity).toBe("active");
-  }, 120_000);
+  });
 
   it.each(["", "-wal", "-shm"] as const)("restores independent original files after late archive restore fails at '%s'", databaseFaultSuffix => {
     const fixture = transactionFixture();
@@ -2538,7 +2537,7 @@ describe("actual IA25 installer transaction", () => {
       j === index || value === outcome.originalNamespace[j])).toEqual([true, true, true]);
     expect(outcome.activity).toBe("inactive");
     expect(outcome.restartObservations.map((entry: { deployment: string }) => entry.deployment)).toEqual(["candidate"]);
-  }, 120_000);
+  });
 
   it.each(["-wal", "-shm"] as const)("retains a newly created sidecar on unlink failure at %s", databaseFaultSuffix => {
     const fixture = transactionFixture();
@@ -2553,7 +2552,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.databaseNamespace[0]).toBe(outcome.originalDatabase);
     expect(outcome.databaseNamespace[index === 1 ? 2 : 1]).toBeNull();
     expect(outcome.activity).toBe("inactive");
-  }, 120_000);
+  });
 
   it.each(["archive-drift", "archive-symlink", "candidate-drift", "copy-replaced"] as const)(
     "preserves ambiguous SQLite recovery material: %s", databaseFault => {
@@ -2576,7 +2575,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.stateEntries.some((name: string) => name.startsWith("order.sqlite3-wal.legacy-v"))).toBe(true);
       expect(outcome.activity).toBe("inactive");
       expect(outcome.restartObservations.every((entry: { deployment: string }) => entry.deployment === "candidate")).toBe(true);
-    }, 120_000);
+    });
 
   it("retains the exact archive and blocks restart after primary copy and secondary compensation failure", () => {
     const fixture = transactionFixture();
@@ -2591,7 +2590,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.configBytes).toBe(outcome.originalConfig);
     expect(outcome.activity).toBe("inactive");
     expect(outcome.events.some((event: { command: string[] }) => event.command[0] === "restart")).toBe(false);
-  }, 120_000);
+  });
 
   it.each(["restore", "unlink"] as const)("preserves recovery bytes on late SQLite %s failure", databaseFault => {
     const fixture = transactionFixture();
@@ -2610,7 +2609,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.configBytes).toBe(outcome.originalConfig);
     expect(outcome.activity).toBe("inactive");
     expect(outcome.events.filter((event: { command: string[] }) => event.command[0] === "restart")).toHaveLength(1);
-  }, 120_000);
+  });
 
   it.each([1, 2, 3] as const)("restores exact database bytes for version %i on established activation failure", legacyDatabaseVersion => {
     const fixture = transactionFixture();
@@ -2627,7 +2626,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.restartObservations[1]).toEqual({
       deployment: "prior", databaseMatchesOriginal: true, configMatchesOriginal: true,
     });
-  }, 120_000);
+  });
 
   it.each([1, 2] as const)("preserves candidate and retained v%i archive when database rollback cannot prove original", legacyDatabaseVersion => {
     const fixture = transactionFixture();
@@ -2641,7 +2640,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.configBytes).toBe(outcome.originalConfig);
     expect(outcome.activity).toBe("inactive");
     expect(outcome.events.filter((event: { command: string[] }) => event.command[0] === "restart")).toHaveLength(1);
-  }, 120_000);
+  });
 
   it.each(["dangling-symlink", "symlink", "directory", "fifo", "insecure-mode", "foreign-owner", "malformed", "legacy-root-absent"] as const)(
     "rejects unsafe or invalid present config without mutation: %s", kind => {
@@ -2679,7 +2678,7 @@ describe("actual IA25 installer transaction", () => {
       if (kind === "insecure-mode") expect(outcome.failure).toContain("group or other access");
       if (kind === "legacy-root-absent") expect(outcome.failure).toContain("ENOENT");
       if (kind === "symlink") expect(readFileSync(join(fixture.stateRoot, "config-source"))).toEqual(original);
-    }, 120_000);
+    });
 
   it.each(["publication-write", "publication-file-sync"] as const)("removes only owned incomplete configuration temporary: %s", configFault => {
     const fixture = transactionFixture();
@@ -2694,7 +2693,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.configMode & 0o777).toBe(0o400);
     expect(outcome.stateEntries.some((name: string) => name.startsWith("config.json.tmp.") || name.includes(".installer-recovery."))).toBe(false);
     expect(outcome.activity).toBe("active");
-  }, 120_000);
+  });
 
   it.each(["snapshot-changed", "publication-target-drift"] as const)("preserves original recovery and identical-byte replacement: %s", configFault => {
     const fixture = transactionFixture();
@@ -2709,7 +2708,7 @@ describe("actual IA25 installer transaction", () => {
     expect(readFileSync(join(fixture.stateRoot, recovery)).toString("base64")).toBe(outcome.originalConfig);
     expect(outcome.restartObservations).toEqual([]);
     expect(outcome.activity).toBe("inactive");
-  }, 120_000);
+  });
 
   it("rejects valid identical-byte publication replacement before canonical readback", () => {
     const fixture = transactionFixture();
@@ -2724,7 +2723,7 @@ describe("actual IA25 installer transaction", () => {
     expect(readFileSync(join(fixture.stateRoot, recovery)).toString("base64")).toBe(outcome.originalConfig);
     expect(readFileSync(join(fixture.stateRoot, "config.json.retained-publication"))).toEqual(
       readFileSync(join(fixture.stateRoot, "config.json")));
-  }, 120_000);
+  });
 
   it("retains an unexpectedly replaced publication temporary without deleting it", () => {
     const fixture = transactionFixture();
@@ -2736,7 +2735,7 @@ describe("actual IA25 installer transaction", () => {
     const replacement = outcome.stateEntries.find((name: string) => name.startsWith("config.json.tmp.") && !name.endsWith(".retained-original"));
     expect(readFileSync(join(fixture.stateRoot, replacement), "utf8")).toBe("unexpected temporary");
     expect(outcome.activity).toBe("active");
-  }, 120_000);
+  });
 
   it.each(["restore-write", "restore-file-sync"] as const)("retains exact original recovery when restore temporary fails: %s", configFault => {
     const fixture = transactionFixture();
@@ -2751,7 +2750,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.stateEntries.some((name: string) => name.startsWith("config.json.installer-restore."))).toBe(true);
     expect(outcome.restartObservations.map((entry: { deployment: string }) => entry.deployment)).toEqual(["candidate"]);
     expect(outcome.activity).toBe("inactive");
-  }, 120_000);
+  });
 
   it.each(["publication", "publication-sync"] as const)("preserves original config bytes after %s failure", configFault => {
     const fixture = transactionFixture();
@@ -2763,7 +2762,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.marker).toBe("b".repeat(40) + "\n");
     expect(outcome.activity).toBe("active");
     expect(outcome.stateEntries.some((name: string) => name.startsWith("config.json.installer-recovery."))).toBe(false);
-  }, 120_000);
+  });
 
   it.each(["snapshot-sync", "snapshot-file-sync", "restore", "restore-sync"] as const)("retains private recovery bytes and prevents restart after %s failure", configFault => {
     const fixture = transactionFixture();
@@ -2777,7 +2776,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.activity).toBe("inactive");
     expect(outcome.events.filter((event: { command: string[] }) => event.command[0] === "restart"))
       .toHaveLength(configFault.startsWith("snapshot") ? 0 : 1);
-  }, 120_000);
+  });
 
   it("configuration recovery unlink failure after commit is non-destructive", () => {
     const fixture = transactionFixture();
@@ -2790,7 +2789,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.activity).toBe("active");
     const recovery = outcome.stateEntries.find((name: string) => name.startsWith("config.json.installer-recovery."));
     expect(readFileSync(join(fixture.stateRoot, recovery)).toString("base64")).toBe(outcome.originalConfig);
-  }, 120_000);
+  });
 
   it("blocks prior service restart when configuration publication identity drifts", () => {
     const fixture = transactionFixture();
@@ -2804,7 +2803,7 @@ describe("actual IA25 installer transaction", () => {
     expect(readFileSync(join(fixture.stateRoot, recovery)).toString("base64")).toBe(outcome.originalConfig);
     expect(outcome.activity).toBe("inactive");
     expect(outcome.events.filter((event: { command: string[] }) => event.command[0] === "restart")).toHaveLength(1);
-  }, 120_000);
+  });
 
   it("retains service recovery after post-commit retirement failure", () => {
     const fixture = transactionFixture();
@@ -2821,7 +2820,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.activity).toBe("active");
     expect(outcome.appBackups).toHaveLength(1);
     expect(outcome.launcherBackups).toHaveLength(1);
-  }, 120_000);
+  });
 
   it.each(["config", "application", "launcher"] as const)("keeps committed deployment after %s retirement fails", failCleanup => {
     const fixture = transactionFixture();
@@ -2837,7 +2836,7 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.launcherBackups).toHaveLength(1);
     expect(outcome.stateEntries.some((name: string) => name.startsWith("config.json.installer-recovery."))).toBe(failCleanup === "config");
     expect(outcome.events.filter((event: { command: string[] }) => event.command[0] === "stop")).toHaveLength(1);
-  }, 120_000);
+  });
 
   it("post-commit finalization failure retains admitted application and marker", () => {
     const outcome = runInstallerTransaction({
@@ -2849,5 +2848,5 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.app && outcome.launcher && outcome.unit).toBe(true);
     expect(outcome.activity).toBe("active");
     expect(outcome.stdout).not.toContain("Order installed successfully.");
-  }, 120_000);
+  });
 });

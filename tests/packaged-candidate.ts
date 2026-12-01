@@ -8,7 +8,7 @@ import { GitCommitSchema } from "../src/core/contracts.ts";
 import { canonicalJson } from "../src/core/canonical.ts";
 
 export const command=(cwd:string,argv:readonly string[]):string=>{
-  const result=spawnSync(argv[0]!,argv.slice(1),{cwd,encoding:"utf8",maxBuffer:16*1024*1024,timeout:240_000});
+  const result=spawnSync(argv[0]!,argv.slice(1),{cwd,encoding:"utf8",maxBuffer:16*1024*1024});
   if(result.error||result.status!==0)throw new Error(argv[0]+" "+argv.slice(1).join(" ")+" failed: "+(result.stderr||String(result.error)));
   return result.stdout.trim();
 };

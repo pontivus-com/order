@@ -41,7 +41,7 @@ describe("native QA assessment evidence", () => {
     `) as {badRejected:boolean;missingRejected:boolean;unchanged:boolean;read:string;refs:unknown[];evidence:unknown};
     expect(output).toMatchObject({badRejected:true,missingRejected:true,unchanged:true,read:"independent evidence"});
     expect(output.refs).toEqual([output.evidence]);
-  },180_000);
+  });
 });
 
 describe("native QA immutable execution context", () => {
@@ -83,7 +83,7 @@ describe("native QA immutable execution context", () => {
       proofConflict:"CURRENT_STATE_CONFLICT",sourceConflict:"CURRENT_STATE_CONFLICT",rejectedWithoutWrites:true,
       drift:"SOURCE_AUTHORITY_STALE",updated:true,stage:"R1",status:"ACTIVE",oldApprovalHistorical:true,
       retained:true,taskState:"CANDIDATE_DONE"});
-  },180_000);
+  });
   it("binds exact submitted events and trigger without mutable task state or future Run identity", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-qa-context-");
@@ -173,5 +173,5 @@ describe("native QA immutable execution context", () => {
     `) as {stable:boolean;ordinaryDifferent:boolean;events:string[];expected:string[];promptContains:boolean;wrongTrigger:boolean;wrongHash:boolean;replayExact:boolean;replacementExact:boolean};
     expect(output).toMatchObject({stable:true,ordinaryDifferent:true,promptContains:true,wrongTrigger:true,wrongHash:true,replayExact:true,replacementExact:true,observational:true,proofMissing:"CANDIDATE_PROOF_UNAVAILABLE",staleBeforeProof:"SOURCE_AUTHORITY_STALE",missing:"CANDIDATE_PROOF_UNAVAILABLE",noEvidenceReadEffects:true,sequenceConflict:"CURRENT_STATE_CONFLICT"});
     expect(output.events).toEqual(output.expected);
-  },180_000);
+  });
 });

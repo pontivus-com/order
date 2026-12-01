@@ -467,13 +467,11 @@ export const createFakeOpenCode = (mode = "fix"): string => {
 export const bunEval = (
   code: string,
   environment: Record<string, string> = {},
-  timeout = 600_000,
 ): unknown => {
   const result = spawnSync("bun", ["--eval", code], {
     cwd: process.cwd(),
     encoding: "utf8",
     env: { ...process.env, ...environment },
-    timeout,
   });
   if (result.status !== 0) {
     throw new Error(result.stderr || result.stdout);

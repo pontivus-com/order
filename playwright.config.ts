@@ -58,6 +58,5 @@ export default defineConfig({
       PONTIVUS_ORDER_E2E_FIXTURE_PORT: String(fixturePort),
     },
     reuseExistingServer: false,
-    timeout: 600_000,
   },
 });

@@ -33,7 +33,6 @@ const bunEval = (
     cwd: process.cwd(),
     encoding: "utf8",
     env: { ...process.env, ...environment },
-    timeout: 30_000,
   });
   if (result.status !== 0) {
     throw new Error(result.stderr || result.stdout);
@@ -673,7 +672,7 @@ describe("OpenCode shell", () => {
       }
       const scenario=join(root,"scenario.json");
       writeFileSync(scenario,JSON.stringify({prompt:"Return canonical events "+crypto.randomUUID(),steps:[],forbiddenContext:[]}));
-      const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,scenario],{encoding:"utf8",timeout:180_000});
+      const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,scenario],{encoding:"utf8"});
       if(child.status!==0)throw new Error(child.stderr||String(child.error));
       const output=JSON.parse(child.stdout.trim().split("\n").at(-1)!);
       expect(output.version).toBe("2.2.6");

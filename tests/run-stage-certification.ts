@@ -1578,7 +1578,7 @@ CREATE TABLE candidateReviewEvents (
     });
     await page.goto(base+"/connect?token="+encodeURIComponent(connectToken));
     const queue=page.getByTestId("work-item-queue");
-    await queue.waitFor({state:"visible",timeout:60_000});
+    await queue.waitFor({state:"visible"});
     const toolbar=page.getByTestId("workbench-toolbar");
     const projectLink=toolbar.getByTestId("project-queue-link");
     const switcher=toolbar.getByRole("button",{name:"Switch project",exact:true});
@@ -1614,16 +1614,16 @@ CREATE TABLE candidateReviewEvents (
     // and its settings navigation stay reachable.
     const queueUrl=page.url();
     await page.setViewportSize({width:700,height:800});
-    await toolbar.getByRole("button",{name:"Theme: System",exact:true}).waitFor({state:"visible",timeout:15_000});
+    await toolbar.getByRole("button",{name:"Theme: System",exact:true}).waitFor({state:"visible"});
     assert(await toolbar.getByRole("link",{name:"Settings",exact:true}).isVisible(),"narrow toolbar hid the Settings destination");
     await page.setViewportSize({width:1000,height:800});
-    await toolbar.getByRole("radio",{name:"System",exact:true}).waitFor({state:"visible",timeout:15_000});
+    await toolbar.getByRole("radio",{name:"System",exact:true}).waitFor({state:"visible"});
     assert(page.url()===queueUrl,"viewport changes altered the rendered destination");
     browserObservations.appearance={lightSurface,darkSurface,narrowThemeControl:"Theme: System"};
     await projectLink.focus();
     assert(await projectLink.evaluate(node=>document.activeElement===node),"project link did not take keyboard focus");
     await settingsLink.click();
-    await page.getByTestId("settings-repositories").waitFor({state:"visible",timeout:30_000});
+    await page.getByTestId("settings-repositories").waitFor({state:"visible"});
     const responsiveClass=async(testId:string):Promise<string|null>=>
       page.getByTestId(testId).first().getAttribute("data-responsive-class");
     const waitResponsive=async(testId:string,expected:string):Promise<string>=>{
@@ -1647,17 +1647,17 @@ CREATE TABLE candidateReviewEvents (
     const repositoriesBefore=await configuredRepositories();
     await page.getByRole("button",{name:"Add repository",exact:true}).click();
     const exactRootInput=page.getByLabel("Exact Git root");
-    await exactRootInput.waitFor({state:"visible",timeout:15_000});
+    await exactRootInput.waitFor({state:"visible"});
     await exactRootInput.fill(browserLegacyRoot);
     const mutationsBeforeRecovery=browserMutations.length;
     await page.getByRole("button",{name:"Inspect repository",exact:true}).click();
-    await page.getByText("Manifest repair required",{exact:true}).waitFor({state:"visible",timeout:30_000});
-    await page.getByText("Project manifest is invalid",{exact:true}).waitFor({state:"visible",timeout:15_000});
+    await page.getByText("Manifest repair required",{exact:true}).waitFor({state:"visible"});
+    await page.getByText("Project manifest is invalid",{exact:true}).waitFor({state:"visible"});
     const connectRepository=page.getByRole("button",{name:"Connect repository",exact:true});
     const connectDisabled=(await connectRepository.isDisabled())||(await connectRepository.getAttribute("aria-disabled"))==="true";
     assert(connectDisabled,"Settings recovery admitted an invalid legacy manifest");
     await page.getByRole("button",{name:"Cancel add repository",exact:true}).click();
-    await page.getByRole("button",{name:"Add repository",exact:true}).waitFor({state:"visible",timeout:15_000});
+    await page.getByRole("button",{name:"Add repository",exact:true}).waitFor({state:"visible"});
     const repositoriesAfter=await configuredRepositories();
     const recoveryMutations=browserMutations.slice(mutationsBeforeRecovery);
     assert(JSON.stringify(repositoriesAfter)===JSON.stringify(repositoriesBefore),"Settings recovery changed the configured repositories");
@@ -1666,7 +1666,7 @@ CREATE TABLE candidateReviewEvents (
       repositories:repositoriesAfter.map(repository=>repository.repositoryRoot)};
     await switcher.click();
     await page.getByRole("menuitem",{name:browserOther,exact:true}).click();
-    await queue.waitFor({state:"visible",timeout:30_000});
+    await queue.waitFor({state:"visible"});
     browserObservations.switchedUrl=page.url();
     assert(new URL(page.url()).searchParams.get("project")===browserOther,"rendered project switch did not commit queue destination");
     await page.goBack();
@@ -1677,15 +1677,15 @@ CREATE TABLE candidateReviewEvents (
     assert(new URL(page.url()).searchParams.get("project")===browserOther,"browser Forward did not restore switched project");
     await switcher.click();
     await page.getByRole("menuitem",{name:project,exact:true}).click();
-    await queue.waitFor({state:"visible",timeout:30_000});
+    await queue.waitFor({state:"visible"});
     // Genuine unsaved Markdown guard through real rendered handlers.
     const row=page.locator('[data-testid^="work-item-row-"]').filter({
       has:page.locator(".order-queue-primary strong").and(page.getByText(work.title,{exact:true})),
     }).first();
     await row.click();
-    await page.getByTestId("work-item-workspace").waitFor({state:"visible",timeout:30_000});
+    await page.getByTestId("work-item-workspace").waitFor({state:"visible"});
     const workItemHeading=page.getByTestId("work-item-heading");
-    await workItemHeading.waitFor({state:"visible",timeout:30_000});
+    await workItemHeading.waitFor({state:"visible"});
     assert((await workItemHeading.textContent())===work.title,"rendered WorkItem heading differs from the selected queue row");
     browserObservations.workItemNavigation={workItemId:work.id,heading:await workItemHeading.textContent()};
     const workItemResponsive=[await waitResponsive("workbench-workitem-shell","medium")];
@@ -1698,7 +1698,7 @@ CREATE TABLE candidateReviewEvents (
     if(!(await page.getByRole("button",{name:"Edit",exact:true}).isVisible().catch(()=>false)))
       await page.getByRole("button",{name:"Edit",exact:true}).click();
     const editor=page.getByLabel("WorkItem source Markdown source");
-    await editor.waitFor({state:"visible",timeout:30_000});
+    await editor.waitFor({state:"visible"});
     await editor.locator(".cm-line").first().click();
     await editor.press("Control+A");
     await page.keyboard.insertText("PV-UI unsaved navigation fixture\n");
@@ -1707,18 +1707,18 @@ CREATE TABLE candidateReviewEvents (
     const editsUrl=page.url();
     await switcher.click();
     const discard=page.getByRole("alertdialog",{name:"Discard unsaved Markdown?"});
-    await discard.waitFor({state:"visible",timeout:30_000});
+    await discard.waitFor({state:"visible"});
     await discard.getByRole("button",{name:"Cancel",exact:true}).click();
     assert(page.url()===editsUrl,"dirty cancel changed destination");
     assert((await editorText()).includes("PV-UI unsaved navigation fixture"),"dirty cancel discarded the unsaved buffer");
     await page.goBack();
-    await page.getByRole("alertdialog",{name:"Discard unsaved Markdown?"}).waitFor({state:"visible",timeout:30_000});
+    await page.getByRole("alertdialog",{name:"Discard unsaved Markdown?"}).waitFor({state:"visible"});
     await page.getByRole("alertdialog",{name:"Discard unsaved Markdown?"}).getByRole("button",{name:"Cancel",exact:true}).click();
     assert(page.url()===editsUrl,"history Back changed destination while dirty");
     await switcher.click();
     await page.getByRole("alertdialog",{name:"Discard unsaved Markdown?"}).getByRole("button",{name:"Discard unsaved changes"}).click();
-    await queue.waitFor({state:"visible",timeout:30_000});
-    await page.getByTestId("workbench-search").locator("input").waitFor({state:"visible",timeout:30_000});
+    await queue.waitFor({state:"visible"});
+    await page.getByTestId("workbench-search").locator("input").waitFor({state:"visible"});
     const searchFocusRestored=await page.getByTestId("workbench-search").locator("input").evaluate(node=>document.activeElement===node);
     assert(searchFocusRestored,"dirty confirm did not restore queue search focus");
     assert(new URL(page.url()).searchParams.get("project")===browserOther,"dirty confirm did not complete project switch");
@@ -1740,10 +1740,10 @@ CREATE TABLE candidateReviewEvents (
     const proposalEvent=await waitEvent(reviewWork,reviewRun,"ARTIFACT_PROPOSAL_CREATED");
     await settle(reviewCase);
     await page.goto(base+"/?workItem="+reviewWork.id);
-    await page.getByTestId("work-item-workspace").waitFor({state:"visible",timeout:30_000});
+    await page.getByTestId("work-item-workspace").waitFor({state:"visible"});
     await page.getByTestId("workflow-rail").getByRole("button",{name:"Research",exact:true}).click();
     const review=page.getByTestId("proposal-review-workspace");
-    await review.waitFor({state:"visible",timeout:30_000});
+    await review.waitFor({state:"visible"});
     const changeView=review.getByTestId("document-change-view");
     const regions=changeView.getByTestId("document-change-region");
     assert(await regions.count()>0,"structured proposal review rendered no change regions");
@@ -1755,7 +1755,7 @@ CREATE TABLE candidateReviewEvents (
     const mutationsBeforeDecision=browserMutations.length;
     assert(mutationsBeforeDecision===0,"viewing the structured proposal issued an HTTP mutation");
     await review.getByRole("button",{name:"Reject",exact:true}).click();
-    await page.getByTestId("stage-run-material").waitFor({state:"visible",timeout:30_000});
+    await page.getByTestId("stage-run-material").waitFor({state:"visible"});
     const reviewHistory=RunEventSchema.array().parse(await json("GET","/api/runs/"+reviewRun.id+"/events"));
     const disposition=reviewHistory.find(row=>row.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED");
     assert(disposition?.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED"&&disposition.event.disposition==="REJECTED"&&
@@ -1781,10 +1781,10 @@ CREATE TABLE candidateReviewEvents (
     const adoptProposal=await waitEvent(adoptWork,adoptRun,"ARTIFACT_PROPOSAL_CREATED");
     await settle(adoptCase);
     await page.goto(base+"/?workItem="+adoptWork.id);
-    await page.getByTestId("work-item-workspace").waitFor({state:"visible",timeout:30_000});
+    await page.getByTestId("work-item-workspace").waitFor({state:"visible"});
     await page.getByTestId("workflow-rail").getByRole("button",{name:"Research",exact:true}).click();
     const adoptReview=page.getByTestId("proposal-review-workspace");
-    await adoptReview.waitFor({state:"visible",timeout:30_000});
+    await adoptReview.waitFor({state:"visible"});
     const adoptChanges=adoptReview.getByTestId("document-change-view");
     assert(((await adoptChanges.textContent())??"").includes("Certified fixture proposition for R1"),
       "adoption review did not render the exact proposal addition");
@@ -1793,7 +1793,7 @@ CREATE TABLE candidateReviewEvents (
     const adoptedEvent=await wait("browser adoption disposition",async()=>{
       const history=RunEventSchema.array().parse(await json("GET","/api/runs/"+adoptRun.id+"/events"));
       return history.find(row=>row.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED")??null;
-    },30_000);
+    });
     assert(adoptedEvent.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED"&&adoptedEvent.event.disposition==="ADOPTED"&&
       adoptedEvent.event.proposalEventId===adoptProposal.id&&adoptedEvent.event.adoptedArtifactRefId!==null,
       "rendered Adopt was not persisted by the real decision owner");

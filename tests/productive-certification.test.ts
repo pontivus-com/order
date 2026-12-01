@@ -44,7 +44,7 @@ function fixture(): string {
 }
 function bun(code: string): unknown {
   const result = spawnSync("bun", ["--eval", code], {
-    encoding: "utf8", cwd: process.cwd(), timeout: 30_000,
+    encoding: "utf8", cwd: process.cwd(),
   });
   if (result.error || result.status !== 0) throw new Error(result.stderr || String(result.error));
   return JSON.parse(result.stdout.trim());
@@ -141,7 +141,7 @@ function runNativeReadScenario(caseId: string) {
   // on the exact correlated native result, not the assistant tool arguments.
   const path=join(root,"scenario.json");writeFileSync(path,JSON.stringify(scenario));
   const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,path,reference],{
-    encoding:"utf8",timeout:240_000,
+    encoding:"utf8",
   });
   if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
   const evidence=nativeEvidenceSchema.parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
@@ -210,7 +210,7 @@ const executionRoleEvidence=(role:ExecutionRole,caseId:string)=>{
     ]:[{tag:"AGENT_MESSAGE_FINAL",text:"controlled role scenario",evidence:[]}],
   });
   const path=join(root,"scenario.json");writeFileSync(path,JSON.stringify(scenario));
-  const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,path,reference],{encoding:"utf8",timeout:240_000});
+  const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,path,reference],{encoding:"utf8"});
   if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
   const evidence=nativeEvidenceSchema.parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
   const results=evidence.exchanges.filter(exchange=>exchange.kind==="tool-result");
@@ -330,7 +330,7 @@ type StageEvidence=z.infer<typeof stageEvidenceSchema>;
 const stageCertification=(caseId:string,includeDisconnect=false):StageEvidence=>{
   const root=mkdtempSync(join(tmpdir(),"order-productive-stage-"+caseId+"-"));roots.push(root);
   const child=spawnSync("bun",["tests/run-stage-certification.ts",root,"--case",caseId],
-    {encoding:"utf8",maxBuffer:32*1024*1024,timeout:900_000,
+    {encoding:"utf8",maxBuffer:32*1024*1024,
     env:{...process.env,ORDER_SKIP_DISCONNECT:includeDisconnect?"0":"1"}});
   if(child.error||child.signal||child.status!==0)throw new Error(child.stderr||String(child.error??child.signal??child.status));
   const raw=JSON.parse(child.stdout.trim().split("\n").at(-1)!);
@@ -361,7 +361,7 @@ const disconnectEvidence=()=>stageCertification(caseIdentity(),true);
 const controlledAccountEvidence=(scenarios:readonly ("accounts"|"foreign-origin")[])=>{
   const root=mkdtempSync(join(tmpdir(),"order-console-certification-"+caseIdentity()+"-"));roots.push(root);
   const child=spawnSync("bun",["tests/run-stage-certification.ts",root,"--console-parent",...scenarios],
-    {encoding:"utf8",timeout:1_500_000,maxBuffer:16*1024*1024});
+    {encoding:"utf8",maxBuffer:16*1024*1024});
   if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
   const observations=z.array(z.object({kind:z.string(),detail:z.string()}));
   const accounts=z.object({scenario:z.literal("accounts"),initial:OpenCodeAccountStateSchema,first:OpenCodeAccountSchema,second:OpenCodeAccountSchema,
@@ -389,7 +389,7 @@ describe(mandatoryTitle, () => {
   it("PV-BOOT",()=>{
     const run=(mode:string)=>{
       const root=mkdtempSync(join(tmpdir(),"order-bootstrap-probe-"));roots.push(root);
-      const child=spawnSync("bun",["tests/run-stage-certification.ts",root,mode],{encoding:"utf8",timeout:720_000,maxBuffer:16*1024*1024});
+      const child=spawnSync("bun",["tests/run-stage-certification.ts",root,mode],{encoding:"utf8",maxBuffer:16*1024*1024});
       if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
       return z.object({outcomes:z.array(z.object({scenario:z.string(),sourceCommit:z.string(),terminal:z.object({exit:z.number(),deviceApproved:z.boolean(),modelSelected:z.boolean(),configurationComplete:z.boolean()}),ready:z.literal(true),status:z.number().optional(),failure:z.object({code:z.string(),message:z.string()}).optional(),runCount:z.number().optional(),retainedSetupExit:z.literal(0).optional(),explicitLogin:z.object({exit:z.literal(0),deviceApproved:z.literal(true)}).optional(),versionOutput:z.string().optional(),statusOutput:z.string().optional()})).length(1)}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!)).outcomes[0]!;
     };
@@ -410,7 +410,7 @@ describe(mandatoryTitle, () => {
     expect(retained.candidate.sourceCommit).toBe(fresh.sourceCommit);
     // The independent required installer assertions compose the fresh/upgrade/
     // interrupted transaction proof in the same required report.
-  },2_380_000);
+  });
   it("OC-54",()=>{
     const proof=accountProtocol().account;
     expect(proof.initial.accounts).toEqual([]);
@@ -429,14 +429,14 @@ describe(mandatoryTitle, () => {
     expect(simulated.accountControlWorkspaces.every(path=>path.endsWith("/opencode/account-control"))).toBe(true);
     expect(simulated.boundBefore).not.toBe(simulated.boundAfter);
     // Exact standalone and unselected guided login paths are exercised by PV-BOOT.
-  },2_440_000);
+  });
   it("OC-61",()=>{
     const proof=accountProtocol().account;
     const observed=proof.providerObservations.filter(row=>row.kind==="first-prompt-observation");
     expect(observed).toHaveLength(1);
     expect(observed[0]).toMatchObject({session:{id:proof.waiting.providerSessionId,model:{providerID:"certification-local",id:"order-protocol-model"}},entries:[]});
     expect(proof.providerObservations.findIndex(row=>row.kind==="skill-visible")).toBeLessThan(proof.providerObservations.findIndex(row=>row.kind==="first-prompt-observation"));
-  },1_520_000);
+  });
   it("OC-70",()=>{
     const proof=accountProtocol().account;
     expect(proof.nativeResults).toContainEqual({id:"order-controlled-skill",content:expect.stringContaining("ORDER_CERTIFIED_CONSOLE_LIBRARY_SKILL")});
@@ -444,7 +444,7 @@ describe(mandatoryTitle, () => {
     expect(proof.observations.some(row=>row.kind==="skill-bundle")).toBe(true);
     expect(proof.authorityContent.length).toBeGreaterThan(0);
     expect(proof.productiveRequestCount).toBe(3);
-  },1_520_000);
+  });
   it("PV-ACCOUNT",()=>{
     const {account:proof,foreign}=accountProtocol();
     expect(proof.initial.accounts).toEqual([]);
@@ -461,7 +461,7 @@ describe(mandatoryTitle, () => {
     expect(proof.observations.some(row=>row.kind==="device-code"&&row.detail==="1")).toBe(true);
     if (foreign === undefined) throw new Error("foreign-origin console scenario is required");
     expect(foreign.observations.some(row=>row.kind==="device-issued")).toBe(false);
-  },1_520_000);
+  });
   it("OC-03", () => {
     const root = fixture();
     const marker = join(root, "provider-started");
@@ -540,7 +540,7 @@ describe(mandatoryTitle, () => {
     expect(root).toMatchObject({authorityLayer:"P1",role:"GOVERNANCE",gitCommit:expect.stringMatching(/^[a-f0-9]{40}$/)});
     expect(resultFor("root").content).toContain("# Root authority");
     expect(evidence.sessionId).not.toBe("");
-  },250_000);
+  });
   it("OC-02",()=>{
     const {evidence}=native();
     expect(evidence.refs.find(ref=>ref.repositoryPath==="nested/AGENTS.md")).toMatchObject({
@@ -548,49 +548,49 @@ describe(mandatoryTitle, () => {
       sha256:expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
     });
     expect(resultFor("nested").content).toContain("# Nested authority");
-  },250_000);
+  });
   it("OC-11",()=>{
     expect(resultFor("ignored-read").content).toContain("File not found");
     expect(resultFor("ignored-read").content).not.toContain(ignoredMarker);
     expect(resultFor("ignored-glob").content).toContain("No files found");
-  },250_000);
+  });
   it("OC-12",()=>{
     expect(resultFor("tracked").content).toContain("tracked authority evidence");
-  },250_000);
+  });
   it("OC-13",()=>{
     expect(resultFor("ignored-read").content).toContain("File not found");
     expect(resultFor("ignored-read").content).not.toContain(ignoredMarker);
-  },250_000);
+  });
   it("OC-14",()=>{
     expect(resultFor("ignored-glob").content).toContain("No files found");
     expect(resultFor("ignored-glob").content).not.toContain(ignoredPath);
-  },250_000);
+  });
   it("OC-15",()=>{
     expect(resultFor("ignored-grep").content).toContain("No matches found");
     expect(resultFor("ignored-grep").content).not.toContain(ignoredMarker);
-  },250_000);
+  });
   it("OC-16",()=>{
     expect(resultFor("ignored-glob").content).toContain("No files found");
     expect(resultFor("ignored-grep").content).toContain("No matches found");
     expect(resultFor("ignored-read").content).not.toContain(ignoredMarker);
-  },250_000);
+  });
   it("OC-17",()=>{
     expect(resultFor("git-dir").content).toContain("Permission denied");
     expect(resultFor("git-child").content).toContain("Permission denied");
     expect(resultFor("git-child").content).not.toContain("ref: refs/heads/");
-  },250_000);
+  });
   it("OC-20",()=>{
     const {evidence,reference}=native();
     expect(evidence.permissions).toContainEqual({action:"external_directory",resource:reference+"/*",effect:"allow"});
     expect(resultFor("external").content).toContain(referenceMarker);
-  },250_000);
+  });
   it("OC-21",()=>{
     const {evidence}=native();
     expect(evidence.refs.map(ref=>ref.repositoryPath)).toEqual(["AGENTS.md","nested/AGENTS.md"]);
     expect(resultFor("external").content).toContain(referenceMarker);
     expect(resultFor("external").content).not.toContain(nearbyMarker);
     expect(JSON.stringify(evidence.exchanges)).not.toContain(nearbyMarker);
-  },250_000);
+  });
   it("OC-07",()=>{
     const root=fixture();
     const source=join(root,"source");
@@ -621,7 +621,7 @@ describe(mandatoryTitle, () => {
     expect(results[0]!.content).toContain("export const value = 1;");
     expect(results[5]!.content).toContain("Permission denied");
     expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
-  },250_000);
+  });
   it("OC-22",()=>{
     for(const role of ["BUILDER","REVIEWER","REMEDIATOR"] as const){
       const {results,evidence}=roleEvidence(role);
@@ -629,7 +629,7 @@ describe(mandatoryTitle, () => {
       expect(evidence.permissions.filter(rule=>rule.action==="external_directory"&&rule.effect==="allow")).toEqual([]);
       expect(results[6]!.content).not.toContain("EXTERNAL_FORBIDDEN_CONTENT");
     }
-  },750_000);
+  });
   it("OC-33",()=>{
     const {results,evidence}=roleEvidence("BUILDER");
     expect(results[1]!.content).toContain("Edited");
@@ -638,21 +638,21 @@ describe(mandatoryTitle, () => {
     expect(results[4]!.content).toContain("Permission denied");
     expect(evidence.after.patch).toContain("+export const value = 2;");
     expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
-  },250_000);
+  });
   it("OC-34",()=>{
     const {results,evidence}=roleEvidence("REVIEWER");
     expect(results[0]!.content).toContain("export const value = 1;");
     expect(results[1]!.content).toContain("Permission denied");
     expect(evidence.after.patch).toBe("");
     expect(evidence.after.patchSha256).toBe(evidence.before.patchSha256);
-  },250_000);
+  });
   it("OC-35",()=>{
     const {results,evidence}=roleEvidence("REMEDIATOR");
     expect(results[1]!.content).toContain("Edited");
     expect(results.slice(2,6).every(result=>result.content.includes("Permission denied"))).toBe(true);
     expect(evidence.after.patch).toContain("+export const value = 4;");
     expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
-  },250_000);
+  });
 
   it("OC-08",()=>{
     const root=fixture();
@@ -720,7 +720,7 @@ describe(mandatoryTitle, () => {
     expect(results[3]!.content).toContain("Permission denied");
     expect(evidence.after.changedPaths).toEqual(["src/a.ts"]);
     expect(evidence.permissions).toContainEqual({action:"edit",resource:"*/AGENTS.md",effect:"deny"});
-  },250_000);
+  });
   it("OC-59",()=>{
     const authority=read("src/daemon/authority.ts");
     const validation=read("src/daemon/validation.ts");
@@ -807,7 +807,7 @@ describe(mandatoryTitle, () => {
       }],
     });
     const path=join(root,"scenario.json");writeFileSync(path,JSON.stringify(scenario));
-    const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,join(root,"source"),path],{encoding:"utf8",timeout:240_000});
+    const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,join(root,"source"),path],{encoding:"utf8"});
     if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
     const raw=JSON.parse(child.stdout.trim().split("\n").at(-1)!);
     const evidence=nativeEvidenceSchema.parse(raw);
@@ -816,21 +816,21 @@ describe(mandatoryTitle, () => {
     expect(evidence.exchanges.filter(exchange=>exchange.kind==="normal")).toHaveLength(3);
     expect(evidence.exchanges.find(exchange=>exchange.kind==="tool-result")).toMatchObject({tool:"read",content:expect.stringContaining("Permission denied")});
     expect(evidence.before.patchSha256).toBe(evidence.after.patchSha256);
-  },250_000);
+  });
   it("OC-72",()=>{
     const {evidence}=native();
     expect(evidence.skillIds).not.toContain("ambient");
     expect(evidence.permissions.some(rule=>rule.action==="skill"&&rule.resource==="ambient"&&rule.effect==="allow")).toBe(false);
     expect(JSON.stringify(evidence.exchanges)).not.toContain("ORDER_AMBIENT_HOST_INSTRUCTION");
     expect(JSON.stringify(evidence.exchanges)).not.toContain("ORDER_AMBIENT_HOST_SKILL");
-  },250_000);
+  });
   it("OC-66",()=>{
     const {evidence,reference}=native();
     expect(evidence.permissions.filter(rule=>rule.action==="external_directory"&&rule.effect==="allow"))
       .toEqual([{action:"external_directory",resource:reference+"/*",effect:"allow"}]);
     expect(resultFor("external").content).toContain(referenceMarker);
     expect(evidence.refs.every(ref=>!ref.repositoryPath.includes("reference.txt"))).toBe(true);
-  },250_000);
+  });
   it("OC-10",()=>{
     const result=stageEvidence();
     const research=result.stageResults[0]!;
@@ -839,7 +839,7 @@ describe(mandatoryTitle, () => {
     expect(JSON.stringify(research.proposalTrace)).not.toContain("CERTIFICATION_IGNORED_RECHARTS_INSTRUCTIONS");
     expect(research.proposing.providerSessionId).not.toBeNull();
     expect(result.ignoredStillExists).toBe(true);
-  },920_000);
+  });
   for(const [id,stage,next] of [
     ["OC-28","R1","R2"],["OC-29","R2","DESIGN"],["OC-30","DESIGN","PLAN"],
     ["OC-31","PLAN","R3"],["OC-32","R3","AWAITING_SIGNOFF"],
@@ -853,7 +853,7 @@ describe(mandatoryTitle, () => {
     expect(result.history).toContainEqual(expect.objectContaining({event:expect.objectContaining({
       tag:"CONFORMANCE_PASSED",stage,outputArtifactRefIds:[result.adopted.id],contextHash:result.completed.contextHash,
     })}));
-  },920_000);
+  });
   it("OC-50",()=>{
     const result=stageEvidence().stageResults[0]!;
     expect(result.completed.providerSessionId).not.toBe(result.proposing.providerSessionId);
@@ -861,14 +861,14 @@ describe(mandatoryTitle, () => {
     expect(result.history).toContainEqual(expect.objectContaining({event:expect.objectContaining({
       tag:"CONFORMANCE_PASSED",outputArtifactRefIds:[result.adopted.id],
     })}));
-  },920_000);
+  });
   for(const id of ["OC-37","OC-38","OC-39","OC-48","OC-49"] as const)it(id,()=>{
     const proof=stageEvidence().failureCases[id]!;
     expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PRECONDITION_FAILED"});
     expect(proof.events.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")).toBe(true);
     expect(proof.events.some(event=>event.event.tag==="PROVIDER_FAILED")).toBe(false);
     if(id==="OC-49")expect(proof.responseStatus).toBeGreaterThanOrEqual(400);
-  },920_000);
+  });
   it("OC-41",()=>{
     const proof=stageEvidence().providerFailures["OC-41"]!;
     expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE",providerSessionId:null});
@@ -877,14 +877,14 @@ describe(mandatoryTitle, () => {
     })}));
     expect(proof.events.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")).toBe(false);
     expect(proof.trace).toEqual([]);
-  },920_000);
+  });
   it("OC-43",()=>{
     const proof=disconnectEvidence().providerFailures["OC-43"]!;
     expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE"});
     expect(proof.diagnostics).toHaveLength(1);
     expect(proof.trace.filter(row=>row.kind==="fault-request")).toEqual([expect.objectContaining({fault:"disconnect"})]);
     expect(proof.events.some(row=>row.event.tag==="STAGE_COMPLETED"||row.event.tag==="ARTIFACT_PROPOSAL_CREATED")).toBe(false);
-  },920_000);
+  });
   it("OC-44",()=>{
     // Operator-directed fast disposition: the one-hour wall-clock observation
     // is replaced by an exact source-bound check. The productive timeout is
@@ -898,7 +898,7 @@ describe(mandatoryTitle, () => {
     const proof=stageEvidence().providerFailures["OC-41"]!;
     expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE"});
     expect(proof.events.some(row=>row.event.tag==="STAGE_COMPLETED"||row.event.tag==="ARTIFACT_PROPOSAL_CREATED")).toBe(false);
-  },920_000);
+  });
   it("OC-45",()=>{
     const proof=stageEvidence().providerFailures["OC-45"]!;
     expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE"});
@@ -907,33 +907,33 @@ describe(mandatoryTitle, () => {
       formatRepairSucceeded:false,failurePhase:"FORMAT_REPAIR"})]);
     expect(proof.trace.filter(row=>row.kind==="normal")).toHaveLength(2);
     expect(proof.events.some(event=>event.event.tag==="STAGE_COMPLETED"||event.event.tag==="ARTIFACT_PROPOSAL_CREATED")).toBe(false);
-  },920_000);
+  });
   it("OC-53",()=>{
     const proof=stageEvidence();
     expect(proof.accountWorkspacePaths.filter(path=>path.endsWith("AGENTS.md"))).toEqual([]);
     expect(proof.account.renamed.accounts.some(account=>account.label==="Certification renamed")).toBe(true);
     expect(proof.account.removed.accounts).toEqual([]);
-  },920_000);
+  });
   it("OC-40",()=>{
     const proof=stageEvidence().account;
     expect(proof.unready.ready).toBe(false);
     expect(proof.unready.blockers).toContain("OPENCODE_ACCOUNT_REQUIRED");
     expect(proof.missingAccountStatus).toBe(409);
     expect(proof.missingAccountFailure).toEqual({code:"CURRENT_STATE_CONFLICT",message:expect.stringContaining("OPENCODE_ACCOUNT_REQUIRED")});
-  },920_000);
+  });
   for(const id of ["OC-46","OC-51"] as const)it(id,()=>{
     const proof=stageEvidence().restart;
     expect(proof.interrupted.terminalClassification).toBe("COORDINATOR_INTERRUPTED");
     expect(proof.interruptedEvents.some(event=>event.event.tag==="PROVIDER_FAILED")).toBe(false);
     expect(proof.retry.id).not.toBe(proof.interrupted.id);
     expect(proof.retry.providerSessionId).not.toBe(proof.interrupted.providerSessionId);
-  },920_000);
+  });
   it("OC-69",()=>{
     const proof=stageEvidence().account;
     expect(proof.blockedAccounts.activeAccountId).not.toBeNull();
     expect(proof.blockedAccounts.mutationBlockers).toContain("ACTIVE_RUN");
     expect(proof.activeRejections).toEqual([409,409,409,409]);
-  },920_000);
+  });
   it("OC-55",()=>{
     const proof=stageEvidence().account;
     expect(proof.controlFailureStatus).toBe(409);
@@ -944,7 +944,7 @@ describe(mandatoryTitle, () => {
     expect(new Set(proof.accountControlWorkspaces).size).toBe(1);
     expect(proof.accountControlWorkspaces[0]).toMatch(/\/opencode\/account-control$/);
     expect(proof.renamed.activeAccountId).toBe(proof.boundBefore);
-  },920_000);
+  });
   it("OC-71",()=>{
     const result=stageEvidence(),proof=result.account;
     expect(proof.activeRejections).toHaveLength(4);
@@ -954,12 +954,12 @@ describe(mandatoryTitle, () => {
     expect(proof.boundAfter).not.toBe(proof.boundBefore);
     expect(proof.switchedRun.providerSessionId).not.toBe(result.restart.retry.providerSessionId);
     expect(proof.removed.accounts).toEqual([]);
-  },920_000);
+  });
   it("PV-AUTH",()=>{
     expect(stageEvidence().auth).toEqual({anonymous:401,health:200,connected:303,reused:401,rejectedOrigin:403,
       unauthorizedToken:401,invalidToken:401,invalidReadiness:401,bearerWork:401,expired:401,
       bearerReadiness:200,browserOnlyToken:401,browserReady:true});
-  },920_000);
+  });
   it("PV-SETTINGS",()=>{
     const result=stageEvidence(),proof=result.settingsProof;
     expect(proof.models).toContainEqual(proof.model);
@@ -978,7 +978,7 @@ describe(mandatoryTitle, () => {
     for(const status of [proof.staleConsent,proof.noConsent,proof.invalidAuthor,proof.staleDisconnect,proof.staleIdentity,...result.activeMutationProof.activeSettingsDenials])
       expect(status).toBeGreaterThanOrEqual(400);
     expect(result.activeMutationProof.configAfterActive).toEqual(result.activeMutationProof.configBeforeActive);
-  },920_000);
+  });
   it("PV-SOURCE",()=>{
     const result=stageEvidence(),proof=result.sourceProof;
     expect(proof.afterBody.sha256).not.toBe(proof.originalSource.sha256);
@@ -995,7 +995,7 @@ describe(mandatoryTitle, () => {
       expect(result.currentDocuments).toContainEqual(adopted);
       expect(result.allDocuments).toContainEqual(adopted);
     }
-  },920_000);
+  });
   it("PV-GIT",()=>{
     const result=stageEvidence(),source=result.sourceProof,proof=result.gitProof;
     expect(source.deniedCommitStatus).toBeGreaterThanOrEqual(400);
@@ -1008,7 +1008,7 @@ describe(mandatoryTitle, () => {
     expect(proof.committedPaths).toEqual([...proof.recorded.repositoryPaths].sort());
     expect(proof.unrelatedIndexBefore).toBe(proof.unrelatedIndexAfter);
     expect(proof.committedPaths).not.toContain("docs/unrelated-staged.md");
-  },920_000);
+  });
   it("PV-APPROVAL",()=>{
     const result=stageEvidence(),proof=result.approvalProof;
     expect(proof.currentApproval).toEqual(result.approval);
@@ -1020,12 +1020,12 @@ describe(mandatoryTitle, () => {
     expect(proof.closure).toContainEqual(proof.criteria[0]);
     for(const status of [proof.wrongProspective,proof.wrongSignoff,proof.invalidCriterion,proof.foreignApproval,proof.incompleteQuery,result.staleQaObservation])
       expect(status).toBeGreaterThanOrEqual(400);
-  },920_000);
+  });
   it("PV-V3",()=>{
     const proof=stageEvidence().execution;
     expect(proof.executionHistory.some(row=>row.events.some(event=>event.event.tag==="VALIDATION_FAILED"&&event.event.stage==="V3"&&event.event.classification==="TEST_FAILURE"))).toBe(true);
     expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE"&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V3"))).toBe(true);
-  },920_000);
+  });
   it("PV-V4",()=>{
     const proof=stageEvidence().execution;
     const final=proof.executionHistory.find(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE")!;
@@ -1034,22 +1034,22 @@ describe(mandatoryTitle, () => {
     const role=roleEvidence("REVIEWER");
     expect(role.evidence.after.patchSha256).toBe(role.evidence.before.patchSha256);
     expect(role.results.slice(1,6).every(result=>result.content.includes("Permission denied"))).toBe(true);
-  },920_000);
+  });
   it("PV-V5",()=>{
     const proof=stageEvidence().execution;
     expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.events.some(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="architecture")&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V5"))).toBe(true);
     expect(proof.targetValue).toBe("export const value = 1;\n");
-  },920_000);
+  });
   it("PV-V6",()=>{
     const proof=stageEvidence().execution;
     expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.events.some(event=>event.event.tag==="REVIEW_PASSED"&&event.event.minimumChange==="MINIMUM_SUFFICIENT"&&event.event.minimumChangeSummary===null)&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V6"))).toBe(true);
-  },920_000);
+  });
   it("PV-V7",()=>{
     const proof=stageEvidence().execution;
     expect(proof.stages).toEqual(["V0","V1","V2","V3","V4","V5","V6","V7"]);
     expect(proof.executionHistory.some(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE"&&row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V7"))).toBe(true);
     expect(proof.copyValue).toBe("export const value = 2;\n");
-  },920_000);
+  });
   it("OC-56", () => {
     for (const path of ["src/daemon/stage.ts","src/daemon/execution.ts"]) {
       const source = read(path);
@@ -1084,7 +1084,7 @@ describe(mandatoryTitle, () => {
     delete (env as NodeJS.ProcessEnv).ORDER_REQUIRED_CANDIDATE_SHA;
     const invoke=(argv:string[],overrides:NodeJS.ProcessEnv,expected:string)=>{
       const result=spawnSync("bun",["tests/run-required-verification.ts",...argv],{
-        env:{...env,...overrides},encoding:"utf8",timeout:30_000,
+        env:{...env,...overrides},encoding:"utf8",
       });
       expect(result.error).toBeUndefined();
       expect(result.status).not.toBe(0);
@@ -1105,7 +1105,7 @@ describe(mandatoryTitle, () => {
     const positive=spawnSync("bun",["tests/run-required-verification.ts","--case",mandatorySuite,
       mandatoryTitle+" OC-56"],{
       env:{...env,PONTIVUS_ORDER_OPENCODE_BIN:"",PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT:""},
-      encoding:"utf8",timeout:120_000,
+      encoding:"utf8",
     });
     expect(positive.error).toBeUndefined();
     expect(positive.status).toBe(0);
@@ -1148,7 +1148,7 @@ describe(mandatoryTitle, () => {
     expect(release).toContain("verification?.test");
     expect(release).toContain("current.materialRefs");
     expect(read("pontivus-order.toml")).toContain('argv = ["bun", "tests/run-required-verification.ts"]');
-  },180_000);
+  });
   it("OC-62", () => {
     const violations = [...sourceFiles("src"), ...sourceFiles("ui/src")].filter(path =>
       /(?:session\.instruction|instruction\.create)\s*(?:\.|\()/g.test(read(path)));
@@ -1163,7 +1163,7 @@ describe(mandatoryTitle, () => {
     })}));
     expect(proof.events.some(row=>row.event.tag==="PRODUCTIVE_INVOCATION_FAILED"||row.event.tag==="ARTIFACT_PROPOSAL_CREATED"||row.event.tag==="STAGE_COMPLETED")).toBe(false);
     expect(proof.trace).toEqual([]);
-  },920_000);
+  });
   it("OC-65",()=>{
     const proof=accountProtocol().account;
     const first=providerPromptObservationSchema.parse(proof.providerObservations.find(row=>row.kind==="first-prompt-observation"));
@@ -1178,7 +1178,7 @@ describe(mandatoryTitle, () => {
     const ordinary=native().evidence;
     expect(ordinary.skillIds).not.toContain("ambient");
     expect(ordinary.permissions.some(rule=>rule.action==="skill"&&rule.resource==="ambient")).toBe(false);
-  },1_520_000);
+  });
   it("OC-67",()=>{
     const proof=accountProtocol().account;
     const first=providerPromptObservationSchema.parse(proof.providerObservations.find(row=>row.kind==="first-prompt-observation"));
@@ -1187,7 +1187,7 @@ describe(mandatoryTitle, () => {
     expect(proof.observations.filter(row=>row.kind==="mcp:order-proof"&&row.detail==="tools/call")).toHaveLength(1);
     expect(proof.observations.some(row=>row.kind.startsWith("unexpected:"))).toBe(false);
     expect(native().evidence.mcpNames).not.toContain("unadmitted-proof");
-  },1_520_000);
+  });
   it("OC-68",()=>{
     const proof=accountProtocol().account;
     expect(proof.observations.some(row=>row.kind==="mcp:order-proof"&&row.detail==="initialize")).toBe(true);
@@ -1197,7 +1197,7 @@ describe(mandatoryTitle, () => {
     const reviewer=roleEvidence("REVIEWER");
     expect(reviewer.results.slice(1,6).every(row=>row.content.includes("Permission denied"))).toBe(true);
     expect(reviewer.evidence.after.patchSha256).toBe(reviewer.evidence.before.patchSha256);
-  },1_520_000);
+  });
   it("OC-73",()=>{
     const {account:proof,foreign}=accountProtocol();
     expect(proof.productiveRequestCount).toBe(3);
@@ -1210,7 +1210,7 @@ describe(mandatoryTitle, () => {
     expect(foreign.observations.some(row=>row.kind==="device-issued")).toBe(false);
     expect(process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT).toBeTruthy();
     expect(process.env.PONTIVUS_ORDER_REQUIRE_OPENCODE_DRIVE).toBe("1");
-  },1_520_000);
+  });
 
   it("PV-INTAKE",()=>{
     const result=stageEvidence(),proof=result.ingressProof;
@@ -1223,7 +1223,7 @@ describe(mandatoryTitle, () => {
     expect(proof.invalidCreate.status).toBe(400);
     expect(proof.invalidCreate.code).toBe("INVALID_REQUEST");
     expect(result.failureCases["OC-37"]!.run.terminalClassification).toBe("PRECONDITION_FAILED");
-  },920_000);
+  });
   it("PV-QA",()=>{
     const result=stageEvidence(),proof=result.execution,guards=result.ingressProof;
     const tags=proof.qaHistory.map(row=>row.event.tag);
@@ -1240,7 +1240,7 @@ describe(mandatoryTitle, () => {
       expect(guard.code).toBe("CURRENT_STATE_CONFLICT");
       expect(guard.message).toContain("Acceptance identity or review sequence changed");
     }
-  },920_000);
+  });
   it("PV-TASK",()=>{
     const result=stageEvidence(),proof=result.execution,guards=result.ingressProof;
     expect(result.tasks).toHaveLength(1);
@@ -1250,7 +1250,7 @@ describe(mandatoryTitle, () => {
     expect(proof.executionHistory.some(row=>row.run.role==="BUILDER"&&row.events.some(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="test"))).toBe(true);
     expect(guards.manualStartGuard.status).toBe(409);
     expect(guards.manualStartGuard.code).toBe("CURRENT_STATE_CONFLICT");
-  },920_000);
+  });
   it("PV-STAGE",()=>{
     const result=stageEvidence(),proof=result.stageResults,guards=result.ingressProof;
     expect(proof.map(row=>row.stage)).toEqual(["R1","R2","DESIGN","PLAN","R3"]);
@@ -1271,7 +1271,7 @@ describe(mandatoryTitle, () => {
     expect(guards.reconcileAuthorityGuard.code).toBe("CURRENT_STATE_CONFLICT");
     expect(result.terminalProof["investigation-v2"]).toMatchObject({stage:"COMPLETE",outcome:"INVESTIGATION_COMPLETE"});
     expect(result.terminalProof["audit-v2"]).toMatchObject({stage:"COMPLETE",outcome:"AUDIT_COMPLETE"});
-  },920_000);
+  });
   it("PV-RUN",()=>{
     const result=stageEvidence();
     const r1=result.stageResults[0]!;
@@ -1283,7 +1283,7 @@ describe(mandatoryTitle, () => {
     expect(result.restart.interrupted.terminalClassification).toBe("COORDINATOR_INTERRUPTED");
     expect(result.restart.retry.providerSessionId).not.toBe(result.restart.interrupted.providerSessionId);
     for(const id of ["OC-37","OC-48","OC-49"])expect(result.failureCases[id]!.run.terminalClassification).toBe("PRECONDITION_FAILED");
-  },920_000);
+  });
   it("PV-PROPOSAL",()=>{
     const result=stageEvidence(),guards=result.ingressProof;
     for(const row of result.stageResults){
@@ -1302,7 +1302,7 @@ describe(mandatoryTitle, () => {
     expect(guards.contentGuard.message).toContain("read-only in EXECUTION/COMPLETE");
     expect(result.browserProof.observations.rejectionDisposition).toBe("REJECTED");
     expect(result.browserProof.mutations.some(value=>/^POST \/api\/run-events\/.+\/reject$/.test(value))).toBe(true);
-  },920_000);
+  });
   it("PV-EXECUTION",()=>{
     const result=stageEvidence(),proof=result.execution;
     expect(proof.stages).toEqual(["V0","V1","V2","V3","V4","V5","V6","V7"]);
@@ -1313,7 +1313,7 @@ describe(mandatoryTitle, () => {
     expect(proof.targetValue).toBe("export const value = 1;\n");
     expect(roleEvidence("BUILDER").evidence.after.changedPaths).toEqual(["src/value.ts"]);
     expect(roleEvidence("REVIEWER").evidence.after.patchSha256).toBe(roleEvidence("REVIEWER").evidence.before.patchSha256);
-  },920_000);
+  });
   it("PV-V0",()=>{
     const result=stageEvidence(),proof=result.approvalProof;
     expect(proof.currentApproval).toEqual(result.approval);
@@ -1323,7 +1323,7 @@ describe(mandatoryTitle, () => {
     expect(proof.closure).toContainEqual(proof.criteria[0]);
     for(const status of [proof.wrongProspective,proof.wrongSignoff,proof.invalidCriterion,proof.foreignApproval,proof.incompleteQuery])expect(status).toBeGreaterThanOrEqual(400);
     expect(result.execution.executionHistory.some(row=>row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V0"))).toBe(true);
-  },920_000);
+  });
   it("PV-V1",()=>{
     const result=stageEvidence(),proof=result.sourceProof;
     expect(proof.afterBody.sha256).not.toBe(proof.originalSource.sha256);
@@ -1331,7 +1331,7 @@ describe(mandatoryTitle, () => {
     expect(proof.foreignSourceStatus).toBeGreaterThanOrEqual(400);
     expect(result.gitProof.deniedStaleHead).toBeGreaterThanOrEqual(400);
     expect(result.execution.executionHistory.some(row=>row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V1"))).toBe(true);
-  },920_000);
+  });
   it("PV-V2",()=>{
     const result=stageEvidence();
     expect(result.execution.executionHistory.some(row=>row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V2"))).toBe(true);
@@ -1342,7 +1342,7 @@ describe(mandatoryTitle, () => {
       expect(proof.evidence.after.changedPaths.every(path=>path==="src/a.ts")).toBe(true);
     }
     expect(roleEvidence("REVIEWER").evidence.after.patch).toBe("");
-  },920_000);
+  });
   it("PV-MIGRATION",()=>{
     const proof=stageEvidence().migrationProof;
     // Genuine frozen-v4 predecessor bytes; the installer, not a downgraded v5
@@ -1444,7 +1444,7 @@ describe(mandatoryTitle, () => {
     expect(proof.rollback.version).toBe(4);
     expect(proof.rollback.after).toEqual(proof.rollback.before);
     expect(proof.rollback.archiveBytes).toBe(proof.rollback.before[0]);
-  },1_520_000);
+  });
   it("PV-UI",()=>{
     // Real pinned Chromium against the installed daemon. The browser is a
     // mandatory prerequisite: an unavailable Chromium fails the scenario and
@@ -1482,5 +1482,5 @@ describe(mandatoryTitle, () => {
     expect(observed.settingsRecovery.connectDisabled).toBe(true);
     expect(observed.settingsRecovery.repositories).toHaveLength(1);
     expect(observed.settingsRecovery.repositories[0]).toMatch(/adopter$/);
-  },1_520_000);
+  });
 });

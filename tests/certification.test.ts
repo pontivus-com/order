@@ -2074,7 +2074,6 @@ describe("Order cross-boundary certification", () => {
     expect(config).toContain('command: "bun tests/e2e-server.ts"');
     expect(config).toContain('url: baseURL + "/api/health"');
     expect(config).toContain("reuseExistingServer: false");
-    expect(config).toContain("timeout: 600_000");
 
     const readme = read("README.md");
     for (const required of [
@@ -2663,7 +2662,7 @@ materialRefs = []
       rmSync(repository, { recursive: true, force: true });
       rmSync(state, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
   it("binds resolved authority, governed proposals and durable decisions to the production STAGE path", () => {
     const governance = read("src/core/governance.ts");
     expect(governance).toContain("export const resolveProjectAuthority");

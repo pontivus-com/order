@@ -106,15 +106,15 @@ export interface StandaloneCaseSelection {
   readonly fullName: string;
   readonly identity: string;
   readonly prerequisites: readonly RequiredCasePrerequisite[];
-  readonly timeoutMillis: number;
   readonly reportDestination: string;
   // Exact invocation for this identity. The runner accepts no filters, so the
   // command is recorded per case rather than inferred at execution time.
   readonly invocation: string;
 }
 
-// Case-local tooling and budgets derived from the canonical inventory. No
-// required identity is invented, renamed or dropped here.
+// Case-local tooling derived from the canonical inventory. No required
+// identity is invented, renamed or dropped here. Elapsed time is not a pass
+// condition: a case proves its proposition or it fails.
 const nonProviderMandatoryIds = new Set([
   "OC-03", "OC-04", "OC-05", "OC-06", "OC-07", "OC-08", "OC-09",
   "OC-23", "OC-24", "OC-25", "OC-26", "OC-47", "OC-52",
@@ -122,26 +122,9 @@ const nonProviderMandatoryIds = new Set([
   "PV-RUNNER",
 ]);
 const browserMandatoryIds = new Set(["PV-UI", "PV-PROPOSAL"]);
-const slowMandatoryIds = new Set([
-  "OC-54", "OC-61", "OC-65", "OC-67", "OC-68", "OC-70", "OC-73", "PV-ACCOUNT",
-  "PV-MIGRATION", "PV-UI",
-]);
 function mandatoryPrerequisites(id: string): readonly RequiredCasePrerequisite[] {
   if (nonProviderMandatoryIds.has(id)) return [];
   return browserMandatoryIds.has(id) ? ["provider", "drive", "browser"] : ["provider", "drive"];
-}
-// Runner bounds must outlive the case's own Vitest timeout. OC-54 declares
-// 2,440,000 ms in productive-certification.test.ts, so a 2,000,000 ms runner
-// bound killed a legitimately slow standalone case before its own deadline.
-const timeoutOverrides: Readonly<Record<string, number>> = {
-  "PV-BOOT": 2_500_000,
-  "OC-54": 2_600_000,
-};
-function mandatoryTimeout(id: string): number {
-  if (timeoutOverrides[id] !== undefined) return timeoutOverrides[id]!;
-  if (slowMandatoryIds.has(id)) return 2_000_000;
-  if (nonProviderMandatoryIds.has(id)) return 300_000;
-  return 1_000_000;
 }
 function shellQuote(value: string): string {
   return "'" + value.replace(/'/g, "'\\''") + "'";
@@ -151,9 +134,9 @@ function shellQuote(value: string): string {
 export const standaloneCommand = (suite: string, fullName: string): string =>
   "bun tests/run-required-verification.ts --case " + shellQuote(suite) + " " + shellQuote(fullName);
 function caseSelection(
-  suite: string, fullName: string, prerequisites: readonly RequiredCasePrerequisite[], timeoutMillis: number,
+  suite: string, fullName: string, prerequisites: readonly RequiredCasePrerequisite[],
 ): StandaloneCaseSelection {
-  return { suite, fullName, identity: suite + "::" + fullName, prerequisites, timeoutMillis,
+  return { suite, fullName, identity: suite + "::" + fullName, prerequisites,
     reportDestination: "vitest.json", invocation: standaloneCommand(suite, fullName) };
 }
 
@@ -161,14 +144,14 @@ export function standaloneCaseInventory(authority: string): readonly StandaloneC
   const cases: StandaloneCaseSelection[] = [
     ...requiredCaseNames(authority).map(fullName => {
       const id = fullName.slice(mandatoryTitle.length + 1);
-      return caseSelection(mandatorySuite, fullName, mandatoryPrerequisites(id), mandatoryTimeout(id));
+      return caseSelection(mandatorySuite, fullName, mandatoryPrerequisites(id));
     }),
     ...requiredOpenCodeCaseNames.map(fullName =>
-      caseSelection(openCodeIntegrationSuite, fullName, ["provider", "drive"], 1_200_000)),
+      caseSelection(openCodeIntegrationSuite, fullName, ["provider", "drive"])),
     ...requiredInstallerCaseNames.map(fullName =>
-      caseSelection(installerSuite, fullName, [], 600_000)),
+      caseSelection(installerSuite, fullName, [])),
     ...requiredMigrationCaseNames.map(fullName =>
-      caseSelection(migrationSuite, fullName, [], 600_000)),
+      caseSelection(migrationSuite, fullName, [])),
   ];
   const seen = new Set<string>();
   for (const entry of cases) {

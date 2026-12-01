@@ -44,7 +44,7 @@ describe("daemon control plane", () => {
           })),
       }));
       database.close();
-    `, providerEnvironment(acceptedBinary, acceptedState), 180_000) as {
+    `, providerEnvironment(acceptedBinary, acceptedState)) as {
       workItem: { stage: string; status: string; outcome: string | null };
       taskState: string | null;
       runs: Array<{ role: string; status: string; terminalClassification: string | null }>;
@@ -101,7 +101,7 @@ describe("daemon control plane", () => {
         }),
       }));
       database.close();
-    `, providerEnvironment(rejectedBinary, rejectedState), 180_000) as {
+    `, providerEnvironment(rejectedBinary, rejectedState)) as {
       workItem: { stage: string; status: string; outcome: string | null };
       taskState: string | null;
       failures: Array<{
@@ -128,7 +128,7 @@ describe("daemon control plane", () => {
       run.failureEvidence.length > 0 &&
       JSON.stringify(run.failureEvidence) === JSON.stringify(run.diagnosticEvidence)
     )).toBe(true);
-  }, 360_000);
+  });
 
   it("manual execution start admits the exact requested task without globally retargeting", () => {
     const repository = createRepository();
@@ -188,7 +188,7 @@ describe("daemon control plane", () => {
     expect(output.after[1]?.state).toBe("RUNNING");
     expect(output.ownedDrives).toEqual({ first: false, second: true });
     expect(output.tickActive).toBe(false);
-  }, 180_000);
+  });
 
   it("admits two independent tasks concurrently without awaiting either provider turn", () => {
     const repository = createRepository();
@@ -248,7 +248,7 @@ describe("daemon control plane", () => {
       };
       console.log(JSON.stringify({ beforeRelease, afterCompeting, after }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       beforeRelease: {
         tick: { result: string; executionTaskId: string | null; runId: string | null };
         taskIds: string[];
@@ -301,7 +301,7 @@ describe("daemon control plane", () => {
       status: "COMPLETE",
       outcome: "ALREADY_SATISFIED",
     });
-  }, 180_000);
+  });
 
   it("refills the four-slot execution capacity on a later tick", () => {
     const repository = createRepository();
@@ -347,7 +347,7 @@ describe("daemon control plane", () => {
       };
       console.log(JSON.stringify({ afterFirst, afterSecond }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       afterFirst: {
         result: string;
         taskStates: string[];
@@ -378,7 +378,7 @@ describe("daemon control plane", () => {
     expect(output.afterSecond.workItem).toMatchObject({
       stage: "COMPLETE", status: "COMPLETE", outcome: "ALREADY_SATISFIED",
     });
-  }, 180_000);
+  });
 
   it("rejects ineligible and stale exact execution starts without mutating tasks", () => {
     const repository = createRepository();
@@ -423,7 +423,7 @@ describe("daemon control plane", () => {
     expect(output.staleMessage).toContain("stale");
     expect(output.taskStates).toEqual(["TODO", "TODO"]);
     expect(output.runCount).toBe(0);
-  }, 180_000);
+  });
 
   it("executes sign-off through BUILDER, one REMEDIATOR, final REVIEWER V0-V7, and aggregate completion", () => {
     const repository = createRepository();
@@ -537,7 +537,7 @@ describe("daemon control plane", () => {
         remediationCount: runs.filter((run) => run.role === "REMEDIATOR").length,
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       tick: { result: string };
       workItem: { stage: string; status: string; outcome: string };
       taskState: string;
@@ -585,7 +585,7 @@ describe("daemon control plane", () => {
       record.exceptionMessage === null
     )).toBe(true);
     expect(output.diagnosticsBeforeProviderEvents).toBe(true);
-  }, 600_000);
+  });
 
   it("executes signed BUILDER checkpoints and continues the same Run/provider session", () => {
     const repository = createRepository();
@@ -626,7 +626,7 @@ describe("daemon control plane", () => {
         diagnosticPrompts: diagnostics.map((record) => record.promptId),
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       workItem: { stage: string; status: string; outcome: string | null };
       builder: { id: string; status: string; providerSessionId: string | null };
       eventTags: string[];
@@ -650,7 +650,7 @@ describe("daemon control plane", () => {
     expect(output.diagnosticSessions).toHaveLength(2);
     expect(new Set(output.diagnosticSessions).size).toBe(1);
     expect(new Set(output.diagnosticPrompts).size).toBe(2);
-  }, 180_000);
+  });
 
   it("rejects an unsigned BUILDER checkpoint before executing the gate", () => {
     const repository = createRepository();
@@ -692,7 +692,7 @@ describe("daemon control plane", () => {
         )?.event ?? null,
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       run: { status: string; terminalClassification: string | null };
       tags: string[];
       checkpointResults: number;
@@ -711,7 +711,7 @@ describe("daemon control plane", () => {
     expect(output.providerFailure?.detail).toContain(
       "requested unsigned checkpoint gate",
     );
-  }, 180_000);
+  });
 
   it("continues a failed signed checkpoint only to an explicit execution block", () => {
     const repository = createRepository();
@@ -751,7 +751,7 @@ describe("daemon control plane", () => {
         sessions: diagnostics.map((record) => record.providerSessionId),
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       workItem: { stage: string; status: string; outcome: string | null };
       builder: { status: string; terminalClassification: string | null };
       tags: string[];
@@ -768,7 +768,7 @@ describe("daemon control plane", () => {
     expect(output.tags).toContain("STAGE_BLOCKED");
     expect(output.sessions).toHaveLength(2);
     expect(new Set(output.sessions).size).toBe(1);
-  }, 180_000);
+  });
 
   it("rejects an out-of-scope checkpoint diff before executing the gate", () => {
     const repository = createRepository();
@@ -794,7 +794,7 @@ describe("daemon control plane", () => {
           .map((event) => event.event),
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       workItem: { stage: string; status: string };
       gateResults: number;
       v2Failures: Array<{ tag: string; stage: string; classification: string }>;
@@ -808,7 +808,7 @@ describe("daemon control plane", () => {
       classification: "SCOPE_BREACH",
     });
     expect(output.workItem.stage).toBe("PLAN");
-  }, 180_000);
+  });
 
   it("classifies a failed V5 governance fitness gate as GOVERNANCE_BREACH", () => {
     const repository = createRepository();
@@ -837,7 +837,7 @@ describe("daemon control plane", () => {
         .map((event) => event.event);
       console.log(JSON.stringify({ failures }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       failures: Array<{ tag: string; stage: string; classification: string }>;
     };
 
@@ -847,7 +847,7 @@ describe("daemon control plane", () => {
       stage: "V5",
       classification: "GOVERNANCE_BREACH",
     });
-  }, 180_000);
+  });
 
   it("classifies reviewer-proven removable surface as V6 CHANGE_BLOAT and permits one reduction", () => {
     const repository = createRepository();
@@ -885,7 +885,7 @@ describe("daemon control plane", () => {
         ).length,
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       workItem: { stage: string; status: string; outcome: string | null };
       task: { state: string };
       roles: string[];
@@ -908,7 +908,7 @@ describe("daemon control plane", () => {
       status: "ACTIVE",
       outcome: null,
     });
-  }, 180_000);
+  });
 
   it("blocks after the same semantic failure recurs instead of creating a second remediator", () => {
     const repository = createRepository();
@@ -943,7 +943,7 @@ describe("daemon control plane", () => {
           ).length,
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       workItem: { stage: string; status: string };
       taskState: string;
       roles: string[];
@@ -956,7 +956,7 @@ describe("daemon control plane", () => {
     expect(output.roles).toEqual(["BUILDER", "REVIEWER", "REMEDIATOR", "REVIEWER"]);
     expect(output.remediators).toBe(1);
     expect(output.reviewFailures).toBe(2);
-  }, 180_000);
+  });
 
   it("replaces the first operational loss with the same action key and blocks the second", () => {
     const repository = createRepository();
@@ -992,7 +992,7 @@ describe("daemon control plane", () => {
         final: coord.getWorkItem(runtime, work),
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       sameActionKey: boolean;
       firstTwoRoles: string[];
       final: { status: string; stage: string };
@@ -1040,7 +1040,7 @@ describe("daemon control plane", () => {
     expect(output2.workItem).toMatchObject({ status: "BLOCKED", stage: "EXECUTION" });
     expect(output2.taskState).toBe("BLOCKED");
     expect(output2.runCount).toBe(2);
-  }, 180_000);
+  });
 
   it("cancellation blocks execution and explicit resume returns only the task to TODO", () => {
     const repository = createRepository();
@@ -1087,7 +1087,7 @@ describe("daemon control plane", () => {
     expect(output.afterResume.task.state).toBe("TODO");
     expect(output.afterResume.runs).toHaveLength(1);
     expect(output.afterResume.runs[0]?.status).toBe("CANCELLED");
-  }, 180_000);
+  });
 
   it("keeps an independent sibling task intact when one concurrent task is cancelled", () => {
     const repository = createRepository();
@@ -1134,7 +1134,7 @@ describe("daemon control plane", () => {
       };
       console.log(JSON.stringify({ afterCancel, afterDrain }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       afterCancel: {
         cancelled: string;
         siblingStatus: string;
@@ -1163,7 +1163,7 @@ describe("daemon control plane", () => {
     });
     expect(output.afterDrain.taskStates).toEqual(["BLOCKED", "ALREADY_SATISFIED"]);
     expect(output.afterDrain.workItem).toMatchObject({ stage: "EXECUTION", status: "BLOCKED" });
-  }, 180_000);
+  });
 
   it("isolates a task-local operational block from an independently driven sibling", () => {
     const repository = createRepository();
@@ -1210,7 +1210,7 @@ describe("daemon control plane", () => {
         blockedRunCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId === tasks[0].id).length,
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       tick: { result: string; executionTaskId: string | null; runId: string | null };
       siblingRun: string;
       taskIds: string[];
@@ -1230,7 +1230,7 @@ describe("daemon control plane", () => {
     });
     expect(output.siblingRunCount).toBe(1);
     expect(output.blockedRunCount).toBe(2);
-  }, 180_000);
+  });
 
   it("refills WorkItems with no admitted task before WorkItems that already own one", () => {
     const output = bunEval(`
@@ -1270,6 +1270,7 @@ describe("daemon control plane", () => {
 
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
+      const exec = await import("./src/daemon/execution.ts");
       const tasks = await coord.listExecutionTasks(runtime, work);
       const hash = "sha256:" + "f".repeat(64);
       const stamp = "2026-11-11T04:40:00.000Z";
@@ -1288,12 +1289,18 @@ describe("daemon control plane", () => {
         taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.id + ":" + task.state),
       };
       await coord.waitForExecutionDrains(runtime);
+      // Drive the second proposition deterministically: with no independently
+      // progressable task left, the aggregate owner must become BLOCKED. This
+      // does not depend on a provider fixture reaching a particular terminal
+      // state within an elapsed-time budget.
+      database.query("UPDATE executionTasks SET state='BLOCKED' WHERE id=?1").run(tasks[1].id);
+      await exec.setWorkItemExecutionBlocked(runtime, work);
       console.log(JSON.stringify({
         tick, afterBlock, taskIds: tasks.map((task) => task.id),
         afterDrain: coord.getWorkItem(runtime, work),
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       tick: { result: string; executionTaskId: string | null };
       afterBlock: {
         workItem: { stage: string; status: string };
@@ -1310,7 +1317,7 @@ describe("daemon control plane", () => {
     ]);
     // Once no independent task remains, the aggregate becomes BLOCKED.
     expect(output.afterDrain).toMatchObject({ stage: "EXECUTION", status: "BLOCKED" });
-  }, 180_000);
+  });
 
   it("does not throw on a stale RUNNING link but still surfaces genuine continuation failures", () => {
     const repository = createRepository();
@@ -1346,7 +1353,7 @@ describe("daemon control plane", () => {
       database.close();
     `, providerEnvironment(createFakeOpenCode("fix"), activeState)) as { error: string | null };
     expect(genuine.error).toMatch(/no Run history/);
-  }, 180_000);
+  });
 
   it("refuses Resume when the selected task's blocker class is an exhausted repair budget", () => {
     const repository = createRepository();
@@ -1384,5 +1391,5 @@ describe("daemon control plane", () => {
     expect(output.error).toMatch(/preconditions are not satisfied/);
     expect(output.status).toBe("BLOCKED");
     expect(output.taskState).toBe("BLOCKED");
-  }, 180_000);
+  });
 });

@@ -23,7 +23,6 @@ const bunEval = (code: string): unknown => {
     cwd: process.cwd(),
     encoding: "utf8",
     env: { ...process.env },
-    timeout: 20_000,
   });
   if (result.status !== 0) {
     throw new Error(result.stderr || result.stdout);

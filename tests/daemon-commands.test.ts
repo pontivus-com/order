@@ -74,7 +74,7 @@ describe("daemon control plane", () => {
       outcome: null,
     });
     expect(output.runCountUnchanged).toBe(true);
-  }, 180_000);
+  });
 
   it("restarts a waiting STAGE Run on stale upstream context input without changing WorkItem state", () => {
     const repository = createRepository();
@@ -185,7 +185,7 @@ describe("daemon control plane", () => {
       detail: expect.stringContaining("upstream conformance is missing or stale: DESIGN"),
     })]);
     expect(output.receivedCount).toBe(0);
-  }, 180_000);
+  });
 
   it("serializes concurrent Start commands to exactly one Run", () => {
     const repository = createRepository();
@@ -242,7 +242,7 @@ describe("daemon control plane", () => {
     expect(output.states.filter((state) => state === "fulfilled")).toHaveLength(1);
     expect(output.states.filter((state) => state === "rejected")).toHaveLength(1);
     expect(output.runCount).toBe(1);
-  }, 180_000);
+  });
 
   it("serializes source Save against Start without partial lifecycle mutation", () => {
     const repository = createRepository();
@@ -302,7 +302,7 @@ describe("daemon control plane", () => {
     expect(output.current).toEqual({ stage: "IDEA", status: "ACTIVE" });
     expect(output.runCount).toBe(0);
     expect(output.body).toContain("Saved before Start wins the mutation guard.");
-  }, 180_000);
+  });
 
   it("serializes duplicate human input to one accepted response", () => {
     const repository = createRepository();
@@ -396,7 +396,7 @@ describe("daemon control plane", () => {
     expect(output.states.filter((state) => state === "fulfilled")).toHaveLength(1);
     expect(output.states.filter((state) => state === "rejected")).toHaveLength(1);
     expect(output.received).toEqual(["first answer"]);
-  }, 180_000);
+  });
 
   it("serializes human input against Cancel and preserves one command winner", () => {
     const repository = createRepository();
@@ -488,7 +488,7 @@ describe("daemon control plane", () => {
     expect(output.states).toEqual(["fulfilled", "rejected"]);
     expect(output.receivedCount).toBe(1);
     expect(output.beforeCleanupStatus).toBe("RUNNING");
-  }, 180_000);
+  });
 
   it("rejects Cancel while a current lifecycle proposal owns STAGE attention", () => {
     const repository = createRepository();
@@ -694,7 +694,7 @@ describe("daemon control plane", () => {
         completions,
       }));
       database.close();
-    `, providerEnvironment(binary, state), 180_000) as {
+    `, providerEnvironment(binary, state)) as {
       cancelled: string;
       finalRun: string;
       finalWorkItem: { stage: string; status: string };
@@ -705,7 +705,7 @@ describe("daemon control plane", () => {
     expect(output.finalRun).toBe("CANCELLED");
     expect(output.finalWorkItem).toEqual({ stage: "R1", status: "ACTIVE" });
     expect(output.completions).toBe(0);
-  }, 180_000);
+  });
 
   it("rejects lifecycle proposal decisions whose role does not match the owning Run", () => {
     const repository = createRepository();
@@ -943,7 +943,7 @@ describe("daemon control plane", () => {
     expect(output.dispositions).toEqual(["ADOPTED"]);
     expect(output.receivedCount).toBe(0);
     expect(output.content).toBe("accepted\n");
-  }, 180_000);
+  });
 
   it("serializes sign-off against an upstream source mutation", () => {
     const repository = createRepository();
@@ -996,7 +996,7 @@ describe("daemon control plane", () => {
       status: "ACTIVE",
     });
     expect(output.sourceUnchanged).toBe(true);
-  }, 180_000);
+  });
 
   it("serializes duplicate stale-authority reconciliation to one lifecycle return", () => {
     const repository = createRepository();
@@ -1042,7 +1042,7 @@ describe("daemon control plane", () => {
       status: "ACTIVE",
       outcome: null,
     });
-  }, 180_000);
+  });
 
   it("rejects pre-signoff Resume while a Run remains active", () => {
     const repository = createRepository();
@@ -1105,7 +1105,7 @@ describe("daemon control plane", () => {
       status: "BLOCKED",
     });
     expect(output.runStatus).toBe("RUNNING");
-  }, 180_000);
+  });
 
   it("rejects Resume when approval currentness changes during admission", () => {
     const repository = createRepository();
@@ -1158,7 +1158,7 @@ describe("daemon control plane", () => {
       status: "BLOCKED",
     });
     expect(output.taskState).toBe("BLOCKED");
-  }, 180_000);
+  });
 
   it("keeps source inspection observational across external source drift", () => {
     const repository = createRepository();
