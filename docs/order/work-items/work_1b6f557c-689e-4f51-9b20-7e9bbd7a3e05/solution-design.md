@@ -1212,4 +1212,4 @@ Exact task-local effects must not affect other tasks, except actual approval-wid
 
 ## Validation obligations
 
-R2 owns acceptance; PLAN A01–A06 owns verification allocation. D02.2, D03.1, D04.1–2, D05.6 and D06.1–4 own technical proof; PLAN owns the final-only execution order. Confirm I01–I18 against the accepted successor before admission. No executable proof is asserted.
+R2 owns acceptance; PLAN A01–A05 owns verification allocation. D02.2, D03.1, D04.1–2, D05.6 and D06.1–4 own technical proof; PLAN owns the final-only execution order. Confirm I01–I18 against the accepted successor before admission. No executable proof is asserted.
