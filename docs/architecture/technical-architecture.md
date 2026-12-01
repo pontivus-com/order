@@ -775,7 +775,7 @@ order provider login <provider>
 3. run one coordinator tick immediately;
 4. arm one 3600-second `setTimeout`;
 5. on each timer firing, start a coordinator tick only when no coordinator tick is already active;
-6. after each completed/failed tick, preserve the normal durable task/Run reaction semantics and wait for the next interval.
+6. after each decision pass, preserve normal durable task/Run reactions; consume a pending coalesced readiness-aware refill or wait for the safety interval under P6 §23. Do not hold the decision lock for a task lifetime.
 
 Manual `order tick` invokes the same global coordinator operation. It does not create another scheduler, queue or mutation path.
 

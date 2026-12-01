@@ -68,7 +68,7 @@ Initial topology:
 - prescribed project-specific verification commands;
 - no automatic commit, push, PR, merge, or deploy.
 
-The daemon owns the periodic wake-up. After startup recovery it performs one coordinator tick, then repeats the same non-overlapping coordinator tick every 3600 seconds while the daemon remains running. The scheduler never prompts OpenCode directly.
+The daemon owns the one periodic safety wake-up and coalesced readiness-aware refill under GW-DOC-CANONICAL-CONTRACTS §23. The decision pass admits tasks; independent task drives own productive effects. The scheduler never prompts OpenCode directly.
 
 ```text
 orderd
@@ -77,7 +77,7 @@ orderd
      |
      +-- immediate coordinator tick
      |
-     +-- every 3600s, if no tick is already active
+     +-- readiness-aware refill / 3600s safety tick
              |
              +-- no eligible ordinary task or queued Acceptance correction -> NO_WORK
              |

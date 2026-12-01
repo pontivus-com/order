@@ -2351,7 +2351,7 @@ describe("architecture fitness", () => {
       const followup = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-documentation-paths\r?\n([\s\S]*?)^~~~$/gm)];
       const followupBytes = followup[0]?.[1];
       if (followup.length !== 1 || followupBytes === undefined ||
-          hashBlob(Buffer.from(followupBytes, "utf8")) !== "1976a100824874092a5e8b659eb0067ad2113e62") {
+          hashBlob(Buffer.from(followupBytes, "utf8")) !== "959d9e40aed1428b2969c0fe55aedfd544e3f1b0") {
         throw new Error("missing or changed exact December 1 UAT documentation admission");
       }
       const followupPaths = followupBytes.trimEnd().split("\n");
@@ -2361,7 +2361,7 @@ describe("architecture fitness", () => {
       const production = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-production-ownership\r?\n([\s\S]*?)^~~~$/gm)];
       const productionBytes = production[0]?.[1];
       if (production.length !== 1 || productionBytes === undefined ||
-          hashBlob(Buffer.from(productionBytes, "utf8")) !== "ddaaff3ee328bdce8473e4037cc1a834e9de0741") {
+          hashBlob(Buffer.from(productionBytes, "utf8")) !== "a4914a7350db53c9d81c91abc832d640d6e4d988") {
         throw new Error("missing or changed exact December 1 UAT source/test ownership");
       }
       const owners = productionBytes.trimEnd().split("\n");
@@ -2370,15 +2370,15 @@ describe("architecture fitness", () => {
         if (!match?.[1] || (index > 0 && owners[index - 1]! >= row)) throw new Error("invalid December 1 ownership row");
         return match[1];
       });
-      if (productionPaths.length !== 64 || new Set(productionPaths).size !== productionPaths.length) {
-        throw new Error("December 1 source/test scope must contain 64 unique owned paths");
+      if (productionPaths.length !== 65 || new Set(productionPaths).size !== productionPaths.length) {
+        throw new Error("December 1 source/test scope must contain 65 unique owned paths");
       }
       return {
         historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231",
         allowedPaths: new Set([...paths, ...addendumPaths, ...followupPaths, ...productionPaths]),
         iteration: {
           baseline: "b601745e2f592c55449bf6b53f51cf75e4b6ae6d",
-          allowedPaths: new Set([...followupPaths, ...productionPaths, "docs/contracts/canonical-contracts.md", "CHANGELOG.md"]),
+          allowedPaths: new Set([...followupPaths, ...productionPaths, "CHANGELOG.md"]),
         },
       };
     })() : undefined;

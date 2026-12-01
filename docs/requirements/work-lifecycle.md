@@ -238,7 +238,7 @@ IDEA / ACTIVE -- Start Research --> R1 / ACTIVE
                                         R1 | R2 | DESIGN | PLAN | R3
 ```
 
-For every non-terminal stage `S`, a canonical blocker is represented as `S / BLOCKED`. Explicit Resume after the owning blocker is resolved returns to `S / ACTIVE`; it never advances the lifecycle by itself.
+For each pre-signoff nonterminal stage, a canonical owner blocker is represented as S / BLOCKED; explicit Resume after resolution restores S / ACTIVE without advancing the stage. For EXECUTION, blocking and Resume follow the current Approval aggregate below.
 
 A failed or cancelled pre-signoff Run also does not advance the WorkItem. If the WorkItem remains `S / ACTIVE`, any later retry is a new Run at the same stage and must satisfy the normal Start/admission rules.
 
@@ -265,7 +265,7 @@ The following table is exhaustive for WorkItem-stage changes. A command/event no
 | current pre-signoff stage | adoption of a current-stage lifecycle proposal | remain at that same owning stage; conformance/context is stale until re-resolved |
 | AWAITING_SIGNOFF | inspect/read current or stale package | no transition |
 | AWAITING_SIGNOFF | explicit sign-off of exact current package | EXECUTION / ACTIVE |
-| EXECUTION | `SPEC_INVALID` | PLAN / ACTIVE |
+| EXECUTION or queued AWAITING_ACCEPTANCE | independently established `SPEC_INVALID` in the current signed specification (including before initial Run admission) | PLAN / ACTIVE; old Approval retired, no fabricated Run |
 | EXECUTION | `SCOPE_BREACH` requiring package re-authorization | PLAN / ACTIVE |
 | EXECUTION | `GOVERNANCE_BREACH` requiring upstream redesign | DESIGN / ACTIVE |
 | EXECUTION | `BLOCKED_FOR_REANALYSIS` with exact `returnTo` | declared R1/R2/DESIGN/PLAN / ACTIVE |
@@ -278,7 +278,7 @@ The following table is exhaustive for WorkItem-stage changes. A command/event no
 | AWAITING_ACCEPTANCE | explicit stale authority/source reconciliation, genuine upstream defect, admitted no-op challenge or unavailable-proof reanalysis | exact existing upstream owner / ACTIVE (PLAN for no-op/proof loss); old Approval and QA evidence historical |
 | COMPLETE | read/inspect, archive/restore where permitted, or changed/missing historical source observation | remain COMPLETE / COMPLETE |
 
-Execution failures that are repairable within the already-approved task (`TEST_FAILURE`, `REVIEW_FAILURE`, and an authorized bounded `CHANGE_BLOAT` reduction) remain inside EXECUTION. `PRECONDITION_FAILED`, unresolved `ENVIRONMENT_BLOCKED`, human cancellation, and operational/provider loss after its bounded replacement policy produce EXECUTION / BLOCKED rather than an upstream lifecycle return. Resume restores EXECUTION / ACTIVE only after the blocker is explicitly resolved.
+Repairable TEST_FAILURE, REVIEW_FAILURE and bounded CHANGE_BLOAT remain inside EXECUTION. PRECONDITION_FAILED, unresolved ENVIRONMENT_BLOCKED, human cancellation or exhausted operational/semantic repair block the affected task, not unrelated work. The current Approval remains EXECUTION / ACTIVE while any independent RUNNING or dependency-eligible TODO task can progress (capacity waiting is not blocking); it becomes BLOCKED only when blocked tasks prevent remaining progress. Recompute from current task facts after each controlling transition, including task-local Resume after actual blocker resolution. Exhausted old entitlement cannot Resume; only explicit PLAN reauthorization after all current Approval effects drain, substantive reassessment of the cause and fresh R3/sign-off permit renewed work. Preserve successful and blocked historical evidence. P6 owns exact admission, recovery and atomic settlement.
 
 The table is intentionally explicit about IDEA source editing: recording or refining the Work request does not itself start Research. Only the explicit Start Research transition crosses IDEA -> R1.
 
