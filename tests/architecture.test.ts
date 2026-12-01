@@ -114,7 +114,7 @@ const verifyCampaignReviewedInputs = (
   campaignPlanPath: string,
   inputBlob: string,
   allGatesPass: boolean,
-  remediation?: Readonly<{ historicalCandidate: string; allowedPaths: ReadonlySet<string> }>,
+  remediation?: Readonly<{ historicalCandidate: string; allowedPaths: ReadonlySet<string>; iteration?: Readonly<{ baseline: string; allowedPaths: ReadonlySet<string> }> }>,
 ): void => {
   const hashBlob = (bytes: Buffer): string =>
     createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex");
@@ -194,6 +194,18 @@ const verifyCampaignReviewedInputs = (
       ...campaignInputDifferences(historical, index, remediation.allowedPaths),
     ])].sort();
     if (drift.length !== 0) throw new Error("remediation changed out-of-scope inputs: " + drift.join(", "));
+    if (remediation.iteration !== undefined) {
+      const { baseline, allowedPaths } = remediation.iteration;
+      if (!/^[0-9a-f]{40}$/.test(baseline)) throw new Error("invalid iteration baseline");
+      git(["merge-base", "--is-ancestor", remediation.historicalCandidate, baseline]);
+      git(["merge-base", "--is-ancestor", baseline, "HEAD"]);
+      const iterationInputs = readCommitInputs(baseline, true);
+      const iterationDrift = [...new Set([
+        ...campaignInputDifferences(iterationInputs, live, allowedPaths),
+        ...campaignInputDifferences(iterationInputs, index, allowedPaths),
+      ])].sort();
+      if (iterationDrift.length !== 0) throw new Error("iteration changed out-of-scope inputs: " + iterationDrift.join(", "));
+    }
     const protectedPaths = [campaignPlanPath, readinessPath, ...[
       "research.md", "requirements.md", "solution-design.md", "implementation-plan.md",
       "0.6.0-concern-coverage-ledger.md",
@@ -512,6 +524,20 @@ describe("architecture fitness", () => {
         })).toThrow("remediation must preserve original campaign control and signed artifacts");
       }
       expect(() => checkRemediation()).not.toThrow();
+      git("commit", "-m", "synthetic prior UAT correction");
+      const iterationBaseline = git("rev-parse", "HEAD");
+      const checkIteration = (): void => verifyCampaignReviewedInputs(root, campaignPath, digest, true, {
+        ...remediation, iteration: { baseline: iterationBaseline, allowedPaths: new Set(["uat.md"]) },
+      });
+      write("uat.md", "iteration evidence\n");
+      expect(() => checkIteration()).not.toThrow();
+      write("a.ts", "old envelope must not authorize new change\n");
+      expect(() => checkIteration()).toThrow("iteration changed out-of-scope inputs: a.ts");
+      git("add", "a.ts");
+      write("a.ts", "separately authorized UAT correction\n");
+      expect(() => checkIteration()).toThrow("iteration changed out-of-scope inputs: a.ts");
+      git("reset", "HEAD", "--", "a.ts");
+      expect(() => checkIteration()).not.toThrow();
       write(readinessPath, "changed historical R3\n");
       expect(() => checkRemediation()).toThrow();
       write(readinessPath, ready);
@@ -2319,7 +2345,7 @@ describe("architecture fitness", () => {
       if (addendumPaths.some((path, index) => !path || (index > 0 && addendumPaths[index - 1]! >= path))) {
         throw new Error("post-UAT addendum scope must contain sorted unique exact paths");
       }
-      // The December 1 iteration has a separate, documentation-only admission.
+      // The December 1 iteration retains its exact documentation admission and separate source/test ownership.
       // Keep both historical envelopes and the protected candidate unchanged.
       const followupPath = join(campaignDirectory, "uat-2026-12-01", "implementation-plan.md");
       const followup = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-documentation-paths\r?\n([\s\S]*?)^~~~$/gm)];
@@ -2332,9 +2358,28 @@ describe("architecture fitness", () => {
       if (followupPaths.some((path, index) => !path || (index > 0 && followupPaths[index - 1]! >= path))) {
         throw new Error("December 1 UAT documentation scope must contain sorted unique exact paths");
       }
+      const production = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-production-ownership\r?\n([\s\S]*?)^~~~$/gm)];
+      const productionBytes = production[0]?.[1];
+      if (production.length !== 1 || productionBytes === undefined ||
+          hashBlob(Buffer.from(productionBytes, "utf8")) !== "3d15bde8d36c167466c5bff9aaf1623b49b91143") {
+        throw new Error("missing or changed exact December 1 UAT source/test ownership");
+      }
+      const owners = productionBytes.trimEnd().split("\n");
+      const productionPaths = owners.map((row, index) => {
+        const match = row.match(/^T0[3-7]\t((?:src\/|ui\/src\/|tests\/)[^\t\r\n]+)$/);
+        if (!match?.[1] || (index > 0 && owners[index - 1]! >= row)) throw new Error("invalid December 1 ownership row");
+        return match[1];
+      });
+      if (productionPaths.length !== 62 || new Set(productionPaths).size !== productionPaths.length) {
+        throw new Error("December 1 source/test scope must contain 62 unique owned paths");
+      }
       return {
         historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231",
-        allowedPaths: new Set([...paths, ...addendumPaths, ...followupPaths]),
+        allowedPaths: new Set([...paths, ...addendumPaths, ...followupPaths, ...productionPaths]),
+        iteration: {
+          baseline: "b601745e2f592c55449bf6b53f51cf75e4b6ae6d",
+          allowedPaths: new Set([...followupPaths, ...productionPaths, "docs/contracts/canonical-contracts.md", "CHANGELOG.md"]),
+        },
       };
     })() : undefined;
     const gitBlobSha = (path: string): string => {
