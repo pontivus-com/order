@@ -294,8 +294,9 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
           const endpoint=new URL(native[1]!);
           if(endpoint.port===""||endpoint.hostname!=="127.0.0.1")throw new Error("invalid native provider endpoint");
           proxy=Bun.serve({hostname:"127.0.0.1",port:0,async fetch(request){
+            let incoming:URL|undefined;
             try{
-              const incoming=new URL(request.url);
+              incoming=new URL(request.url);
               record({kind:"proxy-request",method:request.method,path:incoming.pathname,search:incoming.search});
               const destination=new URL(incoming.pathname+incoming.search,endpoint);
               const auth=request.headers.get("authorization");
@@ -403,7 +404,7 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
               record({kind:"proxy-response",path:incoming.pathname,status:response.status,source:"forwarded"});
               return response;
             }catch(error){
-              record({kind:"proxy-catch-kill",method:request.method,path:incoming.pathname,
+              record({kind:"proxy-catch-kill",method:request.method,path:incoming?.pathname??request.url,
                 name:error instanceof Error?error.name:typeof error,detail:error instanceof Error?error.message:String(error)});
               failure=error;child.kill();return new Response("controlled observation failed",{status:502});
             }

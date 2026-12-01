@@ -157,11 +157,11 @@ export const writeAgentInstructionsExpected = (
 ): AgentInstructionsState | null => {
   ensureSupportedStateRoot(stateRoot);
   const expected = Sha256Schema.parse(expectedSha256);
-  const canonical = AgentInstructionsConfigSchema.parse(configuration);
   assertFixedInstructionInventory(
-    canonical,
+    configuration,
     parseAgentInstructionsConfig(shippedAgentInstructionsBytes()),
   );
+  const canonical = AgentInstructionsConfigSchema.parse(configuration);
   assertModelSelectionIntegrity(canonical);
   const bytes = new TextEncoder().encode(serializeAgentInstructionsConfig(canonical));
   parseAgentInstructionsConfig(bytes);

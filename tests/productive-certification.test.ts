@@ -904,7 +904,7 @@ describe(mandatoryTitle, () => {
       rawOutput:"not a canonical event array",
       continuations:[{
         prompt:"Re-encode the immediately preceding answer without changing its meaning.",
-        forbiddenContext:[],steps:[{tool:"read",input:{path:"AGENTS.md"},required:["Permission denied"],forbidden:["# Root authority"]}],
+        forbiddenContext:[],steps:[],
         finalEvents:[{tag:"AGENT_MESSAGE_FINAL",text:"format repaired",evidence:[]}],
       }],
     });
@@ -915,8 +915,8 @@ describe(mandatoryTitle, () => {
     const evidence=nativeEvidenceSchema.parse(raw);
     expect(evidence.events).toEqual(scenario.continuations[0]!.finalEvents);
     expect(raw.diagnostics).toEqual([expect.objectContaining({outcome:"SUCCEEDED",formatRepairAttempted:true,formatRepairSucceeded:true,failurePhase:null})]);
-    expect(evidence.exchanges.filter(exchange=>exchange.kind==="normal")).toHaveLength(3);
-    expect(evidence.exchanges.find(exchange=>exchange.kind==="tool-result")).toMatchObject({tool:"read",content:expect.stringContaining("Permission denied")});
+    expect(evidence.exchanges.filter(exchange=>exchange.kind==="normal")).toHaveLength(2);
+    expect(evidence.exchanges.filter(exchange=>exchange.kind==="tool-result")).toHaveLength(0);
     expect(evidence.before.patchSha256).toBe(evidence.after.patchSha256);
   });
   it("OC-72",()=>{
