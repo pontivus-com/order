@@ -1314,7 +1314,7 @@ describe(mandatoryTitle, () => {
     invoke([],{ORDER_REQUIRED_CANDIDATE_SHA:"0".repeat(40)},"exact clean CI candidate");
     const wrongBinary=join(root,"wrong-opencode");
     writeFileSync(wrongBinary,"#!/bin/sh\nprintf 'opencode v0.0.0\\n'\n",{mode:0o700});
-    invoke([],{PONTIVUS_ORDER_OPENCODE_BIN:wrongBinary},"OpenCode required");
+    invoke([],{PONTIVUS_ORDER_OPENCODE_BIN:wrongBinary},"OpenCode requires");
     // Positive exact selection runs one case with no provider tooling present.
     const positive=spawnSync("bun",["tests/run-required-verification.ts","--case",mandatorySuite,
       mandatoryTitle+" OC-56"],{

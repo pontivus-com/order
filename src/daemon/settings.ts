@@ -24,10 +24,11 @@ import {
   type WorkItemId,
   type AgentInstructionsState,
   type AgentInstructionsConfig,
+  type AgentInstructionsPut,
 } from "../core/contracts.ts";
 import { assignmentKey } from "../core/agent-instructions.ts";
 import { readCurrentOrderAuthorityCatalog } from "../shell/authority-catalog.ts";
-import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
+import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../shell/agent-instructions-config.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
 import {
   proveConfiguredDirectoryRoots,
@@ -278,6 +279,7 @@ export const availableOpenCodeModels = async (
 
 const providerReadinessBlockers = async (
   owner: CoordinatorRuntimeOwner,
+  requireAvailableDefault: boolean,
 ): Promise<readonly InstallationReadiness["blockers"][number][]> => {
   const runtime = owner.current;
   const blockers: InstallationReadiness["blockers"][number][] = [];
@@ -293,7 +295,7 @@ const providerReadinessBlockers = async (
 
   if (runtime.config.model === null) {
     blockers.push("MODEL_INVALID");
-  } else if (usableAccount) {
+  } else if (usableAccount && requireAvailableDefault) {
     try {
       const models = await listAvailableOpenCodeModels(
         runtime.stateRoot,
@@ -341,7 +343,7 @@ export const installationReadiness = async (
     blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
 
-  blockers.push(...await providerReadinessBlockers(owner));
+  blockers.push(...await providerReadinessBlockers(owner, true));
 
   return InstallationReadinessSchema.parse({
     ready: blockers.length === 0,
@@ -369,7 +371,8 @@ const affectedProductiveBlockers = async (
   if (includeReferenceRoots && !referenceRootsAreReady(runtime.config)) {
     blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
-  blockers.push(...await providerReadinessBlockers(owner));
+  // Productive turns preflight their exact retained model, not the default.
+  blockers.push(...await providerReadinessBlockers(owner, false));
   return [...new Set(blockers)];
 };
 
@@ -400,7 +403,7 @@ export const executionReadyRepositoryRoots = async (
 ): Promise<readonly string[]> => {
   if (!await orderAuthorityAvailable()) return [];
   const readyRoots = await readyRepositoryRoots(owner.current.config);
-  const providerBlockers = await providerReadinessBlockers(owner);
+  const providerBlockers = await providerReadinessBlockers(owner, false);
   return providerBlockers.length === 0 ? readyRoots : [];
 };
 
@@ -424,10 +427,16 @@ export const runReadyCoordinatorTick = async (
   if (owner.settingsMutationActive && !allowDuringSettingsMutation) {
     return { result: "NO_WORK", executionTaskId: null, runId: null };
   }
+  const runtime = owner.current;
   const roots = await executionReadyRepositoryRoots(owner);
+  if (owner.current !== runtime ||
+      (owner.settingsMutationActive && !allowDuringSettingsMutation) ||
+      runtime.openCodeAccountMutationActive || runtime.openCodeAccountLogin !== null) {
+    return { result: "NO_WORK", executionTaskId: null, runId: null };
+  }
   return roots.length === 0
     ? { result: "NO_WORK", executionTaskId: null, runId: null }
-    : runCoordinatorTick(owner.current, roots);
+    : runCoordinatorTick(runtime, roots);
 };
 
 export const orderConfigState = (
@@ -507,6 +516,61 @@ export const validateInstructionSelectors = async (
   }
 };
 
+/** Validate and persist a whole-document instruction edit under the existing Settings exclusion. */
+export const saveAgentInstructionsExpected = async (
+  owner: CoordinatorRuntimeOwner,
+  input: AgentInstructionsPut,
+): Promise<AgentInstructionsState> => {
+  const runtime = owner.current;
+  if (owner.settingsMutationActive || runtime.tickActive ||
+      runtime.operatorMutations.size !== 0 || runtime.openCodeAccountMutationActive ||
+      runtime.openCodeAccountLogin !== null) {
+    throw new TypeError("Settings configuration is currently changing or work is being admitted");
+  }
+  owner.settingsMutationActive = true;
+  try {
+    const current = readAgentInstructionsState(runtime.stateRoot);
+    if (current.sha256 !== input.expectedSha256) {
+      throw new TypeError("Order agent instructions changed since they were loaded");
+    }
+    const prior = current.configuration.modelSelection?.assignmentModels ?? [];
+    const changed = (input.configuration.modelSelection?.assignmentModels ?? []).filter(entry =>
+      !prior.some(saved => saved.kind === entry.kind && saved.stage === entry.stage &&
+        saved.role === entry.role && saved.qa === entry.qa &&
+        saved.model.providerID === entry.model.providerID && saved.model.id === entry.model.id));
+    await validateInstructionSelectors(runtime.config, current.configuration, input.configuration);
+    if (changed.length !== 0) {
+      const account = await openCodeAccountState(runtime);
+      if (account.activeAccountId === null ||
+          usableActiveOpenCodeAccount(account.accounts)?.id !== account.activeAccountId) {
+        throw new TypeError("selected OpenCode model requires a usable active account");
+      }
+      const models = await listAvailableOpenCodeModels(runtime.stateRoot, runtime.environment);
+      for (const entry of changed) {
+        if (!models.some(model => model.providerID === entry.model.providerID && model.id === entry.model.id)) {
+          throw new TypeError("selected OpenCode model is not currently available");
+        }
+      }
+      const confirmed = await openCodeAccountState(runtime);
+      if (confirmed.activeAccountId !== account.activeAccountId ||
+          usableActiveOpenCodeAccount(confirmed.accounts)?.id !== account.activeAccountId) {
+        throw new TypeError("OpenCode account changed during Settings validation");
+      }
+    }
+    if (owner.current !== runtime || runtime.tickActive || runtime.openCodeAccountMutationActive ||
+        runtime.openCodeAccountLogin !== null) {
+      throw new TypeError("Order configuration changed during Settings validation");
+    }
+    const written = writeAgentInstructionsExpected(runtime.stateRoot, input.expectedSha256, input.configuration);
+    if (written === null) {
+      throw new TypeError("Order agent instructions changed since they were loaded");
+    }
+    return written;
+  } finally {
+    owner.settingsMutationActive = false;
+  }
+};
+
 const assertNoOverlap = (
   repositories: readonly string[],
   references: readonly string[],
@@ -532,7 +596,7 @@ const beginSettingsMutation = (
   if (owner.settingsMutationActive) {
     throw new TypeError("Settings configuration mutation is already active");
   }
-  if (runtime.tickActive) {
+  if (runtime.tickActive || runtime.operatorMutations.size !== 0) {
     throw new TypeError("Settings configuration mutation is blocked while coordinator work is being admitted");
   }
   if (activeRunExists(runtime)) {

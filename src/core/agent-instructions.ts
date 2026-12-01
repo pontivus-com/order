@@ -196,8 +196,7 @@ export const findBoundInstructionMethod = (
 /** Stable identity of a method selection, independent of canonical authority/contextHash. */
 export const instructionMethodIdentity = (method: InstructionMethod): string =>
   canonicalJson({
-    model: method.model,
-    modelOrigin: method.modelOrigin,
+    ...(method.model === undefined ? {} : { model: method.model, modelOrigin: method.modelOrigin }),
     prompt: { id: method.prompt.id, sha256: method.prompt.sha256 },
     skills: method.skills.map((skill) => ({ id: skill.id, sha256: skill.sha256 })),
   });

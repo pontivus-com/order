@@ -570,7 +570,7 @@ try{
     }).passthrough().parse(JSON.parse(shippedBytes.toString("utf8")));
     assert(shippedRaw.modelSelection===undefined,"shipped instruction inventory carries a model selection");
     const centralizedModel=OpenCodeModelRefSchema.parse(config.readOrderConfig(state).model);
-    const alternateModel=OpenCodeModelRefSchema.parse(consoleModelAlt);
+    const alternateModel=OpenCodeModelRefSchema.parse({providerID:"simulation",id:"order-sim-model-alt"});
     const shippedSha256=hash(shippedBytes.toString("utf8"));
     const keyOf=(row:{kind:string;stage:string;role:string;qa:boolean})=>({kind:row.kind,stage:row.stage,role:row.role,qa:row.qa});
     const originOf=(value:string):"inherited"|"assignment"=>value.toLowerCase()==="assignment"?"assignment":"inherited";

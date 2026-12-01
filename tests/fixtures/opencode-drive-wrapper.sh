@@ -49,6 +49,12 @@ if [[ "${1:-}" == "serve" ]]; then
           capabilities: { tools: true, input: ["text"], output: ["text"] },
           cost: { input: 0, output: 0 },
           limit: { context: 4000000, output: 1000000 }
+        },
+        "order-sim-model-alt": {
+          name: "Order SD20 Alternate Simulated Model",
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          cost: { input: 0, output: 0 },
+          limit: { context: 4000000, output: 1000000 }
         }
       }
     };

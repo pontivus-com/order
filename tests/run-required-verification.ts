@@ -86,6 +86,7 @@ async function runFullGate(): Promise<void> {
   const started = Date.now();
   const child = spawnSync("node", [
     "node_modules/vitest/vitest.mjs", "run",
+    "--no-file-parallelism", "--maxWorkers=1", "--maxConcurrency=1",
     "--reporter=default", "--reporter=json", "--outputFile.json=" + reportPath,
   ], {
     cwd: root, stdio: "inherit", env: {
@@ -173,6 +174,7 @@ async function runStandaloneCase(selection: StandaloneCaseSelection): Promise<vo
     }
     const child = spawnSync("node", [
       "node_modules/vitest/vitest.mjs", "run", selection.suite, "-t", pattern,
+      "--no-file-parallelism", "--maxWorkers=1", "--maxConcurrency=1",
       "--reporter=default", "--reporter=json", "--outputFile.json=" + reportPath,
     ], { cwd: root, stdio: "inherit", env: childEnv });
     const after = await captureCandidate(root);

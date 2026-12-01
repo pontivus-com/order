@@ -83,6 +83,40 @@ describe("daemon control plane", () => {
     expect(output.executionRoots).toEqual([readyRepository]);
   });
 
+  it("does not globally exclude ready repositories for a configured but unavailable default model", () => {
+    const repository = createRepository("settings-independent-model");
+    const state = tempDir("order-settings-independent-model-");
+    const binary = createFakeOpenCode();
+    const output = bunEval(`
+      const cfg = await import("./src/shell/config.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/daemon/runtime.ts");
+      const settings = await import("./src/daemon/settings.ts");
+      const root = ${JSON.stringify(repository)};
+      const stateRoot = ${JSON.stringify(state)};
+      cfg.writeOrderConfig(stateRoot, cfg.buildOrderConfig(
+        { providerID: "opencode", id: "unavailable-default" }, [root], [],
+      ));
+      const database = sql.openOrderDatabase(stateRoot);
+      const runtime = rt.createCoordinatorRuntime(database, stateRoot,
+        { ...process.env, PONTIVUS_ORDER_OPENCODE_BIN: ${JSON.stringify(binary)} },
+        cfg.readOrderConfig(stateRoot));
+      try {
+        const owner = settings.createCoordinatorRuntimeOwner(runtime);
+        console.log(JSON.stringify({
+          installation: await settings.installationReadiness(owner),
+          roots: await settings.executionReadyRepositoryRoots(owner),
+        }));
+      } finally { database.close(); }
+    `, providerEnvironment(binary, state)) as {
+      installation: { ready: boolean; blockers: string[] };
+      roots: string[];
+    };
+    expect(output.installation.ready).toBe(false);
+    expect(output.installation.blockers).toContain("MODEL_INVALID");
+    expect(output.roots).toEqual([repository]);
+  });
+
   it("keeps a structurally valid project visible and authorable when declared authority is unavailable", () => {
     const repository=createRepository("structural-recovery");
     const state=tempDir("order-structural-recovery-");

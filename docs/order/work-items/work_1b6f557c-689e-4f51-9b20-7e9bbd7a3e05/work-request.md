@@ -14,7 +14,7 @@
   "schemaId": "change-v2"
 }
 ---
-# Order 0.6.0 addendum — parallel, context-efficient implementation
+# Order 0.6.0 post-UAT — parallel execution, context efficiency and workflow configuration
 
 <!-- Order template: change-intake-v2; authority: GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V2, GW-DOC-WORK-LIFECYCLE-V1 -->
 
@@ -30,7 +30,7 @@ This intake records product intent and the dependency on the preceding UAT remed
 
 The original 0.6.0 campaign is WorkItem [work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21](../work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/work-request.md). Its original signed implementation artifacts and historical evidence remain unchanged. The existing operator-directed UAT remediation is governed by [PR #92](https://github.com/pontivus-com/order/pull/92) and its dedicated functional requirements, solution design, implementation plan and coverage audit. Preparatory documentation was carried into `release/v0.6.0` through PR #92. Remaining campaign work follows the exclusive working-branch designation in `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §2; this does not change the predecessor's scope, verification/QA or the addendum admission boundary below.
 
-The observed pre-remediation release commit is `7c686470756d35a52ea5f13ffaeaef872f63b231`. This is the **intake provenance only**, not the future implementation or design baseline. At intake, PR #92 is an open draft with outstanding final closure; do not infer resolution, acceptance or a final commit from branch names or interim source changes.
+The pre-remediation release commit `7c686470756d35a52ea5f13ffaeaef872f63b231` is intake provenance only. Neither that revision nor an interim UAT candidate is the accepted design/implementation baseline. The mandatory predecessor boundary below governs admission.
 
 Earlier inspection found intentional global single-task admission, eligibility-only task dependencies, full approval-closure materialization for execution context, and singular Workbench execution ownership. These are investigation inputs, not desired-product definitions or claims about the eventual corrected baseline. R1 must reobserve all relevant current authority and actual producer/carrier/consumer paths after UAT closure.
 
@@ -38,13 +38,13 @@ Earlier inspection found intentional global single-task admission, eligibility-o
 
 1. Complete the existing UAT remediation under its own authority: all required findings resolved, permanent owners reconciled, exact-candidate technical verification and installation proof, final independent remediation QA and required operator disposition. Preserve its independent evidence and protected historical artifacts.
 2. Identify the exact accepted and integrated UAT successor on the designated 0.6.0 integration branch. Prove ancestry and correspondence to the actually verified/accepted candidate, including any integration changes and required re-verification. Record the exact commit/tree, applicable current manifest/ref identities, relevant verification/QA evidence and remaining unresolved obligations in R1. A pending or unverified candidate is not an eligible design/implementation baseline.
-3. Reconstruct this addendum's R1/R2/DESIGN/PLAN/R3 against that established baseline and the then-current canonical authority. Preparatory investigation and intake may be recorded now, but no final design admission, sign-off or production implementation may rely on presumed UAT closure. Revalidate affected artifacts if predecessor material changes.
+3. Reconstruct this addendum's R1/R2/DESIGN/PLAN/R3 against that established baseline and the then-current canonical authority. Preparatory WorkItem documents may be maintained before predecessor acceptance, but no final design admission, sign-off or production implementation may rely on presumed UAT closure. Revalidate affected artifacts if predecessor material changes.
 4. Govern the addendum independently through the normal Change authoring and conformance stages, with its own exact scope, verification, review and approval. Do not assume that the not-yet-implemented concurrent runtime can execute its own enabling work. Use the existing separately governed repository delivery/implementation mechanism where the current runtime lacks a required prerequisite; no manufactured native approval or self-bootstrap.
 5. Completion of existing UAT remediation is not final 0.6.0 product acceptance. Both the existing remediation and this addendum must satisfy their independently governed acceptance obligations, followed by exact integrated release-candidate regression/installation and explicit applicable human acceptance before public 0.6.0 delivery. Retain evidence independently; do not reopen or repeat unchanged proof without material cause.
 
 ### Functional outcome boundary to resolve in R2
 
-Operator direction (2026-11-30): require application-wide best-practice workflow prompts and independently editable discipline skills for research, requirements, architecture, planning, UX/UI, engineering, DevOps, documentation and QA/QC, alongside concurrent implementation and context efficiency. Preserve independent future-work customization and actual invocation visibility. [R2](requirements.md) owns the observable delta and exclusions; [DESIGN](solution-design.md) owns realization.
+Operator direction (2026-11-30): require application-wide best-practice workflow prompts and independently editable discipline skills for research, requirements, architecture, planning, UX/UI, engineering, DevOps, documentation and QA/QC, alongside concurrent implementation and context efficiency. Preserve independent future-work customization and actual invocation visibility. Operator direction (2026-12-01): configure the execution model of each existing LLM workflow step, independently by work category wherever assignments distinguish categories; an unconfigured step inherits the centralized default. Use the existing model-selection mechanisms and minimum necessary extension. [R2](requirements.md) owns the observable delta and exclusions; [DESIGN](solution-design.md) owns realization.
 
 ### Required independent document and design outputs
 

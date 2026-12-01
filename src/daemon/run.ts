@@ -250,7 +250,7 @@ export const recordInstructionBinding = (
   value: Omit<InstructionBinding, "version" | "runId">,
 ): EvidenceRef => {
   const binding = InstructionBindingSchema.parse({
-    version: 1,
+    version: 2,
     runId: run.id,
     ...value,
   });
@@ -448,7 +448,6 @@ export const resolveRetainedModelForRun = (
 ): RetainedModelSelection | null => {
   if (!hasInstructionBinding(runtime, run)) return null;
   const binding = readInstructionBindingRoot(runtime, run, approvalId);
-  if (binding.origin === "LEGACY_FIRST_ADMISSION") return null;
   const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
   if (referenceRef !== null) {
     const reference = parseStrictJson(

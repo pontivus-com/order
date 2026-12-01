@@ -1667,8 +1667,8 @@ export const InstructionMethodSchema = z.strictObject({
   stage: InstructionStageSchema,
   role: InstructionRoleSchema,
   qa: z.boolean(),
-  model: OpenCodeModelRefSchema,
-  modelOrigin: InstructionModelOriginSchema,
+  model: OpenCodeModelRefSchema.optional(),
+  modelOrigin: InstructionModelOriginSchema.optional(),
   prompt: z.strictObject({ id: NonEmptyNoNulStringSchema, sha256: Sha256Schema, markdown: InstructionMarkdownSchema }),
   skills: z.array(z.strictObject({
     id: NonEmptyNoNulStringSchema,
@@ -1677,12 +1677,15 @@ export const InstructionMethodSchema = z.strictObject({
     selection: z.enum(["REQUIRED", "CONDITIONAL"]),
     matches: z.array(z.strictObject({ projectId: ProjectIdSchema, concernId: ConcernIdSchema })).readonly(),
   })).readonly(),
-});
+}).refine(
+  method => (method.model === undefined) === (method.modelOrigin === undefined),
+  "retained model and origin must be present together",
+);
 export type InstructionMethod = Readonly<z.infer<typeof InstructionMethodSchema>>;
 
 export const InstructionBindingOriginSchema = z.enum(["NEW_STAGE", "NEW_TASK", "LEGACY_FIRST_ADMISSION"]);
 export const InstructionBindingSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
   workItemId: WorkItemIdSchema,
   approvalId: ApprovalIdSchema.nullable(),
   executionTaskId: ExecutionTaskIdSchema.nullable(),
@@ -1692,9 +1695,12 @@ export const InstructionBindingSchema = z.strictObject({
   origin: InstructionBindingOriginSchema,
   legacyPredecessorRunId: RunIdSchema.nullable(),
   legacyTriggerEventId: RunEventIdSchema.nullable(),
-  // Each retained method carries its effective model reference and origin (D06.2).
-  methods: z.array(InstructionMethodSchema).readonly(),
-});
+  methods: z.array(InstructionMethodSchema).min(1).readonly(),
+}).refine(binding =>
+  binding.methods.every(method => method.model !== undefined) ||
+  (binding.version === 1 && binding.methods.every(method => method.model === undefined)),
+  "new bindings require complete model custody; historical bindings must not mix bound and unbound methods",
+);
 export type InstructionBinding = Readonly<z.infer<typeof InstructionBindingSchema>>;
 
 export const ProviderRequestKindSchema = z.enum(["PRODUCTIVE", "FORMAT_REPAIR"]);

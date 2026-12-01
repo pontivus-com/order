@@ -222,7 +222,18 @@ describe("immutable method binding contracts (D05.3a)", () => {
       }],
     });
     expect(bound.origin).toBe("NEW_STAGE");
-    expect(() => InstructionBindingSchema.parse({ ...bound, version: 2 })).toThrow();
+    expect(InstructionBindingSchema.parse({ ...bound, version: 2 }).version).toBe(2);
+    expect(() => InstructionBindingSchema.parse({ ...bound, version: 3 })).toThrow();
+    const legacyMethods = bound.methods.map(({ model, modelOrigin, ...method }) => method);
+    const legacy = { ...bound, version: 1, methods: legacyMethods };
+    expect(InstructionBindingSchema.parse(legacy)).toEqual(legacy);
+    expect(() => InstructionBindingSchema.parse({ ...legacy, version: 2 })).toThrow();
+    expect(() => InstructionBindingSchema.parse({
+      ...legacy, methods: legacyMethods.map(method => ({ ...method, model: testDefaultModel })),
+    })).toThrow();
+    expect(() => InstructionBindingSchema.parse({
+      ...legacy, methods: [...legacyMethods, ...bound.methods],
+    })).toThrow();
     expect(() => InstructionBindingSchema.parse({ ...bound, extra: true })).toThrow();
     expect(() => InstructionBindingReferenceSchema.parse({ ...bound })).toThrow();
 

@@ -51,7 +51,6 @@ import {
   WorkItemIdSchema,
 } from "../core/contracts.ts";
 import { readOrderConfig } from "../shell/config.ts";
-import { writeAgentInstructionsExpected } from "../shell/agent-instructions-config.ts";
 import {
   isoDateTimeFromEpochMillis,
   loadOrCreateDaemonToken,
@@ -124,7 +123,7 @@ import {
   agentInstructionsModelReadiness,
   agentInstructionsState,
   availableOpenCodeModels,
-  validateInstructionSelectors,
+  saveAgentInstructionsExpected,
   connectRepository,
   connectedRepositoryStates,
   inspectRepositoryCandidate,
@@ -553,7 +552,7 @@ const pauseSchedulerForOpenCodeAccountMutation = (
       "OpenCode account mutation is blocked while Settings configuration is changing",
     );
   }
-  if (runtime.tickActive) {
+  if (runtime.tickActive || runtime.operatorMutations.size !== 0) {
     throw new TypeError(
       "OpenCode account mutation is blocked while coordinator work is being admitted",
     );
@@ -689,25 +688,9 @@ const routeApi = async (
     const body = await parseRequest(async () =>
       AgentInstructionsPutSchema.parse(await readJsonBody(request))
     );
-    if (owner.settingsMutationActive) {
-      throw new TypeError("Settings configuration is currently changing");
-    }
-    const currentInstructions = agentInstructionsState(owner).configuration;
-    await validateInstructionSelectors(runtime.config, currentInstructions, body.configuration);
-    owner.settingsMutationActive = true;
-    try {
-      const written = writeAgentInstructionsExpected(
-        runtime.stateRoot,
-        body.expectedSha256,
-        body.configuration,
-      );
-      if (written === null) {
-        throw new TypeError("Order agent instructions changed since they were loaded");
-      }
-      return jsonResponse(AgentInstructionsStateSchema.parse(written));
-    } finally {
-      owner.settingsMutationActive = false;
-    }
+    return jsonResponse(AgentInstructionsStateSchema.parse(
+      await saveAgentInstructionsExpected(owner, body),
+    ));
   }
 
   if (request.method === "GET" && url.pathname === "/api/opencode/accounts") {
@@ -1001,6 +984,8 @@ const routeApi = async (
       const executionTaskId = await parseRequest(() =>
         ExecutionTaskIdSchema.parse(parts[4])
       );
+      requireOpenCodeAccountStableForRunStart(owner);
+      if (owner.current !== runtime) throw new TypeError("Order configuration changed before Run start");
       return jsonResponse(
         await startCurrentExecutionTask(runtime, workItemId, executionTaskId),
         201,
@@ -1027,6 +1012,8 @@ const routeApi = async (
         const mode = await parseRequest(() => RunModeSchema.parse(body.mode));
         requireOpenCodeAccountStableForRunStart(owner);
         await requireStageRunReadiness(owner, workItemId);
+        requireOpenCodeAccountStableForRunStart(owner);
+        if (owner.current !== runtime) throw new TypeError("Order configuration changed before Run start");
         return jsonResponse(await startStageRun(runtime, workItemId, mode), 201);
       }
     }
