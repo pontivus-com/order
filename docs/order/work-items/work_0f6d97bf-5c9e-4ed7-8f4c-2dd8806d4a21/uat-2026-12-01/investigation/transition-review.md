@@ -1,6 +1,6 @@
 # December 1 UAT — transition guard and causal recovery investigation
 
-**Evidence revision:** `62064dd285e45355eaf5d1596ef8c1cf632f47b2` on release/v0.6.0; product source is identical to report baseline. [Coverage audit](coverage-audit.md) owns E01–E29, C01–C10 and proof dispositions; [plan](../implementation-plan.md) governs admission. This review owns guard evidence and source counterexamples. Integrated candidate design resides in existing proposed functional/technical passages; neither establishes independent acceptance or executable PASS.
+**Evidence revision:** `62064dd285e45355eaf5d1596ef8c1cf632f47b2` on release/v0.6.0; product source is identical to report baseline. [Coverage audit](coverage-audit.md) owns E01–E36, C01–C10 and proof dispositions; [plan](../implementation-plan.md) governs admission. This review owns guard evidence and source counterexamples. Integrated candidate design resides in existing proposed functional/technical passages; neither establishes independent acceptance or executable PASS.
 
 ## 1. Exact mutation ingress crosswalk
 
@@ -75,14 +75,14 @@ P6 §21 says WAITING_FOR_INPUT survives and RUNNING STAGE becomes FAILED/COORDIN
 
 ### 2.3 Source-derived regression cases for E04/E06
 
-Historical bytes/events are optional corroboration in audit §2, not a blocker. The following cases follow directly from the existing parser, stage provider admission and interaction fold; they are controlled proof requirements, not claims of reproduced historical incidents.
+Seek original bytes/events per audit §2 when accessible; otherwise independent review must establish source-counterexample sufficiency for remediation. The following cases follow directly from the existing parser, stage provider admission and interaction fold; they are controlled proof requirements, not claims of reproduced historical incidents.
 
 - **Malformed but schema-valid proposal:** on an actual deterministic Markdown target with bytes `old\n` and its real SHA, use exact headers `--- a/<target>\n+++ b/<target>\n` and `@@ -1 +1 @@\n-old\n+new\n\n`. The final extra blank line remains after the hunk counts are consumed, so interpretMarkdownProposal:97–131 rejects with the reported "expected a single-target text hunk". A proposal plus nonblank AGENT_MESSAGE_FINAL satisfies the existing event envelope; stage.ts:680–803 does not interpret the diff. Current ordinary PENDING/disabled Adopt is therefore a source-reachable counterexample. A positive control omits the extra blank line and must reconstruct `new\n`, prove independent Git postimage and adopt through actual UI. Also test exact wrong deterministic target with otherwise valid diff and stale base after initial admission. Do not infer the historical agent generated this synthetic example or relax the parser.
-- **Multiple successive turns:** from one real STAGE Run with valid settled AGENT_MESSAGE_FINAL, accept free input (null request ID), settle another valid final message with no control, then submit again. lifecycle.ts:428–513 derives OPEN repeatedly; the current UI anchor is legitimate. Exercise the alternatives after the second response: new PENDING proposal → review rather than composer (E03/E09); required question → exact question/answer; invalid event/patch → classified recovery, not false OPEN; valid block/completion → exact current owner/next stage. Include rejection/refinement, another revised proposal and successful adoption within the same WorkItem. Test actual UI admission, exact response and successor rather than assuming composer always visible. No original UAT DB or additional operator session required.
+- **Multiple successive turns:** from one real STAGE Run with valid settled AGENT_MESSAGE_FINAL, accept free input (null request ID), settle another valid final message with no control, then submit again. lifecycle.ts:428–513 derives OPEN repeatedly; the current UI anchor is legitimate. Exercise the alternatives after the second response: new PENDING proposal → review rather than composer (E03/E09); required question → exact question/answer; invalid event/patch → classified recovery, not false OPEN; valid block/completion → exact current owner/next stage. Include rejection/refinement, another revised proposal and successful adoption within the same WorkItem. Test actual UI admission, exact response and successor rather than assuming composer always visible. No original UAT DB is required to author these controlled cases; exact historical branch remains unknown until observed.
 
 ## 3. Execution, recovery and authority guard evidence
 
-Source findings E21–E29 are consolidated in [coverage audit §1](coverage-audit.md#1-findings-and-evidence). E12/E17/E18 and those findings expose authority/source discrepancies, not a new specification:
+Source findings E21–E36 are consolidated in [coverage audit §1](coverage-audit.md#1-findings-and-evidence). E12/E17/E18 and those findings expose authority/source discrepancies, not a new specification:
 
 | Concern | Authority / source evidence |
 |---|---|
@@ -103,4 +103,18 @@ Acceptance C08: P6 §38.3 requires exact current WorkItem/Approval/sequence firs
 
 ## 5. Handoff to existing design owners
 
-Functional dispositions are owned by U2-F04–07, technical realization by SD-U2-03–07; neither this evidence nor earlier candidate designs override the proposed U2-F06/F07 deltas. DESIGN §2 and PLAN T01/T02 own independent admission; coverage audit §3.3–3.4 retains source transitions and narrower evidence; PLAN §5 owns exact proposed case allocation. No native R3, production authorization or successful verification claimed.
+Cross-layer inspection at 53266196beae087ab1d979ed21aa1803dc6d2d0c is product-source equivalent to the report baseline. The following crosswalk identifies actual producer, carrier and consumer boundaries, not another specification. Evidence and limitations remain in coverage audit §1–2.
+
+| Findings / transition families | Producer and effect boundary | Durable/transport carrier | Actual consumer or omitted consumer |
+|---|---|---|---|
+| E01–03/E10; C10.01/03 | ActivityWorkspace, RunEventTimeline, WorkbenchTimeline/ResourceRow; Settings/Markdown layout | Ordered RunEvents; existing List slots and layout CSS | WorkItemContext, ProposalReview, Skills/Workflows, MarkdownEditor; computed layout missing |
+| E04–06/E35/E36; C04, C10.02 | stage.ts batch/adopt/reject; shell/repository.ts interpreter/Git; runtime operator guard | Proposal CREATED/REQUESTED/DISPOSITIONED, ArtifactRef, target/adopt/reject HTTP | ProposalReview, WorkItemWorkspace; intent retry missing, per-WorkItem guard does not cover shared target |
+| E07/E08/E09/E13/E15/E19/E20/E31; C03/C05/C06 | stage.ts prompt/admission, authority.ts output/context selection, OpenCode session | HUMAN_INPUT_REQUESTED/RECEIVED, contextHash, STAGE_STARTED, output ArtifactRef | ActivityComposer, ReadinessWorkspace, current owner/rail; no explicit linked attempt or consistent R3 draft path |
+| E16/E27; C03.07/08/C04.07 | Coordinator startup/cancel, stage.ts intent reconciliation, run.ts stop/failure | Run status, proposal intent, Cancel/Adopt ingress | WorkItemWorkspace/ProposalReview; current/historical recovery distinction |
+| E17/E18/E21–24/E32/E34; C07 | core/execution.ts, coordinator, execution.ts, validation.ts, shell/process.ts | Task/Run/current Approval, signed gate definition, RunEvent, tick/Resume | ExecutionWorkspace, WorkItemWorkspace, Queue, QA continuation; aggregate and late proof defects |
+| E25/E28; C05.04/C06.04/C07.06 | authority.ts resolveStageContextState/approvalFreshness, coordinator return | Typed HTTP error, current stage/Approval, reconcile-authority | WorkItemWorkspace observes package stale only at signoff; recovery projection lacks linked Continue |
+| E26/E30; C01.05/06/C03.02/C10.03 | Core contracts/agent-instructions, run.ts binding/readiness, shell/opencode.ts readback and capture | Versioned root/reference/prepared/submission, EvidenceRef, evidence GET | WorkItemContext/workbench-presentation, AgentInstructionsSettings, app readiness; model/turn lineage not end-to-end |
+| E29/E33; C01.04/07/08/C02/C10.02 | settings.ts/account/server, runtime/coordinator, work-item-source.ts reconcile | Config/manifest hash, WorkItem source path, readiness/source diagnostics | Settings, Queue, source/artifact reads; migration scope and live rearm incomplete |
+| E11/E12/E14; C01–C10 | Existing runner, daemon/browser/productive certification | Test identities and actual evidence | PLAN §5, independent QA; seeded/direct command proof is not rendered transition proof |
+
+Functional dispositions remain in U2-F01–08, technical realization in SD-U2-01–08; PLAN T01/T02 owns independent admission and §5 owns exact case allocation. Source audit does not establish rendered geometry, original E04/E06 event bytes, forced interleavings, actual provider availability or current installation identity. Record unavailable facts and their admission consequences rather than treating them as a pass. No native R3, production authorization or successful verification claimed.
