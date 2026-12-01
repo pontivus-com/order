@@ -2319,9 +2319,22 @@ describe("architecture fitness", () => {
       if (addendumPaths.some((path, index) => !path || (index > 0 && addendumPaths[index - 1]! >= path))) {
         throw new Error("post-UAT addendum scope must contain sorted unique exact paths");
       }
+      // The December 1 iteration has a separate, documentation-only admission.
+      // Keep both historical envelopes and the protected candidate unchanged.
+      const followupPath = join(campaignDirectory, "uat-2026-12-01", "implementation-plan.md");
+      const followup = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-documentation-paths\r?\n([\s\S]*?)^~~~$/gm)];
+      const followupBytes = followup[0]?.[1];
+      if (followup.length !== 1 || followupBytes === undefined ||
+          hashBlob(Buffer.from(followupBytes, "utf8")) !== "f887f619cd46115878a7cca17186b990d0aea316") {
+        throw new Error("missing or changed exact December 1 UAT documentation admission");
+      }
+      const followupPaths = followupBytes.trimEnd().split("\n");
+      if (followupPaths.some((path, index) => !path || (index > 0 && followupPaths[index - 1]! >= path))) {
+        throw new Error("December 1 UAT documentation scope must contain sorted unique exact paths");
+      }
       return {
         historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231",
-        allowedPaths: new Set([...paths, ...addendumPaths]),
+        allowedPaths: new Set([...paths, ...addendumPaths, ...followupPaths]),
       };
     })() : undefined;
     const gitBlobSha = (path: string): string => {
