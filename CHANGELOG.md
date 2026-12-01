@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Independently audit the December 1 UAT T00–T02 admission package against the installed 0.5.0 baseline, record measured Workbench/Settings geometry, and identify E42/E44 canonical conflicts; resolve those conflicts at the P6 contract owner with exact continuation-failure custody and migration failure isolation, retaining targeted independent re-admission. Release impact: patch; target: `release/v0.6.0`; no production implementation or sign-off.
+- Independently audit the December 1 UAT T00–T02 admission package against the installed 0.5.0 baseline, record measured Workbench/Settings geometry, and identify E42/E44 canonical conflicts; resolve those conflicts at the P6 contract owner with exact continuation-failure custody and migration failure isolation, recording targeted independent T01 rejection on the migration reconciliation commit boundary and coordinator-only event schema exposure. Release impact: patch; target: `release/v0.6.0`; no production implementation or sign-off.
 
 - Remove elapsed-time pass conditions from test cases and the required-case runner: cases prove their propositions or fail, with no per-case timeout arguments or runner timeout field; the remaining web-server timeout is fixture provisioning only. Exclude mutable task state from ordinary execution context identity so admission and reconstruction hash the same immutable signed task.
 
