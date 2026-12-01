@@ -4,9 +4,17 @@ import {
   parseAgentInstructionsConfig,
   serializeAgentInstructionsConfig,
   findAssignment,
+  findBoundInstructionMethod,
   resolveInstructionMethod,
+  resolveTaskInstructionMethods,
   renderInstructionMethod,
 } from "../src/core/agent-instructions.ts";
+import {
+  InstructionBindingSchema,
+  InstructionBindingReferenceSchema,
+  ProviderPreparedRequestSchema,
+  ProviderSubmissionSchema,
+} from "../src/core/contracts.ts";
 
 const resourcePath = new URL("../resources/agent-instructions.json", import.meta.url);
 const raw = readFileSync(resourcePath, "utf8");
@@ -161,3 +169,82 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
 function AgentInstructionsConfigSchemaParse(value: unknown) {
   return parseAgentInstructionsConfig(new TextEncoder().encode(JSON.stringify(value)));
 }
+
+const parsedConfig = parseAgentInstructionsConfig(readFileSync(resourcePath));
+const testSha256Text = (_text: string) => `sha256:${"0".repeat(64)}` as const;
+
+describe("immutable method binding contracts (D05.3a)", () => {
+  const methods = resolveTaskInstructionMethods({
+    config: parsedConfig, kind: "CHANGE", projectId: "order", concernIds: ["ui"], sha256Text: testSha256Text,
+  });
+
+  it("binds all five ordinary and linked-QA role variants", () => {
+    expect(methods).toHaveLength(5);
+    expect(methods.map(m => `${m.role}/${m.qa ? "QA" : "ORDINARY"}`)).toEqual([
+      "BUILDER/ORDINARY", "REVIEWER/ORDINARY", "REMEDIATOR/ORDINARY",
+      "REVIEWER/QA", "REMEDIATOR/QA",
+    ]);
+    for (const method of methods) {
+      expect(method.stage).toBe("EXECUTION");
+      expect(method.kind).toBe("CHANGE");
+    }
+  });
+
+  it("selects the exact retained variant and fails closed on an absent one", () => {
+    expect(findBoundInstructionMethod(methods, {
+      kind: "CHANGE", stage: "EXECUTION", role: "REVIEWER", qa: true,
+    })).toBe(methods[3]);
+    expect(() => findBoundInstructionMethod(methods, {
+      kind: "CHANGE", stage: "EXECUTION", role: "STAGE", qa: false,
+    })).toThrow();
+  });
+
+  it("enforces the strict root binding, reference and transport evidence schemas", () => {
+    const bound = InstructionBindingSchema.parse({
+      version: 1,
+      workItemId: "work_11111111-1111-4111-8111-111111111111",
+      approvalId: null,
+      executionTaskId: null,
+      runId: "run_11111111-1111-4111-8111-111111111111",
+      baselineCommit: "a".repeat(40),
+      configurationSha256: `sha256:${"a".repeat(64)}`,
+      origin: "NEW_STAGE",
+      legacyPredecessorRunId: null,
+      legacyTriggerEventId: null,
+      methods: [resolveInstructionMethod({
+        config: parsedConfig, kind: "CHANGE", stage: "R1", role: "STAGE", qa: false,
+        projectId: "order", concernIds: [], sha256Text: testSha256Text,
+      })],
+    });
+    expect(bound.origin).toBe("NEW_STAGE");
+    expect(() => InstructionBindingSchema.parse({ ...bound, version: 2 })).toThrow();
+    expect(() => InstructionBindingSchema.parse({ ...bound, extra: true })).toThrow();
+    expect(() => InstructionBindingReferenceSchema.parse({ ...bound })).toThrow();
+
+    const requestRef = {
+      relativePath: "provider/prompt/request.txt",
+      sha256: `sha256:${"b".repeat(64)}`,
+      mediaType: "text/plain; charset=utf-8",
+    };
+    const prepared = ProviderPreparedRequestSchema.parse({
+      version: 1,
+      runId: bound.runId,
+      triggeringRunEventId: "event_11111111-1111-4111-8111-111111111111",
+      providerSessionId: "session-1",
+      promptId: "prompt-1",
+      kind: "FORMAT_REPAIR",
+      rootRunId: bound.runId,
+      bindingSha256: bound.configurationSha256,
+      request: requestRef,
+    });
+    expect(prepared.kind).toBe("FORMAT_REPAIR");
+    expect(() => ProviderSubmissionSchema.parse({
+      version: 1, runId: bound.runId, promptId: "prompt-1",
+      status: "UNCONFIRMED", preparedSha256: requestRef.sha256,
+    })).not.toThrow();
+    expect(() => ProviderSubmissionSchema.parse({
+      version: 1, runId: bound.runId, promptId: "prompt-1",
+      status: "CONFIRMED_BUT_NOT_SENT", preparedSha256: requestRef.sha256,
+    })).toThrow();
+  });
+});

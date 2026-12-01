@@ -97,6 +97,49 @@ export const resolveInstructionMethod = (input: Readonly<{
   };
 };
 
+/** The five ordinary and linked-QA role variants bound as one immutable task chain. */
+export const TASK_INSTRUCTION_VARIANTS = [
+  { stage: "EXECUTION", role: "BUILDER", qa: false },
+  { stage: "EXECUTION", role: "REVIEWER", qa: false },
+  { stage: "EXECUTION", role: "REMEDIATOR", qa: false },
+  { stage: "EXECUTION", role: "REVIEWER", qa: true },
+  { stage: "EXECUTION", role: "REMEDIATOR", qa: true },
+] as const satisfies readonly { stage: InstructionStage; role: RunRole; qa: boolean }[];
+
+/** Resolve the complete immutable method set for a task's first admitted Run. */
+export const resolveTaskInstructionMethods = (input: Readonly<{
+  config: AgentInstructionsConfig;
+  kind: WorkItemKind;
+  projectId: ProjectId;
+  concernIds: readonly ConcernId[];
+  sha256Text: (text: string) => Sha256;
+}>): readonly InstructionMethod[] =>
+  TASK_INSTRUCTION_VARIANTS.map((variant) =>
+    resolveInstructionMethod({ ...input, ...variant }));
+
+/** Select the exact method variant for one Run from a retained immutable binding. */
+export const findBoundInstructionMethod = (
+  methods: readonly InstructionMethod[],
+  key: Readonly<{ kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean }>,
+): InstructionMethod => {
+  const found = methods.find((method) =>
+    method.kind === key.kind && method.stage === key.stage &&
+    method.role === key.role && method.qa === key.qa);
+  if (found === undefined) {
+    throw new TypeError(
+      `retained instruction binding has no method for ${key.kind}/${key.stage}/${key.role}/${key.qa ? "QA" : "ORDINARY"}`,
+    );
+  }
+  return found;
+};
+
+/** Stable identity of a method selection, independent of canonical authority/contextHash. */
+export const instructionMethodIdentity = (method: InstructionMethod): string =>
+  canonicalJson({
+    prompt: { id: method.prompt.id, sha256: method.prompt.sha256 },
+    skills: method.skills.map((skill) => ({ id: skill.id, sha256: skill.sha256 })),
+  });
+
 /** Render the resolved method as separately labelled, non-authority instructions. */
 export const renderInstructionMethod = (method: InstructionMethod): string => {
   const lines = [

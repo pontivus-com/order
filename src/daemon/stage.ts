@@ -2,6 +2,7 @@ import {
   type ArtifactRef,
   ArtifactRefSchema,
   type EvidenceRef,
+  type InstructionMethod,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -46,7 +47,11 @@ import {
   workItemDocumentPath,
   workItemKindForSchema,
 } from "../core/work-item-source.ts";
-import { renderInstructionMethod } from "../core/agent-instructions.ts";
+import {
+  renderInstructionMethod,
+  resolveInstructionMethod,
+} from "../core/agent-instructions.ts";
+import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import {
   loadValidatedProjectManifest,
   repositoryPatternMatches,
@@ -91,18 +96,22 @@ import {
   activeRunStatuses,
   appendRunEvent,
   createAgentActivityRecorder,
+  createInvocationEvidenceSink,
   failRunForProductiveInvocation,
   failRunForProvider,
   getRun,
   getRunEvent,
+  hasInstructionBinding,
   insertRun,
+  instructionBindingEvidenceForRun,
   listRunEvents,
   listRuns,
   nextAttempt,
   persistProviderEvents,
+  recordInstructionBinding,
   recordProviderDiagnostics,
   recordStageProviderBatchAdmissionDiagnostic,
-  resolveRuntimeInstructionMethod,
+  resolveBoundInstructionMethod,
   validatePayloadEvidence,
   renderArtifacts,
   stopActiveProvider,
@@ -315,6 +324,7 @@ export const stagePrompt = async (
   decisionEvidence: readonly RunEvent[] = [],
   adoptedDecisionArtifacts: readonly ArtifactRef[] = [],
   stateRoot?: string,
+  method: InstructionMethod | null = null,
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const expectedOutputPath = workItemDocumentPath(
@@ -402,15 +412,6 @@ export const stagePrompt = async (
     "Resolved canonical sources:",
     await renderArtifacts(workItem, context.promptArtifacts ?? context.artifacts, stateRoot),
   ].filter((value) => value.length > 0).join("\n\n");
-  if (stateRoot === undefined) return prompt;
-  const method = resolveRuntimeInstructionMethod(stateRoot, {
-    kind: workItemKindForSchema(workItem.schemaId),
-    stage,
-    role: "STAGE",
-    qa: false,
-    projectId: workItem.projectId,
-    concernIds: workItem.concernIds,
-  });
   return method === null
     ? prompt
     : `${prompt}\n\n${renderInstructionMethod(method)}`;
@@ -926,6 +927,14 @@ export const runStageTurn = async (
         decisionEvidence,
         adoptedDecisionArtifacts,
         runtime.stateRoot,
+        hasInstructionBinding(runtime, run)
+          ? resolveBoundInstructionMethod(runtime, run, null, {
+              kind: workItemKindForSchema(workItem.schemaId),
+              stage: run.stage,
+              role: "STAGE",
+              qa: false,
+            })
+          : null,
       ),
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(
@@ -936,6 +945,12 @@ export const runStageTurn = async (
         );
       },
       createAgentActivityRecorder(runtime, run.id),
+      (() => {
+        const binding = instructionBindingEvidenceForRun(runtime, run);
+        return binding === null
+          ? undefined
+          : createInvocationEvidenceSink(runtime, run, triggeringEventId, binding);
+      })(),
     );
     const [, currentAuthority] = await resolveCurrentStageAuthority(
       workItem,
@@ -1051,6 +1066,17 @@ const startStageRunUnlocked = async (
   const context = contextState.context;
   const currentWorkItem = getWorkItem(runtime, workItem.id);
   const baselineCommit = await resolveHeadCommit(currentWorkItem.repositoryRoot);
+  const instructions = readAgentInstructionsState(runtime.stateRoot);
+  const boundMethod = resolveInstructionMethod({
+    config: instructions.configuration,
+    kind: workItemKindForSchema(workItem.schemaId),
+    stage: targetStage,
+    role: "STAGE",
+    qa: false,
+    projectId: workItem.projectId,
+    concernIds: workItem.concernIds,
+    sha256Text,
+  });
   const run = withTransaction(runtime.database, () => {
     const recheckedWorkItem = getWorkItem(runtime, workItem.id);
     const activeRun = listRuns(runtime, workItem.id)
@@ -1091,6 +1117,17 @@ const startStageRunUnlocked = async (
       stage: workItem.stage,
       mode,
       contextHash: context.contextHash,
+    });
+    recordInstructionBinding(runtime, value, {
+      workItemId: workItem.id,
+      approvalId: null,
+      executionTaskId: null,
+      baselineCommit,
+      configurationSha256: instructions.sha256,
+      origin: "NEW_STAGE",
+      legacyPredecessorRunId: null,
+      legacyTriggerEventId: null,
+      methods: [boundMethod],
     });
     return { value, started };
   });

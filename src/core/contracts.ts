@@ -1620,6 +1620,30 @@ export const InstructionBindingSchema = z.strictObject({
 });
 export type InstructionBinding = Readonly<z.infer<typeof InstructionBindingSchema>>;
 
+export const ProviderRequestKindSchema = z.enum(["PRODUCTIVE", "FORMAT_REPAIR"]);
+export const ProviderPreparedRequestSchema = z.strictObject({
+  version: z.literal(1),
+  runId: RunIdSchema,
+  triggeringRunEventId: RunEventIdSchema,
+  providerSessionId: z.string().min(1),
+  promptId: z.string().min(1),
+  kind: ProviderRequestKindSchema,
+  rootRunId: RunIdSchema,
+  bindingSha256: Sha256Schema,
+  request: EvidenceRefSchema,
+});
+export type ProviderPreparedRequest = Readonly<z.infer<typeof ProviderPreparedRequestSchema>>;
+
+export const ProviderSubmissionStatusSchema = z.enum(["CONFIRMED", "UNCONFIRMED"]);
+export const ProviderSubmissionSchema = z.strictObject({
+  version: z.literal(1),
+  runId: RunIdSchema,
+  promptId: z.string().min(1),
+  status: ProviderSubmissionStatusSchema,
+  preparedSha256: Sha256Schema,
+});
+export type ProviderSubmission = Readonly<z.infer<typeof ProviderSubmissionSchema>>;
+
 export const InstructionBindingReferenceSchema = z.strictObject({
   version: z.literal(1),
   runId: RunIdSchema,

@@ -9,6 +9,7 @@ import {
 import { join } from "node:path";
 
 import {
+  assignmentKey,
   parseAgentInstructionsConfig,
   serializeAgentInstructionsConfig,
 } from "../core/agent-instructions.ts";
@@ -76,17 +77,35 @@ const stateFromBytes = (
   sha256: sha256(bytes),
 });
 
+/** Skill/prompt IDs and assignment keys are fixed v1 identities; only text and references are editable. */
+const assertFixedInstructionInventory = (
+  candidate: AgentInstructionsConfig,
+  shipped: AgentInstructionsConfig,
+): void => {
+  const ids = (values: readonly { id: string }[]): string =>
+    [...values].map((value) => value.id).sort().join("\n");
+  const keys = (values: AgentInstructionsConfig["assignments"]): string =>
+    [...values].map(assignmentKey).sort().join("\n");
+  if (
+    ids(candidate.skills) !== ids(shipped.skills) ||
+    ids(candidate.prompts) !== ids(shipped.prompts) ||
+    keys(candidate.assignments) !== keys(shipped.assignments)
+  ) {
+    throw new TypeError("agent-instructions skill/prompt identities and assignment keys are fixed");
+  }
+};
+
 export const readAgentInstructionsState = (stateRoot: string): AgentInstructionsState => {
+  const shipped = parseAgentInstructionsConfig(shippedAgentInstructionsBytes());
   const saved = readSavedAgentInstructionsBytes(stateRoot);
   if (saved !== null) {
-    return stateFromBytes(parseAgentInstructionsConfig(saved), saved);
+    const configuration = parseAgentInstructionsConfig(saved);
+    assertFixedInstructionInventory(configuration, shipped);
+    return stateFromBytes(configuration, saved);
   }
-  const configuration = parseAgentInstructionsConfig(shippedAgentInstructionsBytes());
-  // A fresh install has no stored bytes; its identity is the canonical serialization.
-  return stateFromBytes(
-    configuration,
-    new TextEncoder().encode(serializeAgentInstructionsConfig(configuration)),
-  );
+  // A fresh install has no stored bytes; its identity is the exact shipped file bytes.
+  const shippedBytes = shippedAgentInstructionsBytes();
+  return stateFromBytes(parseAgentInstructionsConfig(shippedBytes), shippedBytes);
 };
 
 export const writeAgentInstructionsExpected = (
@@ -97,6 +116,10 @@ export const writeAgentInstructionsExpected = (
   ensureSupportedStateRoot(stateRoot);
   const expected = Sha256Schema.parse(expectedSha256);
   const canonical = AgentInstructionsConfigSchema.parse(configuration);
+  assertFixedInstructionInventory(
+    canonical,
+    parseAgentInstructionsConfig(shippedAgentInstructionsBytes()),
+  );
   const bytes = new TextEncoder().encode(serializeAgentInstructionsConfig(canonical));
   parseAgentInstructionsConfig(bytes);
 

@@ -6,6 +6,7 @@ import {
   type EvidenceRef,
   type ExecutionTask,
   type ExecutionTaskId,
+  type InstructionMethod,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -22,8 +23,12 @@ import {
 import {
   canonicalJson,
 } from "../core/canonical.ts";
-import { renderInstructionMethod } from "../core/agent-instructions.ts";
+import {
+  renderInstructionMethod,
+  resolveTaskInstructionMethods,
+} from "../core/agent-instructions.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
+import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import {
   aggregateTaskCompletion,
   builderCheckpointRequestForTurn,
@@ -93,19 +98,25 @@ import { type ActiveProvider, type CoordinatorRuntime, withWorkItemOperatorMutat
 import {
   appendRunEvent,
   createAgentActivityRecorder,
+  createInvocationEvidenceSink,
   failRunForProductiveInvocation,
   failRunForProvider,
+  findTaskInstructionBindingRoot,
   getRun,
   getRunEvent,
+  hasInstructionBinding,
   insertRun,
+  instructionBindingEvidenceForRun,
   listRunEvents,
   listRuns,
   nextAttempt,
   persistProviderEvents,
   readEvidenceRef,
+  recordInstructionBinding,
+  recordInstructionBindingReference,
   recordProviderDiagnostics,
   renderArtifacts,
-  resolveRuntimeInstructionMethod,
+  resolveBoundInstructionMethod,
   stopActiveProvider,
   updateRun,
   writeRunEvidence,
@@ -145,6 +156,7 @@ export const executionPrompt = async (
   failure?: RunEvent,
   reviewerInputs?: string,
   stateRoot?: string,
+  method: InstructionMethod | null = null,
 ): Promise<string> => {
   const roleInstruction =
     role === "BUILDER"
@@ -171,18 +183,27 @@ export const executionPrompt = async (
     "Resolved canonical sources:",
     await renderArtifacts(workItem, context.promptArtifacts ?? context.artifacts, stateRoot),
   ].filter((value) => value.length > 0).join("\n\n");
-  if (stateRoot === undefined) return prompt;
-  const method = resolveRuntimeInstructionMethod(stateRoot, {
-    kind: workItemKindForSchema(workItem.schemaId),
-    stage: "EXECUTION",
-    role,
-    qa: context.qa !== undefined,
-    projectId: workItem.projectId,
-    concernIds: task.concernIds ?? [],
-  });
   return method === null
     ? prompt
     : `${prompt}\n\n${renderInstructionMethod(method)}`;
+};
+
+/** Resolve the immutable retained method for an execution Run/turn, if governed. */
+const boundMethodForExecutionRun = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  workItem: WorkItem,
+  task: ExecutionTask,
+  context: ResolvedContext,
+): InstructionMethod | null => {
+  if (!hasInstructionBinding(runtime, run)) return null;
+  const approval = currentApprovalForWorkItem(runtime, workItem.id);
+  return resolveBoundInstructionMethod(runtime, run, approval?.id ?? null, {
+    kind: workItemKindForSchema(workItem.schemaId),
+    stage: "EXECUTION",
+    role: run.role as Exclude<RunRole, "STAGE">,
+    qa: context.qa !== undefined,
+  });
 };
 
 export const workspaceForRun = (
@@ -548,7 +569,8 @@ export const executeMutatingRun = async (
       ? getRunEvent(runtime, run.triggerEventId)
       : undefined;
     let triggeringEvent = trigger;
-    let prompt = await executionPrompt(workItem, run.role, task, context, failure, undefined, runtime.stateRoot);
+    let prompt = await executionPrompt(workItem, run.role, task, context, failure, undefined,
+      runtime.stateRoot, boundMethodForExecutionRun(runtime, run, workItem, task, context));
     let checkpointOrdinal = 0;
 
     while (true) {
@@ -570,6 +592,12 @@ export const executeMutatingRun = async (
           );
         },
         createAgentActivityRecorder(runtime, run.id),
+        (() => {
+          const binding = instructionBindingEvidenceForRun(runtime, run);
+          return binding === null
+            ? undefined
+            : createInvocationEvidenceSink(runtime, run, triggeringEvent.id, binding);
+        })(),
       );
 
       const checkpointRequest = builderCheckpointRequestForTurn(run.role, payloads);
@@ -946,6 +974,7 @@ export const executeReviewerRun = async (
         undefined,
         reviewerInputs(runtime, capture, [...preflight, v2, v3]),
         runtime.stateRoot,
+        boundMethodForExecutionRun(runtime, run, workItem, task, context),
       ),
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(
@@ -956,6 +985,12 @@ export const executeReviewerRun = async (
         );
       },
       createAgentActivityRecorder(runtime, run.id),
+      (() => {
+        const binding = instructionBindingEvidenceForRun(runtime, run);
+        return binding === null
+          ? undefined
+          : createInvocationEvidenceSink(runtime, run, v3.id, binding);
+      })(),
     );
     const submission = context.qa?.events[0];
     const submitted = submission?.event.tag === "SUBMIT" ? submission.event.findingIds : null;
@@ -1181,6 +1216,56 @@ export const priorSemanticRepairClassifications = (
         : [];
   });
 
+/** Bind immutable methods atomically with an execution Run's admission. */
+const bindInstructionMethodsForExecutionRun = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  workItem: WorkItem,
+  task: ExecutionTask,
+  approval: Approval,
+  qa: boolean,
+): void => {
+  const history = runHistoryForTask(runtime, task.id)
+    .filter((candidate) => candidate.id !== run.id);
+  const root = findTaskInstructionBindingRoot(runtime, history);
+  const kind = workItemKindForSchema(workItem.schemaId);
+  const role = run.role as Exclude<RunRole, "STAGE">;
+  if (root !== null) {
+    recordInstructionBindingReference(runtime, run, {
+      workItemId: workItem.id,
+      approvalId: approval.id,
+      executionTaskId: task.id,
+      rootRunId: root.root.id,
+      binding: root.ref,
+      kind,
+      stage: "EXECUTION",
+      role,
+      qa,
+    });
+    return;
+  }
+  const instructions = readAgentInstructionsState(runtime.stateRoot);
+  const methods = resolveTaskInstructionMethods({
+    config: instructions.configuration,
+    kind,
+    projectId: workItem.projectId,
+    concernIds: task.concernIds ?? [],
+    sha256Text,
+  });
+  const predecessor = history.at(-1);
+  recordInstructionBinding(runtime, run, {
+    workItemId: workItem.id,
+    approvalId: approval.id,
+    executionTaskId: task.id,
+    baselineCommit: approval.baselineCommit,
+    configurationSha256: instructions.sha256,
+    origin: predecessor === undefined ? "NEW_TASK" : "LEGACY_FIRST_ADMISSION",
+    legacyPredecessorRunId: predecessor?.id ?? null,
+    legacyTriggerEventId: predecessor?.triggerEventId ?? null,
+    methods,
+  });
+};
+
 export const createExecutionRun = (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
@@ -1189,23 +1274,28 @@ export const createExecutionRun = (
   role: Exclude<RunRole, "STAGE">,
   triggerEventId: RunEventId | null,
   contextHash: Sha256,
-): Run => insertRun(runtime, RunSchema.parse({
-  id: newRunId(),
-  workItemId: workItem.id,
-  executionTaskId: task.id,
-  stage: "EXECUTION",
-  mode: "UNATTENDED",
-  role,
-  triggerEventId,
-  status: "RUNNING",
-  attempt: nextAttempt(runtime, workItem.id, "EXECUTION", task.id),
-  baselineCommit: approval.baselineCommit,
-  contextHash,
-  providerSessionId: null,
-  terminalClassification: null,
-  startedAt: nowIsoDateTime(),
-  endedAt: null,
-}));
+  qa = false,
+): Run => {
+  const run = insertRun(runtime, RunSchema.parse({
+    id: newRunId(),
+    workItemId: workItem.id,
+    executionTaskId: task.id,
+    stage: "EXECUTION",
+    mode: "UNATTENDED",
+    role,
+    triggerEventId,
+    status: "RUNNING",
+    attempt: nextAttempt(runtime, workItem.id, "EXECUTION", task.id),
+    baselineCommit: approval.baselineCommit,
+    contextHash,
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: nowIsoDateTime(),
+    endedAt: null,
+  }));
+  bindInstructionMethodsForExecutionRun(runtime, run, workItem, task, approval, qa);
+  return run;
+};
 
 export const continuationForRunningTask = async (
   runtime: CoordinatorRuntime,
@@ -1242,7 +1332,7 @@ export const continuationForRunningTask = async (
       }
       const currentReview = loadCandidateReviewEvents(runtime.database, approval.id);
       if (canonicalJson(currentReview) !== canonicalJson(qaHistory)) throw new TypeError("QA continuation review sequence changed");
-      const next = createExecutionRun(runtime, current, task, approval, role, triggerEventId, context.contextHash);
+      const next = createExecutionRun(runtime, current, task, approval, role, triggerEventId, context.contextHash, submissionId !== null);
       if (replacesDirect && submissionId !== null) {
         storeCandidateReviewEvent(runtime.database, {
           id: newCandidateReviewEventId(), approvalId: approval.id, sequence: currentReview.length + 1,
@@ -1483,7 +1573,7 @@ export const startEligibleTask = async (
             activeExecutionRun(runtime,task.id)!==null
           ) throw new TypeError("queued QA identity or execution capacity changed");
           markTaskState(runtime,task.id,"RUNNING");
-          const run=createExecutionRun(runtime,current.workItem,{...task,state:"RUNNING"},approval,"REVIEWER",member[1],context.contextHash);
+          const run=createExecutionRun(runtime,current.workItem,{...task,state:"RUNNING"},approval,"REVIEWER",member[1],context.contextHash,true);
           storeCandidateReviewEvent(runtime.database,{id:newCandidateReviewEventId(),approvalId:approval.id,sequence:history.length+1,occurredAt:nowIsoDateTime(),actor:null,event:{tag:"REVIEW_STARTED",submissionId:submission.id,runId:run.id}});
           const updated=transitionWorkItem(current.workItem,{tag:"QA_REVIEW_STARTED"});
           updateWorkItemLifecycle(runtime.database,workItem.id,updated);

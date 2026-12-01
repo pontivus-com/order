@@ -1374,16 +1374,23 @@ const promptWithReconciliation = async (
   sessionID: string,
   promptId: string,
   text: string,
+  kind: "PRODUCTIVE" | "FORMAT_REPAIR",
+  onCapture?: ProviderInvocationCapture,
 ): Promise<void> => {
+  if (onCapture !== undefined) {
+    await onCapture({ phase: "PREPARED", promptId, kind, providerSessionId: sessionID, text });
+  }
   try {
     await client.session.prompt({ sessionID, id: promptId, text });
   } catch {
     try {
       await client.session.prompt({ sessionID, id: promptId, text });
     } catch (error) {
+      if (onCapture !== undefined) await onCapture({ phase: "UNCONFIRMED", promptId });
       throw providerTurnFailure("TRANSPORT_ERROR", "ADMISSION", error);
     }
   }
+  if (onCapture !== undefined) await onCapture({ phase: "CONFIRMED", promptId });
 };
 
 const completedAssistantText = (
@@ -1479,6 +1486,19 @@ type AgentActivityEvent = Extract<
 
 type AgentActivitySink = (
   activity: AgentActivityEvent,
+) => void | Promise<void>;
+
+/** Order-owned capture at the final session.prompt transport boundary (D05.4a). */
+export type ProviderInvocationCapture = (
+  event:
+    | {
+        phase: "PREPARED";
+        promptId: string;
+        kind: "PRODUCTIVE" | "FORMAT_REPAIR";
+        providerSessionId: string;
+        text: string;
+      }
+    | { phase: "CONFIRMED" | "UNCONFIRMED"; promptId: string },
 ) => void | Promise<void>;
 
 const activityForToolName = (
@@ -1620,6 +1640,8 @@ const runPromptToText = async (
   prompt: string,
   timeoutMillis: number,
   onActivity?: AgentActivitySink,
+  kind: "PRODUCTIVE" | "FORMAT_REPAIR" = "PRODUCTIVE",
+  onCapture?: ProviderInvocationCapture,
 ): Promise<string> => {
   let before: SessionInfo;
   try {
@@ -1640,7 +1662,7 @@ const runPromptToText = async (
       onActivity,
     ).catch(() => undefined);
   }
-  await promptWithReconciliation(client, sessionID, promptId, prompt);
+  await promptWithReconciliation(client, sessionID, promptId, prompt, kind, onCapture);
 
   let terminal: SessionInfo;
   try {
@@ -1717,6 +1739,7 @@ export const runOpenCodeTurn = async (
     stderr: Uint8Array | null,
   ) => void | Promise<void>,
   onActivity: AgentActivitySink = () => undefined,
+  onCapture?: ProviderInvocationCapture,
 ): Promise<readonly RunEventPayload[]> => {
   const requiredPermissions = openCodePermissionRules(role, task, referenceRoots);
   const promptId = openCodePromptId(run, triggeringRunEventId);
@@ -1758,6 +1781,8 @@ export const runOpenCodeTurn = async (
       [prompt, providerOutputContract(role)].join("\n\n"),
       productiveTurnTimeoutMillis,
       onActivity,
+      "PRODUCTIVE",
+      onCapture,
     );
 
     try {
@@ -1781,6 +1806,9 @@ export const runOpenCodeTurn = async (
         formatRepairPromptId(promptId),
         formatRepairPrompt(role),
         productiveTurnTimeoutMillis,
+        undefined,
+        "FORMAT_REPAIR",
+        onCapture,
       ).catch((error: unknown) => {
         if (isProviderTurnFailure(error)) {
           throw providerTurnFailure(
