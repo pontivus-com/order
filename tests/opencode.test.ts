@@ -124,6 +124,13 @@ const server = Bun.serve({
       return json({ version: config.serverVersion ?? "2.2.6" });
     }
 
+    if (request.method === "GET" && url.pathname === "/api/plugin") {
+      return json({
+        location: { directory: process.cwd() },
+        data: [{ source: { type: "builtin" }, features: {}, state: { status: "active" } }],
+      });
+    }
+
     if (request.method === "GET" && url.pathname === "/api/model") {
       if (config.modelRecordPath) {
         writeFileSync(config.modelRecordPath, JSON.stringify({
@@ -243,8 +250,11 @@ const server = Bun.serve({
       const id = "ses_" + (++sessionCounter);
       const session = {
         id,
+        projectID: "project_fake",
         location: body.location ?? { directory: process.cwd() },
         time: { created: Date.now(), updated: Date.now() },
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
         model: undefined,
         permissions: [],
         outcome: undefined,
@@ -920,6 +930,7 @@ describe("OpenCode shell", () => {
           null,
           [],
           "Return the canonical event array.",
+          null,
           (record, stderr) => {
             diagnostics = record;
             diagnosticStderr = stderr === null ? null : new TextDecoder().decode(stderr);
@@ -1058,6 +1069,7 @@ describe("OpenCode shell", () => {
           null,
           [],
           "Return events.",
+          null,
           (record) => {
             diagnostics = record;
           },
@@ -1175,6 +1187,7 @@ describe("OpenCode shell", () => {
             null,
             [],
             "Return events.",
+            null,
             (record, stderr) => {
               diagnostics = record;
               stderrText = stderr === null ? null : new TextDecoder().decode(stderr);
