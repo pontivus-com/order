@@ -538,9 +538,20 @@ try{
   assert(reused.status===401,"connect token was reusable");
   const rejectedOrigin=await request("POST","/api/work-items",{}, {Origin:"http://127.0.0.1:1"});
   assert(rejectedOrigin.status===403,"incorrect Origin accepted");
+  // Installation readiness is a live daemon projection: every read re-probes
+  // the provider account and model catalogue. Sample the bearer view adjacent
+  // to the browser view instead of comparing against the earlier `readiness`
+  // evidence sample, which was taken before CLI open and browser bootstrap.
+  // Those intervening steps spawn real provider probes, so a probe transition
+  // between the two reads can change blockers without any auth-boundary leak.
+  const adjacentBearerReadiness=await fetch(base+"/api/settings/readiness",{
+    method:"GET",redirect:"manual",headers:{Authorization:"Bearer "+token},
+  });
+  assert(adjacentBearerReadiness.status===200,"authorized readiness re-observation unavailable");
+  const bearerReadinessNow=InstallationReadinessSchema.parse(await adjacentBearerReadiness.json());
   const browserReadiness=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
   const browserOnlyToken=await request("POST","/api/auth/connect-token",{});
-  assert(browserOnlyToken.status===401&&JSON.stringify(browserReadiness)===JSON.stringify(readiness),"browser session crossed bearer boundary");
+  assert(browserOnlyToken.status===401&&JSON.stringify(browserReadiness)===JSON.stringify(bearerReadinessNow),"browser session crossed bearer boundary");
   stopAt("auth",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),
     auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status,
       unauthorizedToken:unauthorizedToken.status,invalidToken:invalidToken.status,invalidReadiness:invalidReadiness.status,bearerWork:bearerWork.status,

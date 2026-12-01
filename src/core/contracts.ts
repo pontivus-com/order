@@ -1619,9 +1619,40 @@ export type InstructionSkill = Readonly<z.infer<typeof InstructionSkillSchema>>;
 export type InstructionPrompt = Readonly<z.infer<typeof InstructionPromptSchema>>;
 export type InstructionAssignment = Readonly<z.infer<typeof InstructionAssignmentSchema>>;
 
+export const InstructionModelReadinessAssignmentSchema = z.strictObject({
+  kind: WorkItemKindSchema,
+  stage: InstructionStageSchema,
+  role: InstructionRoleSchema,
+  qa: z.boolean(),
+  selectedModel: OpenCodeModelRefSchema.nullable(),
+  origin: z.union([InstructionModelOriginSchema, z.literal("MISSING")]),
+});
+
+export const InstructionModelReadinessChainSchema = z.strictObject({
+  workItemId: WorkItemIdSchema,
+  executionTaskId: ExecutionTaskIdSchema.nullable(),
+  rootRunId: RunIdSchema,
+  status: RunStatusSchema,
+  kind: WorkItemKindSchema,
+  stage: InstructionStageSchema,
+  role: InstructionRoleSchema,
+  qa: z.boolean(),
+  selectedModel: OpenCodeModelRefSchema.nullable(),
+  origin: z.union([InstructionModelOriginSchema, z.literal("NONE")]),
+  wouldUseEditedValue: z.boolean(),
+});
+
+export const InstructionModelReadinessSchema = z.strictObject({
+  configuredDefault: OpenCodeModelRefSchema.nullable(),
+  assignments: z.array(InstructionModelReadinessAssignmentSchema).readonly(),
+  retainedChains: z.array(InstructionModelReadinessChainSchema).readonly(),
+});
+export type InstructionModelReadiness = Readonly<z.infer<typeof InstructionModelReadinessSchema>>;
+
 export const AgentInstructionsStateSchema = z.strictObject({
   configuration: AgentInstructionsConfigSchema,
   sha256: Sha256Schema,
+  modelReadiness: InstructionModelReadinessSchema.optional(),
 });
 export type AgentInstructionsState = Readonly<z.infer<typeof AgentInstructionsStateSchema>>;
 

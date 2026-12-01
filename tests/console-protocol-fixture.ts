@@ -272,6 +272,10 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
     const reader=child.stdout.getReader();
     const decoder=new TextDecoder();
     let pending="",skillObserved=false,firstPrompt=false;
+    // Once the pinned provider confirms the exact configured model is
+    // available, serve that same observation to the bounded availability poll
+    // instead of opening a fresh upstream socket on every retry.
+    let confirmedCatalog:Readonly<{bytes:ArrayBuffer;status:number;headers:Headers}>|null=null;
     const drain=async()=>{
       for(;;){
         const {done,value}=await reader.read();if(done)break;
@@ -339,6 +343,51 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
               const headers=new Headers(request.headers);
               for(const name of ["host","connection","transfer-encoding","content-length"])headers.delete(name);
               const body=request.method==="GET"||request.method==="HEAD"?undefined:await request.arrayBuffer();
+              // D06 admission reads: the retained instruction model is proved
+              // available on this exact provider and bound to this session
+              // before the first prompt (see opencode.ts runOpenCodeTurn).
+              // Admit and observe both reads, then forward them through an
+              // independent bounded transport. The incoming request signal is
+              // deliberately not reused: a client abort/cancel would abort the
+              // upstream fetch, land in the catch below and kill the pinned
+              // provider, resetting every in-flight socket on the session.
+              const modelAvailability=request.method==="GET"&&incoming.pathname==="/api/model";
+              const modelBinding=/^\/api\/session\/([^/]+)\/model$/.exec(incoming.pathname);
+              if(modelAvailability||request.method==="POST"&&modelBinding){
+                if(modelAvailability){
+                  record({kind:"model-availability-read",path:incoming.pathname});
+                  if(confirmedCatalog!==null)
+                    return new Response(confirmedCatalog.bytes,{status:confirmedCatalog.status,headers:confirmedCatalog.headers});
+                }else{
+                  const bound=z.object({model:z.object({providerID:z.string(),id:z.string()})})
+                    .parse(JSON.parse(new TextDecoder().decode(body))).model;
+                  record({kind:"model-binding",session:modelBinding![1]!,model:bound});
+                  if(bound.providerID!==admittedModel.providerID||bound.id!==admittedModel.id){
+                    record({kind:"model-binding-mismatch",session:modelBinding![1]!,expected:admittedModel,actual:bound});
+                    throw new Error("requested session model differs from the retained selection");
+                  }
+                }
+                const upstream=await fetch(destination,{method:request.method,headers,body,redirect:"manual",
+                  signal:AbortSignal.timeout(Math.max(1,deadline-Date.now()))});
+                // Buffer the exact native bytes/status into a fresh response so a
+                // client-side body cancel cannot propagate a reset to the
+                // provider socket shared with the productive session.
+                const bytes=await upstream.arrayBuffer();
+                const responseHeaders=new Headers(upstream.headers);
+                for(const name of ["connection","transfer-encoding","content-length"])responseHeaders.delete(name);
+                if(bytes.byteLength>0)responseHeaders.set("content-length",String(bytes.byteLength));
+                if(modelAvailability){
+                  const catalog=z.object({data:z.array(z.object({providerID:z.string(),id:z.string(),enabled:z.boolean().optional()}))})
+                    .safeParse(JSON.parse(new TextDecoder().decode(bytes)));
+                  if(catalog.success&&catalog.data.data.some(row=>
+                    row.providerID===admittedModel.providerID&&row.id===admittedModel.id&&row.enabled!==false)){
+                    confirmedCatalog={bytes,status:upstream.status,headers:responseHeaders};
+                    record({kind:"model-availability-confirmed",model:admittedModel});
+                  }
+                }
+                return new Response([204,205,304].includes(upstream.status)?null:bytes,
+                  {status:upstream.status,headers:responseHeaders});
+              }
               const response=await fetch(destination,{method:request.method,headers,body,redirect:"manual",signal:request.signal});
               if(request.method==="GET"&&incoming.pathname==="/api/skill"&&skillObserved)
                 record({kind:"skill-read-forwarded",status:response.status});

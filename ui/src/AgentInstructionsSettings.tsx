@@ -707,6 +707,19 @@ export const WorkflowsSettings = ({
                         }))
                   } />
                   </div>
+                  {state?.modelReadiness?.retainedChains.some((chain) => chain.wouldUseEditedValue) ? (
+                    <div data-testid="workflow-affected-admitted-work">
+                      <WorkbenchFacts label="Admitted and pending work a new chain would re-resolve" items={
+                        state.modelReadiness.retainedChains
+                          .filter((chain) => chain.wouldUseEditedValue)
+                          .map((chain) => ({
+                            id: chain.rootRunId,
+                            label: `${chain.kind}/${chain.stage}/${chain.role}${chain.qa ? " QA" : ""}`,
+                            value: <code>{chain.workItemId} · {chain.rootRunId} · {chain.status}</code>,
+                          }))
+                      } />
+                    </div>
+                  ) : null}
                   <WorkbenchNotice tone="info" title="Admitted work keeps its retained binding"
                     description="Only new chains for the listed assignment keys use the edited reference. Retained bindings of admitted and pending Runs are neither re-resolved nor replayed." />
                 </div>
