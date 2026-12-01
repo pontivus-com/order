@@ -6,7 +6,9 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Remove elapsed-time budgets from test cases and the required-case runner: cases prove their propositions or fail, with no per-case timeout arguments, runner timeout field, or inflated web-server budget. Exclude mutable task state from ordinary execution context identity so admission and reconstruction hash the same immutable signed task.
+- Remove elapsed-time pass conditions from test cases and the required-case runner: cases prove their propositions or fail, with no per-case timeout arguments or runner timeout field; the remaining web-server timeout is fixture provisioning only. Exclude mutable task state from ordinary execution context identity so admission and reconstruction hash the same immutable signed task.
+
+- Add F06 per-assignment model selection: an optional exact model reference per existing instruction assignment inherits the centralized default, is retained with the causal chain's method binding, is bound to the admitted provider session before prompt text is sent, and is projected read-only in Settings and selected-Run inspection. D05.7 remains byte-exact at 12 skills / 13 prompts / 22 assignments.
 
 - Derive aggregate execution blocking from current task facts so task-local failures and cancellations no longer block independent approved work; prefer WorkItems with no admitted task during refill, resolve the selected task's actual blocker class on Resume, narrow retained Order authority by baseline-resolved ranges and compare ordinary Run context hashes before invocation.
 - Show exact retained method binding and prepared/confirmed/unconfirmed turn evidence in the existing Technical Context, and observe concurrent task activity in the existing Workbench queue without per-row Run/event reads.

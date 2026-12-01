@@ -10,7 +10,7 @@ Use the external campaign working-branch route on the accepted `release/v0.6.0` 
 
 ### A01 — Canonical realization, PLAN/R3 and shipped methods
 
-**Depends on:** accepted post-UAT successor and admitted R2/DESIGN with exact D05.7 content; F01,F02,F05 / D01.2,D05.1–2,D05.7.
+**Depends on:** accepted post-UAT successor and admitted R2/DESIGN with exact D05.7 content; F01,F02,F05,F06 / D01.2,D05.1–2,D05.7,D06.1–D06.2.
 
 **Objective and execution:** apply D01.2, D05.1–2 and D05.7 to the current canonical owners (system-brief, work-lifecycle, specification-standard, lifecycle-context, execution-control-plane, technical-architecture, canonical-contracts, Workbench UX/component/Markdown requirements, OpenCode integration and installation/config/evidence). Replace obsolete global serial and single-owner propositions; establish the new lifecycle-context semantic version, reconcile current runtime/template/catalog selectors and preserve retained pins. Realize mandatory PLAN/R3 questions and deterministic validation independently of editable method prose. Materialize the exact D05.7 resource at resources/agent-instructions.json and register it with existing packaging, manifest and fitness owners. Reconcile current refs/concerns/catalog; do not replace existing owners or invent graph or installer semantics.
 
@@ -30,7 +30,7 @@ Use the external campaign working-branch route on the accepted `release/v0.6.0` 
 
 ### A03 — Signed context, independent instruction configuration and exact invocation custody
 
-**Depends on:** admitted A01 decisions and exact A02 interfaces; shared daemon ownership is sequential within B-DAEMON; F02,F03,F05 / D01.2,D02.1–2,D05.1–4,D05.7.
+**Depends on:** admitted A01 decisions and exact A02 interfaces; shared daemon ownership is sequential within B-DAEMON; F02,F03,F05,F06 / D01.2,D02.1–2,D05.1–4,D05.7,D06.1–D06.3.
 
 **Objective and execution:** realize D02.1a's immutable signed material selector and legacy/new contextHash interpretation; remove only demonstrated sibling-only injection. Implement D05.1–3a canonical instruction resource/config/evidence contracts, state-root storage, expected-hash save, exact selection and retained causal binding. Replace duplicated editable method prose in D05.4 assembly owners and extend the actual productive/repair transport for D05.4a evidence custody. Integrate with A02 admission, recovery and legacy QA; expose exact Settings command implementation for A04 HTTP/client binding. Preserve full signed closure/protection, mandatory protocol and native Console capability boundary as specified in DESIGN.
 
@@ -40,7 +40,7 @@ Use the external campaign working-branch route on the accepted `release/v0.6.0` 
 
 ### A04 — Existing Workbench and two Settings surfaces
 
-**Depends on:** frozen A02/A03 interface and projection contracts; source integration follows the batch register; F04,F05 / D04.1,D05.2a,D05.3a,D05.5.
+**Depends on:** frozen A02/A03 interface and projection contracts; source integration follows the batch register; F04,F05,F06 / D04.1,D05.2a,D05.3a,D05.5,D06.4.
 
 **Objective and execution:** realize D04.1 exact Resume and current task/Run observation in the existing Queue, Implementation, rail, Context and Acceptance consumers. Replace singular presentation/command assumptions, use existing query keys/cache/cadence and prove request bounds. Realize D05.2a/D05.3a/D05.5 through Skills and Workflows Settings destinations, existing Markdown editing, one whole-config save/dirty owner, exact project/concern choices, and Technical Context/EvidenceViewer read-only invocation inspection. A03 supplies backend config/evidence; reuse its canonical contracts and existing authentication. Inspect actual consumers and update only affected ones.
 
@@ -50,7 +50,7 @@ Use the external campaign working-branch route on the accepted `release/v0.6.0` 
 
 ### A05 — Existing verification, integrated certification and acceptance evidence
 
-**Depends on:** A01–A04 contracts for test authoring; S3 source reconciliation for executable proof. F01–F05 / D01–D05.
+**Depends on:** A01–A04 contracts for test authoring; S3 source reconciliation for executable proof. F01–F06 / D01–D06.
 
 **Objective and execution:** implement the independent-case contract and existing harness extensions in the verification section. Author missing case bodies for A01–A04 and extend actual Drive registry/controller correlation for D04.2 and D02.2 proof. Allocate D05.6 matched original/enriched method qualification and exact applicability cases, and D04.1/D05.5 rendered and installed cases; complete D05.3–4a custody before claiming method quality evidence. Execute only through the final verification order.
 
