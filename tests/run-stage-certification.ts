@@ -96,9 +96,11 @@ const stopAt=(scope:RequiredCaseScope,payload:Record<string,unknown>):void=>{
 
 const target=join(root,"adopter"),state=join(root,"state"),harness=join(root,"drive"),home=join(root,"home");
 for(const path of [target,state,harness,home,join(target,"docs"),join(target,"src")])mkdirSync(path);
-// The queued-provider ledger exists for every scope, including scopes that
-// skip the execution phase but still assert nothing was left queued.
-writeFileSync(join(harness,"case-queue"),"");
+// The queued-provider ledger is private to the execution phase. The provider
+// wrapper prefers case-queue over active-case whenever that file exists, so an
+// empty ledger created here would make every non-queued productive launch (the
+// stall/disconnect fault cases included) fail before Drive can attach. It is
+// created inside the execution scope, immediately before the queued launches.
 const project="productive-adopter";
 const sourceMarker="CERTIFICATION_ADOPTER_ROOT_AUTHORITY";
 const productMarker="CERTIFICATION_ADOPTER_PRODUCT_REQUIREMENT";
@@ -1052,27 +1054,38 @@ CREATE TABLE candidateReviewEvents (
     const scenario=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],fault});
     const run=await begin(item);
     const tracePath=join(scenario.dir,"requests.jsonl");
+    // The Drive controller writes this marker immediately after it attaches to
+    // the controlled backend and before it serves any model exchange. Waiting
+    // for it keeps the expiry injection strictly after a fully attached drive.
+    await wait("Drive attachment before fault",async()=>existsSync(join(scenario.dir,"drive-compatible"))?true:null);
     const requestEvidence=await wait("actual fault request",async()=>{
       if(!existsSync(tracePath))return null;
       const rows=readFileSync(tracePath,"utf8").trim().split("\n").map(line=>JSON.parse(line));
       return rows.find(row=>row.kind==="fault-request")??null;
     });
-    // The one-hour production turn deadline is proved by crossing it with the
-    // in-process daemon clock at the observed fault request. No wall-clock
-    // interval is a pass condition; the terminal classification, provider
-    // interruption and absence of promotion are the behavioral evidence.
+    // The production turn deadline is read from Date.now. Inject the canonical
+    // one-hour expiry only at the observed stall request and restore real time
+    // as soon as the productive failure is classified. The shifted clock is
+    // therefore never visible to Drive's attach/scheduling loop or to the
+    // recovery Run's admission deadlines. No wall-clock interval is a pass
+    // condition; the terminal classification, provider interruption, absence
+    // of silent retry and absence of promotion are the behavioral evidence.
     const realNow=Date.now;
-    let restoreNow:()=>void=()=>{};
+    let clockOffset=0;
+    let restoreClock:()=>void=()=>{};
     try{
       if(fault==="stall"){
-        let clockOffset=0;
-        Date.now=()=>realNow()+clockOffset;
-        restoreNow=()=>{Date.now=realNow;};
         assert(requestEvidence.fault==="stall"&&typeof requestEvidence.startedAt==="number",
-          "stall fault request was not observed before the clock advance");
+          "stall fault request was not observed before the expiry was injected");
+        Date.now=()=>realNow()+clockOffset;
+        restoreClock=()=>{Date.now=realNow;};
         clockOffset=3_600_001;
       }
       const failed=await assertProviderFailure(item,run);
+      // The Run is now terminally FAILED and its diagnostic is durable. Restore
+      // the real clock before settlement and the fresh recovery Run so Drive
+      // attachment and daemon admission keep their own deadlines intact.
+      if(fault==="stall")restoreClock();
       assert(failed.diagnostics.length===1&&failed.run.providerSessionId!==null,"fault lacks exact productive session/diagnostic");
       const diagnostic=ProviderDiagnosticRecordSchema.parse(failed.diagnostics[0]);
       if(fault==="stall"){
@@ -1103,7 +1116,7 @@ CREATE TABLE candidateReviewEvents (
         timeoutProof:fault==="stall"?{outcome:diagnostic.outcome,failurePhase:diagnostic.failurePhase,
           providerRetired,sourceUnchanged:after.sha256===source.sha256,freshRun:recovered.id!==failed.run.id,
           runCount:(await runs(item)).length}:undefined};
-    }finally{restoreNow();}
+    }finally{restoreClock();}
   };
   if(mode==="--stall-child"){
     const stall=await exerciseTransportFault("stall");
@@ -1295,6 +1308,7 @@ CREATE TABLE candidateReviewEvents (
   let qaTick:any,qaTrace:any,report:any,stages:any,staleQaObservation:any,staleSubmit:any;
   let executionEvidence:Record<string,unknown>|undefined;
   if(caseScope==="full"||caseScope==="execution"){
+  writeFileSync(join(harness,"case-queue"),"");
   const edit=(from:number,to:number)=>({tool:"edit",input:{path:"src/value.ts",oldString:"export const value = "+from+";",newString:"export const value = "+to+";"},required:["Edited"],forbidden:[]});
   const readValue=(value:number)=>({tool:"read",input:{path:"src/value.ts"},required:["export const value = "+value+";"],forbidden:[]});
   const message=(text:string)=>({tag:"AGENT_MESSAGE_FINAL",text,evidence:[]});
