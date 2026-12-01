@@ -2,7 +2,7 @@
 
 # Minimum-delta solution design — preparatory direction
 
-**Status:** deliberately narrowed design direction, not admitted DESIGN or executable specification. Finalize only after accepted post-UAT R1 and functional design. Research E01–E35 is the reuse-first factual basis. No new workflow/task model presumed; F05's bounded configuration content is explicitly scoped.
+**Status:** deliberately narrowed design direction, not admitted DESIGN or executable specification. Finalize only after accepted post-UAT R1 and functional design. Research E01–E35 is the reuse-first factual basis. No new workflow/task model presumed; F05's bounded configuration content and F06's bounded per-assignment model selection are explicitly scoped, and the D05.7 inventory stays byte-exact.
 
 ## Requirement-to-solution map
 
@@ -13,14 +13,15 @@
 | D03 | F01 | Existing lifecycle, validation, recovery and candidate-set integrity under overlap |
 | D04 | F04 | Existing Workbench, exact commands and projections |
 | D05 | F05 | Independent skill and workflow assignment resources, existing prompt composition, exact evidence and two Settings destinations |
+| D06 | F06 | Optional per-assignment model reference on the existing instruction configuration, centralized default inheritance, retained effective selection, exact provider admission and read-only affected-work readiness |
 
 ## Canonical owner/affected boundaries
 
-Amend only actual contradictory propositions in GW-DOC-SYSTEM-BRIEF, GW-DOC-WORK-LIFECYCLE, GW-DOC-EXECUTION-CONTROL-PLANE, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-WORKBENCH-UX and GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE. Inspect GW-DOC-CANONICAL-CONTRACTS for singular admission/continuation law and change only affected semantic clauses; retain data/schema shapes unless necessity proven. Resolve version pins by existing canonical law; no blanket version bump or migration.
+Amend only actual contradictory propositions in GW-DOC-SYSTEM-BRIEF, GW-DOC-WORK-LIFECYCLE, GW-DOC-EXECUTION-CONTROL-PLANE, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-WORKBENCH-UX and GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE. Inspect GW-DOC-CANONICAL-CONTRACTS for singular admission/continuation law and change only affected semantic clauses; retain data/schema shapes unless necessity proven. Resolve version pins by existing canonical law; no blanket version bump or migration. F06's effective model selection is instruction configuration owned by GW-DOC-LIFECYCLE-CONTEXT: the existing centralized `OrderConfig.model` and strict `OpenCodeModelRef` shape and the existing provider-session admission are reused, and the D05.7 shipped bytes are not changed.
 
 ## Existing capability/reuse, behavior to replace, and necessary new concepts
 
-Reuse ExecutionTask, SignedTaskBlock, dependsOn, executionTaskIsEligible, aggregateTaskCompletion, independent Run/Event identity, existing activeProviders map and exact task continuation, SQLite plural task query, Git fresh checkout/replay, pinned provider session, V0–V7, candidate member set/Acceptance and existing Workbench master/detail. Replace singular running-task lookup, global count==0 checks, tickActive held for task lifetime, unnecessarily full prompt projection and single-task observation/command assumptions. F05 introduces only the bounded instruction configuration and exact method/turn evidence semantics in D05; no new task/lifecycle model.
+Reuse ExecutionTask, SignedTaskBlock, dependsOn, executionTaskIsEligible, aggregateTaskCompletion, independent Run/Event identity, existing activeProviders map and exact task continuation, SQLite plural task query, Git fresh checkout/replay, pinned provider session, V0–V7, candidate member set/Acceptance and existing Workbench master/detail. Replace singular running-task lookup, global count==0 checks, tickActive held for task lifetime, unnecessarily full prompt projection and single-task observation/command assumptions. F05 introduces only the bounded instruction configuration and exact method/turn evidence semantics in D05; no new task/lifecycle model. F06 extends that same configuration with one optional per-assignment model reference inheriting the centralized configured default, retained in the existing method-binding evidence and bound at the existing provider-admission boundary; it introduces no new assignment, task or control-plane model.
 
 ## Technical requirements/architecture
 
@@ -1146,9 +1147,31 @@ The following JSON is the sole exact change-specific default-content payload, to
 }
 ```
 
+### D06 — Independent per-assignment model selection (F06)
+
+F06 is bounded effective instruction configuration under GW-DOC-LIFECYCLE-CONTEXT, realized at the existing instruction configuration, retained method binding, provider admission and selected-Run inspection owners. Research E31/E34/E35 and the R1 instruction-configuration/admission/evidence boundary record supply the factual basis: the centralized `OrderConfig.model` (`OpenCodeModelRef` = `{providerID,id}`) and the existing provider-session/model admission are reused, not replaced. D05.7 remains the byte-exact sole initial inventory (12 skills / 13 prompts / 22 assignments); no field is added to its shipped bytes. D06.1 owns the configuration shape and inheritance, D06.2 the retained effective selection, D06.3 the exact admission binding and D06.4 the affected-work readiness projection.
+
+#### D06.1 — Existing assignment-key-to-model-reference shape with centralized default inheritance
+
+Extend the existing saved complete `agent-instructions.json` configuration at its D05.3/D05.3a owner with one optional closed field `modelSelection.assignmentModels`: an ordered array of entries `{kind,stage,role,qa,model:{providerID,id}}`, where the first four fields are the exact existing D05.7 assignment key tuple and `model` is the existing strict `OpenCodeModelRef` shape. The strict schema is extended at that owner to admit this one optional field; no new assignment, workflow kind, role or model-profile vocabulary and no per-model transport, adapter or routing policy. The single centralized configured default remains `OrderConfig.model`: an entry is effective only when its exact key matches an existing D05.7 assignment; an assignment with no entry inherits that centralized default, and an absent/null centralized default with no per-assignment entry is a missing required selection that fails closed at new admission. Validate on every load/save and at admission under the same strict unknown-field, unique-key and reference-integrity rules as D05.3a. The shipped D05.7 bytes contain no `modelSelection` and stay byte-for-byte unchanged; absence resolves as inheritance, never as a rewrite of shipped bytes or a new default document. GET/PUT remain the existing whole-document `{configuration,sha256}` / `{configuration,expectedSha256}` contract with one expected-hash save and one dirty owner; no second config document, database, editor or settings destination.
+
+#### D06.2 — Exact effective selection retained per admitted chain
+
+Resolve the effective reference once at D05.3's binding point: a new STAGE attempt and a new signed task's first admitted Run record the resolved `{providerID,id}` for its applicable assignment keys in the retained method-binding evidence, with an explicit `inherited` versus `assignment` origin, using the same strict versioned schema, atomic Order-written evidence and same-transaction Run/diagnostic link as D05.3a. Every later role, checkpoint, human reply, format repair, retry, linked QA and restart in that causal chain reads the retained reference, never the current configuration, exactly as D05.3 retains method bytes; binding-reference Runs name the root evidence event and exact method/model key. A method revision, centralized default change or assignment edit applies only to a new admission chain; legacy chains keep their D05.3 binding law and gain no fabricated historical model claim. Missing, ambiguous or corrupt retained model selection fails closed under existing precondition law; no new Approval/task column, snapshot service or migration. `Run.contextHash` remains the authority identity; the selected model is part of the retained instruction binding provenance, not canonical authority.
+
+#### D06.3 — Provider admission bound to the exact selected model
+
+At the same final Order-owned `runOpenCodeTurn` → `runPromptToText` → `promptWithReconciliation` transport boundary where D05.4a captures the outgoing turn, bind the retained reference to the actually admitted provider session: `startOpenCodeServer`/`requireConfiguredModel` and the existing session model binding must prove admitted `providerID`/`id` equals the retained selection before the first `session.prompt` text is sent. The D05.4a capture callback records the exact selected model reference and origin in the existing `prepared.json` and `submitted.json` evidence and Order-only diagnostic event; retry repeats the same reference and bytes. Mismatch, unavailable model or unreadable binding fails closed before effect and cannot silently re-resolve or fall back to another model. Existing provider diagnostics, prompt/repair identity, permission set and prepared/submitted/unconfirmed distinction remain unchanged; no new provider API, adapter, query or capability claim. Native capability IDs observed from the admitted session remain separate from the selected Order model reference.
+
+#### D06.4 — Readiness projection for affected work
+
+Project read-only the effective selection and origin for each existing assignment, and the admitted/pending chains a pending configuration edit would affect, at the existing Workflows Settings and selected-Run Technical Context/Evidence owners already used by D05.5. Reuse existing configuration state, query keys and evidence reads; distinguish inherited from explicitly selected reference, show the bound reference for the selected Run, and identify which new chains would use the edited value without mutating, re-resolving or replaying admitted work. No dashboard, scheduling configuration, capacity/priority policy, graph contract or independent control plane; no new work kind or status. Existing authentication, dirty-navigation and current/historical law remain binding.
+
+F06 traces to D06.1–D06.4. Only the bounded configuration, retained evidence, transport-admission and read-only readiness extensions above are admitted; D01–D05 behavior and the D05.7 payload are unchanged.
+
 ## Contracts/state/data-flow changes
 
-Current signed PLAN -> existing materialized tasks -> existing eligibility -> bounded atomic admission -> independent existing task Run/role loop -> existing task proof -> existing aggregate candidate-set Acceptance. Preserve immutable approval/candidate histories. No migration, dependency schema or persisted state/event addition asserted; the existing execution Resume command body and tick acknowledgment semantics, plus D05's bounded configuration GET/PUT and existing evidence carrier extension, are the necessary command/contract deltas. If an exact required missing fact or command is demonstrated, document why reuse fails and resolve minimal canonical change before PLAN.
+Current signed PLAN -> existing materialized tasks -> existing eligibility -> bounded atomic admission -> independent existing task Run/role loop -> existing task proof -> existing aggregate candidate-set Acceptance. Preserve immutable approval/candidate histories. No migration, dependency schema or persisted state/event addition asserted; the existing execution Resume command body and tick acknowledgment semantics, plus D05's bounded configuration GET/PUT, D06's optional per-assignment model reference in that same document and the extended retained binding / prepared-turn evidence carriers, are the necessary command/contract deltas. If an exact required missing fact or command is demonstrated, document why reuse fails and resolve minimal canonical change before PLAN.
 
 ### Integration impact inventory (investigate, not mandatory mutation)
 
@@ -1171,13 +1194,13 @@ Current signed PLAN -> existing materialized tasks -> existing eligibility -> bo
 | I15 | Existing components/theme/reference atlas | REUSE; update impacted derived captures and assertions only. |
 | I16 | Existing required productive certification | EXTEND targeted concurrency and context/performance scenarios and fixed Drive instance correlation for actual parallel providers; no new harness architecture. |
 | I17 | Canonical refs/catalog/installation/delivery | CHECK exact changed semantics, update only affected pins/material; preserve existing delivery. |
-| I18 | Existing prompt/skill defaults, admission, editing and exact turn evidence | EXTEND D05 bounded configuration, existing admission/prompt/evidence and Settings/Markdown; verify accepted-source exact consumers and package. |
+| I18 | Existing prompt/skill defaults, admission, editing and exact turn evidence; instruction model selection, exact provider admission and affected-work readiness | EXTEND D05 bounded configuration, admission/prompt/evidence and Settings/Markdown, plus D06 optional per-assignment model reference, centralized inheritance, retained selection, exact provider-session admission and read-only readiness projection; verify accepted-source exact consumers, package and byte-exact D05.7. |
 
-Post-UAT investigation must prove each disposition against actual producer/carrier/consumer and effects, including negative paths. CHECK is unresolved, not authorization; settle as REUSE/EXTEND/NOT IMPACTED. Any extension must trace to F01–F05 or existing binding invariant and show why no-change/reuse is insufficient.
+Post-UAT investigation must prove each disposition against actual producer/carrier/consumer and effects, including negative paths. CHECK is unresolved, not authorization; settle as REUSE/EXTEND/NOT IMPACTED. Any extension must trace to F01–F06 or existing binding invariant and show why no-change/reuse is insufficient.
 
 ## Decisions/rationale/rejected alternatives
 
-R2 owns product exclusions; D01–D05 contain the candidate technical decisions and rejected alternatives. Any additional concept requires demonstrated necessity at its design owner under `GW-DOC-MINIMUM-CHANGE-V1`.
+R2 owns product exclusions; D01–D06 contain the candidate technical decisions and rejected alternatives. Any additional concept requires demonstrated necessity at its design owner under `GW-DOC-MINIMUM-CHANGE-V1`.
 
 ## Compatibility/preservation
 
@@ -1189,4 +1212,4 @@ Exact task-local effects must not affect other tasks, except actual approval-wid
 
 ## Validation obligations
 
-R2 owns acceptance; PLAN A01–A05 owns verification allocation. D02.2, D03.1, D04.1–2 and D05.6 own technical proof; PLAN owns the final-only execution order. Confirm I01–I18 against the accepted successor before admission. No executable proof is asserted.
+R2 owns acceptance; PLAN A01–A06 owns verification allocation. D02.2, D03.1, D04.1–2, D05.6 and D06.1–4 own technical proof; PLAN owns the final-only execution order. Confirm I01–I18 against the accepted successor before admission. No executable proof is asserted.
