@@ -2074,6 +2074,7 @@ describe("Order cross-boundary certification", () => {
     expect(config).toContain('command: "bun tests/e2e-server.ts"');
     expect(config).toContain('url: baseURL + "/api/health"');
     expect(config).toContain("reuseExistingServer: false");
+    expect(config).toContain("timeout: 600_000");
 
     const readme = read("README.md");
     for (const required of [

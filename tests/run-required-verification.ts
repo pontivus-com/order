@@ -157,7 +157,13 @@ async function runStandaloneCase(selection: StandaloneCaseSelection): Promise<vo
     if (existsSync(reportPath)) throw new Error("Report path must not pre-exist");
     // Anchored, escaped regex: never a substring match that could execute a
     // neighbouring case.
-    const pattern = "^" + selection.fullName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$";
+    // Vitest's CLI filter matches the "suite > describe > test" display name,
+    // while the inventory records the report's space-separated full name.
+    // Anchor on the exact suite and exact words, allowing the one display
+    // separator that divides describe from test; never a substring match.
+    const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const words = selection.fullName.split(" ").map(escape);
+    const pattern = "^" + words.join("(?: > | )") + "$";
     const started = Date.now();
     const childEnv: NodeJS.ProcessEnv = { ...process.env, TMPDIR: stateRoot };
     if (openCode !== undefined && drive !== undefined) {

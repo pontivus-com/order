@@ -970,7 +970,7 @@ const captureRenderedAcceptance = async (
 
 const fixtureMutation = async (
   request: APIRequestContext,
-  action: "/start-stage" | "/submit-input" | "/tick" | "/acceptance-proof-fault",
+  action: "/start-stage" | "/submit-input" | "/tick" | "/acceptance-proof-fault" | "/expire-connect-token",
   data: Record<string, unknown>,
 ): Promise<unknown> => {
   const response = await request.post(fixtureControlURL + action, { data });
@@ -1254,9 +1254,8 @@ test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expi
   });
   expect(wrongOrigin.status()).toBe(401);
 
-  test.setTimeout(90_000);
   const expiringToken = await mintConnectToken(request);
-  await new Promise((resolve) => setTimeout(resolve, 61_000));
+  await fixtureMutation(request, "/expire-connect-token", { token: expiringToken });
   const expired = await request.get("/connect?token=" + expiringToken, {
     maxRedirects: 0,
   });

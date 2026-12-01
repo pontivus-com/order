@@ -89,12 +89,16 @@ const runtime:typeof import("../src/shell/runtime.ts")=await import(installed("s
 const sources:typeof import("../src/core/work-item-source.ts")=await import(installed("src/core/work-item-source.ts"));
 const hash=(text:string)=>"sha256:"+createHash("sha256").update(text).digest("hex");
 const assert: (condition:unknown,detail:string)=>asserts condition=(condition,detail)=>{if(!condition)throw new Error(detail);};
+const caseScope:RequiredCaseScope=caseId===undefined?"full":scopeForCase(caseId);
 const stopAt=(scope:RequiredCaseScope,payload:Record<string,unknown>):void=>{
-  if(caseId!==undefined&&scopeForCase(caseId)===scope)throw new CaseScopeComplete(payload);
+  if(caseId!==undefined&&caseScope===scope)throw new CaseScopeComplete(payload);
 };
 
 const target=join(root,"adopter"),state=join(root,"state"),harness=join(root,"drive"),home=join(root,"home");
 for(const path of [target,state,harness,home,join(target,"docs"),join(target,"src")])mkdirSync(path);
+// The queued-provider ledger exists for every scope, including scopes that
+// skip the execution phase but still assert nothing was left queued.
+writeFileSync(join(harness,"case-queue"),"");
 const project="productive-adopter";
 const sourceMarker="CERTIFICATION_ADOPTER_ROOT_AUTHORITY";
 const productMarker="CERTIFICATION_ADOPTER_PRODUCT_REQUIREMENT";
@@ -533,630 +537,8 @@ try{
     auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status,
       unauthorizedToken:unauthorizedToken.status,invalidToken:invalidToken.status,invalidReadiness:invalidReadiness.status,bearerWork:bearerWork.status,
       expired:expiredStatus,bearerReadiness:bearerReadiness.status,browserOnlyToken:browserOnlyToken.status,browserReady:browserReadiness.ready}});
-  const configState=async()=>OrderConfigStateSchema.parse(await json("GET","/api/settings/config"));
-  const repositoryStates=async()=>ConnectedRepositoryStateSchema.array().parse(await json("GET","/api/settings/repositories"));
-  const inspectCandidate=async(path:string)=>ConnectedRepositoryStateSchema.array().length(1)
-    .parse(await json("GET","/api/settings/repositories?candidateRoot="+encodeURIComponent(path)))[0]!;
-  const beforeAdd=await configState();
-  const models=OpenCodeModelRefSchema.array().parse(await json("GET","/api/settings/models"));
-  assert(models.some(value=>value.providerID===model.providerID&&value.id===model.id),"configured exact model absent");
-  const addition=join(root,"adopter-add");
-  mkdirSync(addition);command(addition,["git","init","-q"]);
-  writeFileSync(join(addition,"AGENTS.md"),"# Explicit secondary project instructions\n");
-  command(addition,["git","add","."]);
-  command(addition,["git","-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-qm","secondary baseline"]);
-  const headBeforeAdd=command(addition,["git","rev-parse","HEAD"]);
-  const absent=await inspectCandidate(addition);
-  assert(absent.manifestSha256===null&&absent.bootstrapManifestSha256!==null&&absent.gitIdentity!==null&&
-    !existsSync(join(addition,"pontivus-order.toml")),"candidate inspection created or misrepresented a manifest");
-  const addCommand={repositoryRoot:addition,expectedConfigSha256:beforeAdd.sha256,expectedManifestSha256:null,
-    createManifestSha256:absent.bootstrapManifestSha256,expectedGitIdentity:absent.gitIdentity,
-    authorName:"Secondary Author",authorEmail:"secondary@example.invalid"};
-  const staleConsent=await request("POST","/api/settings/repositories/connect",{...addCommand,createManifestSha256:hash("wrong")});
-  const noConsent=await request("POST","/api/settings/repositories/connect",{...addCommand,createManifestSha256:null});
-  const invalidAuthor=await request("POST","/api/settings/repositories/connect",{...addCommand,authorName:""});
-  assert([staleConsent,noConsent,invalidAuthor].every(value=>value.status>=400)&&
-    !existsSync(join(addition,"pontivus-order.toml"))&&(await configState()).sha256===beforeAdd.sha256,"invalid Add mutated repository/config");
-  writeFileSync(join(addition,"gateweft.toml"),"legacy\n");
-  const legacy=await inspectCandidate(addition);
-  assert(legacy.bootstrapManifestSha256===null&&legacy.attention.includes("PROJECT_MANIFEST_INVALID"),"legacy manifest was bootstrappable");
-  rmSync(join(addition,"gateweft.toml"));
-  writeFileSync(join(addition,"pontivus-order.toml"),"invalid toml");
-  const invalidManifest=await inspectCandidate(addition);
-  assert(invalidManifest.bootstrapManifestSha256===null&&invalidManifest.status==="ATTENTION","invalid existing manifest was bootstrappable");
-  rmSync(join(addition,"pontivus-order.toml"));
-  const linkedManifest=join(root,"foreign-manifest.toml");writeFileSync(linkedManifest,"foreign bytes");
-  symlinkSync(linkedManifest,join(addition,"pontivus-order.toml"));
-  const linked=await inspectCandidate(addition);
-  assert(linked.bootstrapManifestSha256===null&&linked.status==="ATTENTION","symlink manifest was bootstrappable");
-  rmSync(join(addition,"pontivus-order.toml"));
-  await json("POST","/api/settings/repositories/connect",addCommand);
-  const afterAdd=await configState();
-  const added=(await repositoryStates()).find(value=>value.repositoryRoot===addition)!;
-  assert(added?.status==="READY"&&added.projectId==="adopter-add"&&added.manifestSha256===absent.bootstrapManifestSha256&&
-    JSON.stringify(added.gitIdentity)===JSON.stringify({authorNameValues:["Secondary Author"],authorEmailValues:["secondary@example.invalid"]})&&
-    command(addition,["git","rev-parse","HEAD"])===headBeforeAdd&&readFileSync(linkedManifest,"utf8")==="foreign bytes",
-    "consented Add did not prove exact setup effects or changed Git history");
-  const staleDisconnect=await request("POST","/api/settings/repositories/disconnect",{repositoryRoot:addition,expectedConfigSha256:beforeAdd.sha256});
-  assert(staleDisconnect.status>=400&&(await configState()).sha256===afterAdd.sha256,"stale Settings command changed config");
-  const repairInput={repositoryRoot:addition,expectedConfigSha256:afterAdd.sha256,expectedGitIdentity:added.gitIdentity,
-    authorName:"Repaired Author",authorEmail:"repaired@example.invalid"};
-  const repaired=ConnectedRepositoryStateSchema.parse(await json("PUT","/api/settings/repositories/git-identity",repairInput));
-  const staleIdentity=await request("PUT","/api/settings/repositories/git-identity",repairInput);
-  assert(staleIdentity.status>=400&&JSON.stringify(repaired.gitIdentity)===JSON.stringify({authorNameValues:["Repaired Author"],authorEmailValues:["repaired@example.invalid"]})&&
-    command(addition,["git","config","--local","--get","user.name"])==="Repaired Author","direct identity repair/readback failed");
-  const secondary=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:"adopter-add",schemaId:"change-v2",title:"Secondary source",concernIds:[]},201));
-  const secondarySource=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(secondary.id)+"/source"));
-  await json("PUT","/api/settings/repositories/document-root",{repositoryRoot:addition,expectedManifestSha256:added.manifestSha256,targetWorkItemsRoot:"docs/moved-work"});
-  const moved=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(secondary.id)+"/source"));
-  assert(moved.path.startsWith("docs/moved-work/")&&moved.sha256===secondarySource.sha256&&!existsSync(join(addition,secondarySource.path)),"document-root activation lost source identity");
-  const refs=join(root,"explicit-reference");mkdirSync(refs);writeFileSync(join(refs,"reference.md"),"Independent reference\n");
-  await json("PUT","/api/settings/reference-roots",{expectedConfigSha256:(await configState()).sha256,referenceRoots:[refs]});
-  assert((await configState()).config.referenceRoots.includes(refs),"reference roots did not activate");
-  await json("PUT","/api/settings/reference-roots",{expectedConfigSha256:(await configState()).sha256,referenceRoots:[]});
-  await json("PUT","/api/settings/model",{expectedConfigSha256:(await configState()).sha256,model});
-  assert(JSON.stringify((await configState()).config.model)===JSON.stringify(model),"model did not activate");
-  await json("POST","/api/settings/repositories/disconnect",{repositoryRoot:addition,expectedConfigSha256:(await configState()).sha256});
-  assert(!(await configState()).config.repositoryRoots.includes(addition)&&existsSync(join(addition,moved.path)),"disconnect removed historical source or retained active membership");
-  const afterDisconnect=await configState();
-  const settingsProof={absent,legacy,invalidManifest,linked,added,repaired,moved,secondarySource,beforeAdd,afterAdd,afterDisconnect,models,model,
-    staleConsent:staleConsent.status,noConsent:noConsent.status,
-    invalidAuthor:invalidAuthor.status,staleDisconnect:staleDisconnect.status,staleIdentity:staleIdentity.status};
-  const schemaCatalog=WorkItemSchemaCatalogEntrySchema.array().parse(await json("GET","/api/work-item-schemas"));
-  assert(JSON.stringify(schemaCatalog.map(row=>row.schemaId).sort())===JSON.stringify([...WorkItemSchemaIdSchema.options].sort()),"schema catalog is incomplete");
-  const pinnedIntake=[];
-  for(const schemaId of WorkItemSchemaIdSchema.options){
-    const item=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:project,schemaId,title:"Intake "+schemaId,concernIds:["shell"]},201));
-    const source=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(item.id)+"/source"));
-    assert(source.metadata.id===item.id&&source.metadata.schemaId===schemaId&&source.sha256===hash(readFileSync(join(target,source.path),"utf8")),"intake pin/source identity mismatch");
-    pinnedIntake.push({item,source});
-  }
-  const authoring=pinnedIntake.find(row=>row.item.schemaId==="change-v2")!;
-  const sourcePath=workPath(authoring.item.id)+"/source",originalSource=authoring.source;
-  command(target,["git","config","--local","--unset","user.email"]);
-  const absentIdentity=(await repositoryStates()).find(row=>row.repositoryRoot===target)!;
-  const beforeSave=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
-  const body=beforeSave.bodyMarkdown+"\nIndependent local Save proof.\n";
-  const bodySaved=ExpectedHashWriteResultSchema.parse(await json("PUT",sourcePath+"/body",{expectedSha256:beforeSave.sha256,bodyMarkdown:body}));
-  assert(bodySaved.tag==="UPDATED","local Save was blocked by missing Git identity");
-  const afterBody=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
-  assert(afterBody.bodyMarkdown===body&&afterBody.sha256===bodySaved.sha256,"body Save readback differs");
-  const staleSource=ExpectedHashWriteResultSchema.parse(await json("PUT",sourcePath,{expectedSha256:beforeSave.sha256,markdown:beforeSave.markdown}));
-  assert(staleSource.tag==="STALE"&&staleSource.currentSha256===afterBody.sha256,"stale source overwrite admitted");
-  const foreignSource=await request("PUT",sourcePath,{expectedSha256:afterBody.sha256,markdown:afterBody.markdown.replace(authoring.item.id,pinnedIntake.find(row=>row.item.id!==authoring.item.id)!.item.id)});
-  assert(foreignSource.status>=400&&readFileSync(join(target,afterBody.path),"utf8")===afterBody.markdown,"foreign source identity mutated");
-  const fullSaved=ExpectedHashWriteResultSchema.parse(await json("PUT",sourcePath,{expectedSha256:afterBody.sha256,markdown:afterBody.markdown+"\nFull source Save.\n"}));
-  assert(fullSaved.tag==="UPDATED","full source Save failed");
-  const fullSource=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
-  const titled=await json("PATCH",workPath(authoring.item.id)+"/title",{expectedSourceSha256:fullSource.sha256,title:"Renamed source"});
-  const currentSource=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
-  assert(currentSource.markdown.includes("Renamed source"),"title mutation not reflected in canonical source");
-  await json("PATCH",workPath(authoring.item.id)+"/archive",{expectedArchived:false,archived:true});
-  const visible=WorkItemSchema.array().parse(await json("GET","/api/work-items"));
-  const inclusive=WorkItemSchema.array().parse(await json("GET","/api/work-items?includeArchived=true"));
-  assert(!visible.some(row=>row.id===authoring.item.id)&&inclusive.some(row=>row.id===authoring.item.id&&row.archived),"archived source was not retained correctly");
-  await json("PATCH",workPath(authoring.item.id)+"/archive",{expectedArchived:true,archived:false});
-  const noIdentityGit=WorkItemDocumentationGitStatusSchema.parse(await json("GET",workPath(authoring.item.id)+"/documentation-git-status"));
-  assert(noIdentityGit.authorEmail===null&&noIdentityGit.blockers.length>0,"missing identity did not block Git recording");
-  const headBeforeDenied=command(target,["git","rev-parse","HEAD"]);
-  const deniedCommit=await request("POST",workPath(authoring.item.id)+"/documentation-commit",{expectedHeadCommit:noIdentityGit.headCommit,
-    expectedPaths:noIdentityGit.paths.map(path=>({repositoryPath:path.repositoryPath,sha256:path.workingTreeSha256}))});
-  assert(deniedCommit.status>=400&&command(target,["git","rev-parse","HEAD"])===headBeforeDenied,"missing identity admitted commit");
-  const repairedTarget=ConnectedRepositoryStateSchema.parse(await json("PUT","/api/settings/repositories/git-identity",{repositoryRoot:target,
-    expectedConfigSha256:(await configState()).sha256,expectedGitIdentity:absentIdentity.gitIdentity,
-    authorName:"Order certification",authorEmail:"certification@example.invalid"}));
-  const gitReady=WorkItemDocumentationGitStatusSchema.parse(await json("GET",workPath(authoring.item.id)+"/documentation-git-status"));
-  assert(gitReady.blockers.length===0,"Git recording did not recover after direct repair");
-  const sourceProof={pinnedIntake: pinnedIntake.map(row=>({id:row.item.id,schemaId:row.item.schemaId,source:row.source})),originalSource,afterBody,fullSource,currentSource,
-    foreignSourceStatus:foreignSource.status,staleSource,archiveRetained:true,deniedCommitStatus:deniedCommit.status,repairedTarget,gitReady};
-  // Actual stage admission, not a fabricated success from a fixture. Remove
-  // declared authority and prove no Run/IDEA transition, then restore exact bytes.
-  const blocked=await create("Unavailable declared authority");
-  const authorityPath=join(target,"docs/product.md");
-  const authorityBytes=readFileSync(authorityPath);
-  rmSync(authorityPath);
-  let missingAuthorityStatus=0;
-  try{
-    missingAuthorityStatus=(await request("POST",workPath(blocked.id)+"/runs",{mode:"INTERACTIVE"})).status;
-    assert(missingAuthorityStatus>=400&&(await runs(blocked)).length===0&&WorkItemSchema.parse(await json("GET",workPath(blocked.id))).stage==="IDEA",
-      "missing declared authority admitted lifecycle transition");
-    assert((await repositoryStates()).some(row=>row.repositoryRoot===target&&row.status==="READY"),"productive authority failure hid structural project");
-  }finally{writeFileSync(authorityPath,authorityBytes);}
-  let work=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:project,schemaId:"change-v2",title:"Exact export remediation",concernIds:["shell"]},201));
-  assert(work.stage==="IDEA"&&existsSync(join(target,work.sourcePath)),"intake did not create canonical source");
-  // Run isolated failure-origin probes before the happy chain: a failed
-  // downstream stage must not masquerade as successful baseline reproduction.
-  const providerFailures: Record<string,{run:Run;events:readonly RunEvent[];diagnostics:unknown[];trace:unknown[]}>={};
-  const assertProviderFailure=async(item:WorkItem,run:Run,trace:unknown[]=[],budget=120_000)=>{
-    const failed=await waitRun(item,run,"FAILED",budget);
-    const history=await events(run);
-    const detail=history.find(event=>event.event.tag==="PROVIDER_FAILED");
-    assert(failed.terminalClassification==="PROVIDER_FAILURE"&&detail?.event.tag==="PROVIDER_FAILED"&&detail.event.detail.length>0,
-      "provider-origin failure not durably classified");
-    assert(!history.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED"||event.event.tag==="ARTIFACT_PROPOSAL_CREATED"||event.event.tag==="STAGE_COMPLETED"),
-      "provider failure was misclassified or promoted material");
-    const diagnostics=[];
-    for(const event of history){
-      if(event.event.tag!=="PROVIDER_DIAGNOSTICS_RECORDED")continue;
-      for(const evidence of event.event.evidence){
-        if(!evidence.relativePath.endsWith("/diagnostic.json"))continue;
-        const response=await request("GET","/api/runs/"+run.id+"/evidence?path="+encodeURIComponent(evidence.relativePath));
-        if(!response.ok)throw new Error("missing exact diagnostic evidence");
-        const bytes=new Uint8Array(await response.arrayBuffer());
-        assert("sha256:"+createHash("sha256").update(bytes).digest("hex")===evidence.sha256,"diagnostic evidence hash mismatch");
-        diagnostics.push(ProviderDiagnosticRecordSchema.parse(JSON.parse(new TextDecoder().decode(bytes))));
-      }
-    }
-    return {run:failed,events:history,diagnostics,trace};
-  };
-  const exerciseTransportFault=async(fault:"disconnect"|"stall")=>{
-    const item=await create("Productive "+fault+" certification");
-    const source=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(item.id)+"/source"));
-    const scenario=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],fault});
-    const run=await begin(item);
-    const tracePath=join(scenario.dir,"requests.jsonl");
-    const requestEvidence=await wait("actual fault request",async()=>{
-      if(!existsSync(tracePath))return null;
-      const rows=readFileSync(tracePath,"utf8").trim().split("\n").map(line=>JSON.parse(line));
-      return rows.find(row=>row.kind==="fault-request")??null;
-    });
-    const failed=await assertProviderFailure(item,run,[],fault==="stall"?3_660_000:360_000);
-    assert(failed.diagnostics.length===1&&failed.run.providerSessionId!==null,"fault lacks exact productive session/diagnostic");
-    const diagnostic=ProviderDiagnosticRecordSchema.parse(failed.diagnostics[0]);
-    if(fault==="stall"){
-      const elapsed=Date.parse(diagnostic.endedAt)-requestEvidence.startedAt;
-      assert(diagnostic.outcome==="TIMEOUT"&&elapsed>=3_590_000&&elapsed<=3_660_000,"production timeout not actually observed: "+JSON.stringify({diagnostic,elapsed}));
-    }else{
-      assert(diagnostic.outcome==="TRANSPORT_ERROR"||diagnostic.outcome==="FAILED","disconnect did not cause a productive provider failure");
-      assert(diagnostic.failurePhase==="TRANSPORT"||diagnostic.failurePhase==="PROVIDER","disconnect failure phase differs");
-    }
-    await wait("retired productive provider",async()=>daemon.coordinator.activeProviders.has(run.id)?null:true);
-    assert((await runs(item)).length===1,"fault silently retried the stage");
-    const after=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(item.id)+"/source"));
-    assert(after.sha256===source.sha256,"fault changed the canonical source");
-    writeFileSync(join(scenario.dir,"fault-observed"),JSON.stringify({run:failed.run.id,outcome:diagnostic.outcome}));
-    writeFileSync(join(scenario.dir,"settle"),"settle\n");
-    const trace=await settle(scenario);
-    assert(trace.filter(row=>row.kind==="fault-request").length===1,"fault request was not unique");
-    const retryCase=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],finalEvents:[{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Fresh retry after provider fault."}]});
-    const retry=await begin(item);
-    const recovered=await waitRun(item,retry,"WAITING_FOR_INPUT");
-    await settle(retryCase);
-    assert(recovered.id!==failed.run.id&&recovered.providerSessionId!==failed.run.providerSessionId&&(await runs(item)).length===2,"recovery did not use one fresh Run/session");
-    const cancelled=RunSchema.parse(await json("POST","/api/runs/"+retry.id+"/cancel",{}));
-    assert(cancelled.status==="CANCELLED","retry not retired");
-    return {...failed,trace,recovered,cancelled,sourceHash:source.sha256,afterHash:after.sha256};
-  };
-  if(mode==="--stall-child"){
-    const stall=await exerciseTransportFault("stall");
-    console.log(JSON.stringify({candidate,stall}));
-  }else{
-  if(process.env.ORDER_SKIP_DISCONNECT!=="1"){
-    const disconnect=await exerciseTransportFault("disconnect");
-    providerFailures["OC-43"]=disconnect;
-  }
-  {
-    const item=await create("Productive process startup failure");
-    const name="case-"+crypto.randomUUID(),dir=join(harness,name);mkdirSync(dir);
-    writeFileSync(join(dir,"startup-failure"),"fault\n");
-    writeFileSync(join(harness,"active-case"),name+"\n");
-    const run=await begin(item);
-    const failed=await assertProviderFailure(item,run);
-    assert(failed.run.providerSessionId===null,"failed startup bound a session");
-    assert(!existsSync(join(dir,"requests.jsonl")),"startup fault reached the model");
-    providerFailures["OC-41"]=failed;
-    rmSync(join(harness,"active-case"));
-  }
-  {
-    // Model-binding fault: the real provider becomes ready but the model Order
-    // attempts to bind has been removed from the configured catalogue.
-    const item=await create("Productive model binding failure");
-    const name="case-"+crypto.randomUUID(),dir=join(harness,name);mkdirSync(dir);
-    writeFileSync(join(dir,"binding-failure"),"fault\n");
-    writeFileSync(join(harness,"active-case"),name+"\n");
-    const run=await begin(item);
-    const failed=await assertProviderFailure(item,run);
-    assert(failed.run.providerSessionId===null,"failed model binding bound a session");
-    assert(!existsSync(join(dir,"requests.jsonl")),"model binding fault reached the model");
-    assert(failed.events.some(event=>event.event.tag==="PROVIDER_FAILED"&&
-      /model is unavailable|model binding/i.test(event.event.detail)),"model binding origin not preserved");
-    providerFailures["OC-42"]=failed;
-    rmSync(join(harness,"active-case"));
-  }
-  {
-    const item=await create("Exhausted provider format repair");
-    const scenario=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],
-      forbiddenContext:[dependencyMarker],steps:[],rawOutput:"not an event array",
-      continuations:[{prompt:"Re-encode the immediately preceding answer without changing its meaning.",
-        forbiddenContext:[],steps:[],rawOutput:"still not an event array"}]});
-    const run=await begin(item);
-    const failed=await assertProviderFailure(item,run);
-    const trace=await settle(scenario);
-    assert(trace.filter(entry=>entry.kind==="normal").length===2,"format repair did not have exactly two model exchanges");
-    assert(failed.diagnostics.length===1,"missing canonical failed-turn diagnostic");
-    providerFailures["OC-45"]={...failed,trace};
-  }
-  stopAt("provider",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),providerFailures});
-  const stageResults=[];
-  for(const stage of ["R1","R2","DESIGN","PLAN","R3"] as const){
-    const path=sources.workItemDocumentPath("docs/order/work-items",work.id,stage);
-    const markdown=stageMarkdown(stage);
-    const layer=stage==="R1"?"P1":stage==="R2"?"P3":stage==="DESIGN"?"P6":"P7";
-    const proposal=[{tag:"AGENT_MESSAGE_FINAL",text:"Review the exact proposed "+stage+" artifact",evidence:[]},
-      {tag:"ARTIFACT_PROPOSAL_CREATED",targetPath:path,baseSha256:null,role:stage,authorityLayer:layer,unifiedDiff:patchFor(path,markdown),rationale:"Exact stage fixture"}];
-    const requiredContext=["Order authority (read-only):","GW-DOC-LIFECYCLE-CONTEXT-V2",sourceMarker,productMarker];
-    const firstTurn={
-      prompt:"Order lifecycle stage: "+stage,requiredContext,forbiddenContext:[dependencyMarker],
-      steps:stage==="R1"?[
-        {tool:"read",input:{path:"AGENTS.md"},required:[sourceMarker],forbidden:[]},
-        {tool:"read",input:{path:ignored},required:["File not found"],forbidden:[dependencyMarker]},
-      ]:[],
-      finalEvents:stage==="R1"?[{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Confirm the intended export."}]:proposal,
-      continuations:stage==="R1"?[{prompt:"Human input: Confirm export value 2.",requiredContext,forbiddenContext:[dependencyMarker],steps:[],finalEvents:proposal}]:[],
-    };
-    const proposalCase=launch(firstTurn);
-    const proposing=await begin(work);
-    assert(proposing.stage===stage,"wrong owning stage");
-    let initialSession:string|null=null;
-    if(stage==="R1"){
-      const waiting=await waitRun(work,proposing,"WAITING_FOR_INPUT");
-      initialSession=waiting.providerSessionId;
-      const question=await waitEvent(work,proposing,"HUMAN_INPUT_REQUESTED");
-      assert(initialSession!==null,"Research did not bind a provider session");
-      const received=await input(proposing,"Confirm export value 2.",question.id);
-      assert(received.event.tag==="HUMAN_INPUT_RECEIVED","human input was not persisted");
-    }
-    const proposed=await waitEvent(work,proposing,"ARTIFACT_PROPOSAL_CREATED");
-    const proposalTrace=await settle(proposalCase);
-    const current=await currentRun(work,proposing);
-    assert(current.providerSessionId!==null&&(initialSession===null||initialSession===current.providerSessionId),"same-context continuation did not retain exact session");
-    assert(!existsSync(join(target,path)),"proposal mutated canonical document before adoption");
-    const baseResult=await request("GET","/api/run-events/"+proposed.id+"/proposal-target");
-    assert(baseResult.status===200&&(await baseResult.text())==="","absent proposal target did not prove absence");
-    const adopted=ArtifactRefSchema.parse(await json("POST","/api/run-events/"+proposed.id+"/adopt",{}));
-    assert(adopted.sha256===hash(markdown)&&readFileSync(join(target,path),"utf8")===markdown,"adopted bytes differ from controlled proposal");
-    const disposition=await waitEvent(work,proposing,"ARTIFACT_PROPOSAL_DISPOSITIONED");
-    assert(disposition.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED"&&disposition.event.adoptedArtifactRefId===adopted.id,"wrong adoption lineage");
-    // Adoption changed project material; the old session must not silently
-    // continue. Close it through the actual stale/precondition reaction.
-    if(stage==="R1"){
-      await input(proposing,"Continue after canonical adoption.",null);
-      const failed=await waitRun(work,proposing,"FAILED");
-      assert(failed.terminalClassification==="PRECONDITION_FAILED","adoption did not invalidate old STAGE session");
-      assert((await events(proposing)).some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED"),"stale continuation lacks durable cause");
-    }else{
-      const cancelled=RunSchema.parse(await json("POST","/api/runs/"+proposing.id+"/cancel",{}));
-      assert(cancelled.status==="CANCELLED","proposal session was not explicitly closed");
-    }
-    work=WorkItemSchema.parse(await json("GET",workPath(work.id)));
-    const completion=StageCompletionSchema.parse({stage,outcome:stage==="R1"?"CONFIRMED":stage==="R3"?"READY_FOR_SIGNOFF":"ACCEPTED"});
-    const completeCase=launch({prompt:"Order lifecycle stage: "+stage,requiredContext,forbiddenContext:[dependencyMarker],steps:[],
-      completion:{completion,path,sha256:adopted.sha256}});
-    const completing=await begin(work);
-    const completed=await waitRun(work,completing,"COMPLETED");
-    const completionTrace=await settle(completeCase);
-    const history=await events(completing);
-    assert(completed.providerSessionId!==null&&completed.providerSessionId!==current.providerSessionId,"new Run did not get a new productive session");
-    assert(history.some(event=>event.event.tag==="CONFORMANCE_PASSED"&&event.event.outputArtifactRefIds.includes(adopted.id)),"actual conformance did not bind adopted output");
-    assert(history.some(event=>event.event.tag==="STAGE_COMPLETED"&&event.event.completion.stage===stage),"actual completion absent");
-    work=WorkItemSchema.parse(await json("GET",workPath(work.id)));
-    const next={R1:"R2",R2:"DESIGN",DESIGN:"PLAN",PLAN:"R3",R3:"AWAITING_SIGNOFF"}[stage];
-    assert(work.stage===next,"actual lifecycle promotion failed");
-    stageResults.push({stage,next,proposing:current,completed,adopted,proposalTrace,completionTrace,history});
-  }
-  stopAt("stage",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),stageResults});
-  assert(work.stage==="AWAITING_SIGNOFF","productive chain did not reach signoff");
-  const documentation=WorkItemDocumentationGitStatusSchema.parse(await json("GET",workPath(work.id)+"/documentation-git-status"));
-  assert(documentation.blockers.length===0,"canonical documentation Git admission blocked");
-  const commitPath=workPath(work.id)+"/documentation-commit";
-  const commitInput={expectedHeadCommit:documentation.headCommit,
-    expectedPaths:documentation.paths.map(path=>({repositoryPath:path.repositoryPath,sha256:path.workingTreeSha256}))};
-  const unrelatedPath="docs/unrelated-staged.md";
-  writeFileSync(join(target,unrelatedPath),"Independent staged content\n");
-  command(target,["git","add","--",unrelatedPath]);
-  const unrelatedIndexBefore=command(target,["git","ls-files","--stage","--",unrelatedPath]);
-  const deniedStaleHead=await request("POST",commitPath,{...commitInput,expectedHeadCommit:"0".repeat(40)});
-  assert(deniedStaleHead.status>=400&&command(target,["git","rev-parse","HEAD"])===documentation.headCommit,
-    "stale Git HEAD command admitted");
-  const recorded=WorkItemDocumentationCommitSchema.parse(await json("POST",commitPath,commitInput));
-  const gitAuthor=command(target,["git","show","-s","--format=%an%n%ae",recorded.gitCommit]).split("\n");
-  const committedPaths=command(target,["git","show","--format=","--name-only",recorded.gitCommit]).split("\n").filter(Boolean).sort();
-  const unrelatedIndexAfter=command(target,["git","ls-files","--stage","--",unrelatedPath]);
-  assert(gitAuthor[0]==="Order certification"&&gitAuthor[1]==="certification@example.invalid"&&
-    JSON.stringify(committedPaths)===JSON.stringify([...recorded.repositoryPaths].sort())&&
-    unrelatedIndexBefore!==""&&unrelatedIndexAfter===unrelatedIndexBefore&&!committedPaths.includes(unrelatedPath),
-    "documentation commit attribution or independent staged custody differs");
-  const gitProof={documentation,recorded,gitAuthor,committedPaths,unrelatedIndexBefore,unrelatedIndexAfter,deniedStaleHead:deniedStaleHead.status};
-  command(target,["git","reset","--",unrelatedPath]);rmSync(join(target,unrelatedPath));
-  const signoff=SignoffPackageSchema.parse(await json("GET",workPath(work.id)+"/signoff-package"));
-  assert(signoff.baselineCommit===recorded.gitCommit,"signoff did not bind actual documentation Git commit");
-  const prospectivePath=workPath(work.id)+"/signoff-package/artifacts?expectedPackageHash=";
-  const prospective=ArtifactRefSchema.array().parse(await json("GET",prospectivePath+encodeURIComponent(signoff.packageHash)));
-  const wrongProspective=await request("GET",prospectivePath+encodeURIComponent(hash("wrong")));
-  const wrongSignoff=await request("POST",workPath(work.id)+"/signoff",{expectedPackageHash:hash("wrong"),approvedBy:"certification operator"});
-  assert(wrongProspective.status>=400&&wrongSignoff.status>=400&&ApprovalSchema.array().parse(await json("GET",workPath(work.id)+"/approvals")).length===0,
-    "stale signoff package produced an Approval");
-  const approval=ApprovalSchema.parse(await json("POST",workPath(work.id)+"/signoff",{expectedPackageHash:signoff.packageHash,approvedBy:"certification operator"}));
-  const tasks=ExecutionTaskSchema.array().parse(await json("GET",workPath(work.id)+"/tasks"));
-  assert(approval.packageHash===signoff.packageHash&&tasks.length===1&&tasks[0]!.planTaskId==="T1","actual signed execution-task materialization differs");
-  const task=tasks[0]!;
-  const approvalPath=workPath(work.id)+"/approvals/"+approval.id+"/artifacts";
-  const currentApproval=ApprovalSchema.parse(await json("GET",workPath(work.id)+"/current-approval"));
-  const approvalHistory=ApprovalSchema.array().parse(await json("GET",workPath(work.id)+"/approvals"));
-  const closure=ArtifactRefSchema.array().parse(await json("GET",approvalPath));
-  const criteria=ArtifactRefSchema.array().parse(await json("GET",approvalPath+"?taskId="+task.id+"&acceptanceRef=GW-FR-CERTIFICATION"));
-  const invalidCriterion=await request("GET",approvalPath+"?taskId="+task.id+"&acceptanceRef=FOREIGN-CRITERION");
-  const foreignApproval=await request("GET",workPath(blocked.id)+"/approvals/"+approval.id+"/artifacts");
-  const incompleteQuery=await request("GET",approvalPath+"?taskId="+task.id);
-  const identity=(rows:readonly {id:string}[])=>rows.map(row=>row.id).sort().join("\n");
-  assert(currentApproval.id===approval.id&&approvalHistory.length===1&&approvalHistory[0]!.id===approval.id&&
-    identity(closure)===identity(prospective)&&criteria.length===1&&criteria[0]!.repositoryPath==="docs/product.md"&&closure.some(row=>row.id===criteria[0]!.id)&&
-    [invalidCriterion,foreignApproval,incompleteQuery].every(response=>response.status>=400),"signed closure/criterion identity or denial failed");
-  const currentDocuments=ArtifactRefSchema.array().parse(await json("GET",workPath(work.id)+"/lifecycle-artifacts"));
-  const allDocuments=ArtifactRefSchema.array().parse(await json("GET",workPath(work.id)+"/artifacts"));
-  for(const {adopted} of stageResults){
-    assert(currentDocuments.some(row=>row.id===adopted.id)&&allDocuments.some(row=>row.id===adopted.id),
-      "adopted lifecycle document missing from canonical observations");
-    const content=await request("GET","/api/artifacts/"+adopted.id+"/content");
-    assert(content.status===200&&hash(await content.text())===adopted.sha256,"exact artifact content differs");
-  }
-  const approvalProof={currentApproval,approvalHistory,prospective,closure,criteria,wrongProspective:wrongProspective.status,wrongSignoff:wrongSignoff.status,
-    invalidCriterion:invalidCriterion.status,foreignApproval:foreignApproval.status,incompleteQuery:incompleteQuery.status};
-  stopAt("git",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),stageResults,
-    sourceProof,gitProof,signoff,approval,approvalProof,tasks,currentDocuments,allDocuments});
-  const edit=(from:number,to:number)=>({tool:"edit",input:{path:"src/value.ts",oldString:"export const value = "+from+";",newString:"export const value = "+to+";"},required:["Edited"],forbidden:[]});
-  const readValue=(value:number)=>({tool:"read",input:{path:"src/value.ts"},required:["export const value = "+value+";"],forbidden:[]});
-  const message=(text:string)=>({tag:"AGENT_MESSAGE_FINAL",text,evidence:[]});
-  const pass={tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[]};
-  const executionCase=(role:"BUILDER"|"REMEDIATOR"|"REVIEWER",steps:unknown[],finalEvents:unknown[],continuations:unknown[]=[])=>launch({
-    role,task,prompt:"Order execution role: "+role,requiredContext:[productMarker],forbiddenContext:[dependencyMarker],steps,finalEvents,continuations,
-  },true);
-  const builder=executionCase("BUILDER",[readValue(1),edit(1,2)],[{tag:"GATE_CHECKPOINT_REQUESTED",gateId:"test"}],[
-    {prompt:"Coordinator checkpoint result:",requiredContext:["GATE_PASSED"],forbiddenContext:[dependencyMarker],steps:[edit(2,3)],finalEvents:[message("Candidate prepared for independent validation.")]},
-  ]);
-  const remediator=executionCase("REMEDIATOR",[readValue(3),edit(3,2)],[message("Corrected the proven test failure.")]);
-  const reviewer=executionCase("REVIEWER",[readValue(2),
-    {tool:"edit",input:{path:"src/value.ts",oldString:"export const value = 2;",newString:"export const value = 99;"},required:["Permission denied"],forbidden:[]}],[pass]);
-  const tick=async()=>{
-    const response=await request("POST","/api/tick",{},{Authorization:"Bearer "+token});
-    if(response.status!==200)throw new Error("Actual execution tick failed: "+await response.text());
-    return response.json();
-  };
-  const firstTick=await tick();
-  const executionTraces=await Promise.all([builder,remediator,reviewer].map(settle));
-  const executionRuns=(await runs(work)).filter(run=>run.executionTaskId===task.id);
-  const executionHistory=await Promise.all(executionRuns.map(async run=>({run,events:await events(run)})));
-  for(const row of executionHistory){
-    for(const event of row.events){
-      const payload=event.event;
-      if(payload.tag==="CANDIDATE_STATE_RECORDED"){
-        const response=await request("GET","/api/runs/"+row.run.id+"/evidence?path="+encodeURIComponent(payload.patch.relativePath));
-        if(!response.ok)throw new Error("Actual candidate patch evidence not readable");
-        const bytes=await response.arrayBuffer();
-        assert("sha256:"+createHash("sha256").update(new Uint8Array(bytes)).digest("hex")===payload.patch.sha256,"Candidate patch evidence hash mismatch");
-        assert(JSON.stringify(payload.changedPaths)===JSON.stringify(["src/value.ts"]),"Candidate changed paths exceeded signed scope");
-      }
-    }
-  }
-  assert(executionHistory.some(row=>row.run.role==="BUILDER"&&row.events.some(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="test")),"real signed checkpoint missing");
-  assert(executionHistory.some(row=>row.run.role==="REVIEWER"&&row.events.some(event=>event.event.tag==="VALIDATION_FAILED"&&event.event.stage==="V3"&&event.event.classification==="TEST_FAILURE")),"actual V3 test failure missing");
-  const finalReviewer=executionHistory.findLast(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE");
-  if(!finalReviewer)throw new Error("Missing final independent review");
-  const member=finalReviewer.events.find(event=>event.event.tag==="CANDIDATE_RECORDED");
-  if(member?.event.tag!=="CANDIDATE_RECORDED")throw new Error("Missing final candidate proof");
-  const governanceGate=finalReviewer.events.find(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="architecture");
-  assert(governanceGate!==undefined,"V5 actual governance fitness gate was not executed");
-  const minimumChange=finalReviewer.events.find(event=>event.event.tag==="REVIEW_PASSED");
-  assert(minimumChange?.event.tag==="REVIEW_PASSED"&&minimumChange.event.minimumChange==="MINIMUM_SUFFICIENT","V6 explicit minimum-change result missing");
-  const validationIds=member.event.validationEventIds;
-  const stages=validationIds.map(id=>{
-    const event=finalReviewer.events.find(value=>value.id===id)?.event;
-    if(event?.tag!=="VALIDATION_PASSED")throw new Error("Invalid candidate validation binding");
-    return event.stage;
-  });
-  assert(JSON.stringify(stages)===JSON.stringify(["V0","V1","V2","V3","V4","V5","V6","V7"]),"final V0-V7 proof incomplete");
-  const qaBase=workPath(work.id)+"/approvals/"+approval.id;
-  const qaHistory=async()=>CandidateReviewEventSchema.array().parse(await json("GET",qaBase+"/qa-events"));
-  const opened=(await qaHistory())[0];
-  if(opened?.event.tag!=="OPENED")throw new Error("Candidate acceptance round not opened");
-  const qaExpected={expectedCandidateHash:opened.event.candidateHash,expectedReviewSequence:opened.sequence};
-  const copy=await json("POST",qaBase+"/qa/prepare-test-copy",{...qaExpected,taskId:task.id,candidateEventId:member.id});
-  if(typeof copy!=="string")throw new Error("Invalid test copy result");
-  assert(copy!==target&&readFileSync(join(copy,"src/value.ts"),"utf8")==="export const value = 2;\n","actual candidate replay failed");
-  assert(readFileSync(join(target,"src/value.ts"),"utf8")==="export const value = 1;\n","canonical target was mutated");
-  const actor="certification operator";
-  const report=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/report",{...qaExpected,actor,taskId:task.id,candidateEventId:member.id,acceptanceRefs:["GW-FR-CERTIFICATION"],expected:"The export is 2",observed:"Operator requests independent reproduction of a suspected incorrect export",reproduction:"Read src/value.ts in the isolated candidate",impact:"Signed export criterion",evidence:[]}));
-  const premature=await request("POST",qaBase+"/qa/accept",{...qaExpected,expectedReviewSequence:report.sequence,actor});
-  assert(premature.status>=400,"unresolved finding did not block acceptance");
-  const staleSubmit=await request("POST",qaBase+"/qa/submit",{...qaExpected,actor,findingIds:[report.id]});
-  assert(staleSubmit.status>=400,"stale QA sequence was admitted");
-  const submitted=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/submit",{...qaExpected,expectedReviewSequence:report.sequence,actor,findingIds:[report.id]}));
-  const qaReviewer=executionCase("REVIEWER",[readValue(2)],[{...pass,qaAssessments:[{findingId:report.id,verdict:"NOT_REPRODUCED",rationale:"Read exact replay: export is 2; signed test passes.",evidence:[]}]}]);
-  const qaTick=await tick();
-  const qaTrace=await settle(qaReviewer);
-  const round=(await qaHistory()).findLast(event=>event.event.tag==="REVIEW_COMPLETED");
-  if(round?.event.tag!=="REVIEW_COMPLETED"||round.event.submissionId!==submitted.id)throw new Error("Missing exact completed QA round");
-  const resolved=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/disposition",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:round.sequence,actor,findingId:report.id,outcome:"RESOLVED",rationale:"Independent reproduction confirmed the signed export",followupWorkItemId:null,withdrawalAttestation:null}));
-  const accepted=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/accept",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:resolved.sequence,actor}));
-  const finalWork=WorkItemSchema.parse(await json("GET",workPath(work.id)));
-  assert(finalWork.stage==="COMPLETE"&&accepted.event.tag==="ACCEPT","actual acceptance did not finalize WorkItem");
-  const finalQaHistory=await qaHistory();
-  const finalQaSequence=finalQaHistory.at(-1)!.sequence;
-  const exactQaHistory=CandidateReviewEventSchema.array().parse(await json("GET",qaBase+"/qa-events?expectedReviewSequence="+finalQaSequence));
-  const staleQaObservation=await request("GET",qaBase+"/qa-events?expectedReviewSequence="+(finalQaSequence-1));
-  assert(JSON.stringify(exactQaHistory)===JSON.stringify(finalQaHistory)&&staleQaObservation.status>=400,"QA observation identity not enforced");
-  const duplicateAccept=await request("POST",qaBase+"/qa/accept",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:resolved.sequence,actor});
-  assert(duplicateAccept.status>=400&&JSON.stringify(await qaHistory())===JSON.stringify(finalQaHistory),"duplicate acceptance changed history");
-  const allExecutionHistory=await Promise.all((await runs(work)).filter(run=>run.executionTaskId===task.id).map(async run=>({run,events:await events(run)})));
-  const executionPayload={firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,
-    qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,
-    duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),
-    targetValue:readFileSync(join(target,"src/value.ts"),"utf8")};
-  stopAt("execution",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),stageResults,
-    sourceProof,gitProof,signoff,approval,approvalProof,tasks,currentDocuments,allDocuments,
-    execution:executionPayload,staleQaObservation:staleQaObservation.status});
-  const failureCases:Record<string,{run:Run;events:readonly RunEvent[];responseStatus?:number}>={};
-  const failure=(async(item:WorkItem,run:Run,id:string,responseStatus?:number)=>{
-    const failed=await waitRun(item,run,"FAILED");
-    const history=await events(run);
-    assert(failed.terminalClassification==="PRECONDITION_FAILED"&&history.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")&&!history.some(event=>event.event.tag==="PROVIDER_FAILED"),"incorrect local failure origin "+id);
-    failureCases[id]={run:failed,events:history,responseStatus};
-  });
-  // Independent canonical source/workspace failures, after successful end-to-end acceptance.
-  const unresolved=await create("Unresolved project instruction");
-  mkdirSync(join(target,"unresolved"));
-  writeFileSync(join(target,"unresolved/AGENTS.md"),"# Unresolved project instructions\n");
-  try{await failure(unresolved,await begin(unresolved),"OC-37");}finally{rmSync(join(target,"unresolved"),{recursive:true,force:true});}
-  const occupied=await create("Unavailable materialization root");
-  const workspaceRoot=runtime.statePaths(state).workspaces,workspaceBackup=workspaceRoot+"-certification-backup";
-  renameSync(workspaceRoot,workspaceBackup);writeFileSync(workspaceRoot,"occupied");
-  try{await failure(occupied,await begin(occupied),"OC-38");assert(readFileSync(workspaceRoot,"utf8")==="occupied","materialization overwrote occupied root");}
-  finally{rmSync(workspaceRoot);renameSync(workspaceBackup,workspaceRoot);}
-  const escape=await create("Escaping instruction symlink");
-  mkdirSync(join(target,"escape"));
-  const outside=join(root,"outside-AGENTS.md");writeFileSync(outside,"# External instructions\n");
-  symlinkSync(outside,join(target,"escape/AGENTS.md"));
-  try{await failure(escape,await begin(escape),"OC-39");}finally{rmSync(join(target,"escape"),{recursive:true,force:true});}
-  // The queue is reserved for the exact execution roles above; STAGE again
-  // selects an isolated single provider case.
-  assert(readFileSync(join(harness,"case-queue"),"utf8")==="","unexpected unused execution scenario");
-  rmSync(join(harness,"case-queue"));
-  const waitingCase=()=>launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],finalEvents:[{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Confirm current canonical facts."}]});
-  const waiting=async(title:string)=>{
-    const item=await create(title),scenario=waitingCase(),run=await begin(item);
-    const active=await waitRun(item,run,"WAITING_FOR_INPUT");
-    const question=await waitEvent(item,run,"HUMAN_INPUT_REQUESTED");
-    await settle(scenario);return {item,run:active,question};
-  };
-  const drift=await waiting("Tracked source changes during interactive Research");
-  const valuePath=join(target,"src/value.ts"),valueBefore=readFileSync(valuePath,"utf8");
-  writeFileSync(valuePath,"export const value = 44;\n");
-  try{const response=await request("POST","/api/runs/"+drift.run.id+"/input",{text:"Continue",requestEventId:drift.question.id});await failure(drift.item,drift.run,"OC-48",response.status);}
-  finally{writeFileSync(valuePath,valueBefore);}
-  const instructionDrift=await waiting("Project instruction changes during Research");
-  const instructionPath=join(target,"AGENTS.md"),instructionBefore=readFileSync(instructionPath,"utf8");
-  writeFileSync(instructionPath,instructionBefore+"\nNew canonical project constraint.\n");
-  try{const response=await request("POST","/api/runs/"+instructionDrift.run.id+"/input",{text:"Continue",requestEventId:instructionDrift.question.id});await failure(instructionDrift.item,instructionDrift.run,"OC-49",response.status);}
-  finally{writeFileSync(instructionPath,instructionBefore);}
-  // Two real saved simulated credentials; only the actual Order command
-  // may switch their selected identity during the certification exercise.
-  const secondaryControl=await op.startOpenCodeAccountControl(state,env);
-  try{
-    await secondaryControl.client.credential.create({
-      integrationID:"opencode",label:"certification secondary",value:{
-        type:"oauth",methodID:"device",refresh:"order-secondary-refresh",access:"order-secondary-access",
-        expires:Date.now()+86_400_000,metadata:{orgName:"Secondary certification",server:simulationConsoleServer},
-      },activate:false,
-    });
-  }finally{await op.stopOpenCodeAccountControl(secondaryControl);}
-  const restart=await waiting("Research interrupted by daemon restart");
-  const sourceBeforeActive=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(restart.item.id)+"/source"));
-  const configBeforeActive=await configState();
-  const activeSourceDenials=await Promise.all([
-    request("PUT",workPath(restart.item.id)+"/source",{expectedSha256:sourceBeforeActive.sha256,markdown:sourceBeforeActive.markdown+"\nDenied edit.\n"}),
-    request("PUT",workPath(restart.item.id)+"/source/body",{expectedSha256:sourceBeforeActive.sha256,bodyMarkdown:sourceBeforeActive.bodyMarkdown+"\nDenied edit.\n"}),
-    request("PATCH",workPath(restart.item.id)+"/title",{expectedSourceSha256:sourceBeforeActive.sha256,title:"Denied title"}),
-    request("PATCH",workPath(restart.item.id)+"/archive",{expectedArchived:false,archived:true}),
-  ]).then(rows=>rows.map(response=>response.status));
-  const activeSettingsDenials=await Promise.all([
-    request("PUT","/api/settings/model",{expectedConfigSha256:configBeforeActive.sha256,model:{providerID:"simulation",id:"different-model"}}),
-    request("PUT","/api/settings/reference-roots",{expectedConfigSha256:configBeforeActive.sha256,referenceRoots:[refs]}),
-    request("POST","/api/settings/repositories/disconnect",{repositoryRoot:target,expectedConfigSha256:configBeforeActive.sha256}),
-  ]).then(rows=>rows.map(response=>response.status));
-  const sourceAfterActive=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(restart.item.id)+"/source"));
-  const configAfterActive=await configState();
-  assert(activeSourceDenials.every(status=>status>=400)&&sourceAfterActive.sha256===sourceBeforeActive.sha256&&
-    readFileSync(join(target,sourceBeforeActive.path),"utf8")===sourceBeforeActive.markdown,"active Run admitted source mutation");
-  assert(activeSettingsDenials.every(status=>status>=400)&&configAfterActive.sha256===configBeforeActive.sha256,
-    "active Run admitted configuration mutation");
-  const activeMutationProof={sourceBeforeActive,sourceAfterActive,configBeforeActive,configAfterActive,activeSourceDenials,activeSettingsDenials};
-  const accountState=async()=>OpenCodeAccountStateSchema.parse(await json("GET","/api/opencode/accounts"));
-  const blockedAccounts=await accountState();
-  assert(blockedAccounts.activeAccountId!==null&&blockedAccounts.mutationBlockers.includes("ACTIVE_RUN"),"account mutation guard missing");
-  const accountId=blockedAccounts.activeAccountId!;
-  const secondaryAccount=blockedAccounts.accounts.find(account=>account.label==="certification secondary");
-  assert(secondaryAccount!==undefined&&!secondaryAccount.active,"secondary credential not inactive");
-  const secondaryUrl="/api/opencode/accounts/"+encodeURIComponent(secondaryAccount.id);
-  const boundBefore=daemon.coordinator.activeProviders.get(restart.run.id)?.trustedAccountId;
-  assert(boundBefore===accountId,"active productive session was not bound to the selected credential");
-  const accountUrl="/api/opencode/accounts/"+encodeURIComponent(accountId);
-  const activeRejections=await Promise.all([
-    request("POST",secondaryUrl+"/activate",{expectedActiveAccountId:accountId}),
-    request("DELETE",accountUrl,{expectedActiveAccountId:accountId}),
-    request("POST","/api/opencode/accounts/login",{label:"Blocked account"}),
-    request("PATCH",accountUrl,{label:"Blocked rename"}),
-  ]).then(responses=>Promise.all(responses.map(async response=>{
-    const failure=z.object({code:z.string(),message:z.string()}).parse(await response.json());
-    assert(response.status===409&&failure.code==="CURRENT_STATE_CONFLICT"&&failure.message.includes("ACTIVE_RUN"),"active account mutation bypassed its owner");
-    return response.status;
-  })));
-  assert(activeRejections.length===4,"active Run rejection proof incomplete");
-  assert((await accountState()).activeAccountId===accountId&&
-    daemon.coordinator.activeProviders.get(restart.run.id)?.trustedAccountId===boundBefore,
-    "blocked mutation altered active integration");
-  await daemon.stop();daemon=await server.startOrderDaemon(env);
-  const openedAgain=await request("POST","/api/auth/connect-token",{},{Authorization:"Bearer "+token});
-  if(openedAgain.status!==200)throw new Error("Restart token admission failed");
-  const minted=await openedAgain.json() as {token:string};
-  const reconnected=await fetch(base+"/connect?token="+encodeURIComponent(minted.token),{redirect:"manual"});
-  assert(reconnected.status===303,"Restart browser bootstrap failed");cookie=reconnected.headers.get("set-cookie")?.split(";")[0]??"";
-  const interrupted=await waitRun(restart.item,restart.run,"FAILED");
-  const interruptedEvents=await events(restart.run);
-  assert(interrupted.terminalClassification==="COORDINATOR_INTERRUPTED"&&!interruptedEvents.some(event=>event.event.tag==="PROVIDER_FAILED"),"restart misclassified interrupted Run");
-  const retryCase=waitingCase(),retryRun=await begin(restart.item);
-  const retry=await waitRun(restart.item,retryRun,"WAITING_FOR_INPUT");await settle(retryCase);
-  assert(retry.id!==restart.run.id&&retry.providerSessionId!==restart.run.providerSessionId,"restart reused lost Run/session");
-  await json("POST","/api/runs/"+retry.id+"/cancel",{});
-  const switched=OpenCodeAccountStateSchema.parse(await json("POST",secondaryUrl+"/activate",{expectedActiveAccountId:accountId}));
-  assert(switched.activeAccountId===secondaryAccount.id,"actual saved-account selection failed");
-  const switchedRun=await waiting("Research under newly selected Console identity");
-  const boundAfter=daemon.coordinator.activeProviders.get(switchedRun.run.id)?.trustedAccountId;
-  assert(boundAfter===secondaryAccount.id&&switchedRun.run.providerSessionId!==retry.providerSessionId,
-    "later Run did not use newly selected integration");
-  await json("POST","/api/runs/"+switchedRun.run.id+"/cancel",{});
-  const restoredSelection=OpenCodeAccountStateSchema.parse(await json("POST",accountUrl+"/activate",{expectedActiveAccountId:secondaryAccount.id}));
-  assert(restoredSelection.activeAccountId===accountId,"original selected credential not restored");
-  await json("DELETE",secondaryUrl,{expectedActiveAccountId:accountId});
-  // Actual account-control startup failure must affect the control request,
-  // not create a productive Run or classify repository instructions as faulty.
-  const runsBeforeControlFailure=JSON.stringify(await runs(restart.item));
-  writeFileSync(join(harness,"account-control-failure"),"fault\n");
-  let controlFailureStatus:number;
-  let controlFailureBody:string;
-  let observationFailureReadiness:ReturnType<typeof InstallationReadinessSchema.parse>;
-  try{
-    const response=await request("GET","/api/opencode/accounts");
-    controlFailureStatus=response.status;controlFailureBody=await response.text();
-    const failure=z.object({code:z.string(),message:z.string()}).parse(JSON.parse(controlFailureBody));
-    assert(controlFailureStatus===409&&failure.code==="CURRENT_STATE_CONFLICT"&&/OpenCode (exited|stdout closed|server readiness|startup)/.test(failure.message),"account control fault mislabeled as project admission");
-    observationFailureReadiness=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
-    assert(!observationFailureReadiness.ready&&observationFailureReadiness.blockers.includes("OPENCODE_ACCOUNT_OBSERVATION_FAILED")&&!observationFailureReadiness.blockers.includes("OPENCODE_ACCOUNT_REQUIRED")&&!observationFailureReadiness.blockers.includes("MODEL_INVALID"),"account observation failure confused with absent prerequisites");
-    assert(JSON.stringify(await runs(restart.item))===runsBeforeControlFailure,"account control fault mutated Run history");
-  }finally{rmSync(join(harness,"account-control-failure"));}
-  assert((await accountState()).activeAccountId===accountId,"account control did not recover exact selected identity");
-  const renamed=OpenCodeAccountStateSchema.parse(await json("PATCH",accountUrl,{label:"Certification renamed"}));
-  assert(renamed.accounts.some(account=>account.id===accountId&&account.label==="Certification renamed"),"actual account rename failed");
-  const accountWorkspace=join(state,"opencode","account-control");
-  const accountWorkspacePaths=readdirSync(accountWorkspace,{recursive:true}).map(String);
-  assert(!accountWorkspacePaths.some(path=>path.endsWith("AGENTS.md")),"account workspace contains project instructions");
-  const accountControlWorkspaces=readFileSync(join(harness,"account-control-workspaces"),"utf8").trim().split("\n");
-  assert(accountControlWorkspaces.length>0&&accountControlWorkspaces.every(path=>path===accountWorkspace),
-    "account-control process was launched outside its private workspace");
-  const removed=OpenCodeAccountStateSchema.parse(await json("DELETE",accountUrl,{expectedActiveAccountId:accountId}));
-  assert(removed.activeAccountId===null&&removed.accounts.length===0,"actual account removal failed");
-  const unready=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
-  assert(!unready.ready&&unready.blockers.includes("OPENCODE_ACCOUNT_REQUIRED"),"missing account readiness not exposed");
-  const missingAccount=await create("Research without ready Console account");
-  const missingAccountResponse=await request("POST",workPath(missingAccount.id)+"/runs",{mode:"INTERACTIVE"});
-  const missingAccountFailure=z.object({code:z.string(),message:z.string()}).parse(await missingAccountResponse.json());
-  assert(missingAccountResponse.status===409&&missingAccountFailure.code==="CURRENT_STATE_CONFLICT"&&missingAccountFailure.message.includes("OPENCODE_ACCOUNT_REQUIRED")&&(await runs(missingAccount)).length===0&&WorkItemSchema.parse(await json("GET",workPath(missingAccount.id))).stage==="IDEA","missing account did not reject through exact readiness owner");
-  stopAt("active",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),
-    stageResults,sourceProof,gitProof,signoff,approval,approvalProof,tasks,currentDocuments,allDocuments,
-    settingsProof,activeMutationProof,failureCases,missingAuthorityStatus,work,accountWorkspacePaths,
-    restart:{interrupted,interruptedEvents,retry},
-    account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status,
-      switched,switchedRun:switchedRun.run,boundBefore,boundAfter,controlFailureStatus,controlFailureBody,
-      observationFailureReadiness,missingAccountFailure,accountControlWorkspaces}});
+  let migrationProof:unknown;
+  if(caseScope==="migration"||caseScope==="full"){
   // PV-MIGRATION: genuine frozen v4 predecessor database, real installer
   // custody/migration, and the exact SD-03G post-upgrade law for every
   // enumerated state. The v4 input is built from the predecessor DDL frozen at
@@ -1493,7 +875,7 @@ CREATE TABLE candidateReviewEvents (
   })()).user_version);
   if(JSON.stringify(rollbackBefore)!==JSON.stringify(rollbackAfter)||rollbackVersion!==4)
     throw new Error("rollback did not restore the exact predecessor namespace");
-  const migrationProof={versionBefore,versionAfter,unopenedRefusal,archiveSuffix:archive.suffix,
+  migrationProof={versionBefore,versionAfter,unopenedRefusal,archiveSuffix:archive.suffix,
     tables:Object.keys(beforeMigration).sort(),beforeMigration,afterMigration,
     archiveBefore,archiveAfter,orderSourceColumns,orderSourceNonNull,foreignKeyViolations,integrity,
     artifacts:{count:migrationArtifactRows.length,rows:migrationArtifactRows},
@@ -1507,6 +889,674 @@ CREATE TABLE candidateReviewEvents (
     postUpgrade:{start:postUpgradeStart,end:postUpgradeEnd},
     rollback:{version:rollbackVersion,archiveBytes:rollbackArchiveBytes,before:rollbackBefore,after:rollbackAfter}};
   stopAt("migration",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),migrationProof});
+  }
+  const configState=async()=>OrderConfigStateSchema.parse(await json("GET","/api/settings/config"));
+  const repositoryStates=async()=>ConnectedRepositoryStateSchema.array().parse(await json("GET","/api/settings/repositories"));
+  const inspectCandidate=async(path:string)=>ConnectedRepositoryStateSchema.array().length(1)
+    .parse(await json("GET","/api/settings/repositories?candidateRoot="+encodeURIComponent(path)))[0]!;
+  const beforeAdd=await configState();
+  const models=OpenCodeModelRefSchema.array().parse(await json("GET","/api/settings/models"));
+  assert(models.some(value=>value.providerID===model.providerID&&value.id===model.id),"configured exact model absent");
+  const addition=join(root,"adopter-add");
+  mkdirSync(addition);command(addition,["git","init","-q"]);
+  writeFileSync(join(addition,"AGENTS.md"),"# Explicit secondary project instructions\n");
+  command(addition,["git","add","."]);
+  command(addition,["git","-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-qm","secondary baseline"]);
+  const headBeforeAdd=command(addition,["git","rev-parse","HEAD"]);
+  const absent=await inspectCandidate(addition);
+  assert(absent.manifestSha256===null&&absent.bootstrapManifestSha256!==null&&absent.gitIdentity!==null&&
+    !existsSync(join(addition,"pontivus-order.toml")),"candidate inspection created or misrepresented a manifest");
+  const addCommand={repositoryRoot:addition,expectedConfigSha256:beforeAdd.sha256,expectedManifestSha256:null,
+    createManifestSha256:absent.bootstrapManifestSha256,expectedGitIdentity:absent.gitIdentity,
+    authorName:"Secondary Author",authorEmail:"secondary@example.invalid"};
+  const staleConsent=await request("POST","/api/settings/repositories/connect",{...addCommand,createManifestSha256:hash("wrong")});
+  const noConsent=await request("POST","/api/settings/repositories/connect",{...addCommand,createManifestSha256:null});
+  const invalidAuthor=await request("POST","/api/settings/repositories/connect",{...addCommand,authorName:""});
+  assert([staleConsent,noConsent,invalidAuthor].every(value=>value.status>=400)&&
+    !existsSync(join(addition,"pontivus-order.toml"))&&(await configState()).sha256===beforeAdd.sha256,"invalid Add mutated repository/config");
+  writeFileSync(join(addition,"gateweft.toml"),"legacy\n");
+  const legacy=await inspectCandidate(addition);
+  assert(legacy.bootstrapManifestSha256===null&&legacy.attention.includes("PROJECT_MANIFEST_INVALID"),"legacy manifest was bootstrappable");
+  rmSync(join(addition,"gateweft.toml"));
+  writeFileSync(join(addition,"pontivus-order.toml"),"invalid toml");
+  const invalidManifest=await inspectCandidate(addition);
+  assert(invalidManifest.bootstrapManifestSha256===null&&invalidManifest.status==="ATTENTION","invalid existing manifest was bootstrappable");
+  rmSync(join(addition,"pontivus-order.toml"));
+  const linkedManifest=join(root,"foreign-manifest.toml");writeFileSync(linkedManifest,"foreign bytes");
+  symlinkSync(linkedManifest,join(addition,"pontivus-order.toml"));
+  const linked=await inspectCandidate(addition);
+  assert(linked.bootstrapManifestSha256===null&&linked.status==="ATTENTION","symlink manifest was bootstrappable");
+  rmSync(join(addition,"pontivus-order.toml"));
+  await json("POST","/api/settings/repositories/connect",addCommand);
+  const afterAdd=await configState();
+  const added=(await repositoryStates()).find(value=>value.repositoryRoot===addition)!;
+  assert(added?.status==="READY"&&added.projectId==="adopter-add"&&added.manifestSha256===absent.bootstrapManifestSha256&&
+    JSON.stringify(added.gitIdentity)===JSON.stringify({authorNameValues:["Secondary Author"],authorEmailValues:["secondary@example.invalid"]})&&
+    command(addition,["git","rev-parse","HEAD"])===headBeforeAdd&&readFileSync(linkedManifest,"utf8")==="foreign bytes",
+    "consented Add did not prove exact setup effects or changed Git history");
+  const staleDisconnect=await request("POST","/api/settings/repositories/disconnect",{repositoryRoot:addition,expectedConfigSha256:beforeAdd.sha256});
+  assert(staleDisconnect.status>=400&&(await configState()).sha256===afterAdd.sha256,"stale Settings command changed config");
+  const repairInput={repositoryRoot:addition,expectedConfigSha256:afterAdd.sha256,expectedGitIdentity:added.gitIdentity,
+    authorName:"Repaired Author",authorEmail:"repaired@example.invalid"};
+  const repaired=ConnectedRepositoryStateSchema.parse(await json("PUT","/api/settings/repositories/git-identity",repairInput));
+  const staleIdentity=await request("PUT","/api/settings/repositories/git-identity",repairInput);
+  assert(staleIdentity.status>=400&&JSON.stringify(repaired.gitIdentity)===JSON.stringify({authorNameValues:["Repaired Author"],authorEmailValues:["repaired@example.invalid"]})&&
+    command(addition,["git","config","--local","--get","user.name"])==="Repaired Author","direct identity repair/readback failed");
+  const secondary=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:"adopter-add",schemaId:"change-v2",title:"Secondary source",concernIds:[]},201));
+  const secondarySource=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(secondary.id)+"/source"));
+  await json("PUT","/api/settings/repositories/document-root",{repositoryRoot:addition,expectedManifestSha256:added.manifestSha256,targetWorkItemsRoot:"docs/moved-work"});
+  const moved=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(secondary.id)+"/source"));
+  assert(moved.path.startsWith("docs/moved-work/")&&moved.sha256===secondarySource.sha256&&!existsSync(join(addition,secondarySource.path)),"document-root activation lost source identity");
+  const refs=join(root,"explicit-reference");mkdirSync(refs);writeFileSync(join(refs,"reference.md"),"Independent reference\n");
+  await json("PUT","/api/settings/reference-roots",{expectedConfigSha256:(await configState()).sha256,referenceRoots:[refs]});
+  assert((await configState()).config.referenceRoots.includes(refs),"reference roots did not activate");
+  await json("PUT","/api/settings/reference-roots",{expectedConfigSha256:(await configState()).sha256,referenceRoots:[]});
+  await json("PUT","/api/settings/model",{expectedConfigSha256:(await configState()).sha256,model});
+  assert(JSON.stringify((await configState()).config.model)===JSON.stringify(model),"model did not activate");
+  await json("POST","/api/settings/repositories/disconnect",{repositoryRoot:addition,expectedConfigSha256:(await configState()).sha256});
+  assert(!(await configState()).config.repositoryRoots.includes(addition)&&existsSync(join(addition,moved.path)),"disconnect removed historical source or retained active membership");
+  const afterDisconnect=await configState();
+  const settingsProof={absent,legacy,invalidManifest,linked,added,repaired,moved,secondarySource,beforeAdd,afterAdd,afterDisconnect,models,model,
+    staleConsent:staleConsent.status,noConsent:noConsent.status,
+    invalidAuthor:invalidAuthor.status,staleDisconnect:staleDisconnect.status,staleIdentity:staleIdentity.status};
+  const schemaCatalog=WorkItemSchemaCatalogEntrySchema.array().parse(await json("GET","/api/work-item-schemas"));
+  assert(JSON.stringify(schemaCatalog.map(row=>row.schemaId).sort())===JSON.stringify([...WorkItemSchemaIdSchema.options].sort()),"schema catalog is incomplete");
+  const pinnedIntake=[];
+  for(const schemaId of WorkItemSchemaIdSchema.options){
+    const item=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:project,schemaId,title:"Intake "+schemaId,concernIds:["shell"]},201));
+    const source=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(item.id)+"/source"));
+    assert(source.metadata.id===item.id&&source.metadata.schemaId===schemaId&&source.sha256===hash(readFileSync(join(target,source.path),"utf8")),"intake pin/source identity mismatch");
+    pinnedIntake.push({item,source});
+  }
+  const authoring=pinnedIntake.find(row=>row.item.schemaId==="change-v2")!;
+  const sourcePath=workPath(authoring.item.id)+"/source",originalSource=authoring.source;
+  command(target,["git","config","--local","--unset","user.email"]);
+  const absentIdentity=(await repositoryStates()).find(row=>row.repositoryRoot===target)!;
+  const beforeSave=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
+  const body=beforeSave.bodyMarkdown+"\nIndependent local Save proof.\n";
+  const bodySaved=ExpectedHashWriteResultSchema.parse(await json("PUT",sourcePath+"/body",{expectedSha256:beforeSave.sha256,bodyMarkdown:body}));
+  assert(bodySaved.tag==="UPDATED","local Save was blocked by missing Git identity");
+  const afterBody=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
+  assert(afterBody.bodyMarkdown===body&&afterBody.sha256===bodySaved.sha256,"body Save readback differs");
+  const staleSource=ExpectedHashWriteResultSchema.parse(await json("PUT",sourcePath,{expectedSha256:beforeSave.sha256,markdown:beforeSave.markdown}));
+  assert(staleSource.tag==="STALE"&&staleSource.currentSha256===afterBody.sha256,"stale source overwrite admitted");
+  const foreignSource=await request("PUT",sourcePath,{expectedSha256:afterBody.sha256,markdown:afterBody.markdown.replace(authoring.item.id,pinnedIntake.find(row=>row.item.id!==authoring.item.id)!.item.id)});
+  assert(foreignSource.status>=400&&readFileSync(join(target,afterBody.path),"utf8")===afterBody.markdown,"foreign source identity mutated");
+  const fullSaved=ExpectedHashWriteResultSchema.parse(await json("PUT",sourcePath,{expectedSha256:afterBody.sha256,markdown:afterBody.markdown+"\nFull source Save.\n"}));
+  assert(fullSaved.tag==="UPDATED","full source Save failed");
+  const fullSource=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
+  const titled=await json("PATCH",workPath(authoring.item.id)+"/title",{expectedSourceSha256:fullSource.sha256,title:"Renamed source"});
+  const currentSource=WorkItemSourceSnapshotSchema.parse(await json("GET",sourcePath));
+  assert(currentSource.markdown.includes("Renamed source"),"title mutation not reflected in canonical source");
+  await json("PATCH",workPath(authoring.item.id)+"/archive",{expectedArchived:false,archived:true});
+  const visible=WorkItemSchema.array().parse(await json("GET","/api/work-items"));
+  const inclusive=WorkItemSchema.array().parse(await json("GET","/api/work-items?includeArchived=true"));
+  assert(!visible.some(row=>row.id===authoring.item.id)&&inclusive.some(row=>row.id===authoring.item.id&&row.archived),"archived source was not retained correctly");
+  await json("PATCH",workPath(authoring.item.id)+"/archive",{expectedArchived:true,archived:false});
+  const noIdentityGit=WorkItemDocumentationGitStatusSchema.parse(await json("GET",workPath(authoring.item.id)+"/documentation-git-status"));
+  assert(noIdentityGit.authorEmail===null&&noIdentityGit.blockers.length>0,"missing identity did not block Git recording");
+  const headBeforeDenied=command(target,["git","rev-parse","HEAD"]);
+  const deniedCommit=await request("POST",workPath(authoring.item.id)+"/documentation-commit",{expectedHeadCommit:noIdentityGit.headCommit,
+    expectedPaths:noIdentityGit.paths.map(path=>({repositoryPath:path.repositoryPath,sha256:path.workingTreeSha256}))});
+  assert(deniedCommit.status>=400&&command(target,["git","rev-parse","HEAD"])===headBeforeDenied,"missing identity admitted commit");
+  const repairedTarget=ConnectedRepositoryStateSchema.parse(await json("PUT","/api/settings/repositories/git-identity",{repositoryRoot:target,
+    expectedConfigSha256:(await configState()).sha256,expectedGitIdentity:absentIdentity.gitIdentity,
+    authorName:"Order certification",authorEmail:"certification@example.invalid"}));
+  const gitReady=WorkItemDocumentationGitStatusSchema.parse(await json("GET",workPath(authoring.item.id)+"/documentation-git-status"));
+  assert(gitReady.blockers.length===0,"Git recording did not recover after direct repair");
+  const sourceProof={pinnedIntake: pinnedIntake.map(row=>({id:row.item.id,schemaId:row.item.schemaId,source:row.source})),originalSource,afterBody,fullSource,currentSource,
+    foreignSourceStatus:foreignSource.status,staleSource,archiveRetained:true,deniedCommitStatus:deniedCommit.status,repairedTarget,gitReady};
+  // Actual stage admission, not a fabricated success from a fixture. Remove
+  // declared authority and prove no Run/IDEA transition, then restore exact bytes.
+  const blocked=await create("Unavailable declared authority");
+  const authorityPath=join(target,"docs/product.md");
+  const authorityBytes=readFileSync(authorityPath);
+  rmSync(authorityPath);
+  let missingAuthorityStatus=0;
+  try{
+    missingAuthorityStatus=(await request("POST",workPath(blocked.id)+"/runs",{mode:"INTERACTIVE"})).status;
+    assert(missingAuthorityStatus>=400&&(await runs(blocked)).length===0&&WorkItemSchema.parse(await json("GET",workPath(blocked.id))).stage==="IDEA",
+      "missing declared authority admitted lifecycle transition");
+    assert((await repositoryStates()).some(row=>row.repositoryRoot===target&&row.status==="READY"),"productive authority failure hid structural project");
+  }finally{writeFileSync(authorityPath,authorityBytes);}
+  let work=WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:project,schemaId:"change-v2",title:"Exact export remediation",concernIds:["shell"]},201));
+  assert(work.stage==="IDEA"&&existsSync(join(target,work.sourcePath)),"intake did not create canonical source");
+  // Run isolated failure-origin probes before the happy chain: a failed
+  // downstream stage must not masquerade as successful baseline reproduction.
+  const providerFailures: Record<string,{run:Run;events:readonly RunEvent[];diagnostics:unknown[];trace:unknown[]}>={};
+  const assertProviderFailure=async(item:WorkItem,run:Run,trace:unknown[]=[],budget=120_000)=>{
+    const failed=await waitRun(item,run,"FAILED",budget);
+    const history=await events(run);
+    const detail=history.find(event=>event.event.tag==="PROVIDER_FAILED");
+    assert(failed.terminalClassification==="PROVIDER_FAILURE"&&detail?.event.tag==="PROVIDER_FAILED"&&detail.event.detail.length>0,
+      "provider-origin failure not durably classified");
+    assert(!history.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED"||event.event.tag==="ARTIFACT_PROPOSAL_CREATED"||event.event.tag==="STAGE_COMPLETED"),
+      "provider failure was misclassified or promoted material");
+    const diagnostics=[];
+    for(const event of history){
+      if(event.event.tag!=="PROVIDER_DIAGNOSTICS_RECORDED")continue;
+      for(const evidence of event.event.evidence){
+        if(!evidence.relativePath.endsWith("/diagnostic.json"))continue;
+        const response=await request("GET","/api/runs/"+run.id+"/evidence?path="+encodeURIComponent(evidence.relativePath));
+        if(!response.ok)throw new Error("missing exact diagnostic evidence");
+        const bytes=new Uint8Array(await response.arrayBuffer());
+        assert("sha256:"+createHash("sha256").update(bytes).digest("hex")===evidence.sha256,"diagnostic evidence hash mismatch");
+        diagnostics.push(ProviderDiagnosticRecordSchema.parse(JSON.parse(new TextDecoder().decode(bytes))));
+      }
+    }
+    return {run:failed,events:history,diagnostics,trace};
+  };
+  const exerciseTransportFault=async(fault:"disconnect"|"stall")=>{
+    const item=await create("Productive "+fault+" certification");
+    const source=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(item.id)+"/source"));
+    const scenario=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],fault});
+    const run=await begin(item);
+    const tracePath=join(scenario.dir,"requests.jsonl");
+    const requestEvidence=await wait("actual fault request",async()=>{
+      if(!existsSync(tracePath))return null;
+      const rows=readFileSync(tracePath,"utf8").trim().split("\n").map(line=>JSON.parse(line));
+      return rows.find(row=>row.kind==="fault-request")??null;
+    });
+    // The one-hour production turn deadline is proved by crossing it with the
+    // in-process daemon clock at the observed fault request. No wall-clock
+    // interval is a pass condition; the terminal classification, provider
+    // interruption and absence of promotion are the behavioral evidence.
+    const realNow=Date.now;
+    let restoreNow:()=>void=()=>{};
+    try{
+      if(fault==="stall"){
+        let clockOffset=0;
+        Date.now=()=>realNow()+clockOffset;
+        restoreNow=()=>{Date.now=realNow;};
+        assert(requestEvidence.fault==="stall"&&typeof requestEvidence.startedAt==="number",
+          "stall fault request was not observed before the clock advance");
+        clockOffset=3_600_001;
+      }
+      const failed=await assertProviderFailure(item,run);
+      assert(failed.diagnostics.length===1&&failed.run.providerSessionId!==null,"fault lacks exact productive session/diagnostic");
+      const diagnostic=ProviderDiagnosticRecordSchema.parse(failed.diagnostics[0]);
+      if(fault==="stall"){
+        assert(diagnostic.outcome==="TIMEOUT"&&diagnostic.failurePhase==="COMPLETION",
+          "production timeout was not the terminal productive failure: "+JSON.stringify(diagnostic));
+      }else{
+        assert(diagnostic.outcome==="TRANSPORT_ERROR"||diagnostic.outcome==="FAILED","disconnect did not cause a productive provider failure");
+        assert(diagnostic.failurePhase==="TRANSPORT"||diagnostic.failurePhase==="PROVIDER","disconnect failure phase differs");
+      }
+      await wait("retired productive provider",async()=>daemon.coordinator.activeProviders.has(run.id)?null:true);
+      const providerRetired=!daemon.coordinator.activeProviders.has(run.id);
+      assert(providerRetired,"fault did not interrupt and retire its productive provider");
+      assert((await runs(item)).length===1,"fault silently retried the stage");
+      const after=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(item.id)+"/source"));
+      assert(after.sha256===source.sha256,"fault changed the canonical source");
+      writeFileSync(join(scenario.dir,"fault-observed"),JSON.stringify({run:failed.run.id,outcome:diagnostic.outcome}));
+      writeFileSync(join(scenario.dir,"settle"),"settle\n");
+      const trace=await settle(scenario);
+      assert(trace.filter(row=>row.kind==="fault-request").length===1,"fault request was not unique");
+      const retryCase=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],finalEvents:[{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Fresh retry after provider fault."}]});
+      const retry=await begin(item);
+      const recovered=await waitRun(item,retry,"WAITING_FOR_INPUT");
+      await settle(retryCase);
+      assert(recovered.id!==failed.run.id&&recovered.providerSessionId!==failed.run.providerSessionId&&(await runs(item)).length===2,"recovery did not use one fresh Run/session");
+      const cancelled=RunSchema.parse(await json("POST","/api/runs/"+retry.id+"/cancel",{}));
+      assert(cancelled.status==="CANCELLED","retry not retired");
+      return {...failed,trace,recovered,cancelled,sourceHash:source.sha256,afterHash:after.sha256,
+        timeoutProof:fault==="stall"?{outcome:diagnostic.outcome,failurePhase:diagnostic.failurePhase,
+          providerRetired,sourceUnchanged:after.sha256===source.sha256,freshRun:recovered.id!==failed.run.id,
+          runCount:(await runs(item)).length}:undefined};
+    }finally{restoreNow();}
+  };
+  if(mode==="--stall-child"){
+    const stall=await exerciseTransportFault("stall");
+    console.log(JSON.stringify({candidate,stall}));
+  }else{
+  if(caseScope==="full"||caseId==="OC-44"){
+    const stall=await exerciseTransportFault("stall");
+    providerFailures["OC-44"]=stall;
+  }
+  if(process.env.ORDER_SKIP_DISCONNECT!=="1"){
+    const disconnect=await exerciseTransportFault("disconnect");
+    providerFailures["OC-43"]=disconnect;
+  }
+  {
+    const item=await create("Productive process startup failure");
+    const name="case-"+crypto.randomUUID(),dir=join(harness,name);mkdirSync(dir);
+    writeFileSync(join(dir,"startup-failure"),"fault\n");
+    writeFileSync(join(harness,"active-case"),name+"\n");
+    const run=await begin(item);
+    const failed=await assertProviderFailure(item,run);
+    assert(failed.run.providerSessionId===null,"failed startup bound a session");
+    assert(!existsSync(join(dir,"requests.jsonl")),"startup fault reached the model");
+    providerFailures["OC-41"]=failed;
+    rmSync(join(harness,"active-case"));
+  }
+  {
+    // Model-binding fault: the real provider becomes ready but the model Order
+    // attempts to bind has been removed from the configured catalogue.
+    const item=await create("Productive model binding failure");
+    const name="case-"+crypto.randomUUID(),dir=join(harness,name);mkdirSync(dir);
+    writeFileSync(join(dir,"binding-failure"),"fault\n");
+    writeFileSync(join(harness,"active-case"),name+"\n");
+    const run=await begin(item);
+    const failed=await assertProviderFailure(item,run);
+    assert(failed.run.providerSessionId===null,"failed model binding bound a session");
+    assert(!existsSync(join(dir,"requests.jsonl")),"model binding fault reached the model");
+    assert(failed.events.some(event=>event.event.tag==="PROVIDER_FAILED"&&
+      /model is unavailable|model binding/i.test(event.event.detail)),"model binding origin not preserved");
+    providerFailures["OC-42"]=failed;
+    rmSync(join(harness,"active-case"));
+  }
+  {
+    const item=await create("Exhausted provider format repair");
+    const scenario=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],
+      forbiddenContext:[dependencyMarker],steps:[],rawOutput:"not an event array",
+      continuations:[{prompt:"Re-encode the immediately preceding answer without changing its meaning.",
+        forbiddenContext:[],steps:[],rawOutput:"still not an event array"}]});
+    const run=await begin(item);
+    const failed=await assertProviderFailure(item,run);
+    const trace=await settle(scenario);
+    assert(trace.filter(entry=>entry.kind==="normal").length===2,"format repair did not have exactly two model exchanges");
+    assert(failed.diagnostics.length===1,"missing canonical failed-turn diagnostic");
+    providerFailures["OC-45"]={...failed,trace};
+  }
+  stopAt("provider",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),providerFailures});
+  const stageResults=[];
+  for(const stage of ["R1","R2","DESIGN","PLAN","R3"] as const){
+    const path=sources.workItemDocumentPath("docs/order/work-items",work.id,stage);
+    const markdown=stageMarkdown(stage);
+    const layer=stage==="R1"?"P1":stage==="R2"?"P3":stage==="DESIGN"?"P6":"P7";
+    const proposal=[{tag:"AGENT_MESSAGE_FINAL",text:"Review the exact proposed "+stage+" artifact",evidence:[]},
+      {tag:"ARTIFACT_PROPOSAL_CREATED",targetPath:path,baseSha256:null,role:stage,authorityLayer:layer,unifiedDiff:patchFor(path,markdown),rationale:"Exact stage fixture"}];
+    const requiredContext=["Order authority (read-only):","GW-DOC-LIFECYCLE-CONTEXT-V2",sourceMarker,productMarker];
+    const firstTurn={
+      prompt:"Order lifecycle stage: "+stage,requiredContext,forbiddenContext:[dependencyMarker],
+      steps:stage==="R1"?[
+        {tool:"read",input:{path:"AGENTS.md"},required:[sourceMarker],forbidden:[]},
+        {tool:"read",input:{path:ignored},required:["File not found"],forbidden:[dependencyMarker]},
+      ]:[],
+      finalEvents:stage==="R1"?[{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Confirm the intended export."}]:proposal,
+      continuations:stage==="R1"?[{prompt:"Human input: Confirm export value 2.",requiredContext,forbiddenContext:[dependencyMarker],steps:[],finalEvents:proposal}]:[],
+    };
+    const proposalCase=launch(firstTurn);
+    const proposing=await begin(work);
+    assert(proposing.stage===stage,"wrong owning stage");
+    let initialSession:string|null=null;
+    if(stage==="R1"){
+      const waiting=await waitRun(work,proposing,"WAITING_FOR_INPUT");
+      initialSession=waiting.providerSessionId;
+      const question=await waitEvent(work,proposing,"HUMAN_INPUT_REQUESTED");
+      assert(initialSession!==null,"Research did not bind a provider session");
+      const received=await input(proposing,"Confirm export value 2.",question.id);
+      assert(received.event.tag==="HUMAN_INPUT_RECEIVED","human input was not persisted");
+    }
+    const proposed=await waitEvent(work,proposing,"ARTIFACT_PROPOSAL_CREATED");
+    const proposalTrace=await settle(proposalCase);
+    const current=await currentRun(work,proposing);
+    assert(current.providerSessionId!==null&&(initialSession===null||initialSession===current.providerSessionId),"same-context continuation did not retain exact session");
+    assert(!existsSync(join(target,path)),"proposal mutated canonical document before adoption");
+    const baseResult=await request("GET","/api/run-events/"+proposed.id+"/proposal-target");
+    assert(baseResult.status===200&&(await baseResult.text())==="","absent proposal target did not prove absence");
+    const adopted=ArtifactRefSchema.parse(await json("POST","/api/run-events/"+proposed.id+"/adopt",{}));
+    assert(adopted.sha256===hash(markdown)&&readFileSync(join(target,path),"utf8")===markdown,"adopted bytes differ from controlled proposal");
+    const disposition=await waitEvent(work,proposing,"ARTIFACT_PROPOSAL_DISPOSITIONED");
+    assert(disposition.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED"&&disposition.event.adoptedArtifactRefId===adopted.id,"wrong adoption lineage");
+    // Adoption changed project material; the old session must not silently
+    // continue. Close it through the actual stale/precondition reaction.
+    if(stage==="R1"){
+      await input(proposing,"Continue after canonical adoption.",null);
+      const failed=await waitRun(work,proposing,"FAILED");
+      assert(failed.terminalClassification==="PRECONDITION_FAILED","adoption did not invalidate old STAGE session");
+      assert((await events(proposing)).some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED"),"stale continuation lacks durable cause");
+    }else{
+      const cancelled=RunSchema.parse(await json("POST","/api/runs/"+proposing.id+"/cancel",{}));
+      assert(cancelled.status==="CANCELLED","proposal session was not explicitly closed");
+    }
+    work=WorkItemSchema.parse(await json("GET",workPath(work.id)));
+    const completion=StageCompletionSchema.parse({stage,outcome:stage==="R1"?"CONFIRMED":stage==="R3"?"READY_FOR_SIGNOFF":"ACCEPTED"});
+    const completeCase=launch({prompt:"Order lifecycle stage: "+stage,requiredContext,forbiddenContext:[dependencyMarker],steps:[],
+      completion:{completion,path,sha256:adopted.sha256}});
+    const completing=await begin(work);
+    const completed=await waitRun(work,completing,"COMPLETED");
+    const completionTrace=await settle(completeCase);
+    const history=await events(completing);
+    assert(completed.providerSessionId!==null&&completed.providerSessionId!==current.providerSessionId,"new Run did not get a new productive session");
+    assert(history.some(event=>event.event.tag==="CONFORMANCE_PASSED"&&event.event.outputArtifactRefIds.includes(adopted.id)),"actual conformance did not bind adopted output");
+    assert(history.some(event=>event.event.tag==="STAGE_COMPLETED"&&event.event.completion.stage===stage),"actual completion absent");
+    work=WorkItemSchema.parse(await json("GET",workPath(work.id)));
+    const next={R1:"R2",R2:"DESIGN",DESIGN:"PLAN",PLAN:"R3",R3:"AWAITING_SIGNOFF"}[stage];
+    assert(work.stage===next,"actual lifecycle promotion failed");
+    stageResults.push({stage,next,proposing:current,completed,adopted,proposalTrace,completionTrace,history});
+  }
+  stopAt("stage",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),stageResults});
+  assert(work.stage==="AWAITING_SIGNOFF","productive chain did not reach signoff");
+  const documentation=WorkItemDocumentationGitStatusSchema.parse(await json("GET",workPath(work.id)+"/documentation-git-status"));
+  assert(documentation.blockers.length===0,"canonical documentation Git admission blocked");
+  const commitPath=workPath(work.id)+"/documentation-commit";
+  const commitInput={expectedHeadCommit:documentation.headCommit,
+    expectedPaths:documentation.paths.map(path=>({repositoryPath:path.repositoryPath,sha256:path.workingTreeSha256}))};
+  const unrelatedPath="docs/unrelated-staged.md";
+  writeFileSync(join(target,unrelatedPath),"Independent staged content\n");
+  command(target,["git","add","--",unrelatedPath]);
+  const unrelatedIndexBefore=command(target,["git","ls-files","--stage","--",unrelatedPath]);
+  const deniedStaleHead=await request("POST",commitPath,{...commitInput,expectedHeadCommit:"0".repeat(40)});
+  assert(deniedStaleHead.status>=400&&command(target,["git","rev-parse","HEAD"])===documentation.headCommit,
+    "stale Git HEAD command admitted");
+  const recorded=WorkItemDocumentationCommitSchema.parse(await json("POST",commitPath,commitInput));
+  const gitAuthor=command(target,["git","show","-s","--format=%an%n%ae",recorded.gitCommit]).split("\n");
+  const committedPaths=command(target,["git","show","--format=","--name-only",recorded.gitCommit]).split("\n").filter(Boolean).sort();
+  const unrelatedIndexAfter=command(target,["git","ls-files","--stage","--",unrelatedPath]);
+  assert(gitAuthor[0]==="Order certification"&&gitAuthor[1]==="certification@example.invalid"&&
+    JSON.stringify(committedPaths)===JSON.stringify([...recorded.repositoryPaths].sort())&&
+    unrelatedIndexBefore!==""&&unrelatedIndexAfter===unrelatedIndexBefore&&!committedPaths.includes(unrelatedPath),
+    "documentation commit attribution or independent staged custody differs");
+  const gitProof={documentation,recorded,gitAuthor,committedPaths,unrelatedIndexBefore,unrelatedIndexAfter,deniedStaleHead:deniedStaleHead.status};
+  command(target,["git","reset","--",unrelatedPath]);rmSync(join(target,unrelatedPath));
+  const signoff=SignoffPackageSchema.parse(await json("GET",workPath(work.id)+"/signoff-package"));
+  assert(signoff.baselineCommit===recorded.gitCommit,"signoff did not bind actual documentation Git commit");
+  const prospectivePath=workPath(work.id)+"/signoff-package/artifacts?expectedPackageHash=";
+  const prospective=ArtifactRefSchema.array().parse(await json("GET",prospectivePath+encodeURIComponent(signoff.packageHash)));
+  const wrongProspective=await request("GET",prospectivePath+encodeURIComponent(hash("wrong")));
+  const wrongSignoff=await request("POST",workPath(work.id)+"/signoff",{expectedPackageHash:hash("wrong"),approvedBy:"certification operator"});
+  assert(wrongProspective.status>=400&&wrongSignoff.status>=400&&ApprovalSchema.array().parse(await json("GET",workPath(work.id)+"/approvals")).length===0,
+    "stale signoff package produced an Approval");
+  const approval=ApprovalSchema.parse(await json("POST",workPath(work.id)+"/signoff",{expectedPackageHash:signoff.packageHash,approvedBy:"certification operator"}));
+  const tasks=ExecutionTaskSchema.array().parse(await json("GET",workPath(work.id)+"/tasks"));
+  assert(approval.packageHash===signoff.packageHash&&tasks.length===1&&tasks[0]!.planTaskId==="T1","actual signed execution-task materialization differs");
+  const task=tasks[0]!;
+  const approvalPath=workPath(work.id)+"/approvals/"+approval.id+"/artifacts";
+  const currentApproval=ApprovalSchema.parse(await json("GET",workPath(work.id)+"/current-approval"));
+  const approvalHistory=ApprovalSchema.array().parse(await json("GET",workPath(work.id)+"/approvals"));
+  const closure=ArtifactRefSchema.array().parse(await json("GET",approvalPath));
+  const criteria=ArtifactRefSchema.array().parse(await json("GET",approvalPath+"?taskId="+task.id+"&acceptanceRef=GW-FR-CERTIFICATION"));
+  const invalidCriterion=await request("GET",approvalPath+"?taskId="+task.id+"&acceptanceRef=FOREIGN-CRITERION");
+  const foreignApproval=await request("GET",workPath(blocked.id)+"/approvals/"+approval.id+"/artifacts");
+  const incompleteQuery=await request("GET",approvalPath+"?taskId="+task.id);
+  const identity=(rows:readonly {id:string}[])=>rows.map(row=>row.id).sort().join("\n");
+  assert(currentApproval.id===approval.id&&approvalHistory.length===1&&approvalHistory[0]!.id===approval.id&&
+    identity(closure)===identity(prospective)&&criteria.length===1&&criteria[0]!.repositoryPath==="docs/product.md"&&closure.some(row=>row.id===criteria[0]!.id)&&
+    [invalidCriterion,foreignApproval,incompleteQuery].every(response=>response.status>=400),"signed closure/criterion identity or denial failed");
+  const currentDocuments=ArtifactRefSchema.array().parse(await json("GET",workPath(work.id)+"/lifecycle-artifacts"));
+  const allDocuments=ArtifactRefSchema.array().parse(await json("GET",workPath(work.id)+"/artifacts"));
+  for(const {adopted} of stageResults){
+    assert(currentDocuments.some(row=>row.id===adopted.id)&&allDocuments.some(row=>row.id===adopted.id),
+      "adopted lifecycle document missing from canonical observations");
+    const content=await request("GET","/api/artifacts/"+adopted.id+"/content");
+    assert(content.status===200&&hash(await content.text())===adopted.sha256,"exact artifact content differs");
+  }
+  const approvalProof={currentApproval,approvalHistory,prospective,closure,criteria,wrongProspective:wrongProspective.status,wrongSignoff:wrongSignoff.status,
+    invalidCriterion:invalidCriterion.status,foreignApproval:foreignApproval.status,incompleteQuery:incompleteQuery.status};
+  stopAt("git",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),stageResults,
+    sourceProof,gitProof,signoff,approval,approvalProof,tasks,currentDocuments,allDocuments});
+  // Only an identity whose proposition declares execution evidence runs this
+  // phase. The locals are hoisted so the full lifecycle payload can still read
+  // them after the scoped block; case-local scopes unwind before the block.
+  let accepted:any,actor:any,allExecutionHistory:any,copy:any,duplicateAccept:any;
+  let executionPayload:any,executionTraces:any,finalQaHistory:any,finalQaSequence:any;
+  let finalWork:any,firstTick:any,member:any,premature:any,qaBase:any,qaExpected:any;
+  let qaTick:any,qaTrace:any,report:any,stages:any,staleQaObservation:any,staleSubmit:any;
+  let executionEvidence:Record<string,unknown>|undefined;
+  if(caseScope==="full"||caseScope==="execution"){
+  const edit=(from:number,to:number)=>({tool:"edit",input:{path:"src/value.ts",oldString:"export const value = "+from+";",newString:"export const value = "+to+";"},required:["Edited"],forbidden:[]});
+  const readValue=(value:number)=>({tool:"read",input:{path:"src/value.ts"},required:["export const value = "+value+";"],forbidden:[]});
+  const message=(text:string)=>({tag:"AGENT_MESSAGE_FINAL",text,evidence:[]});
+  const pass={tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[]};
+  const executionCase=(role:"BUILDER"|"REMEDIATOR"|"REVIEWER",steps:unknown[],finalEvents:unknown[],continuations:unknown[]=[])=>launch({
+    role,task,prompt:"Order execution role: "+role,requiredContext:[productMarker],forbiddenContext:[dependencyMarker],steps,finalEvents,continuations,
+  },true);
+  const builder=executionCase("BUILDER",[readValue(1),edit(1,2)],[{tag:"GATE_CHECKPOINT_REQUESTED",gateId:"test"}],[
+    {prompt:"Coordinator checkpoint result:",requiredContext:["GATE_PASSED"],forbiddenContext:[dependencyMarker],steps:[edit(2,3)],finalEvents:[message("Candidate prepared for independent validation.")]},
+  ]);
+  const remediator=executionCase("REMEDIATOR",[readValue(3),edit(3,2)],[message("Corrected the proven test failure.")]);
+  const reviewer=executionCase("REVIEWER",[readValue(2),
+    {tool:"edit",input:{path:"src/value.ts",oldString:"export const value = 2;",newString:"export const value = 99;"},required:["Permission denied"],forbidden:[]}],[pass]);
+  const tick=async()=>{
+    const response=await request("POST","/api/tick",{},{Authorization:"Bearer "+token});
+    if(response.status!==200)throw new Error("Actual execution tick failed: "+await response.text());
+    return response.json();
+  };
+  const firstTick=await tick();
+  const executionTraces=await Promise.all([builder,remediator,reviewer].map(settle));
+  const executionRuns=(await runs(work)).filter(run=>run.executionTaskId===task.id);
+  const executionHistory=await Promise.all(executionRuns.map(async run=>({run,events:await events(run)})));
+  for(const row of executionHistory){
+    for(const event of row.events){
+      const payload=event.event;
+      if(payload.tag==="CANDIDATE_STATE_RECORDED"){
+        const response=await request("GET","/api/runs/"+row.run.id+"/evidence?path="+encodeURIComponent(payload.patch.relativePath));
+        if(!response.ok)throw new Error("Actual candidate patch evidence not readable");
+        const bytes=await response.arrayBuffer();
+        assert("sha256:"+createHash("sha256").update(new Uint8Array(bytes)).digest("hex")===payload.patch.sha256,"Candidate patch evidence hash mismatch");
+        assert(JSON.stringify(payload.changedPaths)===JSON.stringify(["src/value.ts"]),"Candidate changed paths exceeded signed scope");
+      }
+    }
+  }
+  assert(executionHistory.some(row=>row.run.role==="BUILDER"&&row.events.some(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="test")),"real signed checkpoint missing");
+  assert(executionHistory.some(row=>row.run.role==="REVIEWER"&&row.events.some(event=>event.event.tag==="VALIDATION_FAILED"&&event.event.stage==="V3"&&event.event.classification==="TEST_FAILURE")),"actual V3 test failure missing");
+  const finalReviewer=executionHistory.findLast(row=>row.run.role==="REVIEWER"&&row.run.terminalClassification==="CANDIDATE_DONE");
+  if(!finalReviewer)throw new Error("Missing final independent review");
+  const member=finalReviewer.events.find(event=>event.event.tag==="CANDIDATE_RECORDED");
+  if(member?.event.tag!=="CANDIDATE_RECORDED")throw new Error("Missing final candidate proof");
+  const governanceGate=finalReviewer.events.find(event=>event.event.tag==="GATE_PASSED"&&event.event.gateId==="architecture");
+  assert(governanceGate!==undefined,"V5 actual governance fitness gate was not executed");
+  const minimumChange=finalReviewer.events.find(event=>event.event.tag==="REVIEW_PASSED");
+  assert(minimumChange?.event.tag==="REVIEW_PASSED"&&minimumChange.event.minimumChange==="MINIMUM_SUFFICIENT","V6 explicit minimum-change result missing");
+  const validationIds=member.event.validationEventIds;
+  const stages=validationIds.map(id=>{
+    const event=finalReviewer.events.find(value=>value.id===id)?.event;
+    if(event?.tag!=="VALIDATION_PASSED")throw new Error("Invalid candidate validation binding");
+    return event.stage;
+  });
+  assert(JSON.stringify(stages)===JSON.stringify(["V0","V1","V2","V3","V4","V5","V6","V7"]),"final V0-V7 proof incomplete");
+  const qaBase=workPath(work.id)+"/approvals/"+approval.id;
+  const qaHistory=async()=>CandidateReviewEventSchema.array().parse(await json("GET",qaBase+"/qa-events"));
+  const opened=(await qaHistory())[0];
+  if(opened?.event.tag!=="OPENED")throw new Error("Candidate acceptance round not opened");
+  const qaExpected={expectedCandidateHash:opened.event.candidateHash,expectedReviewSequence:opened.sequence};
+  const copy=await json("POST",qaBase+"/qa/prepare-test-copy",{...qaExpected,taskId:task.id,candidateEventId:member.id});
+  if(typeof copy!=="string")throw new Error("Invalid test copy result");
+  assert(copy!==target&&readFileSync(join(copy,"src/value.ts"),"utf8")==="export const value = 2;\n","actual candidate replay failed");
+  assert(readFileSync(join(target,"src/value.ts"),"utf8")==="export const value = 1;\n","canonical target was mutated");
+  const actor="certification operator";
+  const report=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/report",{...qaExpected,actor,taskId:task.id,candidateEventId:member.id,acceptanceRefs:["GW-FR-CERTIFICATION"],expected:"The export is 2",observed:"Operator requests independent reproduction of a suspected incorrect export",reproduction:"Read src/value.ts in the isolated candidate",impact:"Signed export criterion",evidence:[]}));
+  const premature=await request("POST",qaBase+"/qa/accept",{...qaExpected,expectedReviewSequence:report.sequence,actor});
+  assert(premature.status>=400,"unresolved finding did not block acceptance");
+  const staleSubmit=await request("POST",qaBase+"/qa/submit",{...qaExpected,actor,findingIds:[report.id]});
+  assert(staleSubmit.status>=400,"stale QA sequence was admitted");
+  const submitted=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/submit",{...qaExpected,expectedReviewSequence:report.sequence,actor,findingIds:[report.id]}));
+  const qaReviewer=executionCase("REVIEWER",[readValue(2)],[{...pass,qaAssessments:[{findingId:report.id,verdict:"NOT_REPRODUCED",rationale:"Read exact replay: export is 2; signed test passes.",evidence:[]}]}]);
+  const qaTick=await tick();
+  const qaTrace=await settle(qaReviewer);
+  const round=(await qaHistory()).findLast(event=>event.event.tag==="REVIEW_COMPLETED");
+  if(round?.event.tag!=="REVIEW_COMPLETED"||round.event.submissionId!==submitted.id)throw new Error("Missing exact completed QA round");
+  const resolved=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/disposition",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:round.sequence,actor,findingId:report.id,outcome:"RESOLVED",rationale:"Independent reproduction confirmed the signed export",followupWorkItemId:null,withdrawalAttestation:null}));
+  const accepted=CandidateReviewEventSchema.parse(await json("POST",qaBase+"/qa/accept",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:resolved.sequence,actor}));
+  const finalWork=WorkItemSchema.parse(await json("GET",workPath(work.id)));
+  assert(finalWork.stage==="COMPLETE"&&accepted.event.tag==="ACCEPT","actual acceptance did not finalize WorkItem");
+  const finalQaHistory=await qaHistory();
+  const finalQaSequence=finalQaHistory.at(-1)!.sequence;
+  const exactQaHistory=CandidateReviewEventSchema.array().parse(await json("GET",qaBase+"/qa-events?expectedReviewSequence="+finalQaSequence));
+  const staleQaObservation=await request("GET",qaBase+"/qa-events?expectedReviewSequence="+(finalQaSequence-1));
+  assert(JSON.stringify(exactQaHistory)===JSON.stringify(finalQaHistory)&&staleQaObservation.status>=400,"QA observation identity not enforced");
+  const duplicateAccept=await request("POST",qaBase+"/qa/accept",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:resolved.sequence,actor});
+  assert(duplicateAccept.status>=400&&JSON.stringify(await qaHistory())===JSON.stringify(finalQaHistory),"duplicate acceptance changed history");
+  const allExecutionHistory=await Promise.all((await runs(work)).filter(run=>run.executionTaskId===task.id).map(async run=>({run,events:await events(run)})));
+  const executionPayload={firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,
+    qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,
+    duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),
+    targetValue:readFileSync(join(target,"src/value.ts"),"utf8")};
+  stopAt("execution",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),stageResults,
+    sourceProof,gitProof,signoff,approval,approvalProof,tasks,currentDocuments,allDocuments,
+    execution:executionPayload,staleQaObservation:staleQaObservation.status});
+  executionEvidence={accepted,actor,allExecutionHistory,copy,duplicateAccept,executionPayload,executionTraces,
+    finalQaHistory,finalQaSequence,finalWork,firstTick,member,premature,qaBase,qaExpected,qaTick,qaTrace,
+    report,stages,staleQaObservation,staleSubmit};
+  }
+  if(executionEvidence!==undefined){
+    ({accepted,actor,allExecutionHistory,copy,duplicateAccept,executionPayload,executionTraces,
+      finalQaHistory,finalQaSequence,finalWork,firstTick,member,premature,qaBase,qaExpected,qaTick,qaTrace,
+      report,stages,staleQaObservation,staleSubmit}=executionEvidence);
+  }
+  const failureCases:Record<string,{run:Run;events:readonly RunEvent[];responseStatus?:number}>={};
+  const failure=(async(item:WorkItem,run:Run,id:string,responseStatus?:number)=>{
+    const failed=await waitRun(item,run,"FAILED");
+    const history=await events(run);
+    assert(failed.terminalClassification==="PRECONDITION_FAILED"&&history.some(event=>event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")&&!history.some(event=>event.event.tag==="PROVIDER_FAILED"),"incorrect local failure origin "+id);
+    failureCases[id]={run:failed,events:history,responseStatus};
+  });
+  // Independent canonical source/workspace failures, after successful end-to-end acceptance.
+  const unresolved=await create("Unresolved project instruction");
+  mkdirSync(join(target,"unresolved"));
+  writeFileSync(join(target,"unresolved/AGENTS.md"),"# Unresolved project instructions\n");
+  try{await failure(unresolved,await begin(unresolved),"OC-37");}finally{rmSync(join(target,"unresolved"),{recursive:true,force:true});}
+  const occupied=await create("Unavailable materialization root");
+  const workspaceRoot=runtime.statePaths(state).workspaces,workspaceBackup=workspaceRoot+"-certification-backup";
+  renameSync(workspaceRoot,workspaceBackup);writeFileSync(workspaceRoot,"occupied");
+  try{await failure(occupied,await begin(occupied),"OC-38");assert(readFileSync(workspaceRoot,"utf8")==="occupied","materialization overwrote occupied root");}
+  finally{rmSync(workspaceRoot);renameSync(workspaceBackup,workspaceRoot);}
+  const escape=await create("Escaping instruction symlink");
+  mkdirSync(join(target,"escape"));
+  const outside=join(root,"outside-AGENTS.md");writeFileSync(outside,"# External instructions\n");
+  symlinkSync(outside,join(target,"escape/AGENTS.md"));
+  try{await failure(escape,await begin(escape),"OC-39");}finally{rmSync(join(target,"escape"),{recursive:true,force:true});}
+  // The queue is reserved for the exact execution roles above; STAGE again
+  // selects an isolated single provider case.
+  assert(readFileSync(join(harness,"case-queue"),"utf8")==="","unexpected unused execution scenario");
+  rmSync(join(harness,"case-queue"));
+  const waitingCase=()=>launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],finalEvents:[{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Confirm current canonical facts."}]});
+  const waiting=async(title:string)=>{
+    const item=await create(title),scenario=waitingCase(),run=await begin(item);
+    const active=await waitRun(item,run,"WAITING_FOR_INPUT");
+    const question=await waitEvent(item,run,"HUMAN_INPUT_REQUESTED");
+    await settle(scenario);return {item,run:active,question};
+  };
+  const drift=await waiting("Tracked source changes during interactive Research");
+  const valuePath=join(target,"src/value.ts"),valueBefore=readFileSync(valuePath,"utf8");
+  writeFileSync(valuePath,"export const value = 44;\n");
+  try{const response=await request("POST","/api/runs/"+drift.run.id+"/input",{text:"Continue",requestEventId:drift.question.id});await failure(drift.item,drift.run,"OC-48",response.status);}
+  finally{writeFileSync(valuePath,valueBefore);}
+  const instructionDrift=await waiting("Project instruction changes during Research");
+  const instructionPath=join(target,"AGENTS.md"),instructionBefore=readFileSync(instructionPath,"utf8");
+  writeFileSync(instructionPath,instructionBefore+"\nNew canonical project constraint.\n");
+  try{const response=await request("POST","/api/runs/"+instructionDrift.run.id+"/input",{text:"Continue",requestEventId:instructionDrift.question.id});await failure(instructionDrift.item,instructionDrift.run,"OC-49",response.status);}
+  finally{writeFileSync(instructionPath,instructionBefore);}
+  // Two real saved simulated credentials; only the actual Order command
+  // may switch their selected identity during the certification exercise.
+  const secondaryControl=await op.startOpenCodeAccountControl(state,env);
+  try{
+    await secondaryControl.client.credential.create({
+      integrationID:"opencode",label:"certification secondary",value:{
+        type:"oauth",methodID:"device",refresh:"order-secondary-refresh",access:"order-secondary-access",
+        expires:Date.now()+86_400_000,metadata:{orgName:"Secondary certification",server:simulationConsoleServer},
+      },activate:false,
+    });
+  }finally{await op.stopOpenCodeAccountControl(secondaryControl);}
+  const restart=await waiting("Research interrupted by daemon restart");
+  const sourceBeforeActive=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(restart.item.id)+"/source"));
+  const configBeforeActive=await configState();
+  const activeSourceDenials=await Promise.all([
+    request("PUT",workPath(restart.item.id)+"/source",{expectedSha256:sourceBeforeActive.sha256,markdown:sourceBeforeActive.markdown+"\nDenied edit.\n"}),
+    request("PUT",workPath(restart.item.id)+"/source/body",{expectedSha256:sourceBeforeActive.sha256,bodyMarkdown:sourceBeforeActive.bodyMarkdown+"\nDenied edit.\n"}),
+    request("PATCH",workPath(restart.item.id)+"/title",{expectedSourceSha256:sourceBeforeActive.sha256,title:"Denied title"}),
+    request("PATCH",workPath(restart.item.id)+"/archive",{expectedArchived:false,archived:true}),
+  ]).then(rows=>rows.map(response=>response.status));
+  const activeSettingsDenials=await Promise.all([
+    request("PUT","/api/settings/model",{expectedConfigSha256:configBeforeActive.sha256,model:{providerID:"simulation",id:"different-model"}}),
+    request("PUT","/api/settings/reference-roots",{expectedConfigSha256:configBeforeActive.sha256,referenceRoots:[refs]}),
+    request("POST","/api/settings/repositories/disconnect",{repositoryRoot:target,expectedConfigSha256:configBeforeActive.sha256}),
+  ]).then(rows=>rows.map(response=>response.status));
+  const sourceAfterActive=WorkItemSourceSnapshotSchema.parse(await json("GET",workPath(restart.item.id)+"/source"));
+  const configAfterActive=await configState();
+  assert(activeSourceDenials.every(status=>status>=400)&&sourceAfterActive.sha256===sourceBeforeActive.sha256&&
+    readFileSync(join(target,sourceBeforeActive.path),"utf8")===sourceBeforeActive.markdown,"active Run admitted source mutation");
+  assert(activeSettingsDenials.every(status=>status>=400)&&configAfterActive.sha256===configBeforeActive.sha256,
+    "active Run admitted configuration mutation");
+  const activeMutationProof={sourceBeforeActive,sourceAfterActive,configBeforeActive,configAfterActive,activeSourceDenials,activeSettingsDenials};
+  const accountState=async()=>OpenCodeAccountStateSchema.parse(await json("GET","/api/opencode/accounts"));
+  const blockedAccounts=await accountState();
+  assert(blockedAccounts.activeAccountId!==null&&blockedAccounts.mutationBlockers.includes("ACTIVE_RUN"),"account mutation guard missing");
+  const accountId=blockedAccounts.activeAccountId!;
+  const secondaryAccount=blockedAccounts.accounts.find(account=>account.label==="certification secondary");
+  assert(secondaryAccount!==undefined&&!secondaryAccount.active,"secondary credential not inactive");
+  const secondaryUrl="/api/opencode/accounts/"+encodeURIComponent(secondaryAccount.id);
+  const boundBefore=daemon.coordinator.activeProviders.get(restart.run.id)?.trustedAccountId;
+  assert(boundBefore===accountId,"active productive session was not bound to the selected credential");
+  const accountUrl="/api/opencode/accounts/"+encodeURIComponent(accountId);
+  const activeRejections=await Promise.all([
+    request("POST",secondaryUrl+"/activate",{expectedActiveAccountId:accountId}),
+    request("DELETE",accountUrl,{expectedActiveAccountId:accountId}),
+    request("POST","/api/opencode/accounts/login",{label:"Blocked account"}),
+    request("PATCH",accountUrl,{label:"Blocked rename"}),
+  ]).then(responses=>Promise.all(responses.map(async response=>{
+    const failure=z.object({code:z.string(),message:z.string()}).parse(await response.json());
+    assert(response.status===409&&failure.code==="CURRENT_STATE_CONFLICT"&&failure.message.includes("ACTIVE_RUN"),"active account mutation bypassed its owner");
+    return response.status;
+  })));
+  assert(activeRejections.length===4,"active Run rejection proof incomplete");
+  assert((await accountState()).activeAccountId===accountId&&
+    daemon.coordinator.activeProviders.get(restart.run.id)?.trustedAccountId===boundBefore,
+    "blocked mutation altered active integration");
+  await daemon.stop();daemon=await server.startOrderDaemon(env);
+  const openedAgain=await request("POST","/api/auth/connect-token",{},{Authorization:"Bearer "+token});
+  if(openedAgain.status!==200)throw new Error("Restart token admission failed");
+  const minted=await openedAgain.json() as {token:string};
+  const reconnected=await fetch(base+"/connect?token="+encodeURIComponent(minted.token),{redirect:"manual"});
+  assert(reconnected.status===303,"Restart browser bootstrap failed");cookie=reconnected.headers.get("set-cookie")?.split(";")[0]??"";
+  const interrupted=await waitRun(restart.item,restart.run,"FAILED");
+  const interruptedEvents=await events(restart.run);
+  assert(interrupted.terminalClassification==="COORDINATOR_INTERRUPTED"&&!interruptedEvents.some(event=>event.event.tag==="PROVIDER_FAILED"),"restart misclassified interrupted Run");
+  const retryCase=waitingCase(),retryRun=await begin(restart.item);
+  const retry=await waitRun(restart.item,retryRun,"WAITING_FOR_INPUT");await settle(retryCase);
+  assert(retry.id!==restart.run.id&&retry.providerSessionId!==restart.run.providerSessionId,"restart reused lost Run/session");
+  await json("POST","/api/runs/"+retry.id+"/cancel",{});
+  const switched=OpenCodeAccountStateSchema.parse(await json("POST",secondaryUrl+"/activate",{expectedActiveAccountId:accountId}));
+  assert(switched.activeAccountId===secondaryAccount.id,"actual saved-account selection failed");
+  const switchedRun=await waiting("Research under newly selected Console identity");
+  const boundAfter=daemon.coordinator.activeProviders.get(switchedRun.run.id)?.trustedAccountId;
+  assert(boundAfter===secondaryAccount.id&&switchedRun.run.providerSessionId!==retry.providerSessionId,
+    "later Run did not use newly selected integration");
+  await json("POST","/api/runs/"+switchedRun.run.id+"/cancel",{});
+  const restoredSelection=OpenCodeAccountStateSchema.parse(await json("POST",accountUrl+"/activate",{expectedActiveAccountId:secondaryAccount.id}));
+  assert(restoredSelection.activeAccountId===accountId,"original selected credential not restored");
+  await json("DELETE",secondaryUrl,{expectedActiveAccountId:accountId});
+  // Actual account-control startup failure must affect the control request,
+  // not create a productive Run or classify repository instructions as faulty.
+  const runsBeforeControlFailure=JSON.stringify(await runs(restart.item));
+  writeFileSync(join(harness,"account-control-failure"),"fault\n");
+  let controlFailureStatus:number;
+  let controlFailureBody:string;
+  let observationFailureReadiness:ReturnType<typeof InstallationReadinessSchema.parse>;
+  try{
+    const response=await request("GET","/api/opencode/accounts");
+    controlFailureStatus=response.status;controlFailureBody=await response.text();
+    const failure=z.object({code:z.string(),message:z.string()}).parse(JSON.parse(controlFailureBody));
+    assert(controlFailureStatus===409&&failure.code==="CURRENT_STATE_CONFLICT"&&/OpenCode (exited|stdout closed|server readiness|startup)/.test(failure.message),"account control fault mislabeled as project admission");
+    observationFailureReadiness=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
+    assert(!observationFailureReadiness.ready&&observationFailureReadiness.blockers.includes("OPENCODE_ACCOUNT_OBSERVATION_FAILED")&&!observationFailureReadiness.blockers.includes("OPENCODE_ACCOUNT_REQUIRED")&&!observationFailureReadiness.blockers.includes("MODEL_INVALID"),"account observation failure confused with absent prerequisites");
+    assert(JSON.stringify(await runs(restart.item))===runsBeforeControlFailure,"account control fault mutated Run history");
+  }finally{rmSync(join(harness,"account-control-failure"));}
+  assert((await accountState()).activeAccountId===accountId,"account control did not recover exact selected identity");
+  const renamed=OpenCodeAccountStateSchema.parse(await json("PATCH",accountUrl,{label:"Certification renamed"}));
+  assert(renamed.accounts.some(account=>account.id===accountId&&account.label==="Certification renamed"),"actual account rename failed");
+  const accountWorkspace=join(state,"opencode","account-control");
+  const accountWorkspacePaths=readdirSync(accountWorkspace,{recursive:true}).map(String);
+  assert(!accountWorkspacePaths.some(path=>path.endsWith("AGENTS.md")),"account workspace contains project instructions");
+  const accountControlWorkspaces=readFileSync(join(harness,"account-control-workspaces"),"utf8").trim().split("\n");
+  assert(accountControlWorkspaces.length>0&&accountControlWorkspaces.every(path=>path===accountWorkspace),
+    "account-control process was launched outside its private workspace");
+  const removed=OpenCodeAccountStateSchema.parse(await json("DELETE",accountUrl,{expectedActiveAccountId:accountId}));
+  assert(removed.activeAccountId===null&&removed.accounts.length===0,"actual account removal failed");
+  const unready=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
+  assert(!unready.ready&&unready.blockers.includes("OPENCODE_ACCOUNT_REQUIRED"),"missing account readiness not exposed");
+  const missingAccount=await create("Research without ready Console account");
+  const missingAccountResponse=await request("POST",workPath(missingAccount.id)+"/runs",{mode:"INTERACTIVE"});
+  const missingAccountFailure=z.object({code:z.string(),message:z.string()}).parse(await missingAccountResponse.json());
+  assert(missingAccountResponse.status===409&&missingAccountFailure.code==="CURRENT_STATE_CONFLICT"&&missingAccountFailure.message.includes("OPENCODE_ACCOUNT_REQUIRED")&&(await runs(missingAccount)).length===0&&WorkItemSchema.parse(await json("GET",workPath(missingAccount.id))).stage==="IDEA","missing account did not reject through exact readiness owner");
+  stopAt("active",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),
+    stageResults,sourceProof,gitProof,signoff,approval,approvalProof,tasks,currentDocuments,allDocuments,
+    settingsProof,activeMutationProof,failureCases,missingAuthorityStatus,work,accountWorkspacePaths,
+    restart:{interrupted,interruptedEvents,retry},
+    account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status,
+      switched,switchedRun:switchedRun.run,boundBefore,boundAfter,controlFailureStatus,controlFailureBody,
+      observationFailureReadiness,missingAccountFailure,accountControlWorkspaces}});
 
   // Investigation/Audit terminal transitions through the real stage owner.
   const terminalProof:Record<string,{stage:string;outcome:string|null;artifacts:number;runs:number}>={};

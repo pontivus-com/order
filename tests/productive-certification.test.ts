@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { mandatorySuite, mandatoryTitle, requiredOpenCodeCaseNames, requiredInstallerCaseNames, requiredMigrationCaseNames,
-  openCodeIntegrationSuite, requiredCaseNames, standaloneCaseInventory, resolveStandaloneCase, scopeForCase,
+  openCodeIntegrationSuite, openCodeIntegrationTitle, requiredCaseNames, standaloneCaseInventory, resolveStandaloneCase, scopeForCase,
   evidenceScopeFields, standaloneCommand } from "./required-case-inventory.ts";
 import { verifyRequiredReport, verifyStandaloneRequiredReport } from "./required-report.ts";
 import { z } from "zod";
@@ -886,18 +886,50 @@ describe(mandatoryTitle, () => {
     expect(proof.events.some(row=>row.event.tag==="STAGE_COMPLETED"||row.event.tag==="ARTIFACT_PROPOSAL_CREATED")).toBe(false);
   });
   it("OC-44",()=>{
-    // Operator-directed fast disposition: the one-hour wall-clock observation
-    // is replaced by an exact source-bound check. The productive timeout is
-    // bound to its canonical value and the harness budgets are unchanged; the
-    // live one-hour observation is recorded as not executed, not as passed.
+    // The declared one-hour productive timeout is observed, not inferred from
+    // text. The existing supervised stall scenario drives a real bound provider
+    // turn to that deadline and emits its durable failure evidence; the source
+    // check below only binds the declaration, while this case passes on the
+    // observed terminal classification, events and absence of candidate advance.
     const product=readFileSync("src/shell/opencode.ts","utf8");
     const harness=readFileSync("tests/run-stage-certification.ts","utf8");
     expect(product).toContain("productiveTurnTimeoutMillis = 3_600_000");
-    for(const budget of ["3_660_000","3_840_000","3_900_000"])expect(harness).toContain(budget);
+    expect(harness).toContain("clockOffset");
     expect(harness).not.toMatch(/productiveTurnTimeoutMillis\s*=\s*[0-9_]+/);
-    const proof=stageEvidence().providerFailures["OC-41"]!;
-    expect(proof.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE"});
-    expect(proof.events.some(row=>row.event.tag==="STAGE_COMPLETED"||row.event.tag==="ARTIFACT_PROPOSAL_CREATED")).toBe(false);
+    const root=mkdtempSync(join(tmpdir(),"order-productive-timeout-"));roots.push(root);
+    const child=spawnSync("bun",["tests/run-stage-certification.ts",root,"--stall-parent"],
+      {encoding:"utf8",maxBuffer:32*1024*1024});
+    if(child.error||child.signal||child.status!==0)throw new Error(child.stderr||String(child.error??child.signal??child.status));
+    const proof=z.object({
+      candidate:z.object({sourceCommit:z.string().regex(/^[0-9a-f]{40}$/),baseline:z.string().regex(/^[0-9a-f]{40}$/),
+        patchSha256:z.string().min(1),changedPaths:z.array(z.string())}),
+      stall:z.object({
+        run:RunSchema,events:z.array(RunEventSchema),diagnostics:z.array(ProviderDiagnosticRecordSchema),
+        trace:z.array(z.object({kind:z.string(),fault:z.string().optional(),startedAt:z.number().optional()}).passthrough()),
+        recovered:RunSchema,cancelled:RunSchema,sourceHash:z.string(),afterHash:z.string(),
+      }),
+    }).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+    const {stall}=proof;
+    const head=spawnSync("git",["rev-parse","HEAD"],{encoding:"utf8"});
+    expect(head.status).toBe(0);
+    expect(proof.candidate.sourceCommit).toBe(head.stdout.trim());
+    expect(stall.run).toMatchObject({status:"FAILED",terminalClassification:"PROVIDER_FAILURE"});
+    expect(stall.run.providerSessionId).not.toBeNull();
+    expect(stall.events).toContainEqual(expect.objectContaining({event:expect.objectContaining({
+      tag:"PROVIDER_FAILED",detail:expect.stringMatching(/terminal projection/i),
+    })}));
+    expect(stall.events).toContainEqual(expect.objectContaining({event:expect.objectContaining({tag:"PROVIDER_DIAGNOSTICS_RECORDED"})}));
+    expect(stall.events.some(row=>["PRODUCTIVE_INVOCATION_FAILED","STAGE_COMPLETED","ARTIFACT_PROPOSAL_CREATED"].includes(row.event.tag))).toBe(false);
+    expect(stall.diagnostics).toHaveLength(1);
+    const diagnostic=stall.diagnostics[0]!;
+    expect(diagnostic).toMatchObject({outcome:"TIMEOUT",failurePhase:"COMPLETION",formatRepairAttempted:false,formatRepairSucceeded:null});
+    expect(diagnostic.exceptionMessage).toMatch(/terminal projection/i);
+    const faults=stall.trace.filter(row=>row.kind==="fault-request");
+    expect(faults).toEqual([expect.objectContaining({fault:"stall",startedAt:expect.any(Number)})]);
+    expect(stall.sourceHash).toBe(stall.afterHash);
+    expect(stall.recovered.id).not.toBe(stall.run.id);
+    expect(stall.recovered.providerSessionId).not.toBe(stall.run.providerSessionId);
+    expect(stall.cancelled.status).toBe("CANCELLED");
   });
   it("OC-45",()=>{
     const proof=stageEvidence().providerFailures["OC-45"]!;
@@ -1067,12 +1099,86 @@ describe(mandatoryTitle, () => {
     expect(read("src/shell/opencode.ts")).toMatch(/const createBoundOpenCodeSession\s*=/);
   });
   it("OC-60", () => {
-    // This assertion alone cannot establish OC-60. The outer required runner
-    // validates the exact full integration suite in the same fresh report.
     expect(process.env.PONTIVUS_ORDER_REQUIRE_OPENCODE_DRIVE).toBe("1");
     expect(process.env.PONTIVUS_ORDER_OPENCODE_BIN).toBeTruthy();
     expect(process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT).toBeTruthy();
-    expect(requiredOpenCodeCaseNames).not.toHaveLength(0);
+    // OC-60 binds the complete independently maintained integration suite.
+    // Resolve the real inventory, prove each required OC identity owns a
+    // concrete assertion body, and prove the report validator fails closed.
+    const authority=read("docs/architecture/opencode-integration.md");
+    const inventory=standaloneCaseInventory(authority);
+    const expected=inventory.map(entry=>entry.fullName);
+    expect(expected).toHaveLength(123);
+    expect(new Set(expected).size).toBe(123);
+    const matchingBracket=(source:string,start:number,open:string,close:string):number=>{
+      let depth=0,quote:string|null=null,escaped=false;
+      for(let i=start;i<source.length;i++){
+        const ch=source[i]!;
+        if(quote!==null){
+          if(escaped)escaped=false;
+          else if(ch==="\\")escaped=true;
+          else if(ch===quote)quote=null;
+          continue;
+        }
+        if(ch==='"'||ch==="'"||ch==="`"){quote=ch;continue;}
+        if(ch===open)depth++;
+        else if(ch===close){depth--;if(depth===0)return i;}
+      }
+      throw new Error("Unterminated required case declaration");
+    };
+    const assertionBodies=(source:string):Map<string,string>=>{
+      const bodies=new Map<string,string>();
+      const bodyOf=(declaration:number):string=>{
+        const open=source.indexOf("{",declaration);
+        if(open<0)throw new Error("Required case has no assertion body");
+        return source.slice(open+1,matchingBracket(source,open,"{","}"));
+      };
+      for(const match of source.matchAll(/(?<![\x22\x27\x60])\b(?:it|test|\w*Test)\s*\(\s*(\x22(?:[^\x22\\]|\\.)*\x22)/g))
+        bodies.set(JSON.parse(match[1]!),bodyOf(match.index!));
+      for(const match of source.matchAll(/\bfor\s*\(\s*const\s+(?:\[[^\]]+\]|\w+)\s+of\s+/g)){
+        const start=source.indexOf("[",match.index!+match[0].length);
+        if(start<0)continue;
+        const end=matchingBracket(source,start,"[","]");
+        const ids=[...source.slice(start+1,end).matchAll(/\x22([^\x22]+)\x22/g)].map(id=>id[1]!);
+        const declaration=source.indexOf("it(",end);
+        if(declaration<0||declaration>end+200)continue;
+        const body=bodyOf(declaration);
+        for(const id of ids)if(!bodies.has(id))bodies.set(id,body);
+      }
+      return bodies;
+    };
+    const mandatoryBodies=assertionBodies(read(mandatorySuite));
+    const openCodeBodies=assertionBodies(read(openCodeIntegrationSuite));
+    for(const fullName of requiredCaseNames(authority)){
+      const id=fullName.slice(mandatoryTitle.length+1);
+      if(/^OC-\d{2}$/.test(id))expect(mandatoryBodies.get(id),id).toMatch(/\bexpect\s*\(/);
+    }
+    for(const fullName of requiredOpenCodeCaseNames){
+      const title=fullName.slice(openCodeIntegrationTitle.length+1);
+      expect(openCodeBodies.get(title),fullName).toMatch(/\bexpect\s*\(/);
+    }
+    const files=new Map<string,{fullName:string;status:string}[]>();
+    for(const entry of inventory){
+      const rows=files.get(entry.suite)??[];
+      rows.push({fullName:entry.fullName,status:"passed"});
+      files.set(entry.suite,rows);
+    }
+    const report={success:true,startTime:100,testResults:[...files].map(([suite,assertionResults])=>({
+      name:process.cwd()+"/"+suite,status:"passed",assertionResults,
+    }))};
+    expect(verifyRequiredReport(report,process.cwd(),expected,100)).toEqual([...expected].sort());
+    const without=(names:readonly string[])=>({...report,testResults:report.testResults.map(file=>({
+      ...file,assertionResults:file.assertionResults.filter(row=>!names.includes(row.fullName)),
+    }))});
+    for(const name of [requiredOpenCodeCaseNames[0]!,requiredOpenCodeCaseNames.at(-1)!,requiredCaseNames(authority)[0]!])
+      expect(()=>verifyRequiredReport(without([name]),process.cwd(),expected,100)).toThrow();
+    expect(()=>verifyRequiredReport(without(requiredOpenCodeCaseNames),process.cwd(),expected,100)).toThrow();
+    const skipped={...report,testResults:report.testResults.map(file=>({...file,
+      assertionResults:file.assertionResults.map(row=>row.fullName===requiredOpenCodeCaseNames[0]!?{...row,status:"skipped"}:row)}))};
+    expect(()=>verifyRequiredReport(skipped,process.cwd(),expected,100)).toThrow();
+    const duplicated={...report,testResults:report.testResults.map(file=>({...file,
+      assertionResults:[...file.assertionResults,...file.assertionResults.slice(0,1)]}))};
+    expect(()=>verifyRequiredReport(duplicated,process.cwd(),expected,100)).toThrow();
     const candidate=spawnSync("git",["rev-parse","HEAD"],{encoding:"utf8"});
     expect(candidate.status).toBe(0);
     if(process.env.ORDER_REQUIRED_CANDIDATE_SHA)expect(candidate.stdout.trim()).toBe(process.env.ORDER_REQUIRED_CANDIDATE_SHA);

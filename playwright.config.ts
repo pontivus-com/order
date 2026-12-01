@@ -58,5 +58,8 @@ export default defineConfig({
       PONTIVUS_ORDER_E2E_FIXTURE_PORT: String(fixturePort),
     },
     reuseExistingServer: false,
+    // Fixture provisioning window only. This bounds daemon/Git fixture setup
+    // before the first test starts; it is not a pass condition for any case.
+    timeout: 600_000,
   },
 });

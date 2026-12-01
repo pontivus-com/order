@@ -598,17 +598,21 @@ git("add", ".");
 git("commit", "-q", "-m", "browser fixture");
 let baselineCommit = await resolveHeadCommit(repositoryRoot);
 
-const build = Bun.spawnSync(
-  ["node", "node_modules/vite/bin/vite.js", "build"],
-  {
-    cwd: process.cwd(),
-    env: process.env,
-    stdout: "inherit",
-    stderr: "inherit",
-  },
-);
-if (build.exitCode !== 0) {
-  throw new TypeError("Vite build failed before browser daemon startup");
+// A standalone invocation may pre-build once and reuse that exact artifact.
+// This is a verification-cadence flag only; the default path still builds.
+if (process.env.PONTIVUS_ORDER_SKIP_BUILD !== "1") {
+  const build = Bun.spawnSync(
+    ["node", "node_modules/vite/bin/vite.js", "build"],
+    {
+      cwd: process.cwd(),
+      env: process.env,
+      stdout: "inherit",
+      stderr: "inherit",
+    },
+  );
+  if (build.exitCode !== 0) {
+    throw new TypeError("Vite build failed before browser daemon startup");
+  }
 }
 
 const database = openOrderDatabase(stateRoot);
@@ -2671,6 +2675,17 @@ const fixtureControl = Bun.serve({
         endedAt: null,
       });
       return Response.json(received);
+    }
+
+    if (url.pathname === "/expire-connect-token") {
+      // Deterministically move an already-minted connect token past its
+      // server-side expiry boundary inside the daemon's own process.
+      const token = body.token;
+      if (typeof token !== "string" || !daemon.http.sessions.connectTokens.has(token)) {
+        return new Response("exact connect token required", { status: 409 });
+      }
+      daemon.http.sessions.connectTokens.set(token, Date.now() - 1);
+      return Response.json({ ok: true });
     }
 
     if (url.pathname === "/acceptance-proof-fault") {
