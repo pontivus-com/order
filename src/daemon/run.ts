@@ -225,7 +225,7 @@ const isModelRef = (value: unknown): value is OpenCodeModelRef =>
   (value as { id: string }).id.length > 0;
 
 const isModelOrigin = (value: unknown): value is ModelSelectionOrigin =>
-  value === "inherited" || value === "assignment";
+  value === "INHERITED" || value === "ASSIGNMENT";
 
 /**
  * D06.2 fail-closed guard. Chains bound before model selection (and legacy
@@ -524,7 +524,9 @@ export const createInvocationEvidenceSink = (
   const preparedDigests = new Map<string, Sha256>();
   // D06.3: the exact retained model reference and origin accompany every
   // prepared and submitted turn. Legacy chains record no model claim.
-  const recordedSelection = selectedModel === null ? {} : { selectedModel };
+  const recordedSelection = selectedModel === null
+    ? {}
+    : { model: selectedModel.model, modelOrigin: selectedModel.origin };
   return async (event) => {
     if (event.phase === "PREPARED") {
       const root = `provider/${event.promptId}`;

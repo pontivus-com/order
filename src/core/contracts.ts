@@ -1676,8 +1676,8 @@ export const ProviderPreparedRequestSchema = z.strictObject({
   kind: ProviderRequestKindSchema,
   rootRunId: RunIdSchema,
   bindingSha256: Sha256Schema,
-  model: OpenCodeModelRefSchema,
-  modelOrigin: InstructionModelOriginSchema,
+  model: OpenCodeModelRefSchema.optional(),
+  modelOrigin: InstructionModelOriginSchema.optional(),
   request: EvidenceRefSchema,
 });
 export type ProviderPreparedRequest = Readonly<z.infer<typeof ProviderPreparedRequestSchema>>;
@@ -1689,8 +1689,8 @@ export const ProviderSubmissionSchema = z.strictObject({
   promptId: z.string().min(1),
   status: ProviderSubmissionStatusSchema,
   preparedSha256: Sha256Schema,
-  model: OpenCodeModelRefSchema,
-  modelOrigin: InstructionModelOriginSchema,
+  model: OpenCodeModelRefSchema.optional(),
+  modelOrigin: InstructionModelOriginSchema.optional(),
 });
 export type ProviderSubmission = Readonly<z.infer<typeof ProviderSubmissionSchema>>;
 
