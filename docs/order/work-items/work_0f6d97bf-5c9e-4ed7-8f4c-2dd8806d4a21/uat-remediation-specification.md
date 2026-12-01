@@ -574,6 +574,41 @@ ui/src/theme.css
 ui/src/workbench-presentation.ts
 ~~~
 
+Post-UAT addendum admission (operator disposition, this review): the separately governed 0.6.0 addendum `work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05` is realized on the same exclusive campaign integration branch. Its exact out-of-scope paths relative to the UAT historical candidate are declared below. This is a new reviewed baseline, not an extension of the UAT task envelope; the UAT envelope above remains unchanged. The campaign register is re-baselined in the same audited change.
+
+~~~post-uat-addendum-paths
+bun.lock
+docs/architecture/execution-control-plane.md
+docs/governance/repository-delivery.md
+package.json
+playwright.config.ts
+resources/agent-instructions.json
+scripts/verify-release.ts
+src/core/agent-instructions.ts
+src/core/execution.ts
+src/daemon/runtime.ts
+src/shell/agent-instructions-config.ts
+tests/agent-instructions.test.ts
+tests/daemon-authority.test.ts
+tests/daemon-commands.test.ts
+tests/daemon-execution.test.ts
+tests/daemon-http-recovery.test.ts
+tests/daemon-lifecycle.test.ts
+tests/daemon-native-qa.test.ts
+tests/daemon-readiness.test.ts
+tests/daemon-runtime-observability.test.ts
+tests/daemon-settings.test.ts
+tests/daemon-source.test.ts
+tests/daemon-support.ts
+tests/daemon-task-contract.test.ts
+ui/src/AgentInstructionsSettings.tsx
+ui/src/ExecutionWorkspace.tsx
+ui/src/WorkItemContext.tsx
+ui/src/WorkItemQueue.tsx
+ui/src/query-keys.ts
+vitest.config.ts
+~~~
+
 Current-owner reference closure: CI 46251619853 demonstrated that the already-created lifecycle V2 pin requires 19 stable-reference corrections in eight current documentation consumers, including `docs/README.md` and `docs/product/system-brief.md`. Admit those two exact additional paths for reference-only integration; preserve all retained V1 snapshots and signed historical artifacts. The original ALIGN/R3 reference identities are read from the exact historical candidate, not rebound to changed current owners. The live candidate remains subject to the separate full tracked-path comparison and current-owner fitness. This is a required compatibility correction for the already-present T05 carrier change, not a new product intent or advancement of T05.
 
 T02 exact physical scope disposition: the existing redundant WorkItem queue-return is owned by `ui/src/WorkItemWorkspace.tsx`, `ui/src/WorkItemIdentityRow.tsx` and `ui/src/primitives/WorkbenchIdentity.tsx`. Admit exactly these three necessary paths to remove the obsolete navigation leaf, adapter input and primitive region together under FR-UAT-01/SD-01. The resulting identity row retains only identity and actions; the Project breadcrumb is the sole queue navigation owner. The archive-success callback remains internal application navigation, not a duplicate control. This is direct realization of approved intent, not a new product behavior, dependency or authority owner. Preserve all historical campaign artifacts; final canonical owner reconciliation remains T11.1.

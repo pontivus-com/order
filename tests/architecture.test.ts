@@ -2301,7 +2301,23 @@ describe("architecture fitness", () => {
       if (paths.some((path, index) => !path || (index > 0 && paths[index - 1]! >= path))) {
         throw new Error("remediation scope must contain sorted unique exact paths");
       }
-      return { historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231", allowedPaths: new Set(paths) };
+      // The separately governed post-UAT addendum is admitted on the same
+      // integration branch. Its exact envelope is pinned here as well; it does
+      // not alter the original UAT envelope above.
+      const addendum = [...sourceText(remediationPath).matchAll(/^~~~post-uat-addendum-paths\r?\n([\s\S]*?)^~~~$/gm)];
+      const addendumBytes = addendum[0]?.[1];
+      if (addendum.length !== 1 || addendumBytes === undefined ||
+          hashBlob(Buffer.from(addendumBytes, "utf8")) !== "383983cf3231296a332994accf314b128f2b497b") {
+        throw new Error("missing or changed exact post-UAT addendum path admission");
+      }
+      const addendumPaths = addendumBytes.trimEnd().split("\n");
+      if (addendumPaths.some((path, index) => !path || (index > 0 && addendumPaths[index - 1]! >= path))) {
+        throw new Error("post-UAT addendum scope must contain sorted unique exact paths");
+      }
+      return {
+        historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231",
+        allowedPaths: new Set([...paths, ...addendumPaths]),
+      };
     })() : undefined;
     const gitBlobSha = (path: string): string => {
       if (remediation !== undefined) {
