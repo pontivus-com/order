@@ -264,12 +264,14 @@ The following table is exhaustive for WorkItem-stage changes. A command/event no
 | R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | accepted direct edit of an already-reached editable lifecycle artifact | that artifact's canonical owning stage / ACTIVE |
 | current pre-signoff stage | adoption of a current-stage lifecycle proposal | remain at that same owning stage; conformance/context is stale until re-resolved |
 | AWAITING_SIGNOFF | inspect/read current or stale package | no transition |
+| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | explicit reconciliation of independently proved earlier stale material authority under GW-DOC-CANONICAL-CONTRACTS §18 | exact earlier owner / ACTIVE |
 | AWAITING_SIGNOFF | explicit sign-off of exact current package | EXECUTION / ACTIVE |
 | EXECUTION or queued AWAITING_ACCEPTANCE | independently established `SPEC_INVALID` in the current signed specification (including before initial Run admission) | PLAN / ACTIVE; old Approval retired, no fabricated Run |
 | EXECUTION | `SCOPE_BREACH` requiring package re-authorization | PLAN / ACTIVE |
 | EXECUTION | `GOVERNANCE_BREACH` requiring upstream redesign | DESIGN / ACTIVE |
 | EXECUTION | `BLOCKED_FOR_REANALYSIS` with exact `returnTo` | declared R1/R2/DESIGN/PLAN / ACTIVE |
-| EXECUTION | `APPROVAL_STALE` | earliest changed material owner among R1/R2/DESIGN/PLAN/R3 / ACTIVE |
+| EXECUTION | `APPROVAL_STALE` or explicit idle-execution stale-authority reconciliation under GW-DOC-CANONICAL-CONTRACTS §18 | earliest changed material owner among R1/R2/DESIGN/PLAN/R3 / ACTIVE |
+| EXECUTION / BLOCKED | explicit exhausted-budget reauthorization under GW-DOC-CANONICAL-CONTRACTS §18 | PLAN / ACTIVE; old Approval retired |
 | EXECUTION | all approved tasks reach successful terminal state, all ALREADY_SATISFIED | COMPLETE / COMPLETE |
 | EXECUTION | all approved tasks reach successful terminal state, at least one CANDIDATE_DONE | AWAITING_ACCEPTANCE / ACTIVE |
 | AWAITING_ACCEPTANCE | report finding, inspect evidence, retest/disposition or submit findings for review | remain AWAITING_ACCEPTANCE / ACTIVE (no technical success or acceptance inferred) |

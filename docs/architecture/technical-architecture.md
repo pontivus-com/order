@@ -779,7 +779,7 @@ order provider login <provider>
 
 Manual `order tick` invokes the same global coordinator operation. It does not create another scheduler, queue or mutation path.
 
-The Workbench's manual **Start current task** command is not a scheduler scan. It identifies the exact current approved WorkItem/task, proves final eligibility under the same dependency eligibility and bounded concurrent-admission limit, atomically creates that task's BUILDER Run, and then enters the same coordinator execution loop asynchronously. Automatic ticks retain the existing global eligible-task ordering and are mandatory for signed tasks and queued QA; manual start is never a serial approval.
+The Workbench's manual **Start current task** command binds the selected task to the existing coordinator admission under GW-DOC-CANONICAL-CONTRACTS §18; automatic ordinary and queued QA work consume §23. Both use the existing execution drive, not a second scheduler or serial approval.
 
 No model call occurs merely because the timer fires: a tick with no eligible approved task is `NO_WORK`.
 
