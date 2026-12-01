@@ -258,7 +258,12 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
   // differs, fail closed before the first session.prompt text is forwarded and
   // before any first-prompt observation or productive evidence is recorded.
   const admittedModel=options.expectedModel??consoleModel;
-  const record=(value:unknown)=>appendFileSync(join(scratch,"provider-observations.jsonl"),JSON.stringify(value)+"\n");
+  const debugLog="/tmp/opencode/fix-console-model/observations-debug.jsonl";
+  const record=(value:unknown)=>{
+    const line=JSON.stringify(value)+"\n";
+    appendFileSync(join(scratch,"provider-observations.jsonl"),line);
+    try{appendFileSync(debugLog,line);}catch{}
+  };
   const child=Bun.spawn([binary,...argv],{stdout:"pipe",stderr:"inherit",stdin:"ignore"});
   let proxy:ReturnType<typeof Bun.serve>|undefined;
   let failure:unknown;
@@ -291,6 +296,7 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
           proxy=Bun.serve({hostname:"127.0.0.1",port:0,async fetch(request){
             try{
               const incoming=new URL(request.url);
+              record({kind:"proxy-request",method:request.method,path:incoming.pathname,search:incoming.search});
               const destination=new URL(incoming.pathname+incoming.search,endpoint);
               const auth=request.headers.get("authorization");
               if(!auth?.startsWith("Basic "))throw new Error("unauthenticated scheduling observation");
@@ -356,8 +362,10 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
               if(modelAvailability||request.method==="POST"&&modelBinding){
                 if(modelAvailability){
                   record({kind:"model-availability-read",path:incoming.pathname});
-                  if(confirmedCatalog!==null)
+                  if(confirmedCatalog!==null){
+                    record({kind:"proxy-response",path:incoming.pathname,status:confirmedCatalog.status,source:"cached-catalog"});
                     return new Response(confirmedCatalog.bytes,{status:confirmedCatalog.status,headers:confirmedCatalog.headers});
+                  }
                 }else{
                   const bound=z.object({model:z.object({providerID:z.string(),id:z.string()})})
                     .parse(JSON.parse(new TextDecoder().decode(body))).model;
@@ -385,14 +393,20 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
                     record({kind:"model-availability-confirmed",model:admittedModel});
                   }
                 }
+                record({kind:"proxy-response",path:incoming.pathname,status:upstream.status,source:"buffered-model"});
                 return new Response([204,205,304].includes(upstream.status)?null:bytes,
                   {status:upstream.status,headers:responseHeaders});
               }
               const response=await fetch(destination,{method:request.method,headers,body,redirect:"manual",signal:request.signal});
               if(request.method==="GET"&&incoming.pathname==="/api/skill"&&skillObserved)
                 record({kind:"skill-read-forwarded",status:response.status});
+              record({kind:"proxy-response",path:incoming.pathname,status:response.status,source:"forwarded"});
               return response;
-            }catch(error){failure=error;child.kill();return new Response("controlled observation failed",{status:502});}
+            }catch(error){
+              record({kind:"proxy-catch-kill",method:request.method,path:incoming.pathname,
+                name:error instanceof Error?error.name:typeof error,detail:error instanceof Error?error.message:String(error)});
+              failure=error;child.kill();return new Response("controlled observation failed",{status:502});
+            }
           }});
           process.stdout.write("server listening on http://127.0.0.1:"+proxy.port+"\n");
         }
