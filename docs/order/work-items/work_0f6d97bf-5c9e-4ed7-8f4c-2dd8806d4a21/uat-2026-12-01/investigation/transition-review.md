@@ -103,4 +103,4 @@ Acceptance C08: P6 §38.3 requires exact current WorkItem/Approval/sequence firs
 
 ## 5. Handoff to existing design owners
 
-Candidate resolutions have been reconciled into U2-F04–07 and SD-U2-03–07 in the existing drafts. This investigation retains source evidence, not another decision matrix. DESIGN §2 and PLAN T01/T02 own remaining independent disposition/admission; coverage audit §3.4 owns exact case equivalence and remaining proof. No native R3, production authorization or successful verification claimed.
+Functional dispositions are owned by U2-F04–07, technical realization by SD-U2-03–07; neither this evidence nor earlier candidate designs override the proposed U2-F06/F07 deltas. DESIGN §2 and PLAN T01/T02 own independent admission; coverage audit §3.3–3.4 retains source transitions and narrower evidence; PLAN §5 owns exact proposed case allocation. No native R3, production authorization or successful verification claimed.
