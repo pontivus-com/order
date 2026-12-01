@@ -138,7 +138,7 @@ Queued Acceptance correction is a second eligibility branch of the same automati
 
 If the daemon stops while a post-signoff Run is `RUNNING`, startup recovery marks that Run `FAILED / COORDINATOR_INTERRUPTED`, abandons its workspace, and applies the bounded operational-action retry policy in [GW-DOC-CANONICAL-CONTRACTS §§8,21](../contracts/canonical-contracts.md). When the single automatic replacement is permitted the ExecutionTask remains `RUNNING` and the coordinator creates the same-role/same-trigger continuation Run; otherwise task and WorkItem block. Automatic recovery never routes through `TODO`.
 
-A task remains `RUNNING` across builder/reviewer/remediator Run boundaries. When no Run is active for that task, the coordinator first reconciles the last durable RunEvent and starts the uniquely required continuation Run, if any, before considering another ordinary task or queued Acceptance correction under P6 §23. Exact continuation eligibility/atomicity is owned by [GW-DOC-CANONICAL-CONTRACTS §§17,23](../contracts/canonical-contracts.md).
+A task remains RUNNING across admitted builder/reviewer/remediator Run boundaries. When no Run is active, the coordinator resolves the uniquely entitled continuation and its preparation outcome under [GW-DOC-CANONICAL-CONTRACTS §§10,17,21,23](../contracts/canonical-contracts.md); failure before successor admission follows that contract, not an invented Run or rewrite of the predecessor. Existing bounded admission applies; explicit recovery and action observation use P6 §18.
 
 ## 5. Preflight
 
