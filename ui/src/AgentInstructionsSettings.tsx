@@ -6,8 +6,18 @@ import {
   type AgentInstructionsConfig,
   type ExpectedHashWriteResult,
   type InstructionAssignment,
+  type OpenCodeModelRef,
   type Sha256,
 } from "../../src/core/contracts.ts";
+import {
+  assignmentModelKeyOf,
+  assignmentModelChanges,
+  modelOriginLabel,
+  modelRefKey,
+  modelRefLabel,
+  resolveAssignmentModel,
+  type ModelSelectionView,
+} from "./workbench-presentation.ts";
 import { MarkdownEditor } from "./MarkdownEditor.tsx";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
@@ -29,9 +39,21 @@ type ConditionalReference = InstructionAssignment["conditional"][number];
 const errorText = (value: unknown): string =>
   value instanceof Error ? value.message : String(value);
 
+// One key function for the assignment tuple and the optional model-selection
+// entries; both use the exact D05.7 kind/stage/role/qa identity.
 const assignmentKey = (assignment: InstructionAssignment): string =>
-  assignment.kind + "/" + assignment.stage + "/" + assignment.role + "/" +
-  (assignment.qa ? "QA" : "ORDINARY");
+  assignmentModelKeyOf(assignment);
+
+const modelSelectionOf = (config: AgentInstructionsConfig | null): ModelSelectionView | null =>
+  config?.modelSelection ?? null;
+
+// Staged model selection is written inside the same whole configuration, with
+// the same loaded expected hash and one dirty owner. No second document.
+const withModelSelection = (
+  config: AgentInstructionsConfig,
+  view: ModelSelectionView | null,
+): AgentInstructionsConfig =>
+  ({ ...config, modelSelection: view ?? undefined });
 
 const assignmentLabel = (assignment: InstructionAssignment): string =>
   assignment.kind + " · " + assignment.stage + " · " +
@@ -250,6 +272,16 @@ export const WorkflowsSettings = ({
     queryKey: workbenchQueryKeys.settingsAgentInstructions,
     queryFn: api.getAgentInstructionsState,
   });
+  // D06: reuse the existing centralized-config and models reads; no new
+  // Settings destination, query key or API endpoint is introduced.
+  const configStateQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsConfig,
+    queryFn: api.getOrderConfigState,
+  });
+  const modelsQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsModels,
+    queryFn: api.getAvailableOpenCodeModels,
+  });
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [requestedKey, setRequestedKey] = useState<string | null>(null);
   const [draft, setDraft] = useState<AgentInstructionsConfig | null>(null);
@@ -274,6 +306,43 @@ export const WorkflowsSettings = ({
     ? null
     : config?.prompts.find((item) => item.id === activeAssignment.promptId) ?? null;
   const dirty = editorDirty || draft !== null;
+
+  const centralizedDefault: OpenCodeModelRef | null = configStateQuery.data?.config.model ?? null;
+  const availableModels = modelsQuery.data ?? [];
+  const modelSelection = modelSelectionOf(config);
+  const activeModelEntry = activeAssignment === null
+    ? null
+    : (modelSelection?.assignmentModels ?? []).find((entry) =>
+        assignmentModelKeyOf(entry) === assignmentKey(activeAssignment)) ?? null;
+  const effectiveModel = activeAssignment === null
+    ? null
+    : resolveAssignmentModel(modelSelection, centralizedDefault, activeAssignment);
+  // Read-only, before save: keys whose new chains would resolve differently
+  // under the staged model-selection edit. Admitted/retained bindings are not
+  // touched or re-resolved.
+  const affectedModelChanges = draft === null ? [] : assignmentModelChanges(
+    modelSelectionOf(state?.configuration ?? null),
+    modelSelection,
+    centralizedDefault,
+    assignments,
+  );
+  const modelOptions = useMemo(() => {
+    const options = [
+      { value: "", label: "Inherit centralized default" },
+      ...availableModels.map((model) => ({
+        value: modelRefKey(model),
+        label: `${model.providerID} / ${model.id}`,
+      })),
+    ];
+    if (activeModelEntry !== null &&
+      !availableModels.some((model) => modelRefKey(model) === modelRefKey(activeModelEntry.model))) {
+      options.push({
+        value: modelRefKey(activeModelEntry.model),
+        label: `${activeModelEntry.model.providerID} / ${activeModelEntry.model.id} (configured)`,
+      });
+    }
+    return options;
+  }, [modelsQuery.data, activeModelEntry]);
 
   const skillOptions = useMemo(() =>
     (state?.configuration.skills ?? [])
@@ -349,6 +418,32 @@ export const WorkflowsSettings = ({
     setSaved(false);
   };
 
+  // Empty selection means explicit inheritance: the entry is removed rather
+  // than replaced by a copied default reference. Other assignments' entries
+  // are preserved in the same staged whole configuration.
+  const updateAssignmentModel = (value: string): void => {
+    if (config === null || activeAssignment === null) return;
+    const model = value === "" ? null :
+      availableModels.find((item) => modelRefKey(item) === value) ??
+      (activeModelEntry !== null && modelRefKey(activeModelEntry.model) === value
+        ? activeModelEntry.model
+        : null);
+    const entries = (modelSelection?.assignmentModels ?? [])
+      .filter((entry) => assignmentModelKeyOf(entry) !== assignmentKey(activeAssignment))
+      .slice();
+    if (model !== null) {
+      entries.push({
+        kind: activeAssignment.kind,
+        stage: activeAssignment.stage,
+        role: activeAssignment.role,
+        qa: activeAssignment.qa,
+        model,
+      });
+    }
+    setDraft(withModelSelection(config, { assignmentModels: entries }));
+    setSaved(false);
+  };
+
   const updateConditional = (
     index: number,
     patch: Partial<ConditionalReference>,
@@ -407,12 +502,12 @@ export const WorkflowsSettings = ({
     setSaving(true);
     try {
       const updated = await api.putAgentInstructions({
-        configuration: {
+        configuration: withModelSelection({
           ...loaded.configuration,
           prompts: loaded.configuration.prompts.map((item) =>
             item.id === active.promptId ? { ...item, markdown } : item),
           assignments: config.assignments,
-        },
+        }, modelSelectionOf(config)),
         expectedSha256,
       });
       queryClient.setQueryData(workbenchQueryKeys.settingsAgentInstructions, updated);
@@ -567,6 +662,56 @@ export const WorkflowsSettings = ({
                 </>
               }
             />
+            <WorkbenchSection
+              title="Model selection"
+              description="Choose a configured model for this exact assignment, or inherit the centralized default. The reference is staged with the prompt and saved once with the whole configuration hash."
+              content={
+                <div data-testid="workflow-model-selection">
+                  <WorkbenchFacts label="Effective model reference" items={[
+                    { id: "central-model", label: "Centralized default",
+                      value: <code>{modelRefLabel(centralizedDefault)}</code> },
+                    { id: "effective-model", label: "Effective model for this assignment",
+                      value: <code>{modelRefLabel(effectiveModel?.model ?? null)}</code> },
+                    { id: "effective-origin", label: "Origin",
+                      value: <code>{modelOriginLabel(effectiveModel?.origin ?? null)}</code> },
+                  ]} />
+                  <Selector
+                    label="Assignment model"
+                    options={modelOptions}
+                    value={activeModelEntry === null ? "" : modelRefKey(activeModelEntry.model)}
+                    onChange={updateAssignmentModel}
+                    isDisabled={saving || conflict || modelsQuery.isPending || modelsQuery.isError}
+                    width="100%"
+                  />
+                  {modelsQuery.isError ? (
+                    <WorkbenchNotice tone="warning" title="Configured models unavailable"
+                      description="Model selection is read-only until the existing models API is available; no model is added." />
+                  ) : null}
+                  {configStateQuery.isError ? (
+                    <WorkbenchNotice tone="warning" title="Centralized default unavailable"
+                      description="Inheritance cannot be presented until the existing configuration read succeeds." />
+                  ) : null}
+                  <div data-testid="workflow-affected-assignments">
+                  <WorkbenchFacts label="Assignments affected by the pending model edit" items={
+                    affectedModelChanges.length === 0
+                      ? [{ id: "affected-none", label: "Affected assignments",
+                          value: draft === null ? "No pending edit" : "None — effective reference unchanged" }]
+                      : affectedModelChanges.map((change) => ({
+                          id: "affected-" + change.key,
+                          label: change.label,
+                          value: <span>
+                            <code>{modelRefLabel(change.before.model)}</code>
+                            {" → "}
+                            <code>{modelRefLabel(change.after.model)}</code>
+                          </span>,
+                        }))
+                  } />
+                  </div>
+                  <WorkbenchNotice tone="info" title="Admitted work keeps its retained binding"
+                    description="Only new chains for the listed assignment keys use the edited reference. Retained bindings of admitted and pending Runs are neither re-resolved nor replayed." />
+                </div>
+              }
+            />
             <MarkdownEditor
               key={activeAssignment.promptId + ":" + editorVersion}
               sourceLabel={prompt.name}
@@ -597,7 +742,7 @@ export const WorkflowsSettings = ({
                   ) : null}
                 </div>
               }
-              saveConsequence="Saving writes this prompt Markdown together with all staged conditional reference changes in one hash-checked configuration write. Other assignments using this prompt are listed above."
+              saveConsequence="Saving writes this prompt Markdown together with all staged conditional reference and model-selection changes in one hash-checked configuration write. Other assignments using this prompt are listed above."
             />
           </>
         }
@@ -611,7 +756,7 @@ export const WorkflowsSettings = ({
     <section className="order-settings-pane" data-testid="settings-workflows">
       <WorkbenchSection
         title="Workflows"
-        description="Inspect each kind/stage/role/QA assignment, its bound prompt and required or conditional skills, then edit the prompt and its bindings together."
+        description="Inspect each kind/stage/role/QA assignment, its bound prompt, required or conditional skills and effective model reference, then edit the prompt and its bindings together."
         action={saved && !dirty
           ? <WorkbenchStatus tone="success" label="Workflow saved" />
           : undefined}

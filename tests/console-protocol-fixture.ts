@@ -10,6 +10,9 @@ export const consoleSkillMarker = "ORDER_CERTIFIED_CONSOLE_LIBRARY_SKILL";
 export const consoleMcpInstructionMarker = "ORDER_CERTIFIED_MCP_SERVER_INSTRUCTION";
 export const consoleMcpResultMarker = "ORDER_CERTIFIED_MCP_NATIVE_RESULT";
 export const consoleModel = {providerID:"certification-local",id:"order-protocol-model"} as const;
+// Second distinct configured model reference for F06 cases that must admit two
+// different effective selections. Pre-existing identities keep consoleModel.
+export const consoleModelAlt = {providerID:"certification-local",id:"order-secondary-protocol-model"} as const;
 
 /**
  * Console server origin for OAuth credentials used with the pinned binary's
@@ -207,6 +210,8 @@ export const startConsoleProtocolFixture=(root:string,modelResponse:ModelRespons
     settings:{baseURL:"http://127.0.0.1:"+native.port+"/v1",apiKey:"fixture-only"},models:{
       [consoleModel.id]:{name:"Order protocol model",capabilities:{tools:true,input:["text"],output:["text"]},
         cost:{input:0,output:0},limit:{context:4000000,output:1000000}},
+      [consoleModelAlt.id]:{name:"Order secondary protocol model",capabilities:{tools:true,input:["text"],output:["text"]},
+        cost:{input:0,output:0},limit:{context:4000000,output:1000000}},
     }};
   writeFileSync(join(scratch,"protocol-provider.json"),JSON.stringify(providerConfig),{mode:0o600});
   const preflight = async ():Promise<void>=>{
@@ -247,7 +252,12 @@ export const controlledModelSse=(id:string,output:Readonly<{text:string}>|Readon
 // Positive-only timing listener: Order still performs real startup,
 // location activation and model discovery. The listener only schedules the
 // first actual skill read and observes the exact fresh session before prompt.
-export const runConsoleSchedulingListener=async(scratch:string,binary:string,argv:readonly string[]):Promise<number>=>{
+export const runConsoleSchedulingListener=async(scratch:string,binary:string,argv:readonly string[],
+  options:Readonly<{expectedModel?:Readonly<{providerID:string;id:string}>}>={}):Promise<number>=>{
+  // F06-ADMIT: the retained selection the admitted session must match. When it
+  // differs, fail closed before the first session.prompt text is forwarded and
+  // before any first-prompt observation or productive evidence is recorded.
+  const admittedModel=options.expectedModel??consoleModel;
   const record=(value:unknown)=>appendFileSync(join(scratch,"provider-observations.jsonl"),JSON.stringify(value)+"\n");
   const child=Bun.spawn([binary,...argv],{stdout:"pipe",stderr:"inherit",stdin:"ignore"});
   let proxy:ReturnType<typeof Bun.serve>|undefined;
@@ -308,7 +318,15 @@ export const runConsoleSchedulingListener=async(scratch:string,binary:string,arg
                 const sessionEnvelope=z.strictObject({data:sessionSchema}).parse(await readNative("/api/session/"+id,promptDeadline));
                 const session=sessionEnvelope.data;
                 const entries=z.object({data:z.array(z.unknown())}).parse(await readNative("/api/experimental/session/"+id+"/instructions/entries",promptDeadline));
-                if(session.id!==id||session.model.providerID!==consoleModel.providerID||session.model.id!==consoleModel.id||entries.data.length!==0)
+                const mismatch=session.model.providerID!==admittedModel.providerID||session.model.id!==admittedModel.id;
+                if(mismatch){
+                  record({kind:"model-binding-mismatch",session:id,expected:admittedModel,actual:session.model});
+                  // Do not forward this prompt and do not record a
+                  // first-prompt observation: the retained/admitted mismatch
+                  // fails closed before session.prompt text reaches the model.
+                  throw new Error("admitted session model differs from the retained selection");
+                }
+                if(session.id!==id||entries.data.length!==0)
                   throw new Error("fresh productive binding or instruction inventory differs");
                 if(!skillObserved||!session.permissions.some(rule=>rule.action==="skill"&&rule.resource==="order-proof-skill"&&rule.effect==="allow")||
                     !session.permissions.some(rule=>rule.action==="order-proof_*"&&rule.resource==="*"&&rule.effect==="allow"))

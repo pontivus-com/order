@@ -1289,6 +1289,7 @@ describe("Run instruction inspection", () => {
     methods: [
       {
         kind: "CHANGE", stage: "R1", role: "STAGE", qa: false,
+        model: { providerID: "simulation", id: "order-sim-model" }, modelOrigin: "INHERITED",
         prompt: { id: "change-r1", sha256: hash, markdown: "# Change research\n" },
         skills: [
           { id: "research", sha256: hash, markdown: "# Research\n", selection: "REQUIRED", matches: [] },
@@ -1300,6 +1301,7 @@ describe("Run instruction inspection", () => {
       },
       {
         kind: "CHANGE", stage: "R1", role: "STAGE", qa: true,
+        model: { providerID: "simulation", id: "order-sim-model" }, modelOrigin: "ASSIGNMENT",
         prompt: { id: "audit-r1", sha256: hash, markdown: "# Audit research\n" },
         skills: [],
       },
@@ -1329,11 +1331,13 @@ describe("Run instruction inspection", () => {
     kind: "PRODUCTIVE",
     rootRunId,
     bindingSha256: hash,
+    model: { providerID: "simulation", id: "order-sim-model" }, modelOrigin: "INHERITED",
     request: ref("provider/prompt-1/request.txt"),
   } as const;
 
   const submission = {
     version: 1, runId, promptId: "prompt-1", status: "CONFIRMED", preparedSha256: hash,
+    model: { providerID: "simulation", id: "order-sim-model" }, modelOrigin: "INHERITED",
   } as const;
 
   it("classifies only linked provider-diagnostic references and deduplicates by exact path", () => {

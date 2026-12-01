@@ -79,14 +79,14 @@ try{
     const diagnostics:unknown[]=[];
     const events=await runOpenCodeTurn(admission.server,admission.sessionId,
       {id:"run_33333333-3333-4333-8333-333333333333",contextHash:"sha256:"+"b".repeat(64)},
-      "event_44444444-4444-4444-8444-444444444444",scenario.role,scenario.task,roots,scenario.prompt,
+      "event_44444444-4444-4444-8444-444444444444",scenario.role,scenario.task,roots,scenario.prompt,{model:{providerID:"simulation",id:"order-sim-model"},modelOrigin:"ASSIGNMENT"},
       record=>{diagnostics.push(record);});
     const additionalEvents:unknown[]=[];
     for(const turn of scenario.continuations){
       if(turn.prompt.startsWith("Re-encode the immediately preceding answer"))continue;
       additionalEvents.push(await runOpenCodeTurn(admission.server,admission.sessionId,
         {id:"run_33333333-3333-4333-8333-333333333333",contextHash:"sha256:"+"b".repeat(64)},
-        "event_"+crypto.randomUUID(),scenario.role,scenario.task,roots,turn.prompt,record=>{diagnostics.push(record);}));
+        "event_"+crypto.randomUUID(),scenario.role,scenario.task,roots,turn.prompt,{model:{providerID:"simulation",id:"order-sim-model"},modelOrigin:"ASSIGNMENT"},record=>{diagnostics.push(record);}));
     }
     const rebound=await admission.server.client.session.get({sessionID:admission.sessionId});
     if(JSON.stringify(rebound.permissions)!==JSON.stringify(session.permissions))throw new Error("Final exact session permissions changed");

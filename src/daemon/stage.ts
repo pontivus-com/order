@@ -49,6 +49,7 @@ import {
 } from "../core/work-item-source.ts";
 import {
   renderInstructionMethod,
+  resolveEffectiveInstructionModel,
   resolveInstructionMethod,
 } from "../core/agent-instructions.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
@@ -112,6 +113,7 @@ import {
   recordProviderDiagnostics,
   recordStageProviderBatchAdmissionDiagnostic,
   resolveBoundInstructionMethod,
+  resolveRetainedModelForRun,
   validatePayloadEvidence,
   renderArtifacts,
   stopActiveProvider,
@@ -818,7 +820,15 @@ export const runStageTurn = async (
     const workItem = getWorkItem(runtime, run.workItemId);
     let active = runtime.activeProviders.get(run.id);
     if (active === undefined) {
-      const configuredModel = runtime.config.model;
+      // D06.2/D06.3: governed chains admit only the model retained at binding;
+      // legacy chains (no governed selection) keep the D05.3 configured model.
+      const retainedModel = resolveRetainedModelForRun(runtime, run, null, {
+        kind: workItemKindForSchema(workItem.schemaId),
+        stage: run.stage,
+        role: "STAGE",
+        qa: false,
+      });
+      const configuredModel = retainedModel?.model ?? runtime.config.model;
       if (configuredModel === null) {
         throw productiveInvocationFailure(
           "ENVIRONMENT_BLOCKED",
@@ -848,6 +858,8 @@ export const runStageTurn = async (
         null,
         context.artifacts,
         runtime.config.referenceRoots,
+        [],
+        retainedModel,
       );
       const afterAdmissionCancellation = cancelledStageRun(runtime, run.id);
       if (afterAdmissionCancellation !== null) {
@@ -936,6 +948,10 @@ export const runStageTurn = async (
             })
           : null,
       ),
+      resolveRetainedModelForRun(runtime, run, null, {
+        kind: workItemKindForSchema(workItem.schemaId), stage: run.stage,
+        role: "STAGE", qa: false,
+      }),
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(
           runtime,
@@ -947,9 +963,14 @@ export const runStageTurn = async (
       createAgentActivityRecorder(runtime, run.id),
       (() => {
         const binding = instructionBindingEvidenceForRun(runtime, run);
-        return binding === null
-          ? undefined
-          : createInvocationEvidenceSink(runtime, run, triggeringEventId, binding);
+        if (binding === null) return undefined;
+        const selectedModel = resolveRetainedModelForRun(runtime, run, null, {
+          kind: workItemKindForSchema(workItem.schemaId),
+          stage: run.stage,
+          role: "STAGE",
+          qa: false,
+        });
+        return createInvocationEvidenceSink(runtime, run, triggeringEventId, binding, selectedModel);
       })(),
     );
     const [, currentAuthority] = await resolveCurrentStageAuthority(
@@ -1067,16 +1088,32 @@ const startStageRunUnlocked = async (
   const currentWorkItem = getWorkItem(runtime, workItem.id);
   const baselineCommit = await resolveHeadCommit(currentWorkItem.repositoryRoot);
   const instructions = readAgentInstructionsState(runtime.stateRoot);
-  const boundMethod = resolveInstructionMethod({
-    config: instructions.configuration,
+  const stageKey = {
     kind: workItemKindForSchema(workItem.schemaId),
     stage: targetStage,
-    role: "STAGE",
+    role: "STAGE" as const,
     qa: false,
-    projectId: workItem.projectId,
-    concernIds: workItem.concernIds,
-    sha256Text,
-  });
+  };
+  // D06.2: resolve the effective model exactly once at the D05.3 binding
+  // point and retain it with the method evidence. resolveEffectiveInstructionModel
+  // fails closed on missing/ambiguous selection before any Run is created.
+  const selected = resolveEffectiveInstructionModel(
+    instructions.configuration,
+    stageKey,
+    runtime.config.model,
+  );
+  const boundMethod = {
+    ...resolveInstructionMethod({
+      config: instructions.configuration,
+      ...stageKey,
+      projectId: workItem.projectId,
+      concernIds: workItem.concernIds,
+      sha256Text,
+      configuredDefault: runtime.config.model,
+    }),
+    model: selected.model,
+    modelOrigin: selected.origin,
+  };
   const run = withTransaction(runtime.database, () => {
     const recheckedWorkItem = getWorkItem(runtime, workItem.id);
     const activeRun = listRuns(runtime, workItem.id)

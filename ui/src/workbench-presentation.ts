@@ -11,9 +11,11 @@ import {
   type EvidencePath,
   type ExecutionTask,
   type InstallationReadinessBlocker,
+  type InstructionAssignment,
   type InstructionBinding,
   type InstructionBindingReference,
   type InstructionMethod,
+  type OpenCodeModelRef,
   type ProviderPreparedRequest,
   type ProviderSubmission,
   type Run,
@@ -484,6 +486,139 @@ export const providerSubmissionLabel = (
   status: ProviderSubmission["status"] | null,
 ): string => status === "CONFIRMED" ? "Confirmed" :
   status === "UNCONFIRMED" ? "Unconfirmed" : "Unrecorded";
+
+// D06.1/D06.4 — bounded per-assignment model reference. These are structural
+// views of the frozen configuration/evidence interface; no new query, endpoint
+// or schema is introduced here. An absent entry means inherit the centralized
+// `OrderConfig.model`; no default document is invented for shipped bytes.
+export type AssignmentModelKey = Readonly<Pick<InstructionAssignment, "kind" | "stage" | "role" | "qa">>;
+export type AssignmentModelEntry = Readonly<AssignmentModelKey & { readonly model: OpenCodeModelRef }>;
+export type ModelSelectionView = Readonly<{
+  readonly assignmentModels: readonly AssignmentModelEntry[];
+}>;
+export type EffectiveModelSelection = Readonly<{
+  readonly model: OpenCodeModelRef | null;
+  readonly origin: "INHERITED" | "ASSIGNMENT" | null;
+}>;
+
+export const assignmentModelKeyOf = (key: AssignmentModelKey): string =>
+  `${key.kind}/${key.stage}/${key.role}/${key.qa ? "QA" : "ORDINARY"}`;
+
+const sameAssignmentModelKey = (left: AssignmentModelKey, right: AssignmentModelKey): boolean =>
+  left.kind === right.kind && left.stage === right.stage &&
+  left.role === right.role && left.qa === right.qa;
+
+const sameModelRef = (left: OpenCodeModelRef | null, right: OpenCodeModelRef | null): boolean =>
+  left === null || right === null ? left === right :
+  left.providerID === right.providerID && left.id === right.id;
+
+export const modelRefKey = (model: OpenCodeModelRef): string =>
+  JSON.stringify([model.providerID, model.id]);
+
+export const modelRefLabel = (model: OpenCodeModelRef | null): string =>
+  model === null ? "Not configured" : `${model.providerID} / ${model.id}`;
+
+export const modelOriginLabel = (origin: EffectiveModelSelection["origin"]): string =>
+  origin === "ASSIGNMENT" ? "Explicit assignment" :
+  origin === "INHERITED" ? "Inherited · centralized default" :
+  "Unresolved";
+
+const assignmentModelEntryFor = (
+  view: ModelSelectionView | null | undefined,
+  key: AssignmentModelKey,
+): AssignmentModelEntry | null =>
+  (view?.assignmentModels ?? []).find((entry) => sameAssignmentModelKey(entry, key)) ?? null;
+
+export const resolveAssignmentModel = (
+  view: ModelSelectionView | null | undefined,
+  defaultModel: OpenCodeModelRef | null,
+  key: AssignmentModelKey,
+): EffectiveModelSelection => {
+  const entry = assignmentModelEntryFor(view, key);
+  if (entry !== null) return { model: entry.model, origin: "ASSIGNMENT" };
+  return { model: defaultModel, origin: defaultModel === null ? null : "INHERITED" };
+};
+
+export type AssignmentModelChange = Readonly<{
+  key: string;
+  label: string;
+  before: EffectiveModelSelection;
+  after: EffectiveModelSelection;
+}>;
+
+const assignmentModelKeyLabel = (key: AssignmentModelKey): string =>
+  `${key.kind} · ${key.stage} · ${key.role} · ${key.qa ? "QA" : "Ordinary"}`;
+
+// Read-only projection: which assignment keys would resolve to a different
+// effective reference under the pending draft. Admitted chains are never
+// re-resolved; only future admissions of the listed keys use the new value.
+export const assignmentModelChanges = (
+  beforeView: ModelSelectionView | null | undefined,
+  afterView: ModelSelectionView | null | undefined,
+  defaultModel: OpenCodeModelRef | null,
+  assignments: readonly AssignmentModelKey[],
+): readonly AssignmentModelChange[] => assignments
+  .map((assignment) => {
+    const before = resolveAssignmentModel(beforeView, defaultModel, assignment);
+    const after = resolveAssignmentModel(afterView, defaultModel, assignment);
+    return sameModelRef(before.model, after.model)
+      ? null
+      : {
+          key: assignmentModelKeyOf(assignment),
+          label: assignmentModelKeyLabel(assignment),
+          before,
+          after,
+        };
+  })
+  .filter((change): change is AssignmentModelChange => change !== null);
+
+// Tolerant reads of the Order-written model reference carried by retained
+// method-binding evidence and prepared/submitted turn evidence. Parsing stays
+// structural so a legacy record without a model selection is simply absent,
+// never silently replaced by a current default.
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const parseEvidenceObject = (bytes: Uint8Array): Record<string, unknown> | null => {
+  try {
+    const value: unknown = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    );
+    return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+};
+
+const modelSelectionFrom = (value: unknown): EffectiveModelSelection | null => {
+  if (!isRecord(value)) return null;
+  const record = value;
+  const nested = record.modelSelection ?? record.modelBinding;
+  const source = isRecord(nested) ? nested : record;
+  const model = source.model ?? source.selectedModel ?? source.effectiveModel ??
+    record.selectedModel ?? record.effectiveModel;
+  if (!isRecord(model)) return null;
+  const ref = model;
+  if (typeof ref.providerID !== "string" || typeof ref.id !== "string") return null;
+  const rawOrigin = source.origin ?? record.origin ?? source.modelOrigin ?? record.modelOrigin ??
+    source.selectionOrigin ?? record.selectionOrigin;
+  const origin = rawOrigin === "INHERITED" || rawOrigin === "ASSIGNMENT" ? rawOrigin : null;
+  return { model: { providerID: ref.providerID, id: ref.id }, origin };
+};
+
+export const readBindingModelSelections = (
+  bytes: Uint8Array,
+): readonly EffectiveModelSelection[] => {
+  const methods = parseEvidenceObject(bytes)?.methods;
+  return Array.isArray(methods)
+    ? methods.map((method) => modelSelectionFrom(method) ?? { model: null, origin: null })
+    : [];
+};
+
+export const readTurnModelSelection = (bytes: Uint8Array): EffectiveModelSelection | null => {
+  const document = parseEvidenceObject(bytes);
+  return document === null ? null : modelSelectionFrom(document);
+};
 
 export type WorkflowMaterialResolutionInput = Readonly<{
   workItem: Pick<WorkItem, "stage" | "status" | "outcome">;

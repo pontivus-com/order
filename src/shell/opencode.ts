@@ -127,6 +127,39 @@ export type OpenCodeServer = Readonly<{
   binding: Readonly<{ sessionId: string; permissions: readonly PermissionRule[]; mcpServerNames: readonly string[] }> | null;
 }>;
 
+/** Origin of an effective instruction model selection retained for a Run (D06.2). */
+export type InstructionModelOrigin = "INHERITED" | "ASSIGNMENT";
+
+/**
+ * The exact effective model selection retained at a Run's D05.3 binding point.
+ * Accepts both core's resolver result (`{ model, origin }`) and the
+ * `{ model, modelOrigin }` fields carried by a retained `InstructionMethod`.
+ */
+export type SelectedInstructionModel = Readonly<{
+  model: OpenCodeModelRef;
+  modelOrigin?: InstructionModelOrigin;
+  origin?: InstructionModelOrigin;
+}>;
+
+/** Canonical, frozen form emitted to the capture callback. */
+type VerifiedInstructionModel = Readonly<{
+  model: OpenCodeModelRef;
+  modelOrigin: InstructionModelOrigin;
+}>;
+
+/** Fail closed on an unreadable or malformed retained selection. */
+const requireSelectedInstructionModel = (
+  value: SelectedInstructionModel | null | undefined,
+): VerifiedInstructionModel | null => {
+  if (value === undefined || value === null) return null;
+  const model = OpenCodeModelRefSchema.parse(value.model);
+  const origin = value.modelOrigin ?? value.origin;
+  if (origin !== "INHERITED" && origin !== "ASSIGNMENT") {
+    throw new TypeError("retained instruction model origin is not admitted");
+  }
+  return Object.freeze({ model, modelOrigin: origin });
+};
+
 const concatBytes = (
   left: Uint8Array,
   right: Uint8Array,
@@ -1223,6 +1256,7 @@ export const admitProductiveOpenCode = async (
   resolvedArtifacts: readonly ArtifactRef[],
   referenceRoots: readonly string[],
   protectedPaths: readonly RepositoryPath[] = [],
+  _retainedModel?: SelectedInstructionModel | null,
 ): Promise<ProductiveOpenCodeAdmission> => {
   let basePermissions: readonly PermissionRule[];
   let symlinkPaths: readonly RepositoryPath[];
@@ -1376,9 +1410,14 @@ const promptWithReconciliation = async (
   text: string,
   kind: "PRODUCTIVE" | "FORMAT_REPAIR",
   onCapture?: ProviderInvocationCapture,
+  selectedModel?: SelectedInstructionModel,
 ): Promise<void> => {
   if (onCapture !== undefined) {
-    await onCapture({ phase: "PREPARED", promptId, kind, providerSessionId: sessionID, text });
+    await onCapture({
+      phase: "PREPARED", promptId, kind, providerSessionId: sessionID, text,
+      model: selectedModel?.model,
+      modelOrigin: selectedModel?.modelOrigin,
+    });
   }
   try {
     await client.session.prompt({ sessionID, id: promptId, text });
@@ -1386,11 +1425,19 @@ const promptWithReconciliation = async (
     try {
       await client.session.prompt({ sessionID, id: promptId, text });
     } catch (error) {
-      if (onCapture !== undefined) await onCapture({ phase: "UNCONFIRMED", promptId });
+      if (onCapture !== undefined) await onCapture({
+        phase: "UNCONFIRMED", promptId,
+        model: selectedModel?.model,
+        modelOrigin: selectedModel?.modelOrigin,
+      });
       throw providerTurnFailure("TRANSPORT_ERROR", "ADMISSION", error);
     }
   }
-  if (onCapture !== undefined) await onCapture({ phase: "CONFIRMED", promptId });
+  if (onCapture !== undefined) await onCapture({
+    phase: "CONFIRMED", promptId,
+    model: selectedModel?.model,
+    modelOrigin: selectedModel?.modelOrigin,
+  });
 };
 
 const completedAssistantText = (
@@ -1488,7 +1535,12 @@ type AgentActivitySink = (
   activity: AgentActivityEvent,
 ) => void | Promise<void>;
 
-/** Order-owned capture at the final session.prompt transport boundary (D05.4a). */
+/**
+ * Order-owned capture at the final session.prompt transport boundary (D05.4a).
+ * D06.3: the exact retained model reference and origin are carried on every
+ * phase so prepared.json/submitted.json can record them; a retry reuses the
+ * identical reference without re-resolution.
+ */
 export type ProviderInvocationCapture = (
   event:
     | {
@@ -1497,8 +1549,15 @@ export type ProviderInvocationCapture = (
         kind: "PRODUCTIVE" | "FORMAT_REPAIR";
         providerSessionId: string;
         text: string;
+        model?: OpenCodeModelRef;
+        modelOrigin?: InstructionModelOrigin;
       }
-    | { phase: "CONFIRMED" | "UNCONFIRMED"; promptId: string },
+    | {
+        phase: "CONFIRMED" | "UNCONFIRMED";
+        promptId: string;
+        model?: OpenCodeModelRef;
+        modelOrigin?: InstructionModelOrigin;
+      },
 ) => void | Promise<void>;
 
 const activityForToolName = (
@@ -1642,6 +1701,7 @@ const runPromptToText = async (
   onActivity?: AgentActivitySink,
   kind: "PRODUCTIVE" | "FORMAT_REPAIR" = "PRODUCTIVE",
   onCapture?: ProviderInvocationCapture,
+  selectedModel?: SelectedInstructionModel,
 ): Promise<string> => {
   let before: SessionInfo;
   try {
@@ -1662,7 +1722,7 @@ const runPromptToText = async (
       onActivity,
     ).catch(() => undefined);
   }
-  await promptWithReconciliation(client, sessionID, promptId, prompt, kind, onCapture);
+  await promptWithReconciliation(client, sessionID, promptId, prompt, kind, onCapture, selectedModel);
 
   let terminal: SessionInfo;
   try {
@@ -1734,6 +1794,7 @@ export const runOpenCodeTurn = async (
   task: ExecutionTask | null,
   referenceRoots: readonly string[],
   prompt: string,
+  selectedModel: SelectedInstructionModel | null | undefined = undefined,
   onDiagnostics: (
     record: ProviderDiagnosticRecord,
     stderr: Uint8Array | null,
@@ -1745,6 +1806,12 @@ export const runOpenCodeTurn = async (
   const promptId = openCodePromptId(run, triggeringRunEventId);
   const startedAt = nowIsoDateTime();
   server.diagnosticStderr.reset();
+
+  // D06.2/D06.3: the retained effective selection governs this Run's admitted
+  // model. A legacy chain without a retained claim keeps the D05.3 law and its
+  // server-model binding; a present-but-unreadable selection fails closed.
+  const retainedModel = requireSelectedInstructionModel(selectedModel);
+  const admittedModel = retainedModel === null ? server.model : retainedModel.model;
 
   let events: readonly RunEventPayload[] | null = null;
   let failure: ProviderTurnFailure | null = null;
@@ -1768,8 +1835,24 @@ export const runOpenCodeTurn = async (
       if (canonicalJson(names) !== canonicalJson(binding.mcpServerNames)) {
         throw new TypeError("OpenCode MCP server names changed after admission");
       }
+      if (retainedModel !== null) {
+        // Prove the retained selection is actually available on the admitted
+        // server (no fallback to the configured default), then bind the
+        // admitted provider session to that exact reference. Both are existing
+        // Order-owned admission APIs; no adapter or alternate transport is used.
+        await requireConfiguredModel(
+          server.client,
+          server.workspace,
+          admittedModel,
+          Date.now() + startupTimeoutMillis,
+        );
+        await server.client.session.switchModel(
+          { sessionID, model: admittedModel },
+          { signal: AbortSignal.timeout(startupTimeoutMillis) },
+        );
+      }
       requireSessionBinding(await server.client.session.get({sessionID},
-        { signal: AbortSignal.timeout(startupTimeoutMillis) }), server.model, productivePermissions);
+        { signal: AbortSignal.timeout(startupTimeoutMillis) }), admittedModel, productivePermissions);
     } catch (error) {
       await stopOpenCodeServer(server).catch(() => undefined);
       throw providerTurnFailure("FAILED", "ADMISSION", error);
@@ -1783,6 +1866,7 @@ export const runOpenCodeTurn = async (
       onActivity,
       "PRODUCTIVE",
       onCapture,
+      retainedModel ?? undefined,
     );
 
     try {
@@ -1795,7 +1879,7 @@ export const runOpenCodeTurn = async (
           sessionID,
           permissions: [denyAllRule()],
         });
-        requireSessionBinding(await server.client.session.get({sessionID}), server.model, [denyAllRule()]);
+        requireSessionBinding(await server.client.session.get({sessionID}), admittedModel, [denyAllRule()]);
       } catch (error) {
         throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
       }
@@ -1809,6 +1893,7 @@ export const runOpenCodeTurn = async (
         undefined,
         "FORMAT_REPAIR",
         onCapture,
+        retainedModel ?? undefined,
       ).catch((error: unknown) => {
         if (isProviderTurnFailure(error)) {
           throw providerTurnFailure(
@@ -1826,7 +1911,7 @@ export const runOpenCodeTurn = async (
           permissions: productivePermissions,
         });
         const rebound = await server.client.session.get({ sessionID });
-        requireSessionBinding(rebound, server.model, productivePermissions);
+        requireSessionBinding(rebound, admittedModel, productivePermissions);
       } catch (error) {
         throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
       }
@@ -1862,8 +1947,8 @@ export const runOpenCodeTurn = async (
     ? null
     : server.diagnosticStderr.redact(failure.message);
   const diagnostic = ProviderDiagnosticRecordSchema.parse({
-    providerId: server.model.providerID,
-    modelId: server.model.id,
+    providerId: admittedModel.providerID,
+    modelId: admittedModel.id,
     providerSessionId: sessionID,
     promptId,
     startedAt,

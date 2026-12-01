@@ -26,6 +26,10 @@ import {
   boundMethodKeyLabel,
   boundSkillSelectionLabel,
   providerSubmissionLabel,
+  modelOriginLabel,
+  modelRefLabel,
+  readBindingModelSelections,
+  readTurnModelSelection,
   type BoundInstructionMethodKey,
   type ContextDocumentIdentity,
   type EvidenceSelection,
@@ -200,6 +204,15 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
     role:selectedRun?.role??null,qa:reference?.qa??null,
   };
   const boundMethods=rootBinding===null?[]:boundInstructionMethods(rootBinding.methods,methodKey);
+  // D06.2/D06.4: the effective model reference is retained per method in the
+  // root binding evidence. Read it from the exact linked bytes; never infer a
+  // current default for a historical chain. Indexes align with rootBinding.methods.
+  const bindingModelSelections=rootBindingQuery.data===undefined?[]
+    :readBindingModelSelections(rootBindingQuery.data);
+  const boundMethodModel=(method:(typeof boundMethods)[number])=>{
+    const index=rootBinding?.methods.indexOf(method)??-1;
+    return index<0?null:bindingModelSelections[index]??null;
+  };
   const turnPaths=[...new Set([
     ...instructionEvidence.prepared,...instructionEvidence.submitted,...instructionEvidence.unconfirmed,
   ].map(ref=>ref.relativePath))];
@@ -225,8 +238,10 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
       instructionEvidence.requests.some(ref=>ref.relativePath===prepared.request.relativePath)
       ?prepared.request
       :instructionEvidence.requests.find(ref=>instructionPromptId(ref.relativePath)===promptId)??null;
+    const turnModelBytes=preparedBytes??submissionBytes;
     return {
       promptId,runId:instructionRunId,preparedRef,prepared,submission,requestRef:linkedRequest,
+      modelSelection:turnModelBytes===undefined?null:readTurnModelSelection(turnModelBytes),
       requestSelection:linkedRequest!==null
         ?{kind:"EVIDENCE" as const,runId:instructionRunId,relativePath:linkedRequest.relativePath}:null,
       stateLabel:submission?.status!==undefined?providerSubmissionLabel(submission.status)
@@ -349,13 +364,26 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
               <WorkbenchNotice tone="warning" title="No method bound for the selected Run"
                 description="The retained binding has no method for this step/category/role; no current default is substituted."/>
             ):null}
-            {boundMethods.map((method,index)=>(
+            {boundMethods.map((method,index)=>{
+              const selection=boundMethodModel(method);
+              return (
               <div key={boundMethodKeyLabel(method)+":"+index} data-testid={"bound-method-"+index}>
                 <WorkbenchFacts label="Bound method identity" items={[
                   {id:"method-key-"+index,label:"Method key",value:<code>{boundMethodKeyLabel(method)}</code>,emphasis:"strong" as const},
                   {id:"method-prompt-"+index,label:"Step prompt id",value:<code>{method.prompt.id}</code>},
                   {id:"method-prompt-sha-"+index,label:"Step prompt SHA",value:<code>{method.prompt.sha256}</code>},
                 ]}/>
+                {selection===null||selection.model===null?(
+                  <WorkbenchNotice tone="info" title="No retained model selection"
+                    description="This bound method records no effective model reference. No current default is inferred for a historical or legacy Run."/>
+                ):(
+                  <div data-testid={"bound-method-model-"+index}>
+                  <WorkbenchFacts label="Retained effective model" items={[
+                    {id:"method-model-"+index,label:"Selected model",value:<code>{modelRefLabel(selection.model)}</code>,emphasis:"strong" as const},
+                    {id:"method-model-origin-"+index,label:"Selection origin",value:<code>{modelOriginLabel(selection.origin)}</code>},
+                  ]}/>
+                  </div>
+                )}
                 <WorkbenchFacts label="Selected skills" items={method.skills.length===0
                   ?[{id:"skills-none-"+index,label:"Skills",value:"None selected"}]
                   :method.skills.map((skill,skillIndex)=>({
@@ -364,9 +392,10 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
                       value:<span><code>{skill.sha256}</code>{" · "}{boundSkillSelectionLabel(skill)}</span>,
                     }))}/>
               </div>
-            ))}
-            <WorkbenchNotice tone="info" title="Managed methods are not native capabilities"
-              description="Bound methods are Order-authored Markdown retained for this Run. Native provider capabilities are observed separately and are never presented to imply they are assigned or used managed methods."/>
+              );
+            })}
+            <WorkbenchNotice tone="info" title="Selected model and managed methods are not native capabilities"
+              description="The retained model reference and origin are the Order selection bound for this Run. Bound methods are Order-authored Markdown; native provider capabilities and their observed IDs are separate and are never presented to imply they are the selected model or assigned managed methods."/>
             <WorkbenchFacts label="Observed native capability" items={instructionEvidence.native.length===0
               ?[{id:"native-unavailable",label:"Observed native capabilities",value:"Unavailable — no recorded observation"}]
               :instructionEvidence.native.map((ref,index)=>({
@@ -384,6 +413,8 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
                 {id:"turn-state-"+turn.promptId,label:"Submission state",value:<WorkbenchStatus tone={turn.status==="CONFIRMED"?"success":turn.status==="UNCONFIRMED"?"danger":"neutral"} label={turn.stateLabel}/>},
                 {id:"turn-prepared-sha-"+turn.promptId,label:"Prepared evidence SHA",value:<code>{turn.preparedRef?.sha256??"—"}</code>},
                 {id:"turn-binding-sha-"+turn.promptId,label:"Bound method SHA",value:<code>{turn.prepared?.bindingSha256??"—"}</code>},
+                {id:"turn-model-"+turn.promptId,label:"Selected model (turn evidence)",value:<code>{modelRefLabel(turn.modelSelection?.model??null)}</code>},
+                {id:"turn-model-origin-"+turn.promptId,label:"Selection origin (turn evidence)",value:<code>{modelOriginLabel(turn.modelSelection?.origin??null)}</code>},
                 ...(turn.requestSelection!==null&&onOpenEvidence!==undefined?[
                   {id:"turn-request-"+turn.promptId,label:"Exact request bytes",value:<WorkbenchAction label="View prepared request" testId={"view-prepared-request-"+turn.promptId} onClick={()=>onOpenEvidence(turn.requestSelection!)}/>}
                 ]:[]),

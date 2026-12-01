@@ -7,6 +7,7 @@ import {
   findBoundInstructionMethod,
   resolveInstructionMethod,
   resolveTaskInstructionMethods,
+  resolveEffectiveInstructionModel,
   renderInstructionMethod,
 } from "../src/core/agent-instructions.ts";
 import {
@@ -106,7 +107,7 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
       qa: false,
       projectId: "order",
       concernIds: ["ui"],
-      sha256Text,
+      sha256Text, configuredDefault: testDefaultModel,
     });
     expect(method.prompt.id).toBe("builder");
     const ids = method.skills.map((s) => s.id);
@@ -126,7 +127,7 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
       qa: false,
       projectId: "order",
       concernIds: ["core"],
-      sha256Text,
+      sha256Text, configuredDefault: testDefaultModel,
     });
     expect(method.skills.map((s) => s.id)).toEqual(["engineering"]);
   });
@@ -134,13 +135,13 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
   it("selects foundation methods for an exact Order execution concern", () => {
     const method = resolveInstructionMethod({
       config, kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false,
-      projectId: "order", concernIds: ["foundation"], sha256Text,
+      projectId: "order", concernIds: ["foundation"], sha256Text, configuredDefault: testDefaultModel,
     });
     expect(method.skills.map(s => s.id)).toEqual(["engineering", "devops", "documentation"]);
   });
 
   it("selects verification QC for defect research but does not duplicate required audit QC", () => {
-    const facts = { stage: "R1", role: "STAGE", qa: false, projectId: "order", concernIds: ["verification"], sha256Text } as const;
+    const facts = { stage: "R1", role: "STAGE", qa: false, projectId: "order", concernIds: ["verification"], sha256Text, configuredDefault: testDefaultModel } as const;
     expect(resolveInstructionMethod({ config, ...facts, kind: "DEFECT" }).skills.map(s => s.id)).toEqual(["research", "qc"]);
     expect(resolveInstructionMethod({ config, ...facts, kind: "AUDIT" }).skills.map(s => s.id)).toEqual(["research", "qc"]);
   });
@@ -148,7 +149,7 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
   it("does not infer foundation methods for another project", () => {
     const method = resolveInstructionMethod({
       config, kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false,
-      projectId: "adopter", concernIds: ["foundation", "verification"], sha256Text,
+      projectId: "adopter", concernIds: ["foundation", "verification"], sha256Text, configuredDefault: testDefaultModel,
     });
     expect(method.skills.map(s => s.id)).toEqual(["engineering"]);
   });
@@ -157,7 +158,7 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
     expect(findAssignment(config, { kind: "CHANGE", stage: "R1" as never, role: "BUILDER", qa: false })).toBeNull();
     const method = resolveInstructionMethod({
       config, kind: "AUDIT", stage: "R1", role: "STAGE", qa: false,
-      projectId: "order", concernIds: [], sha256Text,
+      projectId: "order", concernIds: [], sha256Text, configuredDefault: testDefaultModel,
     });
     const rendered = renderInstructionMethod(method);
     expect(rendered).toContain("not canonical authority");
@@ -172,10 +173,11 @@ function AgentInstructionsConfigSchemaParse(value: unknown) {
 
 const parsedConfig = parseAgentInstructionsConfig(readFileSync(resourcePath));
 const testSha256Text = (_text: string) => `sha256:${"0".repeat(64)}` as const;
+const testDefaultModel = { providerID: "simulation", id: "order-sim-model" } as const;
 
 describe("immutable method binding contracts (D05.3a)", () => {
   const methods = resolveTaskInstructionMethods({
-    config: parsedConfig, kind: "CHANGE", projectId: "order", concernIds: ["ui"], sha256Text: testSha256Text,
+    config: parsedConfig, kind: "CHANGE", projectId: "order", concernIds: ["ui"], sha256Text: testSha256Text, configuredDefault: testDefaultModel,
   });
 
   it("binds all five ordinary and linked-QA role variants", () => {
@@ -211,10 +213,13 @@ describe("immutable method binding contracts (D05.3a)", () => {
       origin: "NEW_STAGE",
       legacyPredecessorRunId: null,
       legacyTriggerEventId: null,
-      methods: [resolveInstructionMethod({
-        config: parsedConfig, kind: "CHANGE", stage: "R1", role: "STAGE", qa: false,
-        projectId: "order", concernIds: [], sha256Text: testSha256Text,
-      })],
+      methods: [{
+        ...resolveInstructionMethod({
+          config: parsedConfig, kind: "CHANGE", stage: "R1", role: "STAGE", qa: false,
+          projectId: "order", concernIds: [], sha256Text: testSha256Text, configuredDefault: testDefaultModel,
+        }),
+        model: testDefaultModel, modelOrigin: "INHERITED",
+      }],
     });
     expect(bound.origin).toBe("NEW_STAGE");
     expect(() => InstructionBindingSchema.parse({ ...bound, version: 2 })).toThrow();
@@ -235,16 +240,90 @@ describe("immutable method binding contracts (D05.3a)", () => {
       kind: "FORMAT_REPAIR",
       rootRunId: bound.runId,
       bindingSha256: bound.configurationSha256,
+      model: testDefaultModel, modelOrigin: "INHERITED",
       request: requestRef,
     });
     expect(prepared.kind).toBe("FORMAT_REPAIR");
     expect(() => ProviderSubmissionSchema.parse({
       version: 1, runId: bound.runId, promptId: "prompt-1",
       status: "UNCONFIRMED", preparedSha256: requestRef.sha256,
+      model: testDefaultModel, modelOrigin: "INHERITED",
     })).not.toThrow();
     expect(() => ProviderSubmissionSchema.parse({
       version: 1, runId: bound.runId, promptId: "prompt-1",
       status: "CONFIRMED_BUT_NOT_SENT", preparedSha256: requestRef.sha256,
     })).toThrow();
+  });
+});
+
+describe("effective instruction model selection (D06.1/D06.2)", () => {
+  const builderKey = { kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false } as const;
+  const assignedModel = { providerID: "opencode", id: "assignment-only-model" } as const;
+  const centralizedDefault = { providerID: "opencode", id: "glm-5.3-flash-free" } as const;
+
+  const entry = (
+    key: Readonly<{ kind: string; stage: string; role: string; qa: boolean }>,
+    model: unknown = assignedModel,
+  ) => ({ ...key, model });
+
+  const withSelection = (entries: readonly unknown[]) =>
+    AgentInstructionsConfigSchemaParse({ ...parsedConfig, modelSelection: { assignmentModels: entries } });
+
+  it("lets an exact per-assignment model win over the centralized default", () => {
+    const config = withSelection([entry(builderKey)]);
+    const resolved = resolveEffectiveInstructionModel(config, builderKey, centralizedDefault);
+    expect(resolved.model).toEqual(assignedModel);
+    expect(resolved.origin).toBe("ASSIGNMENT");
+  });
+
+  it("inherits the centralized default when no assignment entry matches the key", () => {
+    const unrelatedKey = { kind: "AUDIT", stage: "R1", role: "STAGE", qa: false } as const;
+    const config = withSelection([entry(unrelatedKey, assignedModel)]);
+    const resolved = resolveEffectiveInstructionModel(config, builderKey, centralizedDefault);
+    expect(resolved.model).toEqual(centralizedDefault);
+    expect(resolved.origin).toBe("INHERITED");
+    expect(resolveEffectiveInstructionModel(parsedConfig, builderKey, centralizedDefault)).toEqual(resolved);
+  });
+
+  it("fails closed when neither an exact entry nor a centralized default exists", () => {
+    expect(() => resolveEffectiveInstructionModel(parsedConfig, builderKey, null)).toThrow();
+    const unrelated = withSelection([entry({ kind: "AUDIT", stage: "R1", role: "STAGE", qa: false })]);
+    expect(() => resolveEffectiveInstructionModel(unrelated, builderKey, null)).toThrow();
+  });
+
+  it("rejects unknown and mismatched assignment keys in modelSelection", () => {
+    // Valid enum values that are not one of the 22 shipped D05.7 assignment keys.
+    expect(() => withSelection([entry({ kind: "AUDIT", stage: "EXECUTION", role: "BUILDER", qa: false })])).toThrow();
+    // Same kind/stage/role as a shipped key, but the wrong qa flag.
+    expect(() => withSelection([entry({ kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: true })])).toThrow();
+  });
+
+  it("rejects duplicate keys and strict unknown fields in modelSelection", () => {
+    expect(() => withSelection([entry(builderKey), entry(builderKey)])).toThrow();
+    expect(() => AgentInstructionsConfigSchemaParse({
+      ...parsedConfig,
+      modelSelection: { assignmentModels: [{ ...entry(builderKey), extra: true }] },
+    })).toThrow();
+    expect(() => AgentInstructionsConfigSchemaParse({
+      ...parsedConfig,
+      modelSelection: { assignmentModels: [entry(builderKey)], extra: true },
+    })).toThrow();
+    expect(() => AgentInstructionsConfigSchemaParse({
+      ...parsedConfig,
+      modelSelection: { assignmentModels: [entry(builderKey, { ...assignedModel, extra: true })] },
+    })).toThrow();
+    expect(() => AgentInstructionsConfigSchemaParse({ ...parsedConfig, extraTopLevel: true })).toThrow();
+  });
+
+  it("parses the shipped D05.7 bytes without modelSelection and keeps the byte-exact inventory", () => {
+    const shipped = parseAgentInstructionsConfig(new TextEncoder().encode(raw));
+    expect(Object.hasOwn(shipped, "modelSelection")).toBe(false);
+    expect(shipped.skills).toHaveLength(12);
+    expect(shipped.prompts).toHaveLength(13);
+    expect(shipped.assignments).toHaveLength(22);
+    expect(resolveEffectiveInstructionModel(shipped, builderKey, centralizedDefault)).toEqual({
+      model: centralizedDefault,
+      origin: "INHERITED",
+    });
   });
 });

@@ -121,6 +121,7 @@ import {
   stopSavedOpenCodeAccountControl,
 } from "./opencode-account.ts";
 import {
+  agentInstructionsModelReadiness,
   agentInstructionsState,
   availableOpenCodeModels,
   validateInstructionSelectors,
@@ -142,6 +143,8 @@ import {
   updateReferenceRoots,
   type CoordinatorRuntimeOwner,
 } from "./settings.ts";
+import { readRunModelSelection } from "./run.ts";
+import { currentApprovalForWorkItem } from "./authority.ts";
 
 const connectTokenLifetimeMillis = 60_000;
 const tokenPattern = /^[0-9a-f]{64}$/;
@@ -629,7 +632,9 @@ const routeApi = async (
     return jsonResponse(orderConfigState(owner));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/agent-instructions") {
-    return jsonResponse(AgentInstructionsStateSchema.parse(agentInstructionsState(owner)));
+    const state = AgentInstructionsStateSchema.parse(agentInstructionsState(owner));
+    // D06.4: read-only affected-work readiness on the existing Settings read.
+    return jsonResponse({ ...state, modelReadiness: agentInstructionsModelReadiness(owner) });
   }
   if (request.method === "GET" && url.pathname === "/api/settings/readiness") {
     return jsonResponse(await installationReadiness(owner));
@@ -1071,6 +1076,14 @@ const routeApi = async (
       return jsonResponse(listRunEvents(runtime, runId, Number(raw)));
     }
     if (parts[3] === "evidence" && parts.length === 4 && request.method === "GET") {
+      // D06.4: read-only retained model projection for the selected Run on
+      // the existing evidence inspection endpoint. No admitted work is read
+      // for mutation, re-resolved or replayed.
+      if (url.searchParams.get("view") === "model-selection") {
+        const run = getRun(runtime, runId);
+        const approvalId = currentApprovalForWorkItem(runtime, run.workItemId)?.id ?? null;
+        return jsonResponse(readRunModelSelection(runtime, run, approvalId));
+      }
       const path = url.searchParams.get("path");
       if (path === null) throw badRequest("evidence path query parameter is required");
       return rawResponse(readReferencedEvidence(runtime, runId, path));

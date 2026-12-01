@@ -782,3 +782,171 @@ describe("daemon control plane", () => {
     expect(output.runTargetExists).toBe(false);
   });
 });
+
+describe("settings model-selection persistence (D06.1)", () => {
+  it("saves a modelSelection edit with a fresh whole-config SHA and fails closed on a stale hash", () => {
+    const state = tempDir("order-settings-model-selection-");
+    const binary = createFakeOpenCode();
+
+    const output = bunEval(`
+      const cfg = await import("./src/shell/config.ts");
+      const store = await import("./src/shell/agent-instructions-config.ts");
+      const server = await import("./src/daemon/server.ts");
+      const stateRoot = ${JSON.stringify(state)};
+      cfg.writeOrderConfig(stateRoot, cfg.buildOrderConfig(null, [], []));
+
+      const before = store.readAgentInstructionsState(stateRoot);
+      const assignmentModels = [{
+        kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false,
+        model: { providerID: "opencode", id: "assignment-only-model" },
+      }];
+      const proposed = { ...before.configuration, modelSelection: { assignmentModels } };
+
+      const saved = store.writeAgentInstructionsExpected(stateRoot, before.sha256, proposed);
+      const afterSave = store.readAgentInstructionsState(stateRoot);
+      const stale = store.writeAgentInstructionsExpected(stateRoot, before.sha256, proposed);
+      const afterStale = store.readAgentInstructionsState(stateRoot);
+
+      // The daemon maps the stale-write TypeError to HTTP 409 CURRENT_STATE_CONFLICT.
+      const conflict = server.classifyHttpFailure(
+        new TypeError("Order agent instructions changed since they were loaded"),
+      );
+
+      let changedSkillId = null;
+      try {
+        store.writeAgentInstructionsExpected(stateRoot, afterStale.sha256, {
+          ...afterStale.configuration,
+          skills: afterStale.configuration.skills.map((skill, index) =>
+            index === 0 ? { ...skill, id: "mutated-skill-id" } : skill),
+        });
+      } catch (error) {
+        changedSkillId = error instanceof Error ? error.message : String(error);
+      }
+      let changedAssignmentKey = null;
+      try {
+        store.writeAgentInstructionsExpected(stateRoot, afterStale.sha256, {
+          ...afterStale.configuration,
+          assignments: afterStale.configuration.assignments.map((assignment, index) =>
+            index === 0 ? { ...assignment, qa: !assignment.qa } : assignment),
+        });
+      } catch (error) {
+        changedAssignmentKey = error instanceof Error ? error.message : String(error);
+      }
+
+      console.log(JSON.stringify({
+        beforeSha: before.sha256,
+        savedSha: saved === null ? null : saved.sha256,
+        savedModel: saved === null ? null : saved.configuration.modelSelection.assignmentModels[0].model,
+        afterSaveSha: afterSave.sha256,
+        afterSaveHasInventory: afterSave.configuration.skills.length + "/" +
+          afterSave.configuration.prompts.length + "/" + afterSave.configuration.assignments.length,
+        stale,
+        afterStaleSha: afterStale.sha256,
+        bufferPreserved: JSON.stringify(afterSave) === JSON.stringify(afterStale),
+        conflict,
+        changedSkillId,
+        changedAssignmentKey,
+      }));
+    `, providerEnvironment(binary, state)) as {
+      beforeSha: string;
+      savedSha: string | null;
+      savedModel: { providerID: string; id: string } | null;
+      afterSaveSha: string;
+      afterSaveHasInventory: string;
+      stale: unknown;
+      afterStaleSha: string;
+      bufferPreserved: boolean;
+      conflict: { status: number; code: string };
+      changedSkillId: string | null;
+      changedAssignmentKey: string | null;
+    };
+
+    expect(output.savedSha).not.toBeNull();
+    expect(output.savedSha).not.toBe(output.beforeSha);
+    expect(output.savedSha).toBe(output.afterSaveSha);
+    expect(output.savedModel).toEqual({ providerID: "opencode", id: "assignment-only-model" });
+    expect(output.afterSaveHasInventory).toBe("12/13/22");
+    expect(output.stale).toBeNull();
+    expect(output.afterStaleSha).toBe(output.afterSaveSha);
+    expect(output.bufferPreserved).toBe(true);
+    expect(output.conflict).toMatchObject({ status: 409, code: "CURRENT_STATE_CONFLICT" });
+    expect(output.changedSkillId).toContain("fixed");
+    expect(output.changedAssignmentKey).toContain("fixed");
+  });
+});
+
+describe("conditional selector lifecycle under model selection (D06.1/D06.4)", () => {
+  it("leaves conditional-selector validation and retention unchanged by model-selection edits", () => {
+    const repository = createRepository("order");
+    const state = tempDir("order-settings-model-selectors-");
+    const binary = createFakeOpenCode();
+
+    const output = bunEval(`
+      const cfg = await import("./src/shell/config.ts");
+      const core = await import("./src/core/agent-instructions.ts");
+      const settings = await import("./src/daemon/settings.ts");
+      const fs = await import("node:fs");
+
+      const shipped = core.parseAgentInstructionsConfig(
+        new Uint8Array(fs.readFileSync("resources/agent-instructions.json")),
+      );
+      const repository = ${JSON.stringify(repository)};
+      const connected = cfg.buildOrderConfig(
+        { providerID: "opencode", id: "glm-5.3-flash-free" }, [repository], [],
+      );
+      const disconnected = cfg.buildOrderConfig(null, [], []);
+      const assignmentModels = [{
+        kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false,
+        model: { providerID: "opencode", id: "assignment-only-model" },
+      }];
+      const withSelection = (assignments) => ({
+        ...shipped,
+        modelSelection: { assignmentModels },
+        assignments,
+      });
+      const withExtraSelector = (selector) => withSelection(shipped.assignments.map((assignment, index) =>
+        index === 0
+          ? { ...assignment, conditional: [...assignment.conditional, selector] }
+          : assignment,
+      ));
+      const selector = (projectId, concernId) => ({
+        skillId: shipped.skills[0].id, projectId, concernId,
+      });
+      const outcome = (promise) => promise.then(() => null, (error) =>
+        error instanceof Error ? error.message : String(error));
+
+      const modelOnlyEdit = await outcome(settings.validateInstructionSelectors(
+        connected, shipped, withSelection(shipped.assignments),
+      ));
+      const unknownProject = await outcome(settings.validateInstructionSelectors(
+        connected, shipped, withExtraSelector(selector("unconfigured-project", "shell")),
+      ));
+      const unknownConcern = await outcome(settings.validateInstructionSelectors(
+        connected, shipped, withExtraSelector(selector("order", "no-such-concern")),
+      ));
+      const retainedAfterDisconnect = await outcome(settings.validateInstructionSelectors(
+        disconnected, shipped, withSelection(shipped.assignments),
+      ));
+      const newSelectorAfterDisconnect = await outcome(settings.validateInstructionSelectors(
+        disconnected, shipped, withExtraSelector(selector("order", "shell")),
+      ));
+
+      console.log(JSON.stringify({
+        modelOnlyEdit, unknownProject, unknownConcern,
+        retainedAfterDisconnect, newSelectorAfterDisconnect,
+      }));
+    `, providerEnvironment(binary, state)) as {
+      modelOnlyEdit: string | null;
+      unknownProject: string | null;
+      unknownConcern: string | null;
+      retainedAfterDisconnect: string | null;
+      newSelectorAfterDisconnect: string | null;
+    };
+
+    expect(output.modelOnlyEdit).toBeNull();
+    expect(output.unknownProject).toContain("conditional instruction selector requires a configured READY project");
+    expect(output.unknownConcern).toContain("conditional instruction selector requires an exact manifest concern");
+    expect(output.retainedAfterDisconnect).toBeNull();
+    expect(output.newSelectorAfterDisconnect).toContain("conditional instruction selector requires a configured READY project");
+  });
+});

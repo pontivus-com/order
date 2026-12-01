@@ -53,8 +53,8 @@ describe("required certification report rejection", () => {
   it("does not permit shrinking or duplicating the canonical matrix", () => {
     const matrix = "### 14.4 Required permanent test matrix\n" +
       Array.from({ length: 73 }, (_, i) => (i + 1) + ". proposition").join("\n");
-    expect(requiredCaseNames(matrix)).toHaveLength(98);
-    expect(new Set([...requiredCaseNames(matrix),...requiredOpenCodeCaseNames,...requiredInstallerCaseNames]).size).toBe(121);
+    expect(requiredCaseNames(matrix)).toHaveLength(104);
+    expect(new Set([...requiredCaseNames(matrix),...requiredOpenCodeCaseNames,...requiredInstallerCaseNames]).size).toBe(127);
     expect(() => requiredCaseNames(matrix.replace("73. proposition", ""))).toThrow();
     expect(() => requiredCaseNames(matrix.replace("73. proposition", "72. proposition"))).toThrow();
   });

@@ -3,7 +3,9 @@ import {
   type AgentInstructionsConfig,
   type InstructionAssignment,
   type InstructionMethod,
+  type InstructionModelOrigin,
   type InstructionSkill,
+  type OpenCodeModelRef,
   type Sha256,
 } from "./contracts.ts";
 import { canonicalJson } from "./canonical.ts";
@@ -36,6 +38,34 @@ export const findAssignment = (
   return found ?? null;
 };
 
+/** Effective model for one assignment key: explicit entry, else centralized default, else fail closed. */
+export type EffectiveInstructionModel = Readonly<{
+  model: OpenCodeModelRef;
+  origin: InstructionModelOrigin;
+}>;
+
+export const resolveEffectiveInstructionModel = (
+  config: AgentInstructionsConfig,
+  key: Readonly<{ kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean }>,
+  configuredDefault: OpenCodeModelRef | null,
+): EffectiveInstructionModel => {
+  const matching = config.modelSelection?.assignmentModels.filter(
+    (entry) => entry.kind === key.kind && entry.stage === key.stage &&
+      entry.role === key.role && entry.qa === key.qa,
+  ) ?? [];
+  const label = `${key.kind}/${key.stage}/${key.role}/${key.qa ? "QA" : "ORDINARY"}`;
+  if (matching.length > 1) {
+    throw new Error(`ambiguous instruction model selection for ${label}`);
+  }
+  if (matching.length === 1) {
+    return { model: matching[0].model, origin: "ASSIGNMENT" };
+  }
+  if (configuredDefault !== null) {
+    return { model: configuredDefault, origin: "INHERITED" };
+  }
+  throw new Error(`missing instruction model selection for ${label}`);
+};
+
 export const resolveInstructionMethod = (input: Readonly<{
   config: AgentInstructionsConfig;
   kind: WorkItemKind;
@@ -44,9 +74,11 @@ export const resolveInstructionMethod = (input: Readonly<{
   qa: boolean;
   projectId: ProjectId;
   concernIds: readonly ConcernId[];
+  configuredDefault: OpenCodeModelRef | null;
   sha256Text: (text: string) => Sha256;
 }>): InstructionMethod => {
-  const { config, kind, stage, role, qa, projectId, concernIds, sha256Text } = input;
+  const { config, kind, stage, role, qa, projectId, concernIds, configuredDefault, sha256Text } = input;
+  const selection = resolveEffectiveInstructionModel(config, { kind, stage, role, qa }, configuredDefault);
   const assignment = findAssignment(config, { kind, stage, role, qa });
   if (!assignment) {
     throw new Error(`no admitted instruction assignment for ${kind}/${stage}/${role}/${qa ? "QA" : "ORDINARY"}`);
@@ -92,6 +124,8 @@ export const resolveInstructionMethod = (input: Readonly<{
 
   return {
     kind, stage, role, qa,
+    model: selection.model,
+    modelOrigin: selection.origin,
     prompt: { id: prompt.id, markdown: prompt.markdown, sha256: sha256Text(prompt.markdown) },
     skills: selected,
   };
@@ -106,12 +140,38 @@ export const TASK_INSTRUCTION_VARIANTS = [
   { stage: "EXECUTION", role: "REMEDIATOR", qa: true },
 ] as const satisfies readonly { stage: InstructionStage; role: RunRole; qa: boolean }[];
 
+/** Effective model selection for all five task-chain role variants, in TASK_INSTRUCTION_VARIANTS order. */
+export type ModelSelectionForMethod = EffectiveInstructionModel & Readonly<{
+  kind: WorkItemKind;
+  stage: InstructionStage;
+  role: RunRole;
+  qa: boolean;
+}>;
+
+export const modelSelectionForMethods = (input: Readonly<{
+  config: AgentInstructionsConfig;
+  kind: WorkItemKind;
+  configuredDefault: OpenCodeModelRef | null;
+}>): readonly ModelSelectionForMethod[] =>
+  TASK_INSTRUCTION_VARIANTS.map((variant) => ({
+    kind: input.kind,
+    stage: variant.stage,
+    role: variant.role,
+    qa: variant.qa,
+    ...resolveEffectiveInstructionModel(
+      input.config,
+      { kind: input.kind, ...variant },
+      input.configuredDefault,
+    ),
+  }));
+
 /** Resolve the complete immutable method set for a task's first admitted Run. */
 export const resolveTaskInstructionMethods = (input: Readonly<{
   config: AgentInstructionsConfig;
   kind: WorkItemKind;
   projectId: ProjectId;
   concernIds: readonly ConcernId[];
+  configuredDefault: OpenCodeModelRef | null;
   sha256Text: (text: string) => Sha256;
 }>): readonly InstructionMethod[] =>
   TASK_INSTRUCTION_VARIANTS.map((variant) =>
@@ -136,6 +196,8 @@ export const findBoundInstructionMethod = (
 /** Stable identity of a method selection, independent of canonical authority/contextHash. */
 export const instructionMethodIdentity = (method: InstructionMethod): string =>
   canonicalJson({
+    model: method.model,
+    modelOrigin: method.modelOrigin,
     prompt: { id: method.prompt.id, sha256: method.prompt.sha256 },
     skills: method.skills.map((skill) => ({ id: skill.id, sha256: skill.sha256 })),
   });

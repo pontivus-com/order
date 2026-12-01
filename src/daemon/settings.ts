@@ -67,6 +67,10 @@ import {
   type CoordinatorRuntime,
 } from "./runtime.ts";
 import {
+  projectInstructionModelReadiness,
+  type InstructionModelReadiness,
+} from "./run.ts";
+import {
   listCurrentLifecycleArtifacts,
   reconcileSources,
   runCoordinatorTick,
@@ -447,6 +451,16 @@ export const agentInstructionsState = (
   }
   return readAgentInstructionsState(owner.current.stateRoot);
 };
+
+/**
+ * D06.4: read-only affected-work readiness. Projects the currently effective
+ * selection for every assignment and the retained selection of every admitted
+ * chain; it never re-resolves, mutates or replays admitted work.
+ */
+export const agentInstructionsModelReadiness = (
+  owner: CoordinatorRuntimeOwner,
+): InstructionModelReadiness =>
+  projectInstructionModelReadiness(owner.current, agentInstructionsState(owner).configuration);
 
 /**
  * D05.2a: a new or changed conditional selector must point at a currently

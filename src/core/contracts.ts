@@ -1520,6 +1520,12 @@ export const InstructionStageSchema = z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"
 export type InstructionStage = z.infer<typeof InstructionStageSchema>;
 export const InstructionRoleSchema = RunRoleSchema;
 
+/** Origin of an effective instruction model: centralized default or explicit per-assignment entry. */
+export const InstructionModelOriginSchema = z.enum(["INHERITED", "ASSIGNMENT"]);
+export type InstructionModelOrigin = z.infer<typeof InstructionModelOriginSchema>;
+export const ModelSelectionOriginSchema = InstructionModelOriginSchema;
+export type ModelSelectionOrigin = InstructionModelOrigin;
+
 export const InstructionAssignmentSchema = z.strictObject({
   kind: WorkItemKindSchema,
   stage: InstructionStageSchema,
@@ -1530,8 +1536,31 @@ export const InstructionAssignmentSchema = z.strictObject({
   conditional: z.array(InstructionConditionalSchema).readonly(),
 });
 
-const instructionAssignmentKey = (a: Readonly<z.infer<typeof InstructionAssignmentSchema>>): string =>
+type InstructionKeyTuple = Readonly<{
+  kind: z.infer<typeof WorkItemKindSchema>;
+  stage: z.infer<typeof InstructionStageSchema>;
+  role: z.infer<typeof InstructionRoleSchema>;
+  qa: boolean;
+}>;
+
+const instructionAssignmentKey = (a: InstructionKeyTuple): string =>
   `${a.kind}/${a.stage}/${a.role}/${a.qa ? "QA" : "ORDINARY"}`;
+
+/** One optional closed per-assignment model entry; key tuple matches an existing D05.7 assignment. */
+export const InstructionAssignmentModelRefSchema = z.strictObject({
+  kind: WorkItemKindSchema,
+  stage: InstructionStageSchema,
+  role: InstructionRoleSchema,
+  qa: z.boolean(),
+  model: OpenCodeModelRefSchema,
+});
+export type InstructionAssignmentModelRef = Readonly<z.infer<typeof InstructionAssignmentModelRefSchema>>;
+
+/** Optional model-selection section of the instruction configuration (D06.1). */
+export const InstructionModelSelectionSchema = z.strictObject({
+  assignmentModels: z.array(InstructionAssignmentModelRefSchema).readonly(),
+});
+export type InstructionModelSelection = Readonly<z.infer<typeof InstructionModelSelectionSchema>>;
 
 export const AgentInstructionsConfigSchema = z
   .strictObject({
@@ -1539,6 +1568,7 @@ export const AgentInstructionsConfigSchema = z
     skills: z.array(InstructionSkillSchema).readonly(),
     prompts: z.array(InstructionPromptSchema).readonly(),
     assignments: z.array(InstructionAssignmentSchema).readonly(),
+    modelSelection: InstructionModelSelectionSchema.optional(),
   })
   .superRefine((value, ctx) => {
     const skillIds = new Set(value.skills.map((s) => s.id));
@@ -1550,8 +1580,21 @@ export const AgentInstructionsConfigSchema = z
       ctx.addIssue({ code: "custom", message: "duplicate instruction prompt id" });
     }
     const keys = value.assignments.map(instructionAssignmentKey);
+    const admittedKeys = new Set(keys);
     if (new Set(keys).size !== keys.length) {
       ctx.addIssue({ code: "custom", message: "duplicate instruction assignment key" });
+    }
+    if (value.modelSelection !== undefined) {
+      const modelKeys = value.modelSelection.assignmentModels.map(instructionAssignmentKey);
+      if (new Set(modelKeys).size !== modelKeys.length) {
+        ctx.addIssue({ code: "custom", message: "duplicate model selection assignment key" });
+      }
+      for (const entry of value.modelSelection.assignmentModels) {
+        const key = instructionAssignmentKey(entry);
+        if (!admittedKeys.has(key)) {
+          ctx.addIssue({ code: "custom", message: `model selection key has no admitted assignment: ${key}` });
+        }
+      }
     }
     for (const assignment of value.assignments) {
       if (!promptIds.has(assignment.promptId)) {
@@ -1593,6 +1636,8 @@ export const InstructionMethodSchema = z.strictObject({
   stage: InstructionStageSchema,
   role: InstructionRoleSchema,
   qa: z.boolean(),
+  model: OpenCodeModelRefSchema,
+  modelOrigin: InstructionModelOriginSchema,
   prompt: z.strictObject({ id: NonEmptyNoNulStringSchema, sha256: Sha256Schema, markdown: InstructionMarkdownSchema }),
   skills: z.array(z.strictObject({
     id: NonEmptyNoNulStringSchema,
@@ -1616,6 +1661,7 @@ export const InstructionBindingSchema = z.strictObject({
   origin: InstructionBindingOriginSchema,
   legacyPredecessorRunId: RunIdSchema.nullable(),
   legacyTriggerEventId: RunEventIdSchema.nullable(),
+  // Each retained method carries its effective model reference and origin (D06.2).
   methods: z.array(InstructionMethodSchema).readonly(),
 });
 export type InstructionBinding = Readonly<z.infer<typeof InstructionBindingSchema>>;
@@ -1630,6 +1676,8 @@ export const ProviderPreparedRequestSchema = z.strictObject({
   kind: ProviderRequestKindSchema,
   rootRunId: RunIdSchema,
   bindingSha256: Sha256Schema,
+  model: OpenCodeModelRefSchema,
+  modelOrigin: InstructionModelOriginSchema,
   request: EvidenceRefSchema,
 });
 export type ProviderPreparedRequest = Readonly<z.infer<typeof ProviderPreparedRequestSchema>>;
@@ -1641,6 +1689,8 @@ export const ProviderSubmissionSchema = z.strictObject({
   promptId: z.string().min(1),
   status: ProviderSubmissionStatusSchema,
   preparedSha256: Sha256Schema,
+  model: OpenCodeModelRefSchema,
+  modelOrigin: InstructionModelOriginSchema,
 });
 export type ProviderSubmission = Readonly<z.infer<typeof ProviderSubmissionSchema>>;
 

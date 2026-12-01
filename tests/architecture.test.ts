@@ -879,12 +879,17 @@ describe("architecture fitness", () => {
         "src/daemon/runtime.ts",
         "src/daemon/coordinator.ts",
         "src/daemon/opencode-account.ts",
+        // D06.4 read-only retained-model readiness projection at the Settings owner.
+        "src/daemon/run.ts",
       ],
       "src/daemon/server.ts": [
         "src/daemon/runtime.ts",
         "src/daemon/coordinator.ts",
         "src/daemon/opencode-account.ts",
         "src/daemon/settings.ts",
+        // D06.4 read-only selected-Run model inspection at the existing HTTP owner.
+        "src/daemon/run.ts",
+        "src/daemon/authority.ts",
       ],
     };
 

@@ -1,5 +1,6 @@
 import {
   type AgentActivityCategory,
+  type AgentInstructionsConfig,
   type ApprovalId,
   type ArtifactRef,
   EvidencePathSchema,
@@ -11,6 +12,8 @@ import {
   InstructionBindingReferenceSchema,
   type InstructionMethod,
   type InstructionStage,
+  type ModelSelectionOrigin,
+  type OpenCodeModelRef,
   ProviderDiagnosticRecordSchema,
   type ProviderDiagnosticRecord,
   ProviderPreparedRequestSchema,
@@ -33,7 +36,10 @@ import {
   type WorkStage,
 } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import { findBoundInstructionMethod } from "../core/agent-instructions.ts";
+import {
+  findBoundInstructionMethod,
+  resolveEffectiveInstructionModel,
+} from "../core/agent-instructions.ts";
 import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 import {
   stopOpenCodeServer,
@@ -51,6 +57,7 @@ import {
   loadRunEvent,
   loadRunEvents,
   loadRunsForWorkItem,
+  loadWorkItems,
   nextRunAttempt,
   nextRunEventSequence,
   storeRun,
@@ -204,6 +211,38 @@ const parseStrictJson = <T>(bytes: Uint8Array, schema: { parse(value: unknown): 
 
 const sameNullable = <T>(left: T | null, right: T | null): boolean => left === right;
 
+/** The exact model reference and origin retained with a governed method binding. */
+export type RetainedModelSelection = Readonly<{
+  model: OpenCodeModelRef;
+  origin: ModelSelectionOrigin;
+}>;
+
+const isModelRef = (value: unknown): value is OpenCodeModelRef =>
+  typeof value === "object" && value !== null &&
+  typeof (value as { providerID?: unknown }).providerID === "string" &&
+  (value as { providerID: string }).providerID.length > 0 &&
+  typeof (value as { id?: unknown }).id === "string" &&
+  (value as { id: string }).id.length > 0;
+
+const isModelOrigin = (value: unknown): value is ModelSelectionOrigin =>
+  value === "inherited" || value === "assignment";
+
+/**
+ * D06.2 fail-closed guard. Chains bound before model selection (and legacy
+ * first admissions) keep their D05.3 binding law and carry no fabricated
+ * historical model claim, so a wholly absent selection is admitted. A
+ * partially present, malformed or corrupt selection fails closed.
+ */
+const validateRetainedModels = (binding: InstructionBinding): void => {
+  for (const method of binding.methods) {
+    const record = method as { model?: unknown; modelOrigin?: unknown };
+    if (record.model === undefined && record.modelOrigin === undefined) continue;
+    if (!isModelRef(record.model) || !isModelOrigin(record.modelOrigin)) {
+      throw new TypeError("retained instruction binding has a corrupt model selection");
+    }
+  }
+};
+
 /** Write an immutable root binding and link it in the same Run decision transaction. */
 export const recordInstructionBinding = (
   runtime: CoordinatorRuntime,
@@ -287,6 +326,7 @@ export const readInstructionBindingRoot = (
       InstructionBindingSchema,
     );
     assertRootBindingIdentity(binding, run, approvalId);
+    validateRetainedModels(binding);
     return binding;
   }
   const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
@@ -320,6 +360,7 @@ export const readInstructionBindingRoot = (
   }
   const binding = parseStrictJson(readEvidenceRef(runtime, root.id, rootRef), InstructionBindingSchema);
   assertRootBindingIdentity(binding, root, approvalId);
+  validateRetainedModels(binding);
   return binding;
 };
 
@@ -389,6 +430,87 @@ export const instructionBindingEvidenceForRun = (
 };
 
 /**
+ * D06.2/D06.3: read only the retained model selection for one Run/turn. A
+ * `null` result is admitted only for a legacy chain that carries no governed
+ * selection; a governed chain with missing, ambiguous or corrupt selection
+ * fails closed before any provider effect.
+ */
+export const resolveRetainedModelForRun = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  approvalId: ApprovalId | null,
+  key: Readonly<{
+    kind: WorkItemKind;
+    stage: InstructionStage;
+    role: RunRole;
+    qa: boolean;
+  }>,
+): RetainedModelSelection | null => {
+  if (!hasInstructionBinding(runtime, run)) return null;
+  const binding = readInstructionBindingRoot(runtime, run, approvalId);
+  if (binding.origin === "LEGACY_FIRST_ADMISSION") return null;
+  const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
+  if (referenceRef !== null) {
+    const reference = parseStrictJson(
+      readEvidenceRef(runtime, run.id, referenceRef),
+      InstructionBindingReferenceSchema,
+    );
+    if (
+      reference.kind !== key.kind || reference.stage !== key.stage ||
+      reference.role !== key.role || reference.qa !== key.qa
+    ) {
+      throw new TypeError("retained model selection reference has the wrong method key");
+    }
+  }
+  const matching = binding.methods.filter((method) =>
+    method.kind === key.kind && method.stage === key.stage &&
+    method.role === key.role && method.qa === key.qa);
+  if (matching.length !== 1) {
+    throw new TypeError("retained model selection is ambiguous for the bound method key");
+  }
+  const selected = matching[0] as { model?: unknown; modelOrigin?: unknown };
+  if (selected.model === undefined && selected.modelOrigin === undefined) {
+    // Pre-F06 / legacy chain: no governed model claim exists to retain.
+    return null;
+  }
+  if (!isModelRef(selected.model) || !isModelOrigin(selected.modelOrigin)) {
+    throw new TypeError("retained model selection is corrupt");
+  }
+  return { model: selected.model, origin: selected.modelOrigin };
+};
+
+/** Read-only retained model selections for every bound method of one Run. */
+export const readRunModelSelection = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  approvalId: ApprovalId | null,
+): readonly {
+  kind: WorkItemKind;
+  stage: InstructionStage;
+  role: RunRole;
+  qa: boolean;
+  selectedModel: OpenCodeModelRef | null;
+  origin: ModelSelectionOrigin | "NONE";
+}[] => {
+  if (!hasInstructionBinding(runtime, run)) return [];
+  const binding = readInstructionBindingRoot(runtime, run, approvalId);
+  return binding.methods.map((method) => {
+    const record = method as { model?: unknown; modelOrigin?: unknown };
+    const selected = isModelRef(record.model) && isModelOrigin(record.modelOrigin)
+      ? { model: record.model, origin: record.modelOrigin }
+      : null;
+    return {
+      kind: method.kind,
+      stage: method.stage,
+      role: method.role,
+      qa: method.qa,
+      selectedModel: selected?.model ?? null,
+      origin: selected?.origin ?? "NONE",
+    };
+  });
+};
+
+/**
  * Capture the exact Order-submitted bytes at the transport boundary and link
  * prepared/confirmed/unconfirmed evidence before any controlling mutation.
  */
@@ -397,8 +519,12 @@ export const createInvocationEvidenceSink = (
   run: Run,
   triggeringRunEventId: RunEventId,
   binding: Readonly<{ ref: EvidenceRef; rootRunId: RunId }>,
+  selectedModel: RetainedModelSelection | null = null,
 ): ProviderInvocationCapture => {
   const preparedDigests = new Map<string, Sha256>();
+  // D06.3: the exact retained model reference and origin accompany every
+  // prepared and submitted turn. Legacy chains record no model claim.
+  const recordedSelection = selectedModel === null ? {} : { selectedModel };
   return async (event) => {
     if (event.phase === "PREPARED") {
       const root = `provider/${event.promptId}`;
@@ -418,6 +544,7 @@ export const createInvocationEvidenceSink = (
         kind: event.kind,
         rootRunId: binding.rootRunId,
         bindingSha256: binding.ref.sha256,
+        ...recordedSelection,
         request,
       });
       const preparedRef = writeRunEvidence(
@@ -444,6 +571,7 @@ export const createInvocationEvidenceSink = (
       promptId: event.promptId,
       status: event.phase,
       preparedSha256,
+      ...recordedSelection,
     });
     const path = event.phase === "CONFIRMED"
       ? `provider/${event.promptId}/submitted.json`
@@ -685,4 +813,109 @@ export const failRunForProvider = (
       endedAt: nowIsoDateTime(),
     });
   });
+};
+
+/* ------------------------------------------------------------------------ *
+ * D06.4 — read-only affected-work readiness projection
+ * ------------------------------------------------------------------------ */
+
+export type InstructionModelReadinessAssignment = Readonly<{
+  kind: WorkItemKind;
+  stage: InstructionStage;
+  role: RunRole;
+  qa: boolean;
+  selectedModel: OpenCodeModelRef | null;
+  origin: ModelSelectionOrigin | "MISSING";
+}>;
+
+export type InstructionModelReadinessChain = Readonly<{
+  workItemId: WorkItemId;
+  executionTaskId: ExecutionTaskId | null;
+  rootRunId: RunId;
+  status: Run["status"];
+  kind: WorkItemKind;
+  stage: InstructionStage;
+  role: RunRole;
+  qa: boolean;
+  selectedModel: OpenCodeModelRef | null;
+  origin: ModelSelectionOrigin | "NONE";
+  /** A new chain of this exact key would resolve to the current edited value. */
+  wouldUseEditedValue: boolean;
+}>;
+
+export type InstructionModelReadiness = Readonly<{
+  configuredDefault: OpenCodeModelRef | null;
+  assignments: readonly InstructionModelReadinessAssignment[];
+  retainedChains: readonly InstructionModelReadinessChain[];
+}>;
+
+/**
+ * Project the currently effective model selection for every existing
+ * assignment and the retained selection of every admitted chain. This is a
+ * pure read: it never re-resolves a retained selection, mutates admitted work,
+ * replays a turn or changes the current configuration.
+ */
+export const projectInstructionModelReadiness = (
+  runtime: CoordinatorRuntime,
+  config: AgentInstructionsConfig,
+): InstructionModelReadiness => {
+  const configuredDefault = runtime.config.model;
+  const effectiveFor = (
+    key: Readonly<{ kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean }>,
+  ): RetainedModelSelection | null => {
+    try {
+      return resolveEffectiveInstructionModel(config, key, configuredDefault);
+    } catch {
+      return null;
+    }
+  };
+  const assignments: InstructionModelReadinessAssignment[] = config.assignments.map((assignment) => {
+    const selected = effectiveFor(assignment);
+    return {
+      kind: assignment.kind,
+      stage: assignment.stage,
+      role: assignment.role,
+      qa: assignment.qa,
+      selectedModel: selected?.model ?? null,
+      origin: selected?.origin ?? "MISSING",
+    };
+  });
+
+  const retainedChains: InstructionModelReadinessChain[] = [];
+  for (const workItem of loadWorkItems(runtime.database)) {
+    const runs = loadRunsForWorkItem(runtime.database, workItem.id);
+    const activeChain = (root: Run): Run["status"] => {
+      const chain = runs.filter((candidate) =>
+        sameNullable(candidate.executionTaskId, root.executionTaskId));
+      return chain.find((candidate) => activeRunStatuses.has(candidate.status))?.status ?? root.status;
+    };
+    for (const root of runs) {
+      const ref = evidenceRefAtPath(runtime, root.id, INSTRUCTION_BINDING_PATH);
+      if (ref === null) continue; // legacy / unbound run: no model claim
+      const binding = parseStrictJson(readEvidenceRef(runtime, root.id, ref), InstructionBindingSchema);
+      for (const method of binding.methods) {
+        const record = method as { model?: unknown; modelOrigin?: unknown };
+        const retained = isModelRef(record.model) && isModelOrigin(record.modelOrigin)
+          ? { model: record.model, origin: record.modelOrigin }
+          : null;
+        const current = effectiveFor(method);
+        retainedChains.push({
+          workItemId: workItem.id,
+          executionTaskId: root.executionTaskId,
+          rootRunId: root.id,
+          status: activeChain(root),
+          kind: method.kind,
+          stage: method.stage,
+          role: method.role,
+          qa: method.qa,
+          selectedModel: retained?.model ?? null,
+          origin: retained?.origin ?? "NONE",
+          wouldUseEditedValue: retained !== null && current !== null &&
+            (canonicalJson(retained.model) !== canonicalJson(current.model) ||
+             retained.origin !== current.origin),
+        });
+      }
+    }
+  }
+  return { configuredDefault, assignments, retainedChains };
 };

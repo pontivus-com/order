@@ -26,6 +26,7 @@ import {
   canonicalJson,
 } from "../core/canonical.ts";
 import {
+  modelSelectionForMethods,
   renderInstructionMethod,
   resolveTaskInstructionMethods,
 } from "../core/agent-instructions.ts";
@@ -116,11 +117,13 @@ import {
   nextAttempt,
   persistProviderEvents,
   readEvidenceRef,
+  type RetainedModelSelection,
   recordInstructionBinding,
   recordInstructionBindingReference,
   recordProviderDiagnostics,
   renderArtifacts,
   resolveBoundInstructionMethod,
+  resolveRetainedModelForRun,
   stopActiveProvider,
   updateRun,
   writeRunEvidence,
@@ -191,6 +194,21 @@ export const executionPrompt = async (
     ? prompt
     : `${prompt}\n\n${renderInstructionMethod(method)}`;
 };
+
+/** Read only the retained model selection for an execution Run/turn (D06.2). */
+const retainedModelForExecutionTurn = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  workItem: WorkItem,
+  approvalId: ApprovalId | null,
+  context: ResolvedContext,
+): RetainedModelSelection | null =>
+  resolveRetainedModelForRun(runtime, run, approvalId, {
+    kind: workItemKindForSchema(workItem.schemaId),
+    stage: "EXECUTION",
+    role: run.role as Exclude<RunRole, "STAGE">,
+    qa: context.qa !== undefined,
+  });
 
 /** Resolve the immutable retained method for an execution Run/turn, if governed. */
 const boundMethodForExecutionRun = (
@@ -516,7 +534,17 @@ export const startProviderForExecutionRun = async (
   workspace: string,
   protectedPaths: readonly RepositoryPath[] = [],
 ): Promise<ActiveProvider> => {
-  const configuredModel = runtime.config.model;
+  // D06.2/D06.3: governed chains admit only the model retained at binding;
+  // legacy chains (no governed selection) keep the D05.3 configured model.
+  const workItem = getWorkItem(runtime, run.workItemId);
+  const approvalId = currentApprovalForWorkItem(runtime, workItem.id)?.id ?? null;
+  const retainedModel = resolveRetainedModelForRun(runtime, run, approvalId, {
+    kind: workItemKindForSchema(workItem.schemaId),
+    stage: "EXECUTION",
+    role: run.role as Exclude<RunRole, "STAGE">,
+    qa: context.qa !== undefined,
+  });
+  const configuredModel = retainedModel?.model ?? runtime.config.model;
   if (configuredModel === null) {
     throw productiveInvocationFailure(
       "ENVIRONMENT_BLOCKED",
@@ -533,6 +561,7 @@ export const startProviderForExecutionRun = async (
     context.artifacts,
     runtime.config.referenceRoots,
     protectedPaths,
+    retainedModel,
   );
   updateRun(runtime, run.id, { providerSessionId: admission.sessionId });
   const active: ActiveProvider = {
@@ -633,6 +662,10 @@ export const executeMutatingRun = async (
         task,
         runtime.config.referenceRoots,
         prompt,
+        resolveRetainedModelForRun(runtime, run, currentApprovalForWorkItem(runtime, workItem.id)?.id ?? null, {
+          kind: workItemKindForSchema(workItem.schemaId), stage: "EXECUTION",
+          role: run.role as Exclude<RunRole, "STAGE">, qa: context.qa !== undefined,
+        }),
         (record, stderr) => {
           diagnosticEvidence = recordProviderDiagnostics(
             runtime,
@@ -644,9 +677,11 @@ export const executeMutatingRun = async (
         createAgentActivityRecorder(runtime, run.id),
         (() => {
           const binding = instructionBindingEvidenceForRun(runtime, run);
-          return binding === null
-            ? undefined
-            : createInvocationEvidenceSink(runtime, run, triggeringEvent.id, binding);
+          if (binding === null) return undefined;
+          const selectedModel = retainedModelForExecutionTurn(
+            runtime, run, workItem, approval.id, context);
+          return createInvocationEvidenceSink(
+            runtime, run, triggeringEvent.id, binding, selectedModel);
         })(),
       );
 
@@ -1035,6 +1070,10 @@ export const executeReviewerRun = async (
         runtime.stateRoot,
         boundMethodForExecutionRun(runtime, run, workItem, task, context),
       ),
+      resolveRetainedModelForRun(runtime, run, currentApprovalForWorkItem(runtime, workItem.id)?.id ?? null, {
+          kind: workItemKindForSchema(workItem.schemaId), stage: "EXECUTION",
+          role: run.role as Exclude<RunRole, "STAGE">, qa: context.qa !== undefined,
+        }),
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(
           runtime,
@@ -1046,9 +1085,10 @@ export const executeReviewerRun = async (
       createAgentActivityRecorder(runtime, run.id),
       (() => {
         const binding = instructionBindingEvidenceForRun(runtime, run);
-        return binding === null
-          ? undefined
-          : createInvocationEvidenceSink(runtime, run, v3.id, binding);
+        if (binding === null) return undefined;
+        const selectedModel = retainedModelForExecutionTurn(
+          runtime, run, workItem, approval.id, context);
+        return createInvocationEvidenceSink(runtime, run, v3.id, binding, selectedModel);
       })(),
     );
     const submission = context.qa?.events[0];
@@ -1307,13 +1347,27 @@ const bindInstructionMethodsForExecutionRun = (
     return;
   }
   const instructions = readAgentInstructionsState(runtime.stateRoot);
-  const methods = resolveTaskInstructionMethods({
+  // D06.2: resolve the effective model exactly once for every applicable
+  // task assignment key at the D05.3 binding point and retain it with the
+  // method evidence. Fail-closed resolution precedes the evidence write.
+  const resolvedMethods = resolveTaskInstructionMethods({
     config: instructions.configuration,
     kind,
     projectId: workItem.projectId,
     concernIds: task.concernIds ?? [],
+    configuredDefault: runtime.config.model,
     sha256Text,
   });
+  const selections = modelSelectionForMethods({
+    config: instructions.configuration,
+    kind,
+    configuredDefault: runtime.config.model,
+  });
+  const methods = resolvedMethods.map((method, index) => ({
+    ...method,
+    model: selections[index]!.model,
+    modelOrigin: selections[index]!.origin,
+  }));
   const predecessor = history.at(-1);
   recordInstructionBinding(runtime, run, {
     workItemId: workItem.id,

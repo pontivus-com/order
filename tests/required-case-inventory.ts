@@ -45,19 +45,27 @@ export const requiredMigrationCaseNames = [
   "blocks a legacy target manifest without silently creating current authority",
 ].map(title => migrationTitle + " " + title);
 
+// F06 identities are certification cases, not a task taxonomy. Each one owns
+// one D06 proposition and is independently selectable under the existing
+// required runner. No omnibus case or filtered invocation is introduced.
+export const f06CaseIds = [
+  "F06-SELECT", "F06-RETAIN", "F06-ADMIT", "F06-EVIDENCE", "F06-READONLY", "F06-CONCURRENT",
+] as const;
+
 export const additionalCaseIds = [
   "PV-BOOT", "PV-AUTH", "PV-SETTINGS", "PV-ACCOUNT", "PV-INTAKE",
   "PV-SOURCE", "PV-GIT", "PV-APPROVAL", "PV-QA", "PV-TASK",
   "PV-STAGE", "PV-RUN", "PV-PROPOSAL", "PV-EXECUTION", "PV-MIGRATION",
   "PV-UI", "PV-RUNNER", "PV-V0", "PV-V1", "PV-V2", "PV-V3",
   "PV-V4", "PV-V5", "PV-V6", "PV-V7",
+  ...f06CaseIds,
 ] as const;
 
 // A case executes only the scenario steps causally necessary for its
 // proposition. The scope is declared once here and consumed by both the
 // productive certification suite and the stage scenario owner. "full" is used
 // only by propositions that genuinely span the complete lifecycle chain.
-export type RequiredCaseScope = "auth" | "provider" | "stage" | "git" | "active" | "execution" | "migration" | "full";
+export type RequiredCaseScope = "auth" | "provider" | "stage" | "git" | "active" | "execution" | "migration" | "model" | "full";
 
 export const caseEvidenceScope: Readonly<Record<string, RequiredCaseScope>> = {
   "PV-BOOT": "auth", "PV-AUTH": "auth",
@@ -73,6 +81,10 @@ export const caseEvidenceScope: Readonly<Record<string, RequiredCaseScope>> = {
   "PV-V3": "execution", "PV-V4": "execution", "PV-V5": "execution", "PV-V6": "execution", "PV-V7": "execution",
   "PV-EXECUTION": "execution",
   "PV-MIGRATION": "migration",
+  // Each F06 case stops at its own model-selection evidence point; no case
+  // inherits another case's provider session, retained chain or report.
+  "F06-SELECT": "model", "F06-RETAIN": "model", "F06-ADMIT": "model",
+  "F06-EVIDENCE": "model", "F06-READONLY": "model", "F06-CONCURRENT": "model",
   "PV-INTAKE": "full", "PV-QA": "full", "PV-TASK": "full", "PV-STAGE": "full", "PV-RUN": "full",
   "PV-PROPOSAL": "full", "PV-UI": "full",
 };
@@ -95,6 +107,8 @@ export const evidenceScopeFields: Readonly<Record<RequiredCaseScope, readonly st
   active: activeEvidenceFields,
   execution: [...gitEvidenceFields, "execution", "staleQaObservation"],
   migration: [...baseEvidenceFields, "migrationProof"],
+  model: [...baseEvidenceFields, "modelSelectionProof", "modelRetentionProof", "modelAdmissionProof",
+    "modelEvidenceProof", "modelReadinessProof", "modelConcurrencyProof"],
   full: [...activeEvidenceFields, "providerFailures", "terminalProof", "execution", "staleQaObservation",
     "browserProof", "ingressProof"],
 };

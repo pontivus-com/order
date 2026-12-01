@@ -1,15 +1,17 @@
 import { CandidateReviewEventSchema, WorkItemSchema, OpenCodeAccountStateSchema, InstallationReadinessSchema, ProviderDiagnosticRecordSchema,
   ConnectedRepositoryStateSchema, OrderConfigStateSchema, OpenCodeModelRefSchema, WorkItemSourceSnapshotSchema, OpenCodeAccountSchema,
   WorkItemSchemaIdSchema, ExpectedHashWriteResultSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema,
+  WorkItemKindSchema, InstructionStageSchema, RunRoleSchema, Sha256Schema, EvidenceRefSchema,
 } from "../src/core/contracts.ts";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { mandatorySuite, mandatoryTitle, requiredOpenCodeCaseNames, requiredInstallerCaseNames, requiredMigrationCaseNames,
   openCodeIntegrationSuite, openCodeIntegrationTitle, requiredCaseNames, standaloneCaseInventory, resolveStandaloneCase, scopeForCase,
-  evidenceScopeFields, standaloneCommand } from "./required-case-inventory.ts";
+  evidenceScopeFields, standaloneCommand, f06CaseIds } from "./required-case-inventory.ts";
 import { verifyRequiredReport, verifyStandaloneRequiredReport } from "./required-report.ts";
 import { z } from "zod";
 import { ArtifactRefSchema, ExecutionTaskSchema, RunEventPayloadSchema, RunSchema, RunEventSchema, ApprovalSchema, SignoffPackageSchema } from "../src/core/contracts.ts";
@@ -81,7 +83,7 @@ function caseIdentity(): string {
   // with -t, and with a plain space for the unfiltered suite. Accept both so
   // exact standalone invocation and full-gate aggregation share one identity.
   const id=fullName.slice(mandatoryTitle.length).replace(/^\s*>\s*/, "").trim();
-  if(!/^(?:OC-\d{2}|PV-[A-Z]+)$/.test(id))throw new Error("Unregistered certification case identity: "+id);
+  if(!/^(?:OC-\d{2}|PV-[A-Z]+|F06-[A-Z]+)$/.test(id))throw new Error("Unregistered certification case identity: "+id);
   return id;
 }
 
@@ -107,6 +109,90 @@ const providerPromptObservationSchema=z.object({
     permissions:z.array(z.object({action:z.string(),resource:z.string(),effect:z.string()}))}).passthrough(),
   entries:z.array(z.unknown()),
 }).passthrough();
+
+// F06 evidence contracts. The stage harness emits exactly the field owned by
+// the selected case; each assertion parses only that field and never consumes
+// another case's provider session, retained chain or report.
+const modelOriginSchema = z.enum(["inherited", "assignment"]);
+const effectiveModelSchema = z.strictObject({ model: OpenCodeModelRefSchema, origin: modelOriginSchema });
+const assignmentKeySchema = z.strictObject({
+  kind: WorkItemKindSchema, stage: InstructionStageSchema, role: RunRoleSchema, qa: z.boolean(),
+});
+const modelSelectionProofSchema = z.strictObject({
+  centralizedModel: OpenCodeModelRefSchema,
+  assignments: z.array(z.strictObject({
+    key: assignmentKeySchema, effective: effectiveModelSchema, inheritsDefault: z.boolean(),
+  })).min(2),
+  shipped: z.strictObject({
+    sha256: Sha256Schema, hasModelSelection: z.literal(false),
+    skills: z.literal(12), prompts: z.literal(13), assignments: z.literal(22),
+  }),
+  refusals: z.strictObject({
+    unknownField: guardSchema, duplicateKey: guardSchema,
+    unmatchedKey: guardSchema, missingDefault: guardSchema,
+  }),
+});
+const modelRetentionProofSchema = z.strictObject({
+  root: z.strictObject({
+    runId: z.string().min(1), key: assignmentKeySchema,
+    effective: effectiveModelSchema, bindingEventId: z.string().min(1),
+  }),
+  retained: z.array(z.strictObject({
+    kind: z.enum(["ROLE", "CHECKPOINT", "RETRY", "QA", "RESTART"]),
+    runId: z.string().min(1), key: assignmentKeySchema,
+    effective: effectiveModelSchema, bindingEventId: z.string().min(1),
+    rootRunId: z.string().min(1),
+  })),
+  afterEdit: z.strictObject({
+    editedModel: OpenCodeModelRefSchema, retainedUnchanged: z.literal(true),
+    newChain: effectiveModelSchema, newChainRunId: z.string().min(1),
+  }),
+});
+const modelAdmissionProofSchema = z.strictObject({
+  matched: z.strictObject({
+    runId: z.string().min(1), retained: effectiveModelSchema,
+    admitted: OpenCodeModelRefSchema, firstPromptObservations: z.literal(1),
+  }),
+  mismatch: z.strictObject({
+    runId: z.string().min(1), retained: effectiveModelSchema,
+    admitted: OpenCodeModelRefSchema, status: z.literal("FAILED"),
+    terminalClassification: z.literal("PROVIDER_FAILURE"), providerSessionId: z.literal(null),
+    firstPromptObservations: z.literal(0), requestFileExists: z.literal(false),
+    failureDetail: z.string(), postRefusalEvents: z.array(z.string()),
+  }),
+});
+const preparedEvidenceSchema = z.strictObject({
+  relativePath: z.string(), model: OpenCodeModelRefSchema, origin: modelOriginSchema,
+  sha256: Sha256Schema, request: EvidenceRefSchema,
+});
+const submittedEvidenceSchema = z.strictObject({
+  relativePath: z.string(), model: OpenCodeModelRefSchema, origin: modelOriginSchema,
+  preparedSha256: Sha256Schema, status: z.literal("CONFIRMED"),
+});
+const modelEvidenceProofSchema = z.strictObject({
+  retained: effectiveModelSchema,
+  prepared: preparedEvidenceSchema, submitted: submittedEvidenceSchema,
+  retry: z.strictObject({ prepared: preparedEvidenceSchema, submitted: submittedEvidenceSchema }),
+  diagnostics: z.array(ProviderDiagnosticRecordSchema),
+});
+const modelReadinessProofSchema = z.strictObject({
+  centralizedModel: OpenCodeModelRefSchema,
+  projection: z.array(z.strictObject({
+    key: assignmentKeySchema, current: effectiveModelSchema, proposed: effectiveModelSchema,
+    affectedAdmittedRuns: z.array(z.string()), affectedPendingRuns: z.array(z.string()),
+  })),
+  selectedRun: z.strictObject({ runId: z.string().min(1), bound: effectiveModelSchema }),
+  admittedWorkSha256: Sha256Schema, afterProjectionSha256: Sha256Schema,
+  mutations: z.array(z.string()), replays: z.array(z.string()),
+});
+const modelConcurrencyProofSchema = z.strictObject({
+  sessions: z.array(z.strictObject({
+    runId: z.string().min(1), retained: effectiveModelSchema,
+    admitted: OpenCodeModelRefSchema, firstPromptObservations: z.literal(1),
+    admittedBeforeOtherCompleted: z.boolean(),
+  })).min(2),
+  fallbackModels: z.array(OpenCodeModelRefSchema),
+});
 const ignoredMarker="ORDER_IGNORED_BYTES_8E1FCA";
 const nearbyMarker="ORDER_EXTERNAL_INSTRUCTION_6A840D";
 const referenceMarker="ORDER_EXTERNAL_REFERENCE_08B05A";
@@ -325,6 +411,14 @@ const stageEvidenceSchema=z.object({
       }).passthrough(),
       mutations:z.array(z.string()),
     }),
+    // Only the field owned by the selected case is emitted; f06Evidence
+    // re-parses that one field with its strict case-local schema.
+    modelSelectionProof:modelSelectionProofSchema.optional(),
+    modelRetentionProof:modelRetentionProofSchema.optional(),
+    modelAdmissionProof:modelAdmissionProofSchema.optional(),
+    modelEvidenceProof:modelEvidenceProofSchema.optional(),
+    modelReadinessProof:modelReadinessProofSchema.optional(),
+    modelConcurrencyProof:modelConcurrencyProofSchema.optional(),
 }).passthrough();
 type StageEvidence=z.infer<typeof stageEvidenceSchema>;
 const stageCertification=(caseId:string,includeDisconnect=false):StageEvidence=>{
@@ -354,6 +448,14 @@ const stageCertification=(caseId:string,includeDisconnect=false):StageEvidence=>
 // Every case invokes its own scenario with its own state root; the identity is
 // taken from the exact test name, so no cached or omnibus evidence is shared.
 const stageEvidence=()=>stageCertification(caseIdentity());
+// A standalone F06 case parses only its own evidence field. The harness emits
+// the field named by the exact case identity; a missing field is a certification
+// failure, never a fallback to a sibling case's evidence.
+function f06Evidence<T>(field: string, schema: z.ZodType<T>): T {
+  const evidence=stageEvidence() as unknown as Record<string,unknown>;
+  if(!(field in evidence))throw new Error("F06 evidence field missing: "+field);
+  return schema.parse(evidence[field]);
+}
 // The disconnect scenario is deliberately isolated: its real OpenCode retry
 // ladder is slow, so the other stage cases must not inherit that runtime.
 const disconnectEvidence=()=>stageCertification(caseIdentity(),true);
@@ -1108,8 +1210,12 @@ describe(mandatoryTitle, () => {
     const authority=read("docs/architecture/opencode-integration.md");
     const inventory=standaloneCaseInventory(authority);
     const expected=inventory.map(entry=>entry.fullName);
-    expect(expected).toHaveLength(123);
-    expect(new Set(expected).size).toBe(123);
+    // The 123 pre-existing identities are retained intact; F06 adds only its
+    // six independently selectable cases. No existing identity is removed,
+    // renamed or bundled into another case's assertion body.
+    expect(expected).toHaveLength(123+f06CaseIds.length);
+    expect(new Set(expected).size).toBe(123+f06CaseIds.length);
+    for(const id of f06CaseIds)expect(expected).toContain(mandatoryTitle+" "+id);
     const matchingBracket=(source:string,start:number,open:string,close:string):number=>{
       let depth=0,quote:string|null=null,escaped=false;
       for(let i=start;i<source.length;i++){
@@ -1151,7 +1257,8 @@ describe(mandatoryTitle, () => {
     const openCodeBodies=assertionBodies(read(openCodeIntegrationSuite));
     for(const fullName of requiredCaseNames(authority)){
       const id=fullName.slice(mandatoryTitle.length+1);
-      if(/^OC-\d{2}$/.test(id))expect(mandatoryBodies.get(id),id).toMatch(/\bexpect\s*\(/);
+      if(/^OC-\d{2}$/.test(id)||/^F06-[A-Z]+$/.test(id))
+        expect(mandatoryBodies.get(id),id).toMatch(/\bexpect\s*\(/);
     }
     for(const fullName of requiredOpenCodeCaseNames){
       const title=fullName.slice(openCodeIntegrationTitle.length+1);
@@ -1170,7 +1277,8 @@ describe(mandatoryTitle, () => {
     const without=(names:readonly string[])=>({...report,testResults:report.testResults.map(file=>({
       ...file,assertionResults:file.assertionResults.filter(row=>!names.includes(row.fullName)),
     }))});
-    for(const name of [requiredOpenCodeCaseNames[0]!,requiredOpenCodeCaseNames.at(-1)!,requiredCaseNames(authority)[0]!])
+    for(const name of [requiredOpenCodeCaseNames[0]!,requiredOpenCodeCaseNames.at(-1)!,
+      requiredCaseNames(authority)[0]!,mandatoryTitle+" "+f06CaseIds[0]!])
       expect(()=>verifyRequiredReport(without([name]),process.cwd(),expected,100)).toThrow();
     expect(()=>verifyRequiredReport(without(requiredOpenCodeCaseNames),process.cwd(),expected,100)).toThrow();
     const skipped={...report,testResults:report.testResults.map(file=>({...file,
@@ -1316,6 +1424,112 @@ describe(mandatoryTitle, () => {
     expect(foreign.observations.some(row=>row.kind==="device-issued")).toBe(false);
     expect(process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT).toBeTruthy();
     expect(process.env.PONTIVUS_ORDER_REQUIRE_OPENCODE_DRIVE).toBe("1");
+  });
+
+  // F06: each case below is independently selectable, provisions only its own
+  // state and asserts one D06 proposition. No case reuses or replays another
+  // case's admitted chain, provider session or report.
+  it("F06-SELECT",()=>{
+    const proof=f06Evidence("modelSelectionProof",modelSelectionProofSchema);
+    const inherited=proof.assignments.filter(row=>row.effective.origin==="inherited");
+    const assigned=proof.assignments.filter(row=>row.effective.origin==="assignment");
+    expect(inherited.length).toBeGreaterThan(0);
+    expect(assigned.length).toBeGreaterThan(0);
+    for(const row of inherited){
+      expect(row.inheritsDefault,JSON.stringify(row.key)).toBe(true);
+      expect(row.effective.model,JSON.stringify(row.key)).toEqual(proof.centralizedModel);
+    }
+    for(const row of assigned){
+      expect(row.inheritsDefault,JSON.stringify(row.key)).toBe(false);
+      expect(row.effective.model,JSON.stringify(row.key)).not.toEqual(proof.centralizedModel);
+    }
+    expect(new Set(proof.assignments.map(row=>JSON.stringify(row.effective.model))).size).toBeGreaterThan(1);
+    const shippedBytes=readFileSync("resources/agent-instructions.json");
+    expect(proof.shipped.sha256).toBe("sha256:"+createHash("sha256").update(shippedBytes).digest("hex"));
+    expect(proof.shipped.hasModelSelection).toBe(false);
+    expect([proof.shipped.skills,proof.shipped.prompts,proof.shipped.assignments]).toEqual([12,13,22]);
+    for(const [name,guard] of Object.entries(proof.refusals)){
+      expect(guard.status,name).toBe(400);
+      expect(guard.code,name).toBe("INVALID_REQUEST");
+    }
+  });
+  it("F06-RETAIN",()=>{
+    const proof=f06Evidence("modelRetentionProof",modelRetentionProofSchema);
+    const retainedModel=JSON.stringify(proof.root.effective);
+    expect(proof.root.bindingEventId).toMatch(/\S/);
+    for(const row of proof.retained){
+      expect(JSON.stringify(row.effective),row.kind).toBe(retainedModel);
+      expect(row.bindingEventId,row.kind).toBe(proof.root.bindingEventId);
+      expect(row.rootRunId,row.kind).toBe(proof.root.runId);
+      expect(row.key,row.kind).toEqual(proof.root.key);
+    }
+    expect(new Set(proof.retained.map(row=>row.kind))).toEqual(new Set(["ROLE","CHECKPOINT","RETRY","QA","RESTART"]));
+    expect(new Set(proof.retained.map(row=>row.runId)).size).toBeGreaterThan(1);
+    expect(proof.afterEdit.retainedUnchanged).toBe(true);
+    expect(proof.afterEdit.newChain.model).toEqual(proof.afterEdit.editedModel);
+    expect(proof.afterEdit.newChain.origin).toBe("assignment");
+    expect(proof.afterEdit.newChainRunId).not.toBe(proof.root.runId);
+  });
+  it("F06-ADMIT",()=>{
+    const proof=f06Evidence("modelAdmissionProof",modelAdmissionProofSchema);
+    expect(proof.matched.admitted).toEqual(proof.matched.retained.model);
+    expect(proof.matched.firstPromptObservations).toBe(1);
+    expect(proof.mismatch.admitted).not.toEqual(proof.mismatch.retained.model);
+    expect(proof.mismatch.status).toBe("FAILED");
+    expect(proof.mismatch.terminalClassification).toBe("PROVIDER_FAILURE");
+    expect(proof.mismatch.providerSessionId).toBeNull();
+    // Fail-closed before the first prompt text: no prompt observation and no
+    // outgoing request file may exist for the mismatched session.
+    expect(proof.mismatch.firstPromptObservations).toBe(0);
+    expect(proof.mismatch.requestFileExists).toBe(false);
+    expect(proof.mismatch.failureDetail).toMatch(/model|binding/i);
+    expect(proof.mismatch.postRefusalEvents).toEqual([]);
+    expect(proof.mismatch.runId).not.toBe(proof.matched.runId);
+  });
+  it("F06-EVIDENCE",()=>{
+    const proof=f06Evidence("modelEvidenceProof",modelEvidenceProofSchema);
+    expect(proof.prepared.relativePath).toMatch(/^provider\/[^/]+\/prepared\.json$/);
+    expect(proof.submitted.relativePath).toMatch(/^provider\/[^/]+\/submitted\.json$/);
+    for(const row of [proof.prepared,proof.submitted,proof.retry.prepared,proof.retry.submitted]){
+      expect(row.model).toEqual(proof.retained.model);
+      expect(row.origin).toBe(proof.retained.origin);
+    }
+    expect(proof.submitted.preparedSha256).toBe(proof.prepared.sha256);
+    expect(proof.retry.prepared.request.sha256).toBe(proof.prepared.request.sha256);
+    expect(proof.retry.submitted.preparedSha256).toBe(proof.retry.prepared.sha256);
+    expect(proof.diagnostics.length).toBeGreaterThan(0);
+    for(const row of proof.diagnostics){
+      expect(row.providerId).toBe(proof.retained.model.providerID);
+      expect(row.modelId).toBe(proof.retained.model.id);
+    }
+  });
+  it("F06-READONLY",()=>{
+    const proof=f06Evidence("modelReadinessProof",modelReadinessProofSchema);
+    expect(proof.projection).toHaveLength(22);
+    const changed=proof.projection.filter(row=>JSON.stringify(row.current)!==JSON.stringify(row.proposed));
+    const unchanged=proof.projection.filter(row=>JSON.stringify(row.current)===JSON.stringify(row.proposed));
+    expect(changed.length).toBeGreaterThan(0);
+    expect(unchanged.length).toBeGreaterThan(0);
+    expect(proof.projection.some(row=>JSON.stringify(row.proposed.model)===JSON.stringify(proof.centralizedModel))).toBe(true);
+    const selected=proof.projection.find(row=>JSON.stringify(row.current)===JSON.stringify(proof.selectedRun.bound));
+    if(selected===undefined)throw new Error("selected Run bound reference missing from readiness projection");
+    expect(selected.affectedAdmittedRuns).toContain(proof.selectedRun.runId);
+    expect(proof.admittedWorkSha256).toBe(proof.afterProjectionSha256);
+    expect(proof.mutations).toEqual([]);
+    expect(proof.replays).toEqual([]);
+  });
+  it("F06-CONCURRENT",()=>{
+    const proof=f06Evidence("modelConcurrencyProof",modelConcurrencyProofSchema);
+    expect(new Set(proof.sessions.map(row=>JSON.stringify(row.admitted))).size).toBeGreaterThan(1);
+    expect(new Set(proof.sessions.map(row=>row.runId)).size).toBe(proof.sessions.length);
+    for(const row of proof.sessions){
+      expect(row.admitted).toEqual(row.retained.model);
+      expect(row.firstPromptObservations).toBe(1);
+      // Both sessions were admitted while the other was still active; the
+      // product concurrency is proved, not simulated by serial scheduling.
+      expect(row.admittedBeforeOtherCompleted).toBe(true);
+    }
+    expect(proof.fallbackModels).toEqual([]);
   });
 
   it("PV-INTAKE",()=>{

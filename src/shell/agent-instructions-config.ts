@@ -16,6 +16,7 @@ import {
 import {
   AgentInstructionsConfigSchema,
   AgentInstructionsStateSchema,
+  OpenCodeModelRefSchema,
   Sha256Schema,
   type AgentInstructionsConfig,
   type AgentInstructionsState,
@@ -95,17 +96,58 @@ const assertFixedInstructionInventory = (
   }
 };
 
+/**
+ * D06.1: an optional `modelSelection.assignmentModels` entry is effective only
+ * when its exact key tuple names an existing D05.7 assignment, and each key may
+ * appear at most once. The strict schema owns shape/unknown-field validation;
+ * this owner additionally proves reference integrity on every load and save.
+ * Absence is plain inheritance and never rewrites the shipped D05.7 bytes.
+ */
+const assertModelSelectionIntegrity = (
+  configuration: AgentInstructionsConfig,
+): void => {
+  const withSelection = configuration as AgentInstructionsConfig & {
+    modelSelection?: {
+      assignmentModels?: readonly {
+        kind: string;
+        stage: string;
+        role: string;
+        qa: boolean;
+        model: unknown;
+      }[];
+    };
+  };
+  const entries = withSelection.modelSelection?.assignmentModels;
+  if (entries === undefined) return;
+  const admitted = new Set(configuration.assignments.map(assignmentKey));
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const key = `${entry.kind}/${entry.stage}/${entry.role}/${entry.qa ? "QA" : "ORDINARY"}`;
+    if (seen.has(key)) {
+      throw new TypeError("duplicate model selection assignment key");
+    }
+    seen.add(key);
+    if (!admitted.has(key)) {
+      throw new TypeError(`model selection references an unadmitted assignment: ${key}`);
+    }
+    OpenCodeModelRefSchema.parse(entry.model);
+  }
+};
+
 export const readAgentInstructionsState = (stateRoot: string): AgentInstructionsState => {
   const shipped = parseAgentInstructionsConfig(shippedAgentInstructionsBytes());
   const saved = readSavedAgentInstructionsBytes(stateRoot);
   if (saved !== null) {
     const configuration = parseAgentInstructionsConfig(saved);
     assertFixedInstructionInventory(configuration, shipped);
+    assertModelSelectionIntegrity(configuration);
     return stateFromBytes(configuration, saved);
   }
   // A fresh install has no stored bytes; its identity is the exact shipped file bytes.
   const shippedBytes = shippedAgentInstructionsBytes();
-  return stateFromBytes(parseAgentInstructionsConfig(shippedBytes), shippedBytes);
+  const shippedConfiguration = parseAgentInstructionsConfig(shippedBytes);
+  assertModelSelectionIntegrity(shippedConfiguration);
+  return stateFromBytes(shippedConfiguration, shippedBytes);
 };
 
 export const writeAgentInstructionsExpected = (
@@ -120,6 +162,7 @@ export const writeAgentInstructionsExpected = (
     canonical,
     parseAgentInstructionsConfig(shippedAgentInstructionsBytes()),
   );
+  assertModelSelectionIntegrity(canonical);
   const bytes = new TextEncoder().encode(serializeAgentInstructionsConfig(canonical));
   parseAgentInstructionsConfig(bytes);
 
