@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Independently audit the December 1 UAT T00–T02 admission package against the installed 0.5.0 baseline, record measured Workbench/Settings geometry, and retain the E42/E44 admission blockers. Release impact: patch; target: `release/v0.6.0`; no production implementation or sign-off.
+
 - Remove elapsed-time pass conditions from test cases and the required-case runner: cases prove their propositions or fail, with no per-case timeout arguments or runner timeout field; the remaining web-server timeout is fixture provisioning only. Exclude mutable task state from ordinary execution context identity so admission and reconstruction hash the same immutable signed task.
 
 - Add F06 per-assignment model selection: an optional exact model reference per existing instruction assignment inherits the centralized default, is retained with the causal chain's method binding, is bound to the admitted provider session before prompt text is sent, and is projected read-only in Settings and selected-Run inspection. D05.7 remains byte-exact at 12 skills / 13 prompts / 22 assignments.
