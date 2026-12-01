@@ -23,7 +23,9 @@ import {
   type UpdateReferenceRoots,
   type WorkItemId,
   type AgentInstructionsState,
+  type AgentInstructionsConfig,
 } from "../core/contracts.ts";
+import { assignmentKey } from "../core/agent-instructions.ts";
 import { readCurrentOrderAuthorityCatalog } from "../shell/authority-catalog.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
@@ -37,6 +39,7 @@ import {
   usableActiveOpenCodeAccount,
 } from "../shell/opencode.ts";
 import {
+  loadValidatedProjectManifest,
   readProjectManifestSnapshot,
   inspectProjectManifestBootstrap,
   prepareProjectRootForInstall,
@@ -443,6 +446,51 @@ export const agentInstructionsState = (
     throw new TypeError("Settings configuration is currently changing");
   }
   return readAgentInstructionsState(owner.current.stateRoot);
+};
+
+/**
+ * D05.2a: a new or changed conditional selector must point at a currently
+ * configured READY project and an exact manifest concern. An unchanged
+ * selector may be retained when its project disconnects or concern is renamed;
+ * it is displayed as inactive and never silently rewritten.
+ */
+export const validateInstructionSelectors = async (
+  config: OrderConfig,
+  current: AgentInstructionsConfig,
+  proposed: AgentInstructionsConfig,
+): Promise<void> => {
+  const readyRoots = new Map<string, string>();
+  for (const state of await connectedRepositoryStates(config)) {
+    if (state.status === "READY" && state.projectId !== null && !readyRoots.has(state.projectId)) {
+      readyRoots.set(state.projectId, state.repositoryRoot);
+    }
+  }
+  const triple = (selector: { skillId: string; projectId: string; concernId: string }): string =>
+    JSON.stringify([selector.skillId, selector.projectId, selector.concernId]);
+  const manifests = new Map<string, Awaited<ReturnType<typeof loadValidatedProjectManifest>>>();
+  for (const assignment of proposed.assignments) {
+    const prior = current.assignments.find((candidate) => assignmentKey(candidate) === assignmentKey(assignment));
+    const retained = new Set((prior?.conditional ?? []).map(triple));
+    for (const selector of assignment.conditional) {
+      if (retained.has(triple(selector))) continue;
+      const root = readyRoots.get(selector.projectId);
+      if (root === undefined) {
+        throw new TypeError(
+          `conditional instruction selector requires a configured READY project: ${selector.projectId}`,
+        );
+      }
+      let manifest = manifests.get(root);
+      if (manifest === undefined) {
+        manifest = await loadValidatedProjectManifest(root);
+        manifests.set(root, manifest);
+      }
+      if (!Object.hasOwn(manifest.concerns, selector.concernId)) {
+        throw new TypeError(
+          `conditional instruction selector requires an exact manifest concern: ${selector.concernId}`,
+        );
+      }
+    }
+  }
 };
 
 const assertNoOverlap = (

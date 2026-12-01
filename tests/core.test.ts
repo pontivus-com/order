@@ -127,6 +127,8 @@ import {
   builderCheckpointRequestForTurn,
   decideOperationalRecovery,
   dependencyIsSatisfied,
+  executionAggregateIsBlocked,
+  executionBlockerResolved,
   executionResumeIsAllowed,
   executionTaskIsEligible,
   materializeExecutionTasks,
@@ -1494,6 +1496,63 @@ describe("functional lifecycle and execution policy", () => {
       taskState: "BLOCKED",
       approvalCurrent: false,
       blockerResolved: true,
+    })).toBe(false);
+  });
+
+  it("derives aggregate execution blocking from independent task progress", () => {
+    const blocked = baseTask(`task_${uuidA}`, "BLOCKED");
+    const independent = baseTask(`task_${uuidB}`, "TODO");
+    const dependent = baseTask(`task_${uuidC}`, "TODO", [blocked.id]);
+    expect(executionAggregateIsBlocked([blocked, independent])).toBe(false);
+    expect(executionAggregateIsBlocked([
+      blocked, baseTask(`task_${uuidB}`, "RUNNING"),
+    ])).toBe(false);
+    expect(executionAggregateIsBlocked([blocked, dependent])).toBe(true);
+    expect(executionAggregateIsBlocked([blocked])).toBe(true);
+    // Capacity waiting alone is never a blocker.
+    expect(executionAggregateIsBlocked([independent])).toBe(false);
+    expect(executionAggregateIsBlocked([])).toBe(false);
+  });
+
+  it("resolves a selected task's blocker class under freshness only", () => {
+    const cancelled = baseRun({
+      status: "CANCELLED", terminalClassification: null,
+      endedAt: "2026-11-11T03:33:00.000Z",
+    });
+    const selectedId = cancelled.executionTaskId!;
+    expect(executionBlockerResolved({
+      taskId: selectedId, history: [cancelled], materialFresh: true,
+    })).toBe(true);
+    expect(executionBlockerResolved({
+      taskId: selectedId, history: [cancelled], materialFresh: false,
+    })).toBe(false);
+    const exhausted = baseRun({
+      id: `run_${uuidB}`, attempt: 2, status: "FAILED",
+      terminalClassification: "REVIEW_FAILURE",
+      endedAt: "2026-11-11T03:34:00.000Z",
+    });
+    expect(executionBlockerResolved({
+      taskId: selectedId, history: [exhausted], materialFresh: true,
+    })).toBe(false);
+    const environmental = baseRun({
+      id: `run_${uuidC}`, status: "BLOCKED",
+      terminalClassification: "ENVIRONMENT_BLOCKED",
+      endedAt: "2026-11-11T03:35:00.000Z",
+    });
+    expect(executionBlockerResolved({
+      taskId: selectedId, history: [environmental], materialFresh: true,
+    })).toBe(true);
+    // A later cancelled sibling never resolves the selected task's blocker.
+    const sibling = baseRun({
+      id: `run_${uuidD}`, executionTaskId: `task_${uuidB}`, attempt: 3,
+      status: "CANCELLED", terminalClassification: null,
+      endedAt: "2026-11-11T03:36:00.000Z",
+    });
+    expect(executionBlockerResolved({
+      taskId: selectedId, history: [exhausted, sibling], materialFresh: true,
+    })).toBe(false);
+    expect(executionBlockerResolved({
+      taskId: selectedId, history: [], materialFresh: true,
     })).toBe(false);
   });
 

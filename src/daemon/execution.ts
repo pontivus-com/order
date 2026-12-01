@@ -1,11 +1,13 @@
 import {
   type Approval,
+  type ApprovalId,
   type CandidateReviewEvent,
   CandidateReviewEventSchema,
   CandidateMembersSchema,
   type EvidenceRef,
   type ExecutionTask,
   type ExecutionTaskId,
+  type ExecutionTaskState,
   type InstructionMethod,
   type Run,
   type RunEvent,
@@ -31,6 +33,7 @@ import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import {
   aggregateTaskCompletion,
+  executionAggregateIsBlocked,
   builderCheckpointRequestForTurn,
   decideOperationalRecovery,
   executionCapacityAvailable,
@@ -84,6 +87,7 @@ import {
   blockExecutionTasksForApproval,
   loadApprovals,
   loadCandidateReviewEvents,
+  loadExecutionTaskOwners,
   loadTaskStatesForApproval,
   loadRunningExecutionTaskLinks,
   loadRunningRunForExecutionTask,
@@ -309,24 +313,68 @@ const persistExecutionProviderEvents = (
     return persistProviderEvents(runtime, current, payloads);
   });
 
-export const setWorkItemExecutionBlocked = (
+// Derive the aggregate owner decision from one current Approval's task facts.
+// `projectedStates` lets a caller decide inside the transaction that finalizes
+// a task without a second read of mutable task state.
+export const executionAggregateBlockDecision = async (
+  runtime: CoordinatorRuntime,
+  approval: Approval,
+  projectedStates: Readonly<Partial<Record<ExecutionTaskId, ExecutionTaskState>>> = {},
+): Promise<boolean> => {
+  const tasks = await canonicalTasksForApproval(runtime, approval);
+  const facts = tasks.map((task) => {
+    const projected = projectedStates[task.id];
+    return projected === undefined ? task : { ...task, state: projected };
+  });
+  return executionAggregateIsBlocked(facts);
+};
+
+// Apply a previously derived decision atomically at the existing mutation
+// boundary. Re-check current identity so a stale decision cannot block a new
+// Approval or a WorkItem that has already left EXECUTION.
+export const applyExecutionBlockDecision = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
+  approvalId: ApprovalId,
 ): void => {
   const current = getWorkItem(runtime, workItemId);
+  if (current.stage !== "EXECUTION" || current.status !== "ACTIVE" ||
+      currentApprovalForWorkItem(runtime, workItemId)?.id !== approvalId) return;
   const transition = transitionWorkItem(current, {
     tag: "BLOCK_CURRENT_OWNER",
   });
   updateWorkItemLifecycle(runtime.database, workItemId, transition);
 };
 
+// Standalone boundary for callers that do not own a surrounding transaction.
+// Repeated blocks are coherent no-ops; only a current EXECUTION/ACTIVE owner
+// with no independently progressable work is actually blocked.
+export const setWorkItemExecutionBlocked = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  projectedStates: Readonly<Partial<Record<ExecutionTaskId, ExecutionTaskState>>> = {},
+): Promise<boolean> => {
+  const approval = currentApprovalForWorkItem(runtime, workItemId);
+  if (approval === null || approval.workItemId !== workItemId) return false;
+  const shouldBlock = await executionAggregateBlockDecision(runtime, approval, projectedStates);
+  return withTransaction(runtime.database, () => {
+    if (!shouldBlock) return false;
+    applyExecutionBlockDecision(runtime, workItemId, approval.id);
+    return getWorkItem(runtime, workItemId).status === "BLOCKED";
+  });
+};
+
 // Called inside the same transaction that finalizes the task/Run.
 const completeExecutionAggregate = (
-  runtime: CoordinatorRuntime, approval: Approval, plan: Uint8Array, finalizedRun: Run, member?: RunEvent,
+  runtime: CoordinatorRuntime, approval: Approval, plan: Uint8Array, finalizedRun: Run,
+  blockDecision: boolean, member?: RunEvent,
 ): void => {
   const tasks = loadTaskStatesForApproval(runtime.database,approval.id).map(([id])=>reconstructExecutionTask(runtime.database,id,plan));
   const aggregate = aggregateTaskCompletion(tasks);
-  if(!aggregate.complete||aggregate.outcome===null) return;
+  if(!aggregate.complete||aggregate.outcome===null) {
+    if(blockDecision) applyExecutionBlockDecision(runtime,approval.workItemId,approval.id);
+    return;
+  }
   const current = getWorkItem(runtime,approval.workItemId);
   if(current.stage!=="EXECUTION"||current.status!=="ACTIVE"||currentApprovalForWorkItem(runtime,current.id)?.id!==approval.id) throw new TypeError("execution aggregate owner changed");
   const history=loadCandidateReviewEvents(runtime.database,approval.id);
@@ -372,12 +420,12 @@ export const blockOldApprovalAndReturn = (
   updateWorkItemLifecycle(runtime.database, approval.workItemId, transition);
 };
 
-export const terminateValidationFailure = (
+export const terminateValidationFailure = async (
   runtime: CoordinatorRuntime,
   run: Run,
   approval: Approval,
   failure: RunEvent,
-): void => {
+): Promise<void> => {
   if (failure.event.tag !== "VALIDATION_FAILED") {
     throw new TypeError("expected VALIDATION_FAILED");
   }
@@ -398,7 +446,9 @@ export const terminateValidationFailure = (
       throw new TypeError("post-signoff validation failure requires an ExecutionTask");
     }
     markTaskState(runtime, run.executionTaskId, "BLOCKED");
-    setWorkItemExecutionBlocked(runtime, run.workItemId);
+    await setWorkItemExecutionBlocked(runtime, run.workItemId, {
+      [run.executionTaskId]: "BLOCKED",
+    });
   }
 };
 
@@ -676,6 +726,9 @@ export const executeMutatingRun = async (
 
   const stageBlocked = persisted.findLast((event) => event.event.tag === "STAGE_BLOCKED");
   if (stageBlocked !== undefined) {
+    const blockDecision = await executionAggregateBlockDecision(runtime, approval, {
+      [task.id]: "BLOCKED",
+    });
     withTransaction(runtime.database, () => {
       if (!runAcceptsFinalization(runtime, run.id)) return;
       updateRun(runtime, run.id, {
@@ -684,7 +737,7 @@ export const executeMutatingRun = async (
         endedAt: nowIsoDateTime(),
       });
       markTaskState(runtime, task.id, "BLOCKED");
-      setWorkItemExecutionBlocked(runtime, run.workItemId);
+      if (blockDecision) applyExecutionBlockDecision(runtime, run.workItemId, approval.id);
     });
     return;
   }
@@ -709,6 +762,9 @@ export const executeMutatingRun = async (
       return;
     }
     const plan = await signedPlanBytes(runtime,approval);
+    const blockDecision = await executionAggregateBlockDecision(runtime, approval, {
+      [task.id]: "ALREADY_SATISFIED",
+    });
     const finalized = withTransaction(runtime.database, () => {
       if (!runAcceptsFinalization(runtime, run.id)) return false;
       updateRun(runtime, run.id, {
@@ -717,7 +773,7 @@ export const executeMutatingRun = async (
         endedAt: nowIsoDateTime(),
       });
       markTaskState(runtime, task.id, "ALREADY_SATISFIED");
-      completeExecutionAggregate(runtime,approval,plan,getRun(runtime,run.id));
+      completeExecutionAggregate(runtime,approval,plan,getRun(runtime,run.id),blockDecision);
       return true;
     });
     if (!finalized) return;
@@ -804,6 +860,9 @@ export const reviewFailureReaction = async (
   }
 
   const route = routeValidationFailure(classification);
+  const blockDecision = route === null
+    ? await executionAggregateBlockDecision(runtime, approval, { [task.id]: "BLOCKED" })
+    : false;
   withTransaction(runtime.database, () => {
     if (!runAcceptsFinalization(runtime, run.id)) return;
     updateRun(runtime, run.id, {
@@ -815,7 +874,7 @@ export const reviewFailureReaction = async (
       blockOldApprovalAndReturn(runtime, approval, route);
     } else {
       markTaskState(runtime, task.id, "BLOCKED");
-      setWorkItemExecutionBlocked(runtime, run.workItemId);
+      if (blockDecision) applyExecutionBlockDecision(runtime, run.workItemId, approval.id);
     }
   });
 };
@@ -1146,6 +1205,9 @@ export const executeReviewerRun = async (
   });
 
   const plan=await signedPlanBytes(runtime,approval);
+  const blockDecision = await executionAggregateBlockDecision(runtime, approval, {
+    [task.id]: "CANDIDATE_DONE",
+  });
   const finalized = withTransaction(runtime.database, () => {
     if (!runAcceptsFinalization(runtime, run.id)) return false;
     const member=appendRunEvent(runtime, run.id, {
@@ -1159,7 +1221,7 @@ export const executeReviewerRun = async (
       endedAt: nowIsoDateTime(),
     });
     markTaskState(runtime, task.id, "CANDIDATE_DONE");
-    completeExecutionAggregate(runtime,approval,plan,getRun(runtime,run.id),member);
+    completeExecutionAggregate(runtime,approval,plan,getRun(runtime,run.id),blockDecision,member);
     return true;
   });
   if (!finalized) return;
@@ -1354,9 +1416,12 @@ export const continuationForRunningTask = async (
       triggerEventId: last.triggerEventId,
     });
     if (decision === "BLOCK") {
+      const blockDecision = await executionAggregateBlockDecision(runtime, approval, {
+        [task.id]: "BLOCKED",
+      });
       withTransaction(runtime.database, () => {
         markTaskState(runtime, task.id, "BLOCKED");
-        setWorkItemExecutionBlocked(runtime, workItem.id);
+        if (blockDecision) applyExecutionBlockDecision(runtime, workItem.id, approval.id);
       });
       return null;
     }
@@ -1384,9 +1449,12 @@ export const continuationForRunningTask = async (
         priorSemanticRepairClassifications(runtime, task.id),
       )
     ) {
+      const blockDecision = await executionAggregateBlockDecision(runtime, approval, {
+        [task.id]: "BLOCKED",
+      });
       withTransaction(runtime.database, () => {
         markTaskState(runtime, task.id, "BLOCKED");
-        setWorkItemExecutionBlocked(runtime, workItem.id);
+        if (blockDecision) applyExecutionBlockDecision(runtime, workItem.id, approval.id);
       });
       return null;
     }
@@ -1525,6 +1593,17 @@ export const startExactExecutionTask = async (
   };
 };
 
+// Pure refill ordering: WorkItems that already own an admitted task are
+// visited after WorkItems with none, preserving signed approval order inside
+// each group. The caller still enforces one task per WorkItem per traversal.
+export const refillApprovalOrder = (
+  approvals: readonly Approval[],
+  admittedWorkItems: ReadonlySet<WorkItemId>,
+): readonly Approval[] => [
+  ...approvals.filter((approval) => !admittedWorkItems.has(approval.workItemId)),
+  ...approvals.filter((approval) => admittedWorkItems.has(approval.workItemId)),
+];
+
 export const startEligibleTask = async (
   runtime: CoordinatorRuntime,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
@@ -1537,7 +1616,24 @@ export const startEligibleTask = async (
 }> | null> => {
   const approvals = loadApprovals(runtime.database);
 
+  // D01.1 fair refill: a WorkItem that already owns an admitted task (a
+  // RUNNING task or a transient drive whose effects have not settled) goes
+  // after one with no admitted task. Preserve signed approval order inside
+  // each group; the separate first-traversal set below still admits at most
+  // one task per WorkItem per pass.
+  const owners = new Map(loadExecutionTaskOwners(runtime.database));
+  const admittedWorkItems = new Set<WorkItemId>();
   for (const approval of approvals) {
+    if (loadTaskStatesForApproval(runtime.database, approval.id)
+      .some(([, state]) => state === "RUNNING")) {
+      admittedWorkItems.add(approval.workItemId);
+    }
+  }
+  for (const taskId of runtime.executionDrives.keys()) {
+    const workItemId = owners.get(taskId);
+    if (workItemId !== undefined) admittedWorkItems.add(workItemId);
+  }
+  for (const approval of refillApprovalOrder(approvals, admittedWorkItems)) {
     const workItem = getWorkItem(runtime, approval.workItemId);
     if (!repositoryRoots.includes(workItem.repositoryRoot)) continue;
     // One task per WorkItem per refill pass: a fresh pass prefers WorkItems

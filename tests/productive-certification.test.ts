@@ -7,8 +7,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { mandatorySuite, mandatoryTitle, requiredOpenCodeCaseNames, requiredInstallerCaseNames, openCodeIntegrationSuite,
-  requiredCaseNames, standaloneCaseInventory, resolveStandaloneCase } from "./required-case-inventory.ts";
+import { mandatorySuite, mandatoryTitle, requiredOpenCodeCaseNames, requiredInstallerCaseNames, requiredMigrationCaseNames,
+  openCodeIntegrationSuite, requiredCaseNames, standaloneCaseInventory, resolveStandaloneCase, scopeForCase,
+  evidenceScopeFields, standaloneCommand } from "./required-case-inventory.ts";
 import { verifyRequiredReport, verifyStandaloneRequiredReport } from "./required-report.ts";
 import { z } from "zod";
 import { ArtifactRefSchema, ExecutionTaskSchema, RunEventPayloadSchema, RunSchema, RunEventSchema, ApprovalSchema, SignoffPackageSchema } from "../src/core/contracts.ts";
@@ -333,10 +334,21 @@ const stageCertification=(caseId:string,includeDisconnect=false):StageEvidence=>
     env:{...process.env,ORDER_SKIP_DISCONNECT:includeDisconnect?"0":"1"}});
   if(child.error||child.signal||child.status!==0)throw new Error(child.stderr||String(child.error??child.signal??child.status));
   const raw=JSON.parse(child.stdout.trim().split("\n").at(-1)!);
-  // Only the two rendered-UI cases validate and consume browser evidence.
-  const result=(caseId==="PV-UI"||caseId==="PV-PROPOSAL"?stageEvidenceSchema.parse(raw)
-    :stageEvidenceSchema.omit({browserProof:true}).passthrough().parse(raw)) as StageEvidence;
+  // Strict, case-local validation: only the fields causally required by this
+  // identity are admitted. The full-scope assertion still requires every
+  // field, and only the rendered-UI cases consume browser evidence.
+  const scope=scopeForCase(caseId);
+  const fields=evidenceScopeFields[scope]!;
+  const shape:Record<string,z.ZodType>={};
+  for(const field of fields){
+    if(field==="browserProof"&&caseId!=="PV-UI"&&caseId!=="PV-PROPOSAL")continue;
+    const schema=(stageEvidenceSchema.shape as Record<string,z.ZodType>)[field];
+    if(schema===undefined)throw new Error("Unknown stage evidence field: "+field);
+    shape[field]=schema;
+  }
+  const result=z.object(shape).passthrough().parse(raw) as unknown as StageEvidence;
   if(result.case!==caseId)throw new Error("Stage evidence attributed to wrong case: "+String(result.case));
+  if(raw.case!==caseId)throw new Error("Stage scenario reported an unselected case");
   return result;
 };
 // Every case invokes its own scenario with its own state root; the identity is
@@ -346,21 +358,32 @@ const stageEvidence=()=>stageCertification(caseIdentity());
 // ladder is slow, so the other stage cases must not inherit that runtime.
 const disconnectEvidence=()=>stageCertification(caseIdentity(),true);
 
-const controlledAccountEvidence=()=>{
+const controlledAccountEvidence=(scenarios:readonly ("accounts"|"foreign-origin")[])=>{
   const root=mkdtempSync(join(tmpdir(),"order-console-certification-"+caseIdentity()+"-"));roots.push(root);
-  const child=spawnSync("bun",["tests/run-stage-certification.ts",root,"--console-parent"],{encoding:"utf8",timeout:1_500_000,maxBuffer:16*1024*1024});
+  const child=spawnSync("bun",["tests/run-stage-certification.ts",root,"--console-parent",...scenarios],
+    {encoding:"utf8",timeout:1_500_000,maxBuffer:16*1024*1024});
   if(child.error||child.status!==0)throw new Error(child.stderr||String(child.error));
   const observations=z.array(z.object({kind:z.string(),detail:z.string()}));
-  return z.object({candidate:z.object({sourceCommit:z.string(),baseline:z.string()}),outcomes:z.tuple([
-    z.object({scenario:z.literal("accounts"),initial:OpenCodeAccountStateSchema,first:OpenCodeAccountSchema,second:OpenCodeAccountSchema,
-      renamed:OpenCodeAccountStateSchema,selected:OpenCodeAccountStateSchema,readiness:InstallationReadinessSchema,waiting:RunSchema,
-      bound:z.string(),before:OpenCodeAccountStateSchema,after:OpenCodeAccountStateSchema,rejected:z.array(z.number()),
-      stopped:RunSchema,removed:OpenCodeAccountStateSchema,accountWorkspaces:z.array(z.string()).min(1),accountWorkspacePaths:z.array(z.string()),
-      observations,providerObservations:z.array(z.record(z.string(),z.unknown())),nativeResults:z.array(z.object({id:z.string(),content:z.string()})),authorityContent:z.array(z.object({id:z.string(),sha256:z.string()})).min(1),productiveRequestCount:z.literal(3)}),
-    z.object({scenario:z.literal("foreign-origin"),status:z.literal(409),code:z.literal("CURRENT_STATE_CONFLICT"),observations}),
-  ])}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+  const accounts=z.object({scenario:z.literal("accounts"),initial:OpenCodeAccountStateSchema,first:OpenCodeAccountSchema,second:OpenCodeAccountSchema,
+    renamed:OpenCodeAccountStateSchema,selected:OpenCodeAccountStateSchema,readiness:InstallationReadinessSchema,waiting:RunSchema,
+    bound:z.string(),before:OpenCodeAccountStateSchema,after:OpenCodeAccountStateSchema,rejected:z.array(z.number()),
+    stopped:RunSchema,removed:OpenCodeAccountStateSchema,accountWorkspaces:z.array(z.string()).min(1),accountWorkspacePaths:z.array(z.string()),
+    observations,providerObservations:z.array(z.record(z.string(),z.unknown())),nativeResults:z.array(z.object({id:z.string(),content:z.string()})),authorityContent:z.array(z.object({id:z.string(),sha256:z.string()})).min(1),productiveRequestCount:z.literal(3)});
+  const foreign=z.object({scenario:z.literal("foreign-origin"),status:z.literal(409),code:z.literal("CURRENT_STATE_CONFLICT"),observations});
+  const parsed=z.object({candidate:z.object({sourceCommit:z.string(),baseline:z.string()}),
+    outcomes:z.array(z.union([accounts,foreign]))}).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+  const account=parsed.outcomes.find(outcome=>outcome.scenario==="accounts");
+  if(account===undefined||account.scenario!=="accounts")throw new Error("console protocol omitted the accounts scenario");
+  return {...parsed,account,foreign:parsed.outcomes.find(outcome=>outcome.scenario==="foreign-origin")};
 };
-const accountProtocol=()=>controlledAccountEvidence();
+// Only the identities that assert the foreign-origin refusal pay for that
+// second console scenario; all others run the accounts scenario alone.
+const accountProtocol=()=>{
+  const id=caseIdentity();
+  const scenarios:(readonly ("accounts"|"foreign-origin")[])=(id==="PV-ACCOUNT"||id==="OC-73")
+    ? ["accounts","foreign-origin"] : ["accounts"];
+  return controlledAccountEvidence(scenarios);
+};
 
 describe(mandatoryTitle, () => {
   it("PV-BOOT",()=>{
@@ -389,7 +412,7 @@ describe(mandatoryTitle, () => {
     // interrupted transaction proof in the same required report.
   },2_380_000);
   it("OC-54",()=>{
-    const proof=accountProtocol().outcomes[0];
+    const proof=accountProtocol().account;
     expect(proof.initial.accounts).toEqual([]);
     expect(proof.first.id).not.toBe(proof.second.id);
     expect(proof.renamed.accounts).toContainEqual(expect.objectContaining({id:proof.first.id,label:"Renamed first"}));
@@ -408,14 +431,14 @@ describe(mandatoryTitle, () => {
     // Exact standalone and unselected guided login paths are exercised by PV-BOOT.
   },2_440_000);
   it("OC-61",()=>{
-    const proof=accountProtocol().outcomes[0];
+    const proof=accountProtocol().account;
     const observed=proof.providerObservations.filter(row=>row.kind==="first-prompt-observation");
     expect(observed).toHaveLength(1);
     expect(observed[0]).toMatchObject({session:{id:proof.waiting.providerSessionId,model:{providerID:"certification-local",id:"order-protocol-model"}},entries:[]});
     expect(proof.providerObservations.findIndex(row=>row.kind==="skill-visible")).toBeLessThan(proof.providerObservations.findIndex(row=>row.kind==="first-prompt-observation"));
   },1_520_000);
   it("OC-70",()=>{
-    const proof=accountProtocol().outcomes[0];
+    const proof=accountProtocol().account;
     expect(proof.nativeResults).toContainEqual({id:"order-controlled-skill",content:expect.stringContaining("ORDER_CERTIFIED_CONSOLE_LIBRARY_SKILL")});
     expect(proof.observations.some(row=>row.kind==="console-config")).toBe(true);
     expect(proof.observations.some(row=>row.kind==="skill-bundle")).toBe(true);
@@ -423,7 +446,7 @@ describe(mandatoryTitle, () => {
     expect(proof.productiveRequestCount).toBe(3);
   },1_520_000);
   it("PV-ACCOUNT",()=>{
-    const [proof,foreign]=accountProtocol().outcomes;
+    const {account:proof,foreign}=accountProtocol();
     expect(proof.initial.accounts).toEqual([]);
     expect(proof.first.id).not.toBe(proof.second.id);
     expect(proof.renamed.accounts).toContainEqual(expect.objectContaining({id:proof.first.id,label:"Renamed first"}));
@@ -436,6 +459,7 @@ describe(mandatoryTitle, () => {
     expect(proof.removed.accounts.map(row=>row.id)).toEqual([proof.first.id]);
     expect(proof.observations.filter(row=>row.kind==="device-issued").map(row=>row.detail)).not.toContain("1");
     expect(proof.observations.some(row=>row.kind==="device-code"&&row.detail==="1")).toBe(true);
+    if (foreign === undefined) throw new Error("foreign-origin console scenario is required");
     expect(foreign.observations.some(row=>row.kind==="device-issued")).toBe(false);
   },1_520_000);
   it("OC-03", () => {
@@ -1090,6 +1114,7 @@ describe(mandatoryTitle, () => {
     expect(standalone.selection.fullName).toBe(mandatoryTitle+" OC-56");
     expect(standalone.selection.prerequisites).toEqual([]);
     expect(standalone.actual).toEqual([mandatoryTitle+" OC-56"]);
+    expect(standalone.selection.invocation).toBe(standaloneCommand(mandatorySuite,mandatoryTitle+" OC-56"));
     expect(existsSync(join(standalone.reportDir,"standalone.json"))).toBe(true);
     const expected=[...requiredOpenCodeCaseNames];
     const report={success:true,startTime:100,testResults:[{name:process.cwd()+"/"+openCodeIntegrationSuite,status:"passed",
@@ -1114,7 +1139,8 @@ describe(mandatoryTitle, () => {
     expect(()=>verifyStandaloneRequiredReport(report,process.cwd(),selected,100)).toThrow();
     const authority=read("docs/architecture/opencode-integration.md");
     const inventory=standaloneCaseInventory(authority);
-    expect(inventory).toHaveLength(requiredCaseNames(authority).length+requiredOpenCodeCaseNames.length+requiredInstallerCaseNames.length);
+    expect(inventory).toHaveLength(requiredCaseNames(authority).length+requiredOpenCodeCaseNames.length+
+      requiredInstallerCaseNames.length+requiredMigrationCaseNames.length);
     expect(resolveStandaloneCase(authority,openCodeIntegrationSuite,selected.fullName)).toMatchObject(selected);
     expect(resolveStandaloneCase(authority,mandatorySuite,"Order required certification OC-01").suite).toBe(mandatorySuite);
     const release=read(".github/workflows/release.yml"),ci=read(".github/workflows/ci.yml");
@@ -1139,7 +1165,7 @@ describe(mandatoryTitle, () => {
     expect(proof.trace).toEqual([]);
   },920_000);
   it("OC-65",()=>{
-    const proof=accountProtocol().outcomes[0];
+    const proof=accountProtocol().account;
     const first=providerPromptObservationSchema.parse(proof.providerObservations.find(row=>row.kind==="first-prompt-observation"));
     expect(first.session.permissions).toContainEqual({action:"skill",resource:"order-proof-skill",effect:"allow"});
     expect(first.session.permissions).toContainEqual({action:"order-proof_*",resource:"*",effect:"allow"});
@@ -1154,7 +1180,7 @@ describe(mandatoryTitle, () => {
     expect(ordinary.permissions.some(rule=>rule.action==="skill"&&rule.resource==="ambient")).toBe(false);
   },1_520_000);
   it("OC-67",()=>{
-    const proof=accountProtocol().outcomes[0];
+    const proof=accountProtocol().account;
     const first=providerPromptObservationSchema.parse(proof.providerObservations.find(row=>row.kind==="first-prompt-observation"));
     expect(first.session.permissions).toContainEqual({action:"order-proof_*",resource:"*",effect:"allow"});
     expect(proof.nativeResults).toContainEqual({id:"order-controlled-mcp",content:expect.stringContaining(consoleMcpResultMarker)});
@@ -1163,7 +1189,7 @@ describe(mandatoryTitle, () => {
     expect(native().evidence.mcpNames).not.toContain("unadmitted-proof");
   },1_520_000);
   it("OC-68",()=>{
-    const proof=accountProtocol().outcomes[0];
+    const proof=accountProtocol().account;
     expect(proof.observations.some(row=>row.kind==="mcp:order-proof"&&row.detail==="initialize")).toBe(true);
     expect(proof.nativeResults).toContainEqual({id:"order-controlled-mcp",content:expect.stringContaining(consoleMcpResultMarker)});
     expect(proof.authorityContent.length).toBeGreaterThan(0);
@@ -1173,12 +1199,13 @@ describe(mandatoryTitle, () => {
     expect(reviewer.evidence.after.patchSha256).toBe(reviewer.evidence.before.patchSha256);
   },1_520_000);
   it("OC-73",()=>{
-    const [proof,foreign]=accountProtocol().outcomes;
+    const {account:proof,foreign}=accountProtocol();
     expect(proof.productiveRequestCount).toBe(3);
     expect(proof.providerObservations.filter(row=>row.kind==="first-prompt-observation")).toHaveLength(1);
     expect(proof.nativeResults).toHaveLength(2);
     expect(proof.observations.some(row=>row.kind==="console-config")).toBe(true);
     expect(proof.observations.some(row=>row.kind==="catalog")).toBe(true);
+    if (foreign === undefined) throw new Error("foreign-origin console scenario is required");
     expect(foreign).toMatchObject({status:409,code:"CURRENT_STATE_CONFLICT"});
     expect(foreign.observations.some(row=>row.kind==="device-issued")).toBe(false);
     expect(process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT).toBeTruthy();

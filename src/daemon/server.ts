@@ -123,6 +123,7 @@ import {
 import {
   agentInstructionsState,
   availableOpenCodeModels,
+  validateInstructionSelectors,
   connectRepository,
   connectedRepositoryStates,
   inspectRepositoryCandidate,
@@ -686,6 +687,8 @@ const routeApi = async (
     if (owner.settingsMutationActive) {
       throw new TypeError("Settings configuration is currently changing");
     }
+    const currentInstructions = agentInstructionsState(owner).configuration;
+    await validateInstructionSelectors(runtime.config, currentInstructions, body.configuration);
     owner.settingsMutationActive = true;
     try {
       const written = writeAgentInstructionsExpected(

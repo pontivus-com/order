@@ -2067,9 +2067,12 @@ describe("Order cross-boundary certification", () => {
     expect(config).toContain('testMatch: "browser.spec.ts"');
     expect(config).toContain("workers: 1");
     expect(config).toContain("retries: 0");
-    expect(config).toContain('baseURL: "http://127.0.0.1:17347"');
+    expect(config).toContain("PONTIVUS_ORDER_BROWSER_BIND");
+    expect(config).toContain("PONTIVUS_ORDER_E2E_FIXTURE_PORT");
+    expect(config).toContain("PONTIVUS_ORDER_TEST_STATE_ROOT");
+    expect(config).toContain("baseURL,");
     expect(config).toContain('command: "bun tests/e2e-server.ts"');
-    expect(config).toContain('url: "http://127.0.0.1:17347/api/health"');
+    expect(config).toContain('url: baseURL + "/api/health"');
     expect(config).toContain("reuseExistingServer: false");
     expect(config).toContain("timeout: 600_000");
 

@@ -98,22 +98,27 @@ export const WorkItemQueue = ({
     },
   });
 
-  // Observe the existing task/current-Approval keys only: no per-row Run,
-  // event or authority fetch and no new query key or timer. Cached data may be
-  // absent; that is reported honestly instead of being fabricated.
-  const executionItems = workItems.filter((item) => item.stage === "EXECUTION");
+  // Observe the existing task/current-Approval keys only for rendered current
+  // EXECUTION rows: one read of each key per visible row per refresh, no per-row
+  // Run/event/authority fetch and no new key or timer. The queue unmounts on
+  // selection and a project/search change replaces the key set, so the
+  // observers stop with them. Absent or pending data stays explicitly
+  // unavailable instead of being fabricated.
+  const executionItems = workItems.filter((item) =>
+    item.stage === "EXECUTION" && !item.archived);
+  const observationsEnabled = !loading && workItems.length > 0;
   const taskObservations = useQueries({
     queries: executionItems.map((item) => ({
       queryKey: workbenchQueryKeys.tasks(item.id),
       queryFn: () => api.listExecutionTasks(item.id),
-      enabled: false,
+      enabled: observationsEnabled,
     })),
   });
   const approvalObservations = useQueries({
     queries: executionItems.map((item) => ({
       queryKey: workbenchQueryKeys.currentApproval(item.id),
       queryFn: () => api.getCurrentApproval(item.id),
-      enabled: false,
+      enabled: observationsEnabled,
     })),
   });
   const observationByItem = new Map(

@@ -1191,10 +1191,13 @@ describe("daemon control plane", () => {
         ).run(id, work, tasks[0].id, index + 1, approval.baselineCommit, hash, stamp);
       }
       database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[1].id);
+      const siblingContext = await authority.approvalContext(
+        runtime, approval, { ...tasks[1], state: "RUNNING" }, "BUILDER",
+      );
       const siblingRun = "run_88888888-8888-4888-8888-888888888888";
       database.query(
         "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'RUNNING',1,?4,?5,NULL,NULL,?6,NULL)"
-      ).run(siblingRun, work, tasks[1].id, approval.baselineCommit, hash, stamp);
+      ).run(siblingRun, work, tasks[1].id, approval.baselineCommit, siblingContext.contextHash, stamp);
       const tick = await coord.runCoordinatorTick(runtime);
       await coord.waitForExecutionDrains(runtime);
       console.log(JSON.stringify({
@@ -1227,5 +1230,159 @@ describe("daemon control plane", () => {
     });
     expect(output.siblingRunCount).toBe(1);
     expect(output.blockedRunCount).toBe(2);
+  }, 180_000);
+
+  it("refills WorkItems with no admitted task before WorkItems that already own one", () => {
+    const output = bunEval(`
+      const exec = await import("./src/daemon/execution.ts");
+      const first = { id: "approval_a", workItemId: "work_a" };
+      const second = { id: "approval_b", workItemId: "work_b" };
+      const third = { id: "approval_c", workItemId: "work_c" };
+      console.log(JSON.stringify({
+        none: exec.refillApprovalOrder([first, second, third], new Set()).map((a) => a.id),
+        secondAdmitted: exec.refillApprovalOrder(
+          [first, second, third], new Set(["work_b"]),
+        ).map((a) => a.id),
+        mixed: exec.refillApprovalOrder(
+          [first, second, third], new Set(["work_a", "work_c"]),
+        ).map((a) => a.id),
+      }));
+    `) as {
+      none: string[];
+      secondAdmitted: string[];
+      mixed: string[];
+    };
+    expect(output.none).toEqual(["approval_a", "approval_b", "approval_c"]);
+    expect(output.secondAdmitted).toEqual(["approval_a", "approval_c", "approval_b"]);
+    expect(output.mixed).toEqual(["approval_b", "approval_a", "approval_c"]);
+  });
+
+  it("keeps the owner ACTIVE while an eligible sibling can progress after a task-local block", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-active-mixed-");
+    const binary = createFakeOpenCode("fix");
+    writeFileSync(
+      join(repository, "docs", "plan.md"),
+      multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]),
+    );
+    runGit(repository, "add", "docs/plan.md");
+    runGit(repository, "commit", "--amend", "--no-edit");
+
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      const hash = "sha256:" + "f".repeat(64);
+      const stamp = "2026-11-11T04:40:00.000Z";
+      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[0].id);
+      for (const [index, id] of [
+        "run_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "run_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      ].entries()) {
+        database.query(
+          "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'FAILED',?4,?5,?6,NULL,'PROVIDER_FAILURE',?7,?7)"
+        ).run(id, work, tasks[0].id, index + 1, approval.baselineCommit, hash, stamp);
+      }
+      const tick = await coord.runCoordinatorTick(runtime);
+      const afterBlock = {
+        workItem: coord.getWorkItem(runtime, work),
+        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.id + ":" + task.state),
+      };
+      await coord.waitForExecutionDrains(runtime);
+      console.log(JSON.stringify({
+        tick, afterBlock, taskIds: tasks.map((task) => task.id),
+        afterDrain: coord.getWorkItem(runtime, work),
+      }));
+      database.close();
+    `, providerEnvironment(binary, state), 180_000) as {
+      tick: { result: string; executionTaskId: string | null };
+      afterBlock: {
+        workItem: { stage: string; status: string };
+        taskStates: string[];
+      };
+      taskIds: string[];
+      afterDrain: { stage: string; status: string };
+    };
+
+    expect(output.tick).toMatchObject({ result: "STARTED", executionTaskId: output.taskIds[1] });
+    expect(output.afterBlock.workItem).toMatchObject({ stage: "EXECUTION", status: "ACTIVE" });
+    expect(output.afterBlock.taskStates).toEqual([
+      `${output.taskIds[0]}:BLOCKED`, `${output.taskIds[1]}:RUNNING`,
+    ]);
+    // Once no independent task remains, the aggregate becomes BLOCKED.
+    expect(output.afterDrain).toMatchObject({ stage: "EXECUTION", status: "BLOCKED" });
+  }, 180_000);
+
+  it("does not throw on a stale RUNNING link but still surfaces genuine continuation failures", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-stale-running-");
+    const stale = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const lifecycle = await import("./src/core/lifecycle.ts");
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[0].id);
+      sql.updateWorkItemLifecycle(
+        database, work,
+        lifecycle.transitionWorkItem(coord.getWorkItem(runtime, work), { tag: "BLOCK_CURRENT_OWNER" }),
+      );
+      const tick = await coord.runCoordinatorTick(runtime);
+      console.log(JSON.stringify({ tick, status: coord.getWorkItem(runtime, work).status }));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+      tick: { result: string };
+      status: string;
+    };
+    expect(stale).toMatchObject({ tick: { result: "NO_WORK" }, status: "BLOCKED" });
+
+    const activeRepository = createRepository();
+    const activeState = tempDir("order-daemon-genuine-continuation-");
+    const genuine = bunEval(`
+      ${seedSignoffScript(activeRepository, activeState)}
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[0].id);
+      let error = null;
+      try { await coord.runCoordinatorTick(runtime); }
+      catch (caught) { error = caught instanceof Error ? caught.message : String(caught); }
+      console.log(JSON.stringify({ error }));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), activeState)) as { error: string | null };
+    expect(genuine.error).toMatch(/no Run history/);
+  }, 180_000);
+
+  it("refuses Resume when the selected task's blocker class is an exhausted repair budget", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-unresolved-resume-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const lifecycle = await import("./src/core/lifecycle.ts");
+      const task = (await coord.listExecutionTasks(runtime, work))[0];
+      database.query("UPDATE executionTasks SET state='BLOCKED' WHERE id=?1").run(task.id);
+      sql.updateWorkItemLifecycle(
+        database, work,
+        lifecycle.transitionWorkItem(coord.getWorkItem(runtime, work), { tag: "BLOCK_CURRENT_OWNER" }),
+      );
+      runStore.insertRun(runtime, {
+        id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
+        stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
+        status: "FAILED", attempt: 1, baselineCommit: approval.baselineCommit,
+        contextHash: "sha256:" + "0".repeat(64), providerSessionId: null,
+        terminalClassification: "REVIEW_FAILURE",
+        startedAt: rt.nowIsoDateTime(), endedAt: rt.nowIsoDateTime(),
+      });
+      let error = null;
+      try { await coord.resumeWorkItem(runtime, work, task.id); }
+      catch (caught) { error = caught instanceof Error ? caught.message : String(caught); }
+      console.log(JSON.stringify({
+        error, status: coord.getWorkItem(runtime, work).status,
+        taskState: (await coord.listExecutionTasks(runtime, work))[0].state,
+      }));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+      error: string | null;
+      status: string;
+      taskState: string;
+    };
+    expect(output.error).toMatch(/preconditions are not satisfied/);
+    expect(output.status).toBe("BLOCKED");
+    expect(output.taskState).toBe("BLOCKED");
   }, 180_000);
 });

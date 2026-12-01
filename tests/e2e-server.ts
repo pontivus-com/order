@@ -100,7 +100,26 @@ if (!isAbsolute(stateRoot)) {
 }
 requiredEnvironment("PONTIVUS_ORDER_OPENCODE_BIN");
 
+// Invocation-local addresses. playwright.config.ts resolves and exports the
+// same pair; when this server is started directly, the historical fixed pair
+// is retained as a safe default.
+const browserBind = process.env.PONTIVUS_ORDER_BROWSER_BIND ?? "127.0.0.1:17347";
+const bindMatch = /^(127\.0\.0\.1|\[::1\]):(\d+)$/.exec(browserBind);
+if (bindMatch === null || Number(bindMatch[2]) < 1 || Number(bindMatch[2]) > 65535) {
+  throw new TypeError("PONTIVUS_ORDER_BROWSER_BIND must be loopback host:port");
+}
+const daemonPort = Number(bindMatch[2]);
+const fixturePort = process.env.PONTIVUS_ORDER_E2E_FIXTURE_PORT === undefined
+  ? (daemonPort >= 65535 ? 20000 : daemonPort + 1)
+  : Number(process.env.PONTIVUS_ORDER_E2E_FIXTURE_PORT);
+if (!Number.isInteger(fixturePort) || fixturePort < 1 || fixturePort > 65535 || fixturePort === daemonPort) {
+  throw new TypeError("PONTIVUS_ORDER_E2E_FIXTURE_PORT must be a distinct port from the daemon");
+}
+const baseURL = "http://" + browserBind;
+const fixtureControlURL = "http://127.0.0.1:" + fixturePort;
+
 mkdirSync(stateRoot, { recursive: true });
+writeFileSync(join(stateRoot, "browser-addresses.json"), JSON.stringify({ baseURL, fixtureControlURL }, null, 2));
 const paths = statePaths(stateRoot);
 for (const path of [
   paths.database,
@@ -2434,7 +2453,7 @@ database.close();
 const environment: NodeJS.ProcessEnv = {
   ...process.env,
   PONTIVUS_ORDER_STATE_ROOT: stateRoot,
-  PONTIVUS_ORDER_BIND: "127.0.0.1:17347",
+  PONTIVUS_ORDER_BIND: browserBind,
 };
 const daemon = await startOrderDaemon(environment);
 for(const {run,approvalId,submissionId,sequence} of liveCorrections){
@@ -2575,7 +2594,7 @@ appendRunEvent(daemon.coordinator, adoptionPendingRun.id, {
 
 const fixtureControl = Bun.serve({
   hostname: "127.0.0.1",
-  port: 17348,
+  port: fixturePort,
   async fetch(request) {
     if (request.method !== "POST") {
       return new Response("fixture mutation requires POST", { status: 405 });
@@ -2722,6 +2741,12 @@ const stop = async (): Promise<void> => {
   stopping = true;
   fixtureControl.stop(true);
   await daemon.stop();
+  // Each invocation owns its state and project root; remove both on every
+  // exit path so a concurrent invocation cannot inherit stale fixtures.
+  if (process.env.PONTIVUS_ORDER_E2E_KEEP_STATE !== "1") {
+    rmSync(stateRoot, { recursive: true, force: true });
+    rmSync(repositoryRoot, { recursive: true, force: true });
+  }
   process.exit(0);
 };
 process.once("SIGINT", () => void stop());

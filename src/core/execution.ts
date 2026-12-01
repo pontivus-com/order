@@ -286,6 +286,46 @@ export const executionResumeIsAllowed = (input: Readonly<{
   input.approvalCurrent &&
   input.blockerResolved;
 
+// Pure aggregate owner policy. An execution owner is BLOCKED only when a task
+// is actually blocked and no independent work can still progress. A RUNNING
+// sibling (including a between-role continuation) and an eligible TODO whose
+// dependencies are satisfied both keep the owner ACTIVE. Waiting for capacity
+// is not a blocker, and a TODO behind a blocked prerequisite is not eligible.
+// Every caller derives these facts from one current Approval's tasks.
+export const executionAggregateIsBlocked = (
+  tasks: readonly ExecutionTask[],
+): boolean => {
+  if (!tasks.some((task) => task.state === "BLOCKED")) return false;
+  if (tasks.some((task) => task.state === "RUNNING")) return false;
+  const satisfied = new Set(
+    tasks.filter((task) => dependencyIsSatisfied(task.state)).map((task) => task.id),
+  );
+  return !tasks.some((task) =>
+    task.state === "TODO" && task.dependsOn.every((id) => satisfied.has(id)));
+};
+
+// Resolve the blocker class of the selected task from its own controlling Run
+// history, never from a literal or a sibling. Exhausted semantic/operational
+// budgets require a new signed Approval, not a Resume of the old one; an
+// operator cancellation or an environmental/precondition block may be resumed
+// only while the signed material is still fresh. Unknown or absent controlling
+// facts fail closed.
+export const executionBlockerResolved = (input: Readonly<{
+  taskId: ExecutionTaskId;
+  history: readonly Run[];
+  materialFresh: boolean;
+}>): boolean => {
+  if (!input.materialFresh) return false;
+  const last = input.history
+    .filter((run) => run.executionTaskId === input.taskId)
+    .sort((left, right) => right.attempt - left.attempt).at(0);
+  if (last === undefined) return false;
+  if (last.status === "CANCELLED") return true;
+  if (last.status !== "FAILED" && last.status !== "BLOCKED") return false;
+  return last.terminalClassification === "PRECONDITION_FAILED" ||
+    last.terminalClassification === "ENVIRONMENT_BLOCKED";
+};
+
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) => {

@@ -40,6 +40,18 @@ import {
   runTerminalClassificationLabel,
   workOutcomeProductLabel,
   workflowStepState,
+  runInstructionEvidence,
+  instructionPromptIds,
+  parseInstructionBindingEvidence,
+  parseInstructionBindingReferenceEvidence,
+  parsePreparedRequestEvidence,
+  parseProviderSubmissionEvidence,
+  validInstructionBindingReference,
+  validInstructionBindingRoot,
+  boundInstructionMethods,
+  boundMethodKeyLabel,
+  boundSkillSelectionLabel,
+  providerSubmissionLabel,
   classifyProposalChangeSegments,
   type MarkdownBlockParser,
   type MarkdownStructuralBlock,
@@ -1239,5 +1251,170 @@ describe("SD-02C structural change presentation", () => {
     for (const segments of list) {
       expect(segments.every((segment) => !segment.structural)).toBe(true);
     }
+  });
+});
+
+describe("Run instruction inspection", () => {
+  const workItemId = `work_${uuidA}`;
+  const runId = `run_${uuidB}`;
+  const rootRunId = `run_${uuidC}`;
+  const approvalId = `approval_${uuidD}`;
+  const executionTaskId = `task_${uuidE}`;
+  const ref = (relativePath: string, sha256: string = hash) =>
+    ({ relativePath, sha256, mediaType: "application/json" }) as const;
+  const diagnostic = (
+    sequence: number,
+    evidence: readonly ReturnType<typeof ref>[],
+  ) => RunEventSchema.parse({
+    id: `event_00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
+    runId,
+    sequence,
+    occurredAt: stamp,
+    event: { tag: "PROVIDER_DIAGNOSTICS_RECORDED", evidence },
+  });
+  const encoded = (value: unknown): Uint8Array =>
+    new TextEncoder().encode(JSON.stringify(value) + "\n");
+
+  const binding = {
+    version: 1,
+    workItemId,
+    approvalId: null,
+    executionTaskId: null,
+    runId: rootRunId,
+    baselineCommit: commit,
+    configurationSha256: hash,
+    origin: "NEW_STAGE",
+    legacyPredecessorRunId: null,
+    legacyTriggerEventId: null,
+    methods: [
+      {
+        kind: "CHANGE", stage: "R1", role: "STAGE", qa: false,
+        prompt: { id: "change-r1", sha256: hash, markdown: "# Change research\n" },
+        skills: [
+          { id: "research", sha256: hash, markdown: "# Research\n", selection: "REQUIRED", matches: [] },
+          {
+            id: "backend", sha256: hash, markdown: "# Backend\n", selection: "CONDITIONAL",
+            matches: [{ projectId: "order", concernId: "daemon" }],
+          },
+        ],
+      },
+      {
+        kind: "CHANGE", stage: "R1", role: "STAGE", qa: true,
+        prompt: { id: "audit-r1", sha256: hash, markdown: "# Audit research\n" },
+        skills: [],
+      },
+    ],
+  } as const;
+
+  const reference = {
+    version: 1,
+    runId,
+    workItemId,
+    approvalId,
+    executionTaskId,
+    rootRunId,
+    binding: ref("instructions/binding.json"),
+    kind: "CHANGE",
+    stage: "R1",
+    role: "STAGE",
+    qa: false,
+  } as const;
+
+  const prepared = {
+    version: 1,
+    runId,
+    triggeringRunEventId: `event_${uuidF}`,
+    providerSessionId: "session-1",
+    promptId: "prompt-1",
+    kind: "PRODUCTIVE",
+    rootRunId,
+    bindingSha256: hash,
+    request: ref("provider/prompt-1/request.txt"),
+  } as const;
+
+  const submission = {
+    version: 1, runId, promptId: "prompt-1", status: "CONFIRMED", preparedSha256: hash,
+  } as const;
+
+  it("classifies only linked provider-diagnostic references and deduplicates by exact path", () => {
+    const preparedRef = ref("provider/prompt-1/prepared.json");
+    const events = [
+      diagnostic(1, [ref("instructions/binding.json"), preparedRef]),
+      diagnostic(2, [
+        preparedRef,
+        ref("provider/prompt-1/submitted.json"),
+        ref("instructions/binding-reference.json"),
+        ref("provider/prompt-1/request.txt"),
+        ref("provider/prompt-1/native-capabilities.json"),
+      ]),
+      diagnostic(3, [ref("provider/prompt-2/submission-unconfirmed.json")]),
+      RunEventSchema.parse({
+        id: `event_00000000-0000-4000-8000-${String(7).padStart(12, "0")}`,
+        runId,
+        sequence: 4,
+        occurredAt: stamp,
+        event: { tag: "AGENT_MESSAGE_FINAL", text: "Reply", evidence: [ref("not-instruction.txt")] },
+      }),
+    ];
+    const evidence = runInstructionEvidence(events);
+    expect(evidence.binding?.relativePath).toBe("instructions/binding.json");
+    expect(evidence.bindingReference?.relativePath).toBe("instructions/binding-reference.json");
+    expect(evidence.prepared.map((item) => item.relativePath))
+      .toEqual(["provider/prompt-1/prepared.json"]);
+    expect(evidence.submitted.map((item) => item.relativePath))
+      .toEqual(["provider/prompt-1/submitted.json"]);
+    expect(evidence.unconfirmed.map((item) => item.relativePath))
+      .toEqual(["provider/prompt-2/submission-unconfirmed.json"]);
+    expect(evidence.requests.map((item) => item.relativePath))
+      .toEqual(["provider/prompt-1/request.txt"]);
+    expect(evidence.native.map((item) => item.relativePath))
+      .toEqual(["provider/prompt-1/native-capabilities.json"]);
+    expect(instructionPromptIds(evidence)).toEqual(["prompt-1", "prompt-2"]);
+  });
+
+  it("parses exact binding and turn bytes and rejects corrupt or wrong-version evidence", () => {
+    expect(parseInstructionBindingEvidence(encoded(binding))).toEqual(binding);
+    expect(parseInstructionBindingReferenceEvidence(encoded(reference))).toEqual(reference);
+    expect(parsePreparedRequestEvidence(encoded(prepared))).toEqual(prepared);
+    expect(parseProviderSubmissionEvidence(encoded(submission))).toEqual(submission);
+    expect(parseInstructionBindingEvidence(new TextEncoder().encode("not json"))).toBeNull();
+    expect(parseInstructionBindingEvidence(encoded({ ...binding, version: 2 }))).toBeNull();
+    expect(parseProviderSubmissionEvidence(encoded({ ...submission, status: "MAYBE" }))).toBeNull();
+    expect(validInstructionBindingRoot(
+      parseInstructionBindingEvidence(encoded(binding))!,
+      { id: rootRunId, workItemId, executionTaskId: null, baselineCommit: commit },
+    )).toBe(true);
+    expect(validInstructionBindingRoot(
+      parseInstructionBindingEvidence(encoded(binding))!,
+      { id: runId, workItemId, executionTaskId: null, baselineCommit: commit },
+    )).toBe(false);
+    expect(validInstructionBindingReference(
+      parseInstructionBindingReferenceEvidence(encoded(reference))!,
+      { id: runId, workItemId, executionTaskId },
+    )).toBe(true);
+    expect(validInstructionBindingReference(
+      parseInstructionBindingReferenceEvidence(encoded(reference))!,
+      { id: rootRunId, workItemId, executionTaskId },
+    )).toBe(false);
+  });
+
+  it("matches only known method components and labels skills by selection reason", () => {
+    const parsed = parseInstructionBindingEvidence(encoded(binding))!;
+    expect(boundInstructionMethods(parsed.methods, {
+      kind: "CHANGE", stage: "R1", role: "STAGE", qa: false,
+    })).toHaveLength(1);
+    expect(boundInstructionMethods(parsed.methods, {
+      kind: "CHANGE", stage: "R1", role: "STAGE", qa: null,
+    })).toHaveLength(2);
+    expect(boundInstructionMethods(parsed.methods, {
+      kind: null, stage: "DESIGN", role: null, qa: null,
+    })).toEqual([]);
+    expect(boundMethodKeyLabel(parsed.methods[0]!)).toBe("CHANGE · R1 · STAGE · Ordinary");
+    const [required, conditional] = parsed.methods[0]!.skills;
+    expect(boundSkillSelectionLabel(required!)).toBe("Required");
+    expect(boundSkillSelectionLabel(conditional!)).toBe("Conditional · order/daemon");
+    expect(providerSubmissionLabel(null)).toBe("Unrecorded");
+    expect(providerSubmissionLabel("UNCONFIRMED")).toBe("Unconfirmed");
+    expect(providerSubmissionLabel("CONFIRMED")).toBe("Confirmed");
   });
 });

@@ -54,7 +54,9 @@ import {
   deduplicateArtifacts,
   deduplicateArtifactsPreservingOrder,
   projectAuthorityForSources,
+  projectAuthorityLayers,
   resolveProjectAuthority,
+  type ExpandedAuthoritySources,
   resolveSourceAwareAuthorityRefs,
   selectSignedAuthorityMember,
   type PreSignoffStage,
@@ -86,7 +88,11 @@ import {
   resolveConcernGateIds,
   validateProjectManifestResolution,
 } from "../shell/project.ts";
-import { applicableOrderSource, mandatoryOrderRuntimeRefs } from "../core/authority-selection.ts";
+import {
+  applicableOrderSource,
+  mandatoryOrderRuntimeRefs,
+  selectOrderAuthorityRanges,
+} from "../core/authority-selection.ts";
 import { readCurrentOrderAuthorityCatalog, readCurrentOrderAuthoritySource } from "../shell/authority-catalog.ts";
 import { readArtifactBytes, readRetainedOrderAuthority, retainOrderAuthority, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 import {
@@ -374,6 +380,64 @@ export const selectSignedExecutionPromptMaterial = (
 
   return deduplicateArtifactsPreservingOrder(selected);
 };
+
+// Reconstruct the project authority from the signed manifest and the verified
+// baseline members only. The current tree and current Order catalog are not
+// consulted; a required member that is absent fails closed in
+// resolveProjectAuthority.
+const signedAuthoritySources = (
+  manifest: ProjectManifest,
+  material: readonly ArtifactRef[],
+): ExpandedAuthoritySources => {
+  // Order-origin members are baseline-resolved manifest members too; their
+  // paths must be present so every declared AuthorityRef resolves, while the
+  // projection below still keeps only project-owned paths in the payload.
+  const governance = material.filter((artifact) =>
+    artifact.role === "GOVERNANCE" && artifact.authorityLayer !== null);
+  const sources: { [Layer in typeof projectAuthorityLayers[number]]: readonly string[] } = {
+    p1: [], p2: [], p3: [], p4: [], p5: [], p6: [],
+  };
+  for (const layer of projectAuthorityLayers) {
+    const expected = authorityLayerForManifestLayer(layer);
+    const paths = governance
+      .filter((artifact) => artifact.authorityLayer === expected &&
+        manifest.authority[layer].some((pattern) =>
+          repositoryPatternMatches(pattern, artifact.repositoryPath)))
+      .map((artifact) => artifact.repositoryPath);
+    sources[layer] = [...new Set(paths)].sort();
+  }
+  return sources;
+};
+
+// Re-derive each retained Order member's exact ranges from its immutable
+// baseline-resolved bytes. Current catalog versions and regenerated current
+// ranges are never substituted; a changed selector fails closed.
+const narrowRetainedOrderAuthority = (
+  runtime: CoordinatorRuntime,
+  material: readonly ArtifactRef[],
+  inheritedDefaultRuleIds: ResolvedProjectAuthority["inheritedDefaultRuleIds"],
+): readonly ArtifactRef[] => material.flatMap((artifact) => {
+  const source = artifact.orderSource;
+  if (source === undefined) return [];
+  const authorityLayer = artifact.authorityLayer;
+  if (artifact.gitCommit === null || authorityLayer === null ||
+      !["P1", "P3", "P4", "P6"].includes(authorityLayer)) {
+    throw new TypeError("signed Order authority is not an admitted governance member");
+  }
+  const bytes = readRetainedOrderAuthority(runtime.stateRoot, artifact);
+  const selected = selectOrderAuthorityRanges(source.ref, bytes);
+  const projected = applicableOrderSource({
+    repositoryPath: artifact.repositoryPath,
+    authorityLayer: authorityLayer as "P1" | "P3" | "P4" | "P6",
+    sha256: artifact.sha256,
+    orderSource: { ...source, ranges: selected.ranges },
+    conditional: selected.conditional,
+  }, inheritedDefaultRuleIds);
+  if (canonicalJson(projected.ranges) !== canonicalJson(source.ranges)) {
+    throw new TypeError("retained Order authority ranges do not match the signed projection");
+  }
+  return [{ ...artifact, orderSource: projected }];
+});
 
 export const observeApprovalArtifacts = async (
   runtime: CoordinatorRuntime,
@@ -1417,24 +1481,38 @@ export const approvalContext = async (
   const closure = await verifyApprovalClosureBytes(runtime, approval);
   const material = deduplicateArtifacts([closure.plan, ...closure.material]);
   const { manifest } = await signedManifestForClosure(runtime, approval, closure);
-  const promptArtifacts = selectSignedExecutionPromptMaterial({
+  const signedGov = material.filter((artifact) =>
+    artifact.orderSource === undefined &&
+    artifact.role === "GOVERNANCE" &&
+    artifact.authorityLayer !== null);
+  const retainedOrder = material.filter((artifact) => artifact.orderSource !== undefined);
+  // D02.1a: authority identity and payload selection come from the verified
+  // baseline manifest and signed members, never from the current tree/catalog.
+  const authority = projectAuthorityForSources(
+    resolveProjectAuthority(
+      manifest,
+      signedAuthoritySources(manifest, signedGov),
+      retainedOrder.map((artifact) => artifact.orderSource!.ref),
+    ),
+    signedGov.map((artifact) => artifact.repositoryPath),
+  );
+  const narrowedOrder = narrowRetainedOrderAuthority(
+    runtime, retainedOrder, authority.inheritedDefaultRuleIds,
+  );
+  const narrowedById = new Map(
+    narrowedOrder.map((artifact) => [artifact.id, artifact] as const),
+  );
+  const selected = selectSignedExecutionPromptMaterial({
     workItemId: approval.workItemId,
     closure,
     manifest,
     task,
   });
-  const [, reachableAuthority] = await resolveCurrentStageAuthority(
-    validated.workItem,
-    "R3",
-  );
-  const authority = projectAuthorityForSources(
-    reachableAuthority,
-    material
-      .filter((artifact) =>
-        artifact.orderSource === undefined && artifact.role === "GOVERNANCE" && artifact.authorityLayer !== null
-      )
-      .map((artifact) => artifact.repositoryPath),
-  );
+  const selectedIds = new Set(selected.map((artifact) => artifact.id));
+  const promptArtifacts = deduplicateArtifactsPreservingOrder([
+    ...selected.map((artifact) => narrowedById.get(artifact.id) ?? artifact),
+    ...narrowedOrder.filter((artifact) => !selectedIds.has(artifact.id)),
+  ]);
   let qaContext: ResolvedContext["qa"];
   if (qa !== undefined) {
     if (role === "BUILDER" || task.approvalId !== approval.id) throw new TypeError("QA context requires exact signed reviewer or remediator");
@@ -1504,14 +1582,27 @@ export const approvalContextForRun = async (
       run.executionTaskId !== task.id || task.approvalId !== approval.id ||
       run.baselineCommit !== approval.baselineCommit) throw new TypeError("execution context Run identity conflict");
   const history = loadCandidateReviewEvents(runtime.database, approval.id);
-  if (history.length === 0) return approvalContext(runtime, approval, task, run.role);
-  const runs = listRuns(runtime, approval.workItemId);
-  const events = runs.flatMap(value => listRunEvents(runtime, value.id));
-  const submissionId = linkedSubmission(run, runs, events, history);
-  if (submissionId === null) return approvalContext(runtime, approval, task, run.role);
-  if (run.triggerEventId === null) throw new TypeError("QA Run lacks exact trigger");
-  const context = await approvalContext(runtime, approval, task, run.role, { submissionId, triggerEventId: run.triggerEventId });
-  if (context.contextHash !== run.contextHash) throw new TypeError("QA Run context hash mismatch");
+  let context: ResolvedContext;
+  if (history.length === 0) {
+    context = await approvalContext(runtime, approval, task, run.role);
+  } else {
+    const runs = listRuns(runtime, approval.workItemId);
+    const events = runs.flatMap(value => listRunEvents(runtime, value.id));
+    const submissionId = linkedSubmission(run, runs, events, history);
+    if (submissionId === null) {
+      context = await approvalContext(runtime, approval, task, run.role);
+    } else {
+      if (run.triggerEventId === null) throw new TypeError("QA Run lacks exact trigger");
+      context = await approvalContext(runtime, approval, task, run.role, {
+        submissionId, triggerEventId: run.triggerEventId,
+      });
+    }
+  }
+  // D02.1: ordinary and QA invocations must consume the same material that was
+  // hashed at admission. Fail closed before any provider call on mismatch.
+  if (context.contextHash !== run.contextHash) {
+    throw new TypeError("execution Run context hash mismatch");
+  }
   return context;
 };
 

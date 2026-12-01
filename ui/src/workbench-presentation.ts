@@ -1,16 +1,27 @@
-import type {
-  Approval,
-  CandidateReviewEvent,
-  Sha256,
-  ArtifactRef,
-  EvidencePath,
-  ExecutionTask,
-  InstallationReadinessBlocker,
-  Run,
-  RunEvent,
-  RunEventId,
-  WorkItem,
-  WorkStage,
+import {
+  InstructionBindingReferenceSchema,
+  InstructionBindingSchema,
+  ProviderPreparedRequestSchema,
+  ProviderSubmissionSchema,
+  type Approval,
+  type CandidateReviewEvent,
+  type EvidenceRef,
+  type Sha256,
+  type ArtifactRef,
+  type EvidencePath,
+  type ExecutionTask,
+  type InstallationReadinessBlocker,
+  type InstructionBinding,
+  type InstructionBindingReference,
+  type InstructionMethod,
+  type ProviderPreparedRequest,
+  type ProviderSubmission,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type RunRole,
+  type WorkItem,
+  type WorkStage,
 } from "../../src/core/contracts.ts";
 import {
   reachStateForStage,
@@ -344,6 +355,135 @@ export const workflowMaterialIdentity = (
           material.selection.relativePath;
   }
 };
+
+// D05.3a/D05.4a binding and turn evidence is linked only by Order-owned
+// PROVIDER_DIAGNOSTICS_RECORDED events. The browser inspects exactly those
+// references; it never guesses an evidence path or reads an unlinked file.
+export const instructionBindingPath = "instructions/binding.json";
+export const instructionBindingReferencePath = "instructions/binding-reference.json";
+
+const providerTurnEvidencePath =
+  /^provider\/([^/]+)\/(prepared|submitted|submission-unconfirmed)\.json$/;
+const providerRequestEvidencePath = /^provider\/([^/]+)\/request\.txt$/;
+const nativeObservationEvidencePath = /(^|\/)native[^/]*\.json$/;
+
+export type RunInstructionEvidence = Readonly<{
+  binding: EvidenceRef | null;
+  bindingReference: EvidenceRef | null;
+  prepared: readonly EvidenceRef[];
+  submitted: readonly EvidenceRef[];
+  unconfirmed: readonly EvidenceRef[];
+  requests: readonly EvidenceRef[];
+  native: readonly EvidenceRef[];
+}>;
+
+export const runInstructionEvidence = (
+  events: readonly RunEvent[],
+): RunInstructionEvidence => {
+  const byPath = new Map<EvidencePath, EvidenceRef>();
+  for (const event of events) {
+    if (event.event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED") continue;
+    for (const ref of event.event.evidence) {
+      if (!byPath.has(ref.relativePath)) byPath.set(ref.relativePath, ref);
+    }
+  }
+  const refs = [...byPath.values()];
+  const turnRefs = (suffix: string): readonly EvidenceRef[] => refs.filter(ref =>
+    providerTurnEvidencePath.test(ref.relativePath) && ref.relativePath.endsWith("/" + suffix));
+  return {
+    binding: refs.find(ref => ref.relativePath === instructionBindingPath) ?? null,
+    bindingReference: refs.find(ref => ref.relativePath === instructionBindingReferencePath) ?? null,
+    prepared: turnRefs("prepared.json"),
+    submitted: turnRefs("submitted.json"),
+    unconfirmed: turnRefs("submission-unconfirmed.json"),
+    requests: refs.filter(ref => providerRequestEvidencePath.test(ref.relativePath)),
+    native: refs.filter(ref => nativeObservationEvidencePath.test(ref.relativePath)),
+  };
+};
+
+export const instructionPromptId = (path: EvidencePath): string | null =>
+  providerTurnEvidencePath.exec(path)?.[1] ??
+  providerRequestEvidencePath.exec(path)?.[1] ?? null;
+
+export const instructionPromptIds = (
+  evidence: RunInstructionEvidence,
+): readonly string[] => [...new Set(
+  [...evidence.prepared, ...evidence.submitted, ...evidence.unconfirmed, ...evidence.requests]
+    .map(ref => instructionPromptId(ref.relativePath))
+    .filter((id): id is string => id !== null),
+)];
+
+const parseEvidenceJson = <T>(
+  bytes: Uint8Array,
+  schema: { parse(value: unknown): T },
+): T | null => {
+  try {
+    return schema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+  } catch {
+    return null;
+  }
+};
+
+export const parseInstructionBindingEvidence = (bytes: Uint8Array): InstructionBinding | null =>
+  parseEvidenceJson(bytes, InstructionBindingSchema);
+
+export const parseInstructionBindingReferenceEvidence = (bytes: Uint8Array): InstructionBindingReference | null =>
+  parseEvidenceJson(bytes, InstructionBindingReferenceSchema);
+
+export const parsePreparedRequestEvidence = (bytes: Uint8Array): ProviderPreparedRequest | null =>
+  parseEvidenceJson(bytes, ProviderPreparedRequestSchema);
+
+export const parseProviderSubmissionEvidence = (bytes: Uint8Array): ProviderSubmission | null =>
+  parseEvidenceJson(bytes, ProviderSubmissionSchema);
+
+export const validInstructionBindingReference = (
+  reference: InstructionBindingReference,
+  run: Pick<Run, "id" | "workItemId" | "executionTaskId">,
+): boolean =>
+  reference.runId === run.id &&
+  reference.rootRunId !== run.id &&
+  reference.workItemId === run.workItemId &&
+  reference.executionTaskId === run.executionTaskId;
+
+export const validInstructionBindingRoot = (
+  binding: InstructionBinding,
+  run: Pick<Run, "id" | "workItemId" | "executionTaskId" | "baselineCommit">,
+): boolean =>
+  binding.runId === run.id &&
+  binding.workItemId === run.workItemId &&
+  binding.executionTaskId === run.executionTaskId &&
+  binding.baselineCommit === run.baselineCommit;
+
+export type BoundInstructionMethodKey = Readonly<{
+  kind: string | null;
+  stage: string | null;
+  role: RunRole | null;
+  qa: boolean | null;
+}>;
+
+// A null component is genuinely unknown in an observed binding, so it is not
+// asserted rather than being guessed from a newer default configuration.
+export const boundInstructionMethods = (
+  methods: readonly InstructionMethod[],
+  key: BoundInstructionMethodKey,
+): readonly InstructionMethod[] => methods.filter(method =>
+  (key.kind === null || method.kind === key.kind) &&
+  (key.stage === null || method.stage === key.stage) &&
+  (key.role === null || method.role === key.role) &&
+  (key.qa === null || method.qa === key.qa));
+
+export const boundMethodKeyLabel = (method: InstructionMethod): string =>
+  `${method.kind} · ${method.stage} · ${method.role} · ${method.qa ? "QA" : "Ordinary"}`;
+
+export const boundSkillSelectionLabel = (
+  skill: InstructionMethod["skills"][number],
+): string => skill.selection === "REQUIRED" ? "Required" :
+  `Conditional · ${skill.matches.map(match => match.projectId + "/" + match.concernId).join(", ") || "no recorded matches"}`;
+
+export const providerSubmissionLabel = (
+  status: ProviderSubmission["status"] | null,
+): string => status === "CONFIRMED" ? "Confirmed" :
+  status === "UNCONFIRMED" ? "Unconfirmed" : "Unrecorded";
 
 export type WorkflowMaterialResolutionInput = Readonly<{
   workItem: Pick<WorkItem, "stage" | "status" | "outcome">;

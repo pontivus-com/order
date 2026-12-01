@@ -548,6 +548,12 @@ export const App = () => {
               selectedStep={contextStep}
               selectedMaterial={contextMaterial}
               selectedDocument={contextDocument}
+              onOpenEvidence={(selection) =>
+                updateContextSelection(contextStep ?? selectedWorkItem.stage, {
+                  kind: "EVIDENCE",
+                  selection,
+                })
+              }
               onClose={() => setContextOpen(false)}
             />
           </Suspense>

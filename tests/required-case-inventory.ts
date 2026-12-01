@@ -35,6 +35,16 @@ export const requiredInstallerCaseNames = [
   "interrupted first installation has no admission marker and must pass fresh readiness on retry",
 ].map(title => "actual IA25 installer transaction " + title);
 
+// Migration is an explicit required identity, not only an ordinary-suite case.
+// PV-MIGRATION covers the productive installer custody/upgrade proof; these two
+// identities additionally bind the predecessor cutover suite itself.
+export const migrationSuite = "tests/order-migration.test.ts";
+export const migrationTitle = "Order predecessor cutover boundary";
+export const requiredMigrationCaseNames = [
+  "migrates, rolls back and retires the immediately preceding default footprint under Bun",
+  "blocks a legacy target manifest without silently creating current authority",
+].map(title => migrationTitle + " " + title);
+
 export const additionalCaseIds = [
   "PV-BOOT", "PV-AUTH", "PV-SETTINGS", "PV-ACCOUNT", "PV-INTAKE",
   "PV-SOURCE", "PV-GIT", "PV-APPROVAL", "PV-QA", "PV-TASK",
@@ -42,6 +52,52 @@ export const additionalCaseIds = [
   "PV-UI", "PV-RUNNER", "PV-V0", "PV-V1", "PV-V2", "PV-V3",
   "PV-V4", "PV-V5", "PV-V6", "PV-V7",
 ] as const;
+
+// A case executes only the scenario steps causally necessary for its
+// proposition. The scope is declared once here and consumed by both the
+// productive certification suite and the stage scenario owner. "full" is used
+// only by propositions that genuinely span the complete lifecycle chain.
+export type RequiredCaseScope = "auth" | "provider" | "stage" | "git" | "active" | "execution" | "migration" | "full";
+
+export const caseEvidenceScope: Readonly<Record<string, RequiredCaseScope>> = {
+  "PV-BOOT": "auth", "PV-AUTH": "auth",
+  "OC-41": "provider", "OC-42": "provider", "OC-43": "provider", "OC-44": "provider", "OC-45": "provider",
+  "OC-10": "stage", "OC-28": "stage", "OC-29": "stage", "OC-30": "stage", "OC-31": "stage",
+  "OC-32": "stage", "OC-50": "stage",
+  "PV-GIT": "git",
+  "OC-37": "active", "OC-38": "active", "OC-39": "active", "OC-48": "active", "OC-49": "active",
+  "OC-40": "active", "OC-46": "active", "OC-51": "active", "OC-53": "active", "OC-54": "active",
+  "OC-55": "active", "OC-69": "active", "OC-71": "active",
+  "PV-SETTINGS": "active", "PV-SOURCE": "active",
+  "PV-APPROVAL": "execution", "PV-V0": "execution", "PV-V1": "execution", "PV-V2": "execution",
+  "PV-V3": "execution", "PV-V4": "execution", "PV-V5": "execution", "PV-V6": "execution", "PV-V7": "execution",
+  "PV-EXECUTION": "execution",
+  "PV-MIGRATION": "migration",
+  "PV-INTAKE": "full", "PV-QA": "full", "PV-TASK": "full", "PV-STAGE": "full", "PV-RUN": "full",
+  "PV-PROPOSAL": "full", "PV-UI": "full",
+};
+export function scopeForCase(id: string): RequiredCaseScope {
+  const scope = caseEvidenceScope[id];
+  if (scope === undefined) throw new Error("Unregistered stage evidence scope: " + id);
+  return scope;
+}
+
+const baseEvidenceFields = ["candidate", "readiness", "setupExit", "ignoredStillExists"] as const;
+const gitEvidenceFields = [...baseEvidenceFields, "stageResults", "sourceProof", "gitProof", "signoff",
+  "approval", "approvalProof", "tasks", "currentDocuments", "allDocuments"] as const;
+const activeEvidenceFields = [...gitEvidenceFields, "settingsProof", "activeMutationProof", "failureCases",
+  "account", "restart", "accountWorkspacePaths", "missingAuthorityStatus", "work"] as const;
+export const evidenceScopeFields: Readonly<Record<RequiredCaseScope, readonly string[]>> = {
+  auth: [...baseEvidenceFields, "auth"],
+  provider: [...baseEvidenceFields, "providerFailures"],
+  stage: [...baseEvidenceFields, "stageResults"],
+  git: gitEvidenceFields,
+  active: activeEvidenceFields,
+  execution: [...gitEvidenceFields, "execution", "staleQaObservation"],
+  migration: [...baseEvidenceFields, "migrationProof"],
+  full: [...activeEvidenceFields, "providerFailures", "terminalProof", "execution", "staleQaObservation",
+    "browserProof", "ingressProof"],
+};
 
 export type RequiredCasePrerequisite = "provider" | "drive" | "browser";
 
@@ -52,6 +108,9 @@ export interface StandaloneCaseSelection {
   readonly prerequisites: readonly RequiredCasePrerequisite[];
   readonly timeoutMillis: number;
   readonly reportDestination: string;
+  // Exact invocation for this identity. The runner accepts no filters, so the
+  // command is recorded per case rather than inferred at execution time.
+  readonly invocation: string;
 }
 
 // Case-local tooling and budgets derived from the canonical inventory. No
@@ -71,17 +130,31 @@ function mandatoryPrerequisites(id: string): readonly RequiredCasePrerequisite[]
   if (nonProviderMandatoryIds.has(id)) return [];
   return browserMandatoryIds.has(id) ? ["provider", "drive", "browser"] : ["provider", "drive"];
 }
+// Runner bounds must outlive the case's own Vitest timeout. OC-54 declares
+// 2,440,000 ms in productive-certification.test.ts, so a 2,000,000 ms runner
+// bound killed a legitimately slow standalone case before its own deadline.
+const timeoutOverrides: Readonly<Record<string, number>> = {
+  "PV-BOOT": 2_500_000,
+  "OC-54": 2_600_000,
+};
 function mandatoryTimeout(id: string): number {
-  if (id === "PV-BOOT") return 2_500_000;
+  if (timeoutOverrides[id] !== undefined) return timeoutOverrides[id]!;
   if (slowMandatoryIds.has(id)) return 2_000_000;
   if (nonProviderMandatoryIds.has(id)) return 300_000;
   return 1_000_000;
 }
+function shellQuote(value: string): string {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+// The standalone entry point is the existing required runner. No alternate
+// certification path, filter or substring selection is permitted.
+export const standaloneCommand = (suite: string, fullName: string): string =>
+  "bun tests/run-required-verification.ts --case " + shellQuote(suite) + " " + shellQuote(fullName);
 function caseSelection(
   suite: string, fullName: string, prerequisites: readonly RequiredCasePrerequisite[], timeoutMillis: number,
 ): StandaloneCaseSelection {
   return { suite, fullName, identity: suite + "::" + fullName, prerequisites, timeoutMillis,
-    reportDestination: "vitest.json" };
+    reportDestination: "vitest.json", invocation: standaloneCommand(suite, fullName) };
 }
 
 export function standaloneCaseInventory(authority: string): readonly StandaloneCaseSelection[] {
@@ -94,6 +167,8 @@ export function standaloneCaseInventory(authority: string): readonly StandaloneC
       caseSelection(openCodeIntegrationSuite, fullName, ["provider", "drive"], 1_200_000)),
     ...requiredInstallerCaseNames.map(fullName =>
       caseSelection(installerSuite, fullName, [], 600_000)),
+    ...requiredMigrationCaseNames.map(fullName =>
+      caseSelection(migrationSuite, fullName, [], 600_000)),
   ];
   const seen = new Set<string>();
   for (const entry of cases) {

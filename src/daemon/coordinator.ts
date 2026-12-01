@@ -21,6 +21,7 @@ import {
 } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
+  executionBlockerResolved,
   executionResumeIsAllowed,
 } from "../core/execution.ts";
 import {
@@ -106,7 +107,9 @@ import {
 } from "./stage.ts";
 import {
   activeExecutionRun,
+  applyExecutionBlockDecision,
   executionAdmissionHasCapacity,
+  executionAggregateBlockDecision,
   loadCandidateCapture,
   continuationForRunningTask,
   executePostSignoffRun,
@@ -114,9 +117,9 @@ import {
   reconcileInterruptedCandidate,
   runningExecutionTaskLinks,
   runningTaskById,
-  setWorkItemExecutionBlocked,
   startEligibleTask,
   startExactExecutionTask,
+  type RunningExecutionTask,
 } from "./execution.ts";
 import {
   commitWorkItemDocumentation,
@@ -276,6 +279,35 @@ export type TickResult = Readonly<{
   runId: RunId | null;
 }>;
 
+// A task-local blocker in a sibling can leave this task persisted RUNNING in
+// an owner that is no longer ACTIVE. `continuationForRunningTask` must keep its
+// strict identity/currentness checks; the caller re-establishes the exact
+// current link before deciding whether the failure means "stop this drive" or
+// is a genuine, unrelated error that must still surface.
+const continuationForLiveRunningTask = async (
+  runtime: CoordinatorRuntime,
+  running: RunningExecutionTask,
+): Promise<Run | null> => {
+  try {
+    return await continuationForRunningTask(
+      runtime, running.workItem, running.task, running.approval,
+    );
+  } catch (error) {
+    const current = await runningTaskById(runtime, running.task.id);
+    if (
+      current === null ||
+      current.workItem.id !== running.workItem.id ||
+      current.approval.id !== running.approval.id ||
+      current.task.state !== "RUNNING" ||
+      current.workItem.status !== "ACTIVE" ||
+      activeExecutionRun(runtime, running.task.id) !== null
+    ) {
+      return null;
+    }
+    throw error;
+  }
+};
+
 const driveExecutionTask = async (
   runtime: CoordinatorRuntime,
   taskId: ExecutionTaskId,
@@ -305,12 +337,7 @@ const driveExecutionTask = async (
       continue;
     }
 
-    const continuation = await continuationForRunningTask(
-      runtime,
-      refreshed.workItem,
-      refreshed.task,
-      refreshed.approval,
-    );
+    const continuation = await continuationForLiveRunningTask(runtime, refreshed);
     if (continuation === null) break;
     firstRunId ??= continuation.id;
     await executePostSignoffRun(
@@ -372,12 +399,7 @@ export const runCoordinatorTick = async (
       const active = activeExecutionRun(runtime, running.task.id);
       const alreadyDriven = runtime.executionDrives.has(running.task.id);
       if (active === null && !alreadyDriven) {
-        const continuation = await continuationForRunningTask(
-          runtime,
-          running.workItem,
-          running.task,
-          running.approval,
-        );
+        const continuation = await continuationForLiveRunningTask(runtime, running);
         if (continuation === null) continue;
         if (dispatched === null) {
           dispatched = {
@@ -500,6 +522,12 @@ const cancelRunUnlocked = async (
       .catch(() => undefined);
   }
 
+  const approval = currentApprovalForWorkItem(runtime, run.workItemId);
+  const blockDecision = approval !== null && run.executionTaskId !== null
+    ? await executionAggregateBlockDecision(runtime, approval, {
+        [run.executionTaskId]: "BLOCKED",
+      })
+    : false;
   try {
     return withTransaction(runtime.database, () => {
       const current = getRun(runtime, run.id);
@@ -524,7 +552,9 @@ const cancelRunUnlocked = async (
       });
       if (current.executionTaskId !== null) {
         markTaskState(runtime, current.executionTaskId, "BLOCKED");
-        setWorkItemExecutionBlocked(runtime, current.workItemId);
+        if (blockDecision && approval !== null) {
+          applyExecutionBlockDecision(runtime, current.workItemId, approval.id);
+        }
       }
       return cancelled;
     });
@@ -615,11 +645,16 @@ const resumeWorkItemUnlocked = async (
     throw new TypeError("selected execution task is not blocked");
   }
   const currentMaterial = await currentMaterialFresh(runtime, approval);
+  const blockerResolved = executionBlockerResolved({
+    taskId: task.id,
+    history: listRuns(runtime, workItem.id),
+    materialFresh: currentMaterial,
+  });
   if (!executionResumeIsAllowed({
     workItemStatus: workItem.status,
     taskState: task.state,
     approvalCurrent: currentMaterial,
-    blockerResolved: true,
+    blockerResolved,
   })) {
     throw new TypeError("execution resume preconditions are not satisfied");
   }

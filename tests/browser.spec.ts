@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -29,14 +29,24 @@ const chooseToolbarTheme = async (page: Page, label: "System" | "Light" | "Dark"
   }
 };
 
-const baseURL = "http://127.0.0.1:17347";
 const stateRoot = process.env.PONTIVUS_ORDER_TEST_STATE_ROOT;
 if (stateRoot === undefined || stateRoot.length === 0) {
   throw new TypeError("PONTIVUS_ORDER_TEST_STATE_ROOT is required");
 }
+// The server publishes its invocation-local addresses in the same state root.
+// Falling back to the resolved environment keeps a directly started server
+// usable while never pinning a fixed port in this suite.
+const addressPath = join(stateRoot, "browser-addresses.json");
+const addresses = existsSync(addressPath)
+  ? JSON.parse(readFileSync(addressPath, "utf8")) as { baseURL: string; fixtureControlURL: string }
+  : {
+    baseURL: "http://" + (process.env.PONTIVUS_ORDER_BROWSER_BIND ?? "127.0.0.1:17347"),
+    fixtureControlURL: "http://127.0.0.1:" + (process.env.PONTIVUS_ORDER_E2E_FIXTURE_PORT ?? "17348"),
+  };
+const baseURL = addresses.baseURL;
+const fixtureControlURL = addresses.fixtureControlURL;
 const daemonToken = readFileSync(join(stateRoot, "daemon-token"), "utf8").trim();
 const repositoryRoot = stateRoot + "-e2e-project";
-const fixtureControlURL = "http://127.0.0.1:17348";
 
 const renderedAcceptanceDir = process.env.PONTIVUS_ORDER_RENDERED_ACCEPTANCE_DIR;
 const renderedAcceptanceCandidateSha =
@@ -9113,4 +9123,90 @@ test("native Acceptance uses one exact current decision and historical round sta
   await selectWorkflowStep(page,"Acceptance");
   await expect(workspace.getByTestId("review-verdict")).toContainText("Accepted candidate",{timeout:30_000});
   await expect(workspace.getByRole("button",{name:"Accept candidate",exact:true})).toHaveCount(0);
+});
+
+test("queue task activity observes only visible execution rows through the existing task and approval keys", async ({
+  page,
+  request,
+}) => {
+  // Capture from the first queue render: the connect navigation lands on the
+  // queue before authenticate() resolves.
+  const observationPaths: string[] = [];
+  const eventPaths: string[] = [];
+  page.on("request", (candidate) => {
+    if (candidate.method() !== "GET") return;
+    const url = new URL(candidate.url());
+    if (url.pathname.endsWith("/tasks") || url.pathname.endsWith("/current-approval")) {
+      observationPaths.push(url.pathname);
+    }
+    if (/\/api\/runs\/[^/]+\/events/.test(url.pathname)) eventPaths.push(url.pathname);
+  });
+
+  await authenticate(page, request);
+  const workItems = WorkItemSchema.array().parse(
+    await (await page.context().request.get("/api/work-items")).json(),
+  );
+  const execution = workItems.filter((item) => item.stage === "EXECUTION" && !item.archived);
+  const other = workItems.filter((item) => item.stage !== "EXECUTION");
+  expect(execution.length).toBeGreaterThan(0);
+
+  await expect(page.getByTestId("work-item-queue")).toBeVisible();
+  for (const item of execution) {
+    const activity = page.getByTestId("work-item-tasks-" + item.id);
+    await expect(activity).toBeVisible();
+    await expect(activity).toContainText(/Tasks: \d+ active · \d+ blocked|Task activity unavailable/);
+  }
+  for (const item of other) {
+    await expect(page.getByTestId("work-item-tasks-" + item.id)).toHaveCount(0);
+  }
+  await expect.poll(() => observationPaths.length).toBe(execution.length * 2);
+  for (const item of execution) {
+    expect(observationPaths.filter((path) => path === "/api/work-items/" + item.id + "/tasks"))
+      .toHaveLength(1);
+    expect(observationPaths.filter((path) => path === "/api/work-items/" + item.id + "/current-approval"))
+      .toHaveLength(1);
+  }
+  for (const item of other) {
+    expect(observationPaths.some((path) => path.includes(item.id))).toBe(false);
+  }
+  expect(eventPaths).toEqual([]);
+
+  const settled = observationPaths.length;
+  await page.waitForTimeout(1200);
+  expect(observationPaths).toHaveLength(settled);
+
+  await openWorkItem(page, execution[0]!.title);
+  await expect(page.getByTestId("work-item-workspace")).toBeVisible();
+  expect(observationPaths).toHaveLength(settled);
+});
+
+test("selected Run technical context reports retained instruction evidence read-only", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await authenticate(page, request);
+  await openWorkItem(page, "Implementation historical selection");
+  await selectWorkflowStep(page, "Implementation");
+  const attempts = page.getByRole("navigation", { name: "Approved tasks" });
+  const builder = attempts.getByRole("button", { name: /Implementation agent · Attempt 1/ });
+  await expect(builder).toBeVisible();
+  await builder.click();
+  await page.getByRole("button", { name: "Context", exact: true }).click();
+  const binding = page.getByTestId("run-instruction-binding");
+  await expect(binding).toBeVisible();
+  await expect(binding).toContainText("Managed methods are not native capabilities");
+  await expect(binding).toContainText("Observed native capabilities");
+  const unavailable = await binding.getByText("Instruction binding unavailable", { exact: true }).count();
+  const methods = await binding.locator('[data-testid^="bound-method-"]').count();
+  expect(unavailable > 0 || methods > 0).toBe(true);
+  if (methods > 0) {
+    await expect(binding.getByText("Step prompt id", { exact: true }).first()).toBeVisible();
+    await expect(binding.getByText("Selected skills", { exact: true }).first()).toBeVisible();
+    await expect(binding.getByText("Root binding Run", { exact: true })).toBeVisible();
+  }
+  await expect(binding.locator("textarea")).toHaveCount(0);
+  await expect(page.getByTestId("evidence-workspace")).toHaveCount(0);
+  await page.getByRole("button", { name: "Close context", exact: true }).click();
+  await expect(page.getByTestId("work-item-workspace")).toBeVisible();
 });

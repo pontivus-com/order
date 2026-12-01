@@ -12,18 +12,38 @@ import {
   selectedContextArtifactId,
   resolveContextArtifact,
   resolveAcceptanceSelection,
+  instructionBindingReferencePath,
+  runInstructionEvidence,
+  instructionPromptId,
+  instructionPromptIds,
+  parseInstructionBindingEvidence,
+  parseInstructionBindingReferenceEvidence,
+  parsePreparedRequestEvidence,
+  parseProviderSubmissionEvidence,
+  validInstructionBindingReference,
+  validInstructionBindingRoot,
+  boundInstructionMethods,
+  boundMethodKeyLabel,
+  boundSkillSelectionLabel,
+  providerSubmissionLabel,
+  type BoundInstructionMethodKey,
   type ContextDocumentIdentity,
+  type EvidenceSelection,
   type WorkflowMaterial,
 } from "./workbench-presentation.ts";
+import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchContextPanel } from "./primitives/WorkbenchContextPanel.tsx";
 import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 
-export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDocument,onClose}:Readonly<{
+export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDocument,onClose,onOpenEvidence}:Readonly<{
   workItem:WorkItem;selectedStep:WorkItem["stage"]|null;selectedMaterial:WorkflowMaterial|null;
   selectedDocument:ContextDocumentIdentity|null;onClose:()=>void;
+  // Supplied by the owning app shell so exact bytes open in the existing,
+  // generic EvidenceViewer. Context itself never edits or duplicates a viewer.
+  onOpenEvidence?:(selection:EvidenceSelection)=>void;
 }>)=>{
   const step=selectedStep??workItem.stage;
   const material:WorkflowMaterial=selectedMaterial??{kind:"STEP_STATE"};
@@ -134,6 +154,98 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
     }catch{return null;}
   })();
 
+  // D05.5: inspect the exact retained instruction binding and submitted turn
+  // evidence of the selected Run. Every path comes from a linked
+  // PROVIDER_DIAGNOSTICS_RECORDED reference; no path is guessed and a non-root
+  // Run resolves its root binding through its validated reference evidence.
+  const instructionRunId=selectedRun?.id??null;
+  const instructionEventsQuery=useQuery({
+    queryKey:workbenchQueryKeys.runEvents(instructionRunId),
+    queryFn:()=>instructionRunId===null?Promise.resolve([]):api.listRunEvents(instructionRunId,0),
+    enabled:instructionRunId!==null&&instructionRunId!==proposalRunId,
+  });
+  const instructionEvents=instructionRunId===null?[]
+    :instructionRunId===proposalRunId?proposalEventsQuery.data??[]
+    :instructionEventsQuery.data??[];
+  const instructionEvidence=runInstructionEvidence(instructionEvents);
+  const referencePath=instructionEvidence.bindingReference?.relativePath??instructionBindingReferencePath;
+  const referenceQuery=useQuery({
+    queryKey:workbenchQueryKeys.evidence(instructionRunId,referencePath),
+    queryFn:()=>{
+      if(instructionRunId===null)throw new TypeError("selected Run required");
+      return api.readEvidence(instructionRunId,referencePath);
+    },
+    enabled:instructionEvidence.bindingReference!==null,
+  });
+  const parsedReference=referenceQuery.data===undefined?null:parseInstructionBindingReferenceEvidence(referenceQuery.data);
+  const reference=parsedReference!==null&&selectedRun!==null&&validInstructionBindingReference(parsedReference,selectedRun)
+    ?parsedReference:null;
+  const rootRunId=instructionEvidence.binding!==null?instructionRunId:reference?.rootRunId??null;
+  const rootEvidencePath=instructionEvidence.binding?.relativePath??reference?.binding.relativePath??null;
+  const rootExpectedSha=instructionEvidence.binding?.sha256??reference?.binding.sha256??null;
+  const rootRun=rootRunId===null?null:(runsQuery.data??[]).find(run=>run.id===rootRunId)??null;
+  const rootBindingQuery=useQuery({
+    queryKey:workbenchQueryKeys.evidence(rootRunId,rootEvidencePath),
+    queryFn:()=>{
+      if(rootRunId===null||rootEvidencePath===null)throw new TypeError("root binding identity required");
+      return api.readEvidence(rootRunId,rootEvidencePath);
+    },
+    enabled:rootRunId!==null&&rootEvidencePath!==null,
+  });
+  const parsedRootBinding=rootBindingQuery.data===undefined?null:parseInstructionBindingEvidence(rootBindingQuery.data);
+  const rootBinding=parsedRootBinding!==null&&rootRun!==null&&validInstructionBindingRoot(parsedRootBinding,rootRun)
+    ?parsedRootBinding:null;
+  const methodKey:BoundInstructionMethodKey={
+    kind:reference?.kind??null,stage:selectedRun?.stage??null,
+    role:selectedRun?.role??null,qa:reference?.qa??null,
+  };
+  const boundMethods=rootBinding===null?[]:boundInstructionMethods(rootBinding.methods,methodKey);
+  const turnPaths=[...new Set([
+    ...instructionEvidence.prepared,...instructionEvidence.submitted,...instructionEvidence.unconfirmed,
+  ].map(ref=>ref.relativePath))];
+  const turnQueries=useQueries({queries:turnPaths.map(path=>({
+    queryKey:workbenchQueryKeys.evidence(instructionRunId,path),
+    queryFn:()=>{
+      if(instructionRunId===null)throw new TypeError("selected Run required");
+      return api.readEvidence(instructionRunId,path);
+    },
+    enabled:instructionRunId!==null,
+  }))});
+  const turnBytes=new Map(turnPaths.map((path,index)=>[path,turnQueries[index]?.data] as const));
+  const turnInspections=instructionRunId===null?[]:instructionPromptIds(instructionEvidence).map(promptId=>{
+    const preparedRef=instructionEvidence.prepared.find(ref=>instructionPromptId(ref.relativePath)===promptId)??null;
+    const submittedRef=instructionEvidence.submitted.find(ref=>instructionPromptId(ref.relativePath)===promptId)??null;
+    const unconfirmedRef=instructionEvidence.unconfirmed.find(ref=>instructionPromptId(ref.relativePath)===promptId)??null;
+    const submissionRef=submittedRef??unconfirmedRef;
+    const preparedBytes=preparedRef===null?undefined:turnBytes.get(preparedRef.relativePath);
+    const submissionBytes=submissionRef===null?undefined:turnBytes.get(submissionRef.relativePath);
+    const prepared=preparedBytes===undefined?null:parsePreparedRequestEvidence(preparedBytes);
+    const submission=submissionBytes===undefined?null:parseProviderSubmissionEvidence(submissionBytes);
+    const linkedRequest=prepared?.request!==undefined&&
+      instructionEvidence.requests.some(ref=>ref.relativePath===prepared.request.relativePath)
+      ?prepared.request
+      :instructionEvidence.requests.find(ref=>instructionPromptId(ref.relativePath)===promptId)??null;
+    return {
+      promptId,runId:instructionRunId,preparedRef,prepared,submission,requestRef:linkedRequest,
+      requestSelection:linkedRequest!==null
+        ?{kind:"EVIDENCE" as const,runId:instructionRunId,relativePath:linkedRequest.relativePath}:null,
+      stateLabel:submission?.status!==undefined?providerSubmissionLabel(submission.status)
+        :prepared!==null?"Prepared · submission unrecorded":"Unrecorded",
+      status:submission?.status??null,
+    };
+  });
+  const nativeSelections:readonly EvidenceSelection[]=instructionRunId===null?[]
+    :instructionEvidence.native.map(ref=>({kind:"EVIDENCE",runId:instructionRunId,relativePath:ref.relativePath}));
+  const bindingEvidenceSelection:EvidenceSelection|null=rootRunId!==null&&rootEvidencePath!==null
+    ?{kind:"EVIDENCE",runId:rootRunId,relativePath:rootEvidencePath}:null;
+  const referenceEvidenceSelection:EvidenceSelection|null=instructionRunId!==null&&
+    instructionEvidence.bindingReference!==null
+    ?{kind:"EVIDENCE",runId:instructionRunId,relativePath:instructionEvidence.bindingReference.relativePath}:null;
+  const instructionPending=instructionRunId!==null&&[
+    instructionRunId===proposalRunId?proposalEventsQuery:instructionEventsQuery,
+    referenceQuery,rootBindingQuery,...turnQueries,
+  ].some(query=>query.isFetching);
+
   const sections = [
     <WorkbenchSection
       key="selected-view"
@@ -198,6 +310,89 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
         </div>
       }
     />,
+    ...(selectedRun!==null?[
+      <WorkbenchSection
+        key="run-instruction-binding"
+        title="Run instruction binding"
+        content={
+          <div data-testid="run-instruction-binding" className="order-workbench-context-selected">
+            <WorkbenchStatus
+              tone={rootBinding===null?"neutral":"info"}
+              label={rootBinding===null?"Instruction binding unavailable"
+                :instructionEvidence.binding!==null?"Managed binding · root Run"
+                :"Managed binding · reference to root Run"}
+            />
+            {instructionPending?<WorkbenchNotice tone="info" title="Resolving Run instruction evidence"/>:null}
+            {rootBindingQuery.isError||referenceQuery.isError?(
+              <WorkbenchNotice tone="warning" title="Instruction binding could not be read"
+                description="Retained binding evidence is unavailable for this historical or unrecorded Run."/>
+            ):null}
+            {rootBinding===null&&!instructionPending&&!rootBindingQuery.isError&&!referenceQuery.isError?(
+              <WorkbenchNotice tone="warning" title="Instruction binding unavailable"
+                description="No governed binding is recorded for this Run; no current default method is inferred."/>
+            ):null}
+            {rootBinding!==null?(
+              <WorkbenchFacts label="Retained binding identity" items={[
+                {id:"binding-root-run",label:"Root binding Run",value:<code>{rootRunId}</code>,emphasis:"strong" as const},
+                {id:"binding-origin",label:"Binding origin",value:<code>{rootBinding.origin}</code>},
+                {id:"binding-config",label:"Configuration SHA",value:<code>{rootBinding.configurationSha256}</code>},
+                {id:"binding-evidence-sha",label:"Root evidence SHA",value:<code>{rootExpectedSha??"—"}</code>},
+                ...(bindingEvidenceSelection!==null&&onOpenEvidence!==undefined?[
+                  {id:"binding-evidence",label:"Binding bytes",value:<WorkbenchAction label="View binding evidence" testId="view-instruction-binding" onClick={()=>onOpenEvidence(bindingEvidenceSelection)}/>}
+                ]:[]),
+                ...(referenceEvidenceSelection!==null&&onOpenEvidence!==undefined?[
+                  {id:"binding-reference-evidence",label:"Reference bytes",value:<WorkbenchAction label="View binding reference" testId="view-instruction-binding-reference" onClick={()=>onOpenEvidence(referenceEvidenceSelection)}/>}
+                ]:[]),
+              ]}/>
+            ):null}
+            {boundMethods.length===0&&rootBinding!==null?(
+              <WorkbenchNotice tone="warning" title="No method bound for the selected Run"
+                description="The retained binding has no method for this step/category/role; no current default is substituted."/>
+            ):null}
+            {boundMethods.map((method,index)=>(
+              <div key={boundMethodKeyLabel(method)+":"+index} data-testid={"bound-method-"+index}>
+                <WorkbenchFacts label="Bound method identity" items={[
+                  {id:"method-key-"+index,label:"Method key",value:<code>{boundMethodKeyLabel(method)}</code>,emphasis:"strong" as const},
+                  {id:"method-prompt-"+index,label:"Step prompt id",value:<code>{method.prompt.id}</code>},
+                  {id:"method-prompt-sha-"+index,label:"Step prompt SHA",value:<code>{method.prompt.sha256}</code>},
+                ]}/>
+                <WorkbenchFacts label="Selected skills" items={method.skills.length===0
+                  ?[{id:"skills-none-"+index,label:"Skills",value:"None selected"}]
+                  :method.skills.map((skill,skillIndex)=>({
+                      id:"skill-"+index+"-"+skillIndex,
+                      label:"Skill "+(skillIndex+1)+" · "+skill.id,
+                      value:<span><code>{skill.sha256}</code>{" · "}{boundSkillSelectionLabel(skill)}</span>,
+                    }))}/>
+              </div>
+            ))}
+            <WorkbenchNotice tone="info" title="Managed methods are not native capabilities"
+              description="Bound methods are Order-authored Markdown retained for this Run. Native provider capabilities are observed separately and are never presented to imply they are assigned or used managed methods."/>
+            <WorkbenchFacts label="Observed native capability" items={instructionEvidence.native.length===0
+              ?[{id:"native-unavailable",label:"Observed native capabilities",value:"Unavailable — no recorded observation"}]
+              :instructionEvidence.native.map((ref,index)=>({
+                  id:"native-"+index,label:"Observed native capability "+(index+1),
+                  value:<span><code>{ref.relativePath}</code>{nativeSelections[index]!==undefined&&onOpenEvidence!==undefined
+                    ?<WorkbenchAction label="View observed capability" testId={"view-native-capability-"+index} onClick={()=>onOpenEvidence(nativeSelections[index]!)}/>
+                    :null}</span>,
+                }))}/>
+            {turnInspections.length===0?(
+              <WorkbenchNotice tone="warning" title="Turn evidence unavailable"
+                description="No prepared or submitted turn is recorded for this Run."/>
+            ):turnInspections.map(turn=>(
+              <WorkbenchFacts key={"turn-"+turn.promptId} label={"Submitted turn "+turn.promptId} items={[
+                {id:"turn-kind-"+turn.promptId,label:"Request kind",value:<code>{turn.prepared?.kind??"—"}</code>},
+                {id:"turn-state-"+turn.promptId,label:"Submission state",value:<WorkbenchStatus tone={turn.status==="CONFIRMED"?"success":turn.status==="UNCONFIRMED"?"danger":"neutral"} label={turn.stateLabel}/>},
+                {id:"turn-prepared-sha-"+turn.promptId,label:"Prepared evidence SHA",value:<code>{turn.preparedRef?.sha256??"—"}</code>},
+                {id:"turn-binding-sha-"+turn.promptId,label:"Bound method SHA",value:<code>{turn.prepared?.bindingSha256??"—"}</code>},
+                ...(turn.requestSelection!==null&&onOpenEvidence!==undefined?[
+                  {id:"turn-request-"+turn.promptId,label:"Exact request bytes",value:<WorkbenchAction label="View prepared request" testId={"view-prepared-request-"+turn.promptId} onClick={()=>onOpenEvidence(turn.requestSelection!)}/>}
+                ]:[]),
+              ]}/>
+            ))}
+          </div>
+        }
+      />,
+    ]:[]),
     <WorkbenchSection
       key="workitem-identity"
       title="WorkItem identity"

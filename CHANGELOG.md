@@ -6,6 +6,10 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Derive aggregate execution blocking from current task facts so task-local failures and cancellations no longer block independent approved work; prefer WorkItems with no admitted task during refill, resolve the selected task's actual blocker class on Resume, narrow retained Order authority by baseline-resolved ranges and compare ordinary Run context hashes before invocation.
+- Show exact retained method binding and prepared/confirmed/unconfirmed turn evidence in the existing Technical Context, and observe concurrent task activity in the existing Workbench queue without per-row Run/event reads.
+- Make required certification cases independently executable with case-local evidence scope and individual reports, remove compulsory omnibus scenario execution, add migration identities, and derive browser fixture addresses/state per invocation while preserving the unfiltered full-gate proof.
+
 - Bind immutable instruction methods at stage-attempt and first-admitted-task admission as Run-scoped Order evidence, retain root binding references across retries, role transitions, QA correction and restart, consume only the retained method bytes at prompt construction, and capture exact Order-submitted request bytes with prepared/confirmed/unconfirmed evidence at the actual provider transport boundary. Enforce fixed shipped instruction IDs and assignment keys on every save and admission, and hash fresh-install configuration identity over exact shipped file bytes.
 - Correct PR release-metadata classification so the governed campaign integration PR is verified under the ordinary-PR contract (version unchanged, CHANGELOG delta and required PR metadata) without weakening release-PR gates or changing package version.
 

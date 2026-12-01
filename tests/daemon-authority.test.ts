@@ -1194,4 +1194,78 @@ describe("daemon control plane", () => {
     expect(output.terminalClassification).toBe("APPROVAL_STALE");
     expect(output.staleFailures).toBe(1);
   }, 180_000);
+
+  it("fails closed on an ordinary execution Run whose context hash no longer matches", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-ordinary-context-hash-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const task = (await coord.listExecutionTasks(runtime, work))[0];
+      const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
+      const make = (contextHash) => runStore.insertRun(runtime, {
+        id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
+        stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
+        status: "RUNNING", attempt: 1, baselineCommit: approval.baselineCommit,
+        contextHash, providerSessionId: null, terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(), endedAt: null,
+      });
+      const wrong = make("sha256:" + "9".repeat(64));
+      const matched = make(context.contextHash);
+      let error = null;
+      try { await authority.approvalContextForRun(runtime, approval, task, wrong); }
+      catch (caught) { error = caught instanceof Error ? caught.message : String(caught); }
+      const replayed = await authority.approvalContextForRun(runtime, approval, task, matched);
+      console.log(JSON.stringify({ error, expected: context.contextHash, replayed: replayed.contextHash }));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+      error: string | null;
+      expected: string;
+      replayed: string;
+    };
+    expect(output.error).toMatch(/context hash mismatch/);
+    expect(output.replayed).toBe(output.expected);
+  }, 180_000);
+
+  it("narrows retained Order authority by baseline-resolved ranges in execution context", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-order-ranges-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const selection = await import("./src/core/authority-selection.ts");
+      const custody = await import("./src/shell/authority-bytes.ts");
+      const task = (await coord.listExecutionTasks(runtime, work))[0];
+      const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
+      const retained = authority.approvalClosure(runtime, approval).material
+        .filter((artifact) => artifact.orderSource !== undefined);
+      const selected = context.promptArtifacts
+        .filter((artifact) => artifact.orderSource !== undefined);
+      const reprojected = selected.every((artifact) => {
+        const source = artifact.orderSource;
+        const bytes = custody.readRetainedOrderAuthority(runtime.stateRoot, artifact);
+        const projection = selection.selectOrderAuthorityRanges(source.ref, bytes);
+        const ranges = selection.applicableOrderSource({
+          repositoryPath: artifact.repositoryPath, authorityLayer: artifact.authorityLayer,
+          sha256: artifact.sha256,
+          orderSource: { ...source, ranges: projection.ranges },
+          conditional: projection.conditional,
+        }, context.authority.inheritedDefaultRuleIds).ranges;
+        return JSON.stringify(ranges) === JSON.stringify(source.ranges) &&
+          source.ranges.every(([start, end]) => start < end && end <= bytes.length);
+      });
+      console.log(JSON.stringify({
+        retained: retained.length, selected: selected.length, reprojected,
+        layers: context.authority.layers.map((layer) => layer.layer),
+      }));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+      retained: number;
+      selected: number;
+      reprojected: boolean;
+      layers: string[];
+    };
+    expect(output.retained).toBeGreaterThan(0);
+    expect(output.selected).toBe(output.retained);
+    expect(output.reprojected).toBe(true);
+    expect(output.layers).toContain("p1");
+  }, 180_000);
 });

@@ -647,3 +647,17 @@ The following cases are minimum certification, not examples to sample from.
 71. switching/removing/adding a Console account while a Run is active remains blocked and a later Run uses the newly selected integration identity;
 72. an ambient host/global OpenCode skill/instruction/config fixture outside Order's private namespace cannot influence the productive Run;
 73. exact OpenCode pin certification proves the supported `OPENCODE_CONFIG_CONTENT`, skill, reference, MCP and Console contribution behavior used by this design.
+
+### 14.5 Standalone required-case invocation
+
+Each required identity is directly executable through the existing required runner; there is no alternate certification path and no filter:
+
+- command form: `bun tests/run-required-verification.ts --case '<suite>' '<exact full name>'`
+- the exact command for every registered identity is carried on that identity's `invocation` field in `tests/required-case-inventory.ts`; the runner rejects missing, unknown, duplicate, ambiguous or extra arguments before creating any effect;
+- examples: `bun tests/run-required-verification.ts --case 'tests/productive-certification.test.ts' 'Order required certification OC-54'`, `bun tests/run-required-verification.ts --case 'tests/order-migration.test.ts' 'Order predecessor cutover boundary migrates, rolls back and retires the immediately preceding default footprint under Bun'`;
+- runner bounds are per case and always exceed the case's own Vitest timeout; `OC-54` is bounded at `2_600_000` ms because its case declares `2_440_000` ms;
+- stage evidence is case-scoped: `tests/required-case-inventory.ts` declares each identity's evidence scope and exact fields, and `tests/run-stage-certification.ts` emits and validates only that case's evidence set before cleaning up. Only identities whose proposition spans the whole lifecycle chain use the `full` scope; the unfiltered full-gate entry point is unchanged;
+- the Console fixture runs only the scenarios a case asserts: identities that do not assert the foreign-origin refusal execute the accounts scenario alone;
+- migration is an explicit required identity: `PV-MIGRATION` proves the productive installer custody and post-upgrade law, and the two `tests/order-migration.test.ts` predecessor-cutover identities bind the ordinary migration owner in the same fresh required report.
+
+The browser harness is invocation-local: `PONTIVUS_ORDER_TEST_STATE_ROOT` selects a private state/project root, `PONTIVUS_ORDER_BROWSER_BIND` selects the loopback daemon address and `PONTIVUS_ORDER_E2E_FIXTURE_PORT` selects the fixture-control port. `playwright.config.ts` derives distinct ports from distinct state roots when they are not pinned, and `tests/e2e-server.ts` publishes the resolved pair as `browser-addresses.json` in that state root, which `tests/browser.spec.ts` reads. The server removes its state and project roots on every exit path. Concurrent invocations must use different state roots (and may pin different ports). The fixed `127.0.0.1:17347`/`17348` pair is retained only as the safe default for the legacy shared state root.

@@ -1848,6 +1848,27 @@ export const loadRunningExecutionTaskLinks = (
       ] as const;
     });
 
+// Owner lookup for transient drives whose task is no longer RUNNING but whose
+// effects have not settled. No new persisted facts; this only reads the
+// existing task/Approval links.
+export const loadExecutionTaskOwners = (
+  database: Database,
+): readonly (readonly [ExecutionTaskId, WorkItemId])[] =>
+  database
+    .query(
+      `SELECT et.id AS taskId, a.workItemId AS workItemId
+       FROM executionTasks et
+       JOIN approvals a ON a.id=et.approvalId;`,
+    )
+    .all()
+    .map((value) => {
+      const row = recordRow(value);
+      return [
+        ExecutionTaskIdSchema.parse(row.taskId),
+        WorkItemIdSchema.parse(row.workItemId),
+      ] as const;
+    });
+
 export const countRunningExecutionTasks = (
   database: Database,
 ): number =>

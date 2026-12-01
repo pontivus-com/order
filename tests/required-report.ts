@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { mandatorySuite, mandatoryTitle, openCodeIntegrationSuite, openCodeIntegrationTitle, installerSuite, requiredInstallerCaseNames } from "./required-case-inventory.ts";
+import { mandatorySuite, mandatoryTitle, openCodeIntegrationSuite, openCodeIntegrationTitle, installerSuite,
+  requiredInstallerCaseNames, migrationSuite, requiredMigrationCaseNames } from "./required-case-inventory.ts";
 
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -57,9 +58,11 @@ export function verifyRequiredReport(
       const integration = integrationRequired && (path === openCodeIntegrationSuite ||
         assertion.fullName.startsWith(openCodeIntegrationTitle + " "));
       const installer = requiredInstallerCaseNames.includes(assertion.fullName) && expected.has(assertion.fullName);
-      const mandatory = installer || integration || path === mandatorySuite || assertion.fullName.startsWith(mandatoryTitle + " ");
+      const migration = requiredMigrationCaseNames.includes(assertion.fullName) && expected.has(assertion.fullName);
+      const mandatory = installer || migration || integration || path === mandatorySuite || assertion.fullName.startsWith(mandatoryTitle + " ");
       if (!mandatory) continue;
-      const requiredSuite = installer ? installerSuite : integration ? openCodeIntegrationSuite : mandatorySuite;
+      const requiredSuite = installer ? installerSuite : migration ? migrationSuite :
+        integration ? openCodeIntegrationSuite : mandatorySuite;
       if (path !== requiredSuite || !expected.has(assertion.fullName)) {
         throw new Error("Unexpected required assertion: " + path + ": " + assertion.fullName);
       }

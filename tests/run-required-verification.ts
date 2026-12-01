@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { chromium } from "@playwright/test";
 import { captureCandidate, proveRepositoryRoot, resolveHeadCommit } from "../src/shell/repository.ts";
-import { requiredCaseNames, requiredOpenCodeCaseNames, requiredInstallerCaseNames,
+import { requiredCaseNames, requiredOpenCodeCaseNames, requiredInstallerCaseNames, requiredMigrationCaseNames,
   parseStandaloneCaseArgument, type StandaloneCaseSelection } from "./required-case-inventory.ts";
 import { verifyRequiredReport, verifyStandaloneRequiredReport } from "./required-report.ts";
 
@@ -80,7 +80,7 @@ async function runFullGate(): Promise<void> {
   }
   if (!existsSync(chromium.executablePath())) throw new Error("Required pinned Chromium is unavailable");
   const expected = [...requiredCaseNames(readFileSync(join(root, "docs/architecture/opencode-integration.md"), "utf8")),
-    ...requiredOpenCodeCaseNames, ...requiredInstallerCaseNames];
+    ...requiredOpenCodeCaseNames, ...requiredInstallerCaseNames, ...requiredMigrationCaseNames];
   writeFileSync(join(reportDir, "expected.json"), JSON.stringify(expected, null, 2));
   if (existsSync(reportPath)) throw new Error("Report path must not pre-exist");
   const started = Date.now();

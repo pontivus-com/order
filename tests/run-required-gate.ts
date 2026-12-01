@@ -8,7 +8,7 @@ import { canonicalJson } from "../src/core/canonical.ts";
 import { captureCandidate, proveRepositoryRoot, resolveHeadCommit } from "../src/shell/repository.ts";
 import { loadValidatedProjectManifest } from "../src/shell/project.ts";
 import { runVerificationGate } from "../src/shell/process.ts";
-import { requiredCaseNames, requiredOpenCodeCaseNames, requiredInstallerCaseNames } from "./required-case-inventory.ts";
+import { requiredCaseNames, requiredOpenCodeCaseNames, requiredInstallerCaseNames, requiredMigrationCaseNames } from "./required-case-inventory.ts";
 import { verifyRequiredReport } from "./required-report.ts";
 
 const requireRegularFresh = (path:string,started:number):Buffer => {
@@ -43,7 +43,7 @@ async function main():Promise<void>{
   if(!gate||canonicalJson(gate.argv)!==canonicalJson(["bun","tests/run-required-verification.ts"])||
     gate.cwd!=="."||!gate.inheritEnv.includes("TMPDIR"))throw new Error("manifest required test gate mismatch");
   const expected=[...requiredCaseNames(readFileSync(join(root,"docs/architecture/opencode-integration.md"),"utf8")),
-    ...requiredOpenCodeCaseNames,...requiredInstallerCaseNames];
+    ...requiredOpenCodeCaseNames,...requiredInstallerCaseNames,...requiredMigrationCaseNames];
   const started=Date.now();
   const result=await runVerificationGate(root,manifest,"test",{...process.env,TMPDIR:scratch});
   writeFileSync(join(scratch,"gate-result.json"),JSON.stringify({head,exitCode:result.exitCode,timedOut:result.timedOut,cancelled:result.cancelled},null,2));

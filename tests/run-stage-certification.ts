@@ -17,6 +17,14 @@ import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
 import { chromium } from "@playwright/test";
 import { consoleModel, consoleInstructionMarker, consoleSkillMarker, consoleMcpInstructionMarker, consoleMcpResultMarker, controlledModelSse, isolatedConsoleCommand, prepareConsoleIsolation, simulationConsoleServer, startConsoleProtocolFixture, runConsoleTerminal } from "./console-protocol-fixture.ts";
+import { scopeForCase, type RequiredCaseScope } from "./required-case-inventory.ts";
+
+// A case stops as soon as its declared evidence set is complete. The sentinel
+// unwinds through the existing cleanup finally block, so child processes and
+// the daemon are stopped before the case-local payload is emitted.
+class CaseScopeComplete extends Error {
+  constructor(readonly payload: Record<string, unknown>) { super("case scope complete"); }
+}
 
 const root=process.argv[2];
 if(!root)throw new Error("Private scenario root is required");
@@ -31,7 +39,15 @@ if(mode==="--console-parent"||mode==="--historical-parent"||mode==="--fresh-setu
   const descriptor=join(root,"console-candidate.json");
   writeFileSync(descriptor,JSON.stringify(packaged),{mode:0o600});
   const outcomes=[];
-  const scenarios=mode==="--historical-parent"?["historical"]:mode==="--fresh-setup-parent"?["fresh-setup"]:["accounts","foreign-origin"];
+  const requested=process.argv.slice(4);
+  const consoleScenarios=["accounts","foreign-origin"] as const;
+  const scenarios=mode==="--historical-parent"?["historical"]:mode==="--fresh-setup-parent"?["fresh-setup"]
+    : requested.length===0?[...consoleScenarios]
+    : (()=>{
+      if(!requested.every(value=>consoleScenarios.includes(value as typeof consoleScenarios[number]))||
+        new Set(requested).size!==requested.length)throw new Error("Exact distinct console scenarios required");
+      return requested;
+    })();
   for(const scenario of scenarios){
     const scratch=join(root,"console-"+scenario),caseRoot=join(root,"scenario-"+scenario);
     mkdirSync(caseRoot,{mode:0o700});prepareConsoleIsolation(scratch);
@@ -73,6 +89,9 @@ const runtime:typeof import("../src/shell/runtime.ts")=await import(installed("s
 const sources:typeof import("../src/core/work-item-source.ts")=await import(installed("src/core/work-item-source.ts"));
 const hash=(text:string)=>"sha256:"+createHash("sha256").update(text).digest("hex");
 const assert: (condition:unknown,detail:string)=>asserts condition=(condition,detail)=>{if(!condition)throw new Error(detail);};
+const stopAt=(scope:RequiredCaseScope,payload:Record<string,unknown>):void=>{
+  if(caseId!==undefined&&scopeForCase(caseId)===scope)throw new CaseScopeComplete(payload);
+};
 
 const target=join(root,"adopter"),state=join(root,"state"),harness=join(root,"drive"),home=join(root,"home");
 for(const path of [target,state,harness,home,join(target,"docs"),join(target,"src")])mkdirSync(path);
@@ -468,6 +487,7 @@ const stageMarkdown=(stage:StageCompletion["stage"]):string=>{
 const patchFor=(path:string,text:string)=>"diff --git a/"+path+" b/"+path+"\nnew file mode 100644\n--- /dev/null\n+++ b/"+path+
   "\n@@ -0,0 +1,"+text.slice(0,-1).split("\n").length+" @@\n"+text.slice(0,-1).split("\n").map(line=>"+"+line).join("\n")+"\n";
 try{
+try{
   const anonymous=await request("GET","/api/work-items");
   assert(anonymous.status===401,"unauthenticated browser request admitted");
   const health=await request("GET","/api/health");
@@ -509,6 +529,10 @@ try{
   const browserReadiness=InstallationReadinessSchema.parse(await json("GET","/api/settings/readiness"));
   const browserOnlyToken=await request("POST","/api/auth/connect-token",{});
   assert(browserOnlyToken.status===401&&JSON.stringify(browserReadiness)===JSON.stringify(readiness),"browser session crossed bearer boundary");
+  stopAt("auth",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),
+    auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status,
+      unauthorizedToken:unauthorizedToken.status,invalidToken:invalidToken.status,invalidReadiness:invalidReadiness.status,bearerWork:bearerWork.status,
+      expired:expiredStatus,bearerReadiness:bearerReadiness.status,browserOnlyToken:browserOnlyToken.status,browserReady:browserReadiness.ready}});
   const configState=async()=>OrderConfigStateSchema.parse(await json("GET","/api/settings/config"));
   const repositoryStates=async()=>ConnectedRepositoryStateSchema.array().parse(await json("GET","/api/settings/repositories"));
   const inspectCandidate=async(path:string)=>ConnectedRepositoryStateSchema.array().length(1)
@@ -752,6 +776,7 @@ try{
     assert(failed.diagnostics.length===1,"missing canonical failed-turn diagnostic");
     providerFailures["OC-45"]={...failed,trace};
   }
+  stopAt("provider",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),providerFailures});
   const stageResults=[];
   for(const stage of ["R1","R2","DESIGN","PLAN","R3"] as const){
     const path=sources.workItemDocumentPath("docs/order/work-items",work.id,stage);
@@ -819,6 +844,7 @@ try{
     assert(work.stage===next,"actual lifecycle promotion failed");
     stageResults.push({stage,next,proposing:current,completed,adopted,proposalTrace,completionTrace,history});
   }
+  stopAt("stage",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),stageResults});
   assert(work.stage==="AWAITING_SIGNOFF","productive chain did not reach signoff");
   const documentation=WorkItemDocumentationGitStatusSchema.parse(await json("GET",workPath(work.id)+"/documentation-git-status"));
   assert(documentation.blockers.length===0,"canonical documentation Git admission blocked");
@@ -876,6 +902,8 @@ try{
   }
   const approvalProof={currentApproval,approvalHistory,prospective,closure,criteria,wrongProspective:wrongProspective.status,wrongSignoff:wrongSignoff.status,
     invalidCriterion:invalidCriterion.status,foreignApproval:foreignApproval.status,incompleteQuery:incompleteQuery.status};
+  stopAt("git",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),stageResults,
+    sourceProof,gitProof,signoff,approval,approvalProof,tasks,currentDocuments,allDocuments});
   const edit=(from:number,to:number)=>({tool:"edit",input:{path:"src/value.ts",oldString:"export const value = "+from+";",newString:"export const value = "+to+";"},required:["Edited"],forbidden:[]});
   const readValue=(value:number)=>({tool:"read",input:{path:"src/value.ts"},required:["export const value = "+value+";"],forbidden:[]});
   const message=(text:string)=>({tag:"AGENT_MESSAGE_FINAL",text,evidence:[]});
@@ -960,6 +988,13 @@ try{
   const duplicateAccept=await request("POST",qaBase+"/qa/accept",{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:resolved.sequence,actor});
   assert(duplicateAccept.status>=400&&JSON.stringify(await qaHistory())===JSON.stringify(finalQaHistory),"duplicate acceptance changed history");
   const allExecutionHistory=await Promise.all((await runs(work)).filter(run=>run.executionTaskId===task.id).map(async run=>({run,events:await events(run)})));
+  const executionPayload={firstTick,qaTick,executionTraces,qaTrace,executionHistory:allExecutionHistory,stages,
+    qaHistory:finalQaHistory,accepted,prematureStatus:premature.status,staleSubmitStatus:staleSubmit.status,
+    duplicateAcceptStatus:duplicateAccept.status,copyValue:readFileSync(join(copy,"src/value.ts"),"utf8"),
+    targetValue:readFileSync(join(target,"src/value.ts"),"utf8")};
+  stopAt("execution",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),stageResults,
+    sourceProof,gitProof,signoff,approval,approvalProof,tasks,currentDocuments,allDocuments,
+    execution:executionPayload,staleQaObservation:staleQaObservation.status});
   const failureCases:Record<string,{run:Run;events:readonly RunEvent[];responseStatus?:number}>={};
   const failure=(async(item:WorkItem,run:Run,id:string,responseStatus?:number)=>{
     const failed=await waitRun(item,run,"FAILED");
@@ -1115,6 +1150,13 @@ try{
   const missingAccountResponse=await request("POST",workPath(missingAccount.id)+"/runs",{mode:"INTERACTIVE"});
   const missingAccountFailure=z.object({code:z.string(),message:z.string()}).parse(await missingAccountResponse.json());
   assert(missingAccountResponse.status===409&&missingAccountFailure.code==="CURRENT_STATE_CONFLICT"&&missingAccountFailure.message.includes("OPENCODE_ACCOUNT_REQUIRED")&&(await runs(missingAccount)).length===0&&WorkItemSchema.parse(await json("GET",workPath(missingAccount.id))).stage==="IDEA","missing account did not reject through exact readiness owner");
+  stopAt("active",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),
+    stageResults,sourceProof,gitProof,signoff,approval,approvalProof,tasks,currentDocuments,allDocuments,
+    settingsProof,activeMutationProof,failureCases,missingAuthorityStatus,work,accountWorkspacePaths,
+    restart:{interrupted,interruptedEvents,retry},
+    account:{blockedAccounts,activeRejections,renamed,removed,unready,missingAccountStatus:missingAccountResponse.status,
+      switched,switchedRun:switchedRun.run,boundBefore,boundAfter,controlFailureStatus,controlFailureBody,
+      observationFailureReadiness,missingAccountFailure,accountControlWorkspaces}});
   // PV-MIGRATION: genuine frozen v4 predecessor database, real installer
   // custody/migration, and the exact SD-03G post-upgrade law for every
   // enumerated state. The v4 input is built from the predecessor DDL frozen at
@@ -1464,6 +1506,7 @@ CREATE TABLE candidateReviewEvents (
       adoptionArtifacts:adoptionArtifacts.length,adoptionStage:migratedWorkItemFor("adoption").stage},
     postUpgrade:{start:postUpgradeStart,end:postUpgradeEnd},
     rollback:{version:rollbackVersion,archiveBytes:rollbackArchiveBytes,before:rollbackBefore,after:rollbackAfter}};
+  stopAt("migration",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),migrationProof});
 
   // Investigation/Audit terminal transitions through the real stage owner.
   const terminalProof:Record<string,{stage:string;outcome:string|null;artifacts:number;runs:number}>={};
@@ -1809,4 +1852,11 @@ CREATE TABLE candidateReviewEvents (
   }
 }finally{
   try{await daemon.stop();}finally{for(const child of children){child.kill();await child.exited;}}
+}
+}catch(error){
+  // Case-local scopes emit only the evidence their proposition requires. Any
+  // other error preserves the original full-scenario failure path.
+  if(error instanceof CaseScopeComplete&&caseId!==undefined)
+    console.log(JSON.stringify({...error.payload,case:caseId}));
+  else throw error;
 }
