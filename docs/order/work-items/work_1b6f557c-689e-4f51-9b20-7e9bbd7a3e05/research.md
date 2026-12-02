@@ -2,7 +2,7 @@
 
 # Preparatory research — existing execution capability and minimum delta
 
-**Disposition:** preparatory R1, not admitted. All observations below are revision-bound investigation evidence from 2026-11-30 through 2026-12-01, not statements of current implementation or desired authority. The Work request's accepted predecessor is not yet established. Reuse dispositions apply `GW-DOC-MINIMUM-CHANGE-V1`; revalidate against that predecessor before admission.
+**Disposition:** revision-bound evidence from 2026-11-30 through 2026-12-01, not current implementation or desired authority. Apply GW-DOC-MINIMUM-CHANGE-V1 and revalidate actual reuse against current source under the integrated PLAN referenced by the Work request.
 
 ## Initial revision-bound execution evidence
 
@@ -23,7 +23,7 @@
 
 ## Post-UAT confirmation and unresolved facts
 
-On the accepted successor, reobserve E01–E40, exact current/retained refs, gate inventory and actual producer/carrier/consumer paths in DESIGN I01–I18. Include actual Run effects and shared resources, representative context cost, and candidate-set independence. Distinguish serial defects from concurrency gaps; unsupported independent proof returns to the owning design.
+Revalidate E01–E40, exact current/retained refs, gate inventory and actual producer/carrier/consumer paths in DESIGN I01–I18 against current source during integrated implementation. Include actual Run effects and shared resources, representative context cost, and candidate-set independence. Distinguish serial defects from concurrency gaps; unsupported independent proof returns to the owning design.
 
 ## Refined execution evidence — 2026-11-30
 
@@ -168,4 +168,4 @@ Inspected exact release candidate `1489aa7499d998d41713bf698b11bc84d5630b8e`. Th
 
 ## Verdict
 
-The inspected revisions establish reuse of task/Run, workspace, context, Workbench and instruction configuration/binding/evidence owners. D01–D06 own the candidate corrections. Apply the Work request's predecessor boundary and the post-UAT confirmation obligations above; already satisfied behavior is verified and reused, not reimplemented. Actual isolation, representative efficiency, method qualification, model admission and rendered/installed proof remain final PLAN A05 obligations. No admitted R1 or production authorization.
+The inspected revisions establish reuse of task/Run, workspace, context, Workbench and instruction configuration/binding/evidence owners. D01–D06 own the candidate corrections. Apply the Work request's integrated route and the confirmation obligations above; already satisfied behavior is verified and reused, not reimplemented. Actual isolation, representative efficiency, method qualification, model admission and rendered/installed proof remain final PLAN A05 obligations. No executable proof is asserted.
