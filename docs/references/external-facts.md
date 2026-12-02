@@ -681,7 +681,7 @@ Grounded facts:
 - Node 26 `process.kill()` delegates to the platform signal mechanism and explicitly notes that Windows rejects process-group pid usage;
 - Linux `statfs(2)` exposes `f_type` filesystem magic values;
 - Linux `flock(2)` supports nonblocking exclusive advisory locks attached to an open file description; duplicated descriptors share the lock, independently opened descriptions contend even inside one process, and the last close releases it. The util-linux `flock(1)` descriptor-number form acquires that lock on an inherited descriptor without a long-lived wrapper; `-x -n` selects nonblocking exclusive acquisition and `-E` sets the contention exit code. Supported state-root filesystem restrictions apply; unrelated writers can ignore advisory locks;
-- Bun documents numeric descriptor passing to spawned children. Its native FFI documentation characterizes `bun:ffi` as experimental and unsuitable for production reliance. Actual pinned Bun 1.4.4 fd mapping, acquisition-child exit, retained parent lock, descriptor non-inheritance by productive descendants and competing claim behavior require P4 §21/PLAN P06 capability proof.
+- Bun 1.4.4's exact Linux source maps numeric `stdio[3]` to a POSIX dup2 action, retains the caller-owned fd (`ExtraPipe::UnownedFd`), and opens node:fs descriptors with `O_CLOEXEC`. Its upstream spawn test explicitly checks child fstat(3) and parent fstat after child exit and GC. This establishes source-level feasibility for an fd above standard streams passed only to the acquisition child; the stdio parser treats fd 0–2 specially. The actual installed pinned binary still requires the P06 contention/non-inheritance/drain probe. No inference from source tests to executed local qualification. Bun characterizes `bun:ffi` as experimental; do not use it.
 
 Sources:
 
@@ -693,6 +693,11 @@ Sources:
 - https://man7.org/linux/man-pages/man2/flock.2.html
 - https://man7.org/linux/man-pages/man1/flock.1.html
 - https://bun.com/reference/bun/spawn
+- https://github.com/oven-sh/bun/blob/bun-v1.4.4/src/runtime/api/bun/spawn/stdio.rs#L441-L489
+- https://github.com/oven-sh/bun/blob/bun-v1.4.4/src/spawn_sys/spawn_process.rs#L941-L1010
+- https://github.com/oven-sh/bun/blob/bun-v1.4.4/src/runtime/node/node_fs.rs#L6071-L6082
+- https://github.com/oven-sh/bun/blob/bun-v1.4.4/src/sys/lib.rs#L1864-L1875
+- https://github.com/oven-sh/bun/blob/bun-v1.4.4/test/js/bun/spawn/spawn.test.ts#L1062-L1096
 - https://bun.com/docs/runtime/ffi
 
 Order startup requires `process.platform === "linux"` and the actual supported descriptor-lock capability. A different host or unproved capability fails startup preflight with an explicit prerequisite error; it does not create a new domain classification or select alternate process-kill, filesystem or state-path behavior. Productive installer preflights the host util-linux `flock` executable; no automatic host package installation. P4 §21 and SD07 own realization.
