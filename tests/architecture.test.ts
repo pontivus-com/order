@@ -665,8 +665,8 @@ describe("architecture fitness", () => {
           }
         }
         if (sourceLayer === "cli" && targetLayer === "shell") {
-          if (!["src/shell/runtime.ts", "src/shell/opencode.ts", "src/shell/setup.ts"].includes(targetPath)) {
-            violations.push(`${sourcePath} -> ${targetPath}: CLI shell dependency is not an authorized bootstrap/setup boundary`);
+          if (!["src/shell/runtime.ts", "src/shell/opencode.ts", "src/shell/setup.ts", "src/shell/process.ts"].includes(targetPath)) {
+            violations.push(`${sourcePath} -> ${targetPath}: CLI shell dependency is not an authorized bootstrap/setup/custody boundary`);
           }
         }
         if (sourceLayer === "cli" && ["core", "ui"].includes(targetLayer)) {
@@ -679,10 +679,11 @@ describe("architecture fitness", () => {
             "src/shell/setup.ts",
             "src/shell/runtime.ts",
             "src/shell/sqlite.ts",
+            "src/shell/process.ts",
           ].includes(targetPath)
         ) {
           violations.push(
-            `${sourcePath} -> ${targetPath}: installer shell dependency is not an authorized setup/update boundary`,
+            `${sourcePath} -> ${targetPath}: installer shell dependency is not an authorized setup/update/custody boundary`,
           );
         }
         if (sourceLayer === "installer" && ["core", "daemon", "cli", "ui"].includes(targetLayer)) {
@@ -2361,7 +2362,7 @@ describe("architecture fitness", () => {
       const production = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-production-ownership\r?\n([\s\S]*?)^~~~$/gm)];
       const productionBytes = production[0]?.[1];
       if (production.length !== 1 || productionBytes === undefined ||
-          hashBlob(Buffer.from(productionBytes, "utf8")) !== "7b555214f8bec5ac684bd6544767c78f6642b8ef") {
+          hashBlob(Buffer.from(productionBytes, "utf8")) !== "947adf9a5087e03eb7a138455fb1f3e71a130b77") {
         throw new Error("missing or changed exact December 1 UAT source/test ownership");
       }
       const owners = productionBytes.trimEnd().split("\n");
@@ -2370,8 +2371,8 @@ describe("architecture fitness", () => {
         if (!match?.[1] || (index > 0 && owners[index - 1]! >= row)) throw new Error("invalid December 1 ownership row");
         return match[1];
       });
-      if (productionPaths.length !== 77 || new Set(productionPaths).size !== productionPaths.length) {
-        throw new Error("December 1 source/test scope must contain 77 unique owned paths");
+      if (productionPaths.length !== 78 || new Set(productionPaths).size !== productionPaths.length) {
+        throw new Error("December 1 source/test scope must contain 78 unique owned paths");
       }
       return {
         historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231",
