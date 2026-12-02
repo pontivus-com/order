@@ -1077,7 +1077,8 @@ GET /api/work-item-sources/diagnostics           -> WorkItemSourceDiagnostic[]
 GET /api/work-items/:workItemId/source           -> WorkItemSourceSnapshot
 GET /api/work-items/:workItemId/lifecycle-artifacts -> ArtifactRef[]
 GET /api/work-items/:workItemId/artifacts       -> ArtifactRef[]
-GET /api/work-items/:workItemId/tasks           -> ExecutionTask[]
+GET /api/work-items/:workItemId/tasks           -> ExecutionTask[] (current/final Approval only)
+GET /api/work-items/:workItemId/tasks?approvalId=<ApprovalId> -> ExecutionTask[] (exact selected Approval)
 GET /api/work-items/:workItemId/signoff-package -> SignoffPackage
 GET /api/work-items/:workItemId/signoff-package/artifacts?expectedPackageHash=<Sha256> -> ArtifactRef[]
 GET /api/work-items/:workItemId/current-approval -> Approval | null
@@ -1091,7 +1092,7 @@ GET /api/artifacts/:artifactRefId/content       -> raw file bytes
 
 All GET/query operations are observational: they may read/validate repository/runtime facts and report currentness/diagnostics, but they do not update WorkItem lifecycle/status/outcome, store a new ArtifactRef, apply source reconciliation, create Approval/tasks, or mutate repository bytes. Canonicalization/reconciliation of changed repository material occurs only through explicit mutation paths.
 
-The existing tasks GET without query parameters retains its canonical `ExecutionTask[]` list contract. Its current action observation variant is:
+The tasks GET without query parameters resolves only the current/final Approval under §6; return an empty array only if that observation lawfully returns null. The selected-Approval list read accepts exactly one canonical `approvalId` and no other query parameter, including historical inspection. Prove exact same-WorkItem membership and reconstruct only the selected Approval's persisted task rows against its verified signed PLAN at the Approval baseline; never reconstruct another Approval to answer this request. Validate signed PLAN identity/hash, task definition identities and complete materialized membership. An explicitly selected historical Approval with no task rows may return an empty array under §6, but only where historical identity and absence of rows are proved, never because signed bytes are unavailable; current/final missing or partial membership fails. No partial, inferred or placeholder task definitions. Unavailable bytes retain their actual operational error; inconsistent canonical identity retains its integrity/conflict boundary. Missing or foreign WorkItem/Approval uses the existing not-found boundary; mixed/duplicate/malformed/unknown keys refuse as INVALID_REQUEST. Recheck current/final owner for the unqualified read and exact selected membership after awaited proof before returning the coherent canonical array. These reads never authorize mutation; historical selection does not require current source freshness. The distinct current action observation variant is:
 
 ```text
 GET /api/work-items/:workItemId/tasks?view=action-eligibility&action=<CONTINUE|RESUME|START|RETURN_EXHAUSTED>&expectedApprovalId=<ApprovalId>&executionTaskId=<ExecutionTaskId>&expectedRunId=<RunId|none>&expectedRunEventSequence=<n>

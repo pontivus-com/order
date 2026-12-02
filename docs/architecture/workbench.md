@@ -173,7 +173,7 @@ The accepted `HUMAN_INPUT_RECEIVED` event resolves the required request before t
 
 Reached history is derived, not separately persisted.
 
-A browser-safe pure function in `src/core/lifecycle.ts` consumes canonical `WorkItem`, `Run[]`, relevant `RunEvent[]` and `ExecutionTask[]` and returns the reached `WorkStage` set.
+A browser-safe pure function in `src/core/lifecycle.ts` consumes canonical `WorkItem`, `Run[]`, relevant `RunEvent[]`, admitted `Approval[]`, `ExecutionTask[]` and admitted review events, and returns the reached `WorkStage` set.
 
 The derivation uses evidence of actual entry:
 
@@ -182,8 +182,8 @@ The derivation uses evidence of actual entry:
 - every STAGE/EXECUTION Run proves its Run stage was reached;
 - each accepted `STAGE_COMPLETED` proves its owning stage and destination were reached;
 - R3 `READY_FOR_SIGNOFF` proves AWAITING_SIGNOFF was reached;
-- materialized signed execution tasks or an EXECUTION Run prove AWAITING_SIGNOFF and EXECUTION were reached;
-- current AWAITING_ACCEPTANCE and durable admitted QA review events prove Acceptance reach; historical pre-feature COMPLETE never proves Acceptance reach;
+- admitted same-WorkItem Approval history, materialized signed execution tasks or an EXECUTION Run prove AWAITING_SIGNOFF and EXECUTION were reached (P6 §17 atomic sign-off); unavailable historical task bytes do not erase that entry evidence or establish current task membership;
+- current AWAITING_ACCEPTANCE and durable admitted QA OPENED events belonging to an exact admitted same-WorkItem Approval prove Acceptance reach; historical pre-feature COMPLETE never proves Acceptance reach;
 - current COMPLETE proves COMPLETE, while prior-stage reach remains evidence-derived so an R1-terminal investigation/audit does not falsely appear to have traversed R2..EXECUTION.
 
 A lifecycle `ArtifactRef` **does not prove stage entry**. Repository-native deterministic lifecycle Markdown may exist as a rediscovered draft before its owner stage is reached. Treating that material fact as reach evidence would fabricate lifecycle history.
@@ -408,7 +408,7 @@ Existing specialized transition helpers may remain where they are the minimum cl
 
 Operator-facing recovery derives from canonical failure/block/currentness history as `RETRY_CURRENT_STAGE | START_NEW_STAGE_ATTEMPT | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY | NONE`. Current-attention precedence treats `STALE(owner)` as `STALE_AUTHORITY` before generic `RECOVERY`; `RECONCILE_AUTHORITY` remains its action route. Retry, independent terminal-attempt Start and Resume project through `RECOVERY`. FAILED/BLOCKED initially presents linked Retry; CANCELLED presents Start new attempt. Both consume P6 §18 at the same recovery owner; after linked refusal show the actual reason and allow deliberate selection of independent Start, also available by explicit selection before Retry. Use the existing safety confirmation to disclose the exact predecessor and loss of ordinary linked dialogue; only confirmation submits the identity-bound command. Local choice is presentation only, cleared on identity change; no inferred provider readiness or automatic fallback. Linked Continue derives from current material/session and §18 admission, not a second persisted recovery state. It does not copy the post-signoff automatic replacement/remediation policy owned by `src/core/execution.ts`. When that execution policy admits automatic work, its canonical Run/task facts project through PROCESSING; when it performs an upstream return, the resulting WorkItem stage becomes the new lifecycle owner. A retry counter/entitlement field is not added.
 
-`deriveExecutionOwner` and `deriveValidationBoundary` consume current Approval/tasks/Runs/RunEvents. They do not use selected UI task/run as authority. The validation boundary is candidate-current: stale pass/fail events from an earlier candidate/Run cannot advance the projection.
+`deriveExecutionOwner` and `deriveValidationBoundary` consume current Approval/tasks/Runs/RunEvents. Bind the task observation to that Approval via P6 §18; pending/error or changed identity cannot supply current mutation eligibility. Historical task inspection uses its independently selected Approval and local observation state, never the current query or a current-action input. The validation boundary is candidate-current: stale pass/fail events from an earlier candidate/Run cannot advance the projection.
 
 ### 4.11 Canonical workflow-rail projection
 

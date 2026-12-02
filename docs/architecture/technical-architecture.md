@@ -474,8 +474,10 @@ ui -------------> daemon HTTP
 
 cli ------------> daemon startup/HTTP transport
 cli ------------> shell/runtime for local state-root/token bootstrap
-cli ------------> shell/config for guided operator configuration
-cli ------------> shell/opencode for guided setup and operator provider login
+cli ------------> shell/setup for guided operator configuration
+cli ------------> shell/opencode for operator provider login
+cli ------------> shell/process for §21 direct-command custody
+installer ------> shell/setup, shell/runtime, shell/sqlite and shell/process for §2/21 installed-candidate setup/update
 
 daemon ---------> core
 daemon ---------> shell
@@ -494,7 +496,7 @@ Forbidden dependency directions:
 - UI -> SQLite/Git/OpenCode;
 - shell -> UI;
 - shell deciding lifecycle/governance policy;
-- CLI -> shell modules other than the explicit `runtime`, `config` and `opencode` bootstrap/setup boundaries.
+- CLI -> shell modules other than the explicit `runtime`, `setup`, `opencode` and §21 `process` custody boundaries; installer -> shell modules other than the four exact §2/21 boundaries above.
 
 ## 8. Canonical P6 model ownership
 
