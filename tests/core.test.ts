@@ -13,6 +13,7 @@ import {
   ArtifactRefSchema,
   EvidencePathSchema,
   ExecutionTaskSchema,
+  OrderHttpErrorSchema,
   OrderConfigSchema,
   IsoDateTimeSchema,
   ProjectManifestSchema,
@@ -23,6 +24,9 @@ import {
   RunSchema,
   SignedTaskBlockSchema,
   WorkItemSchema,
+  WorkItemSourceDiagnosticCodeSchema,
+  WorkItemSourceDiagnosticSchema,
+  WorkItemSourceReconciliationSchema,
   type ApprovalId,
   type CandidateReviewEventPayload,
   type ArtifactRef,
@@ -127,6 +131,7 @@ import {
   builderCheckpointRequestForTurn,
   decideOperationalRecovery,
   dependencyIsSatisfied,
+  executionCapacityAvailable,
   executionAggregateIsBlocked,
   executionBlockerResolved,
   executionResumeIsAllowed,
@@ -135,7 +140,11 @@ import {
   parseSignedTaskBlockFromPlan,
   providerEventIsAdmitted,
   qaReviewAssessmentsAreAdmitted,
+  remediatorProviderTags,
+  reviewerProviderTags,
   semanticRepairIsAllowed,
+  stageProviderTags,
+  builderProviderTags,
 } from "../src/core/execution.ts";
 
 const uuidA = "11111111-1111-4111-8111-111111111111";
@@ -325,6 +334,65 @@ describe("canonical scalar and strict ingress contracts", () => {
   it("rejects unknown canonical object keys", () => {
     const value = { ...baseWorkItem(), invented: true };
     expect(WorkItemSchema.safeParse(value).success).toBe(false);
+  });
+
+  it("U2-P10-STRICT-INGRESS", () => {
+    const workItemId = `work_${uuidA}`;
+    const sourcePath = `docs/order/work-items/${workItemId}/work-request.md`;
+    const ordinary = {
+      projectId: "order",
+      path: null,
+      workItemId: null,
+      code: "INVALID_SOURCE",
+      detail: "source is invalid",
+    } as const;
+    expect(WorkItemSourceDiagnosticCodeSchema.safeParse("SOURCE_SETTLEMENT_REQUIRED").success)
+      .toBe(true);
+    expect(WorkItemSourceDiagnosticCodeSchema.safeParse("UNKNOWN_SOURCE_CODE").success)
+      .toBe(false);
+    expect(WorkItemSourceDiagnosticSchema.safeParse(ordinary).success).toBe(true);
+
+    const settlement = {
+      projectId: "order",
+      path: sourcePath,
+      workItemId,
+      code: "SOURCE_SETTLEMENT_REQUIRED",
+      detail: "source settlement is uncertain",
+    } as const;
+    expect(WorkItemSourceDiagnosticSchema.safeParse(settlement).success).toBe(true);
+    expect(WorkItemSourceDiagnosticSchema.safeParse({ ...settlement, path: null }).success)
+      .toBe(false);
+    expect(WorkItemSourceDiagnosticSchema.safeParse({ ...settlement, workItemId: null }).success)
+      .toBe(false);
+
+    const ordinaryReconciliation = {
+      registered: [workItemId],
+      updated: [],
+      unchanged: [],
+      diagnostics: [ordinary],
+    } as const;
+    expect(WorkItemSourceReconciliationSchema.safeParse(ordinaryReconciliation).success)
+      .toBe(true);
+    expect(WorkItemSourceReconciliationSchema.safeParse({
+      ...ordinaryReconciliation,
+      diagnostics: [settlement],
+    }).success).toBe(false);
+
+    const sourceConflict = {
+      code: "WORK_ITEM_SOURCE_CONFLICT",
+      message: "source settlement is required",
+      sourceDiagnostic: settlement,
+      staleAuthorityOwner: null,
+    } as const;
+    expect(OrderHttpErrorSchema.safeParse(sourceConflict).success).toBe(true);
+    expect(OrderHttpErrorSchema.safeParse({
+      ...sourceConflict,
+      code: "CURRENT_STATE_CONFLICT",
+    }).success).toBe(false);
+    expect(OrderHttpErrorSchema.safeParse({
+      ...sourceConflict,
+      staleAuthorityOwner: "R1",
+    }).success).toBe(false);
   });
 
   it("enforces WorkItem complete/status and outcome invariants without inventing non-empty string rules", () => {
@@ -764,6 +832,146 @@ describe("canonical JSON and deterministic projections", () => {
 });
 
 describe("functional lifecycle and execution policy", () => {
+  it("U2-P01-STAGE-ADMISSION", () => {
+    const run = RunSchema.parse({
+      ...baseRun(),
+      id: `run_${uuidB}`,
+      executionTaskId: null,
+      stage: "R2",
+      mode: "INTERACTIVE",
+      role: "STAGE",
+      triggerEventId: null,
+      status: "RUNNING",
+      terminalClassification: null,
+      endedAt: null,
+    });
+    const started = RunEventSchema.parse({
+      id: `event_${uuidA}`,
+      runId: run.id,
+      sequence: 1,
+      occurredAt: "2026-11-11T03:30:00.000Z",
+      event: {
+        tag: "STAGE_STARTED",
+        stage: "R2",
+        mode: "INTERACTIVE",
+        contextHash: hashA,
+      },
+    });
+    expect(stageRunInteraction(run, [started])).toEqual({ tag: "PROCESSING" });
+    expect(stageInputIsAdmitted({ tag: "PROCESSING" }, null)).toBe(false);
+
+    const message = {
+      tag: "AGENT_MESSAGE_FINAL" as const,
+      text: "The current R2 decision is complete.",
+      evidence: [],
+    };
+    const messageEvent = RunEventSchema.parse({
+      id: `event_${uuidB}`,
+      runId: run.id,
+      sequence: 2,
+      occurredAt: "2026-11-11T03:30:01.000Z",
+      event: message,
+    });
+    expect(stageProviderBatchRejectionCode(run, [started], [message])).toBe(null);
+    expect(() => validateStageProviderTurn(run, [started], [message])).not.toThrow();
+    expect(stageRunInteraction(run, [started, messageEvent])).toEqual({ tag: "OPEN" });
+    expect(stageInputIsAdmitted({ tag: "OPEN" }, null)).toBe(true);
+
+    const request = RunEventSchema.parse({
+      id: `event_${uuidC}`,
+      runId: run.id,
+      sequence: 2,
+      occurredAt: "2026-11-11T03:30:01.000Z",
+      event: {
+        tag: "HUMAN_INPUT_REQUESTED",
+        category: "AUTHORITY_DECISION",
+        question: "Which authority should govern?",
+      },
+    });
+    const waiting = RunSchema.parse({ ...run, status: "WAITING_FOR_INPUT" });
+    expect(stageRunInteraction(waiting, [started, request])).toEqual({
+      tag: "REQUIRED_INPUT",
+      requestEventId: request.id,
+    });
+    expect(stageInputIsAdmitted({ tag: "REQUIRED_INPUT", requestEventId: request.id }, request.id))
+      .toBe(true);
+    expect(stageInputIsAdmitted({ tag: "REQUIRED_INPUT", requestEventId: request.id }, started.id))
+      .toBe(false);
+
+    const completion = {
+      tag: "STAGE_COMPLETED" as const,
+      completion: { stage: "R2" as const, outcome: "ACCEPTED" as const },
+      artifactRefIds: [],
+    };
+    const proposal = {
+      tag: "ARTIFACT_PROPOSAL_CREATED" as const,
+      targetPath: "docs/requirements.md",
+      baseSha256: hashA,
+      role: "GOVERNANCE" as const,
+      authorityLayer: "P3" as const,
+      unifiedDiff: "--- a/docs/requirements.md\n+++ b/docs/requirements.md\n@@ -1 +1 @@\n-old\n+new\n",
+      rationale: "Persist the answered decision",
+    };
+    expect(stageProviderBatchRejectionCode(run, [started], [proposal, completion]))
+      .toBe("PROPOSAL_WITH_CONTROL");
+
+    const answer = RunEventSchema.parse({
+      id: `event_${uuidD}`,
+      runId: run.id,
+      sequence: 3,
+      occurredAt: "2026-11-11T03:30:02.000Z",
+      event: {
+        tag: "HUMAN_INPUT_RECEIVED",
+        requestEventId: request.id,
+        text: "Use the canonical P3 owner.",
+      },
+    });
+    const proposalEvent = RunEventSchema.parse({
+      id: "event_55555555-5555-4555-8555-555555555555",
+      runId: run.id,
+      sequence: 4,
+      occurredAt: "2026-11-11T03:30:03.000Z",
+      event: proposal,
+    });
+    const adoption = RunEventSchema.parse({
+      id: "event_66666666-6666-4666-8666-666666666666",
+      runId: run.id,
+      sequence: 5,
+      occurredAt: "2026-11-11T03:30:04.000Z",
+      event: {
+        tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+        proposalEventId: proposalEvent.id,
+      },
+    });
+    const adopted = RunEventSchema.parse({
+      id: "event_77777777-7777-4777-8777-777777777777",
+      runId: run.id,
+      sequence: 6,
+      occurredAt: "2026-11-11T03:30:05.000Z",
+      event: {
+        tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+        proposalEventId: proposalEvent.id,
+        disposition: "ADOPTED",
+        adoptedArtifactRefId: `artifact_${uuidA}`,
+      },
+    });
+    const continuation = RunEventSchema.parse({
+      id: "event_88888888-8888-4888-8888-888888888888",
+      runId: run.id,
+      sequence: 7,
+      occurredAt: "2026-11-11T03:30:06.000Z",
+      event: {
+        tag: "HUMAN_INPUT_RECEIVED",
+        requestEventId: null,
+        text: "Continue after adoption.",
+      },
+    });
+    const adoptedHistory = [started, request, answer, proposalEvent, adoption, adopted, continuation];
+    expect(durableDecisionCompletionIsAdmitted(run, adoptedHistory)).toBe(true);
+    expect(() => validateStageProviderTurn(run, adoptedHistory, [completion])).toThrow();
+    expect(() => validateStageProviderTurn(run, adoptedHistory, [message, completion])).not.toThrow();
+  });
+
   it("returns adopted R3 artifacts to R3 even when they are P7 material", () => {
     expect(artifactReturnOwner({
       role: "R3",
@@ -1138,6 +1346,10 @@ describe("functional lifecycle and execution policy", () => {
           tag: "STAGE_COMPLETED",
           completion: { stage: "R2", outcome: "ACCEPTED" },
           artifactRefIds: [],
+        }, {
+          tag: "AGENT_MESSAGE_FINAL",
+          text: "The current decision is complete.",
+          evidence: [],
         }],
       )
     ).not.toThrow();
@@ -1422,6 +1634,74 @@ describe("functional lifecycle and execution policy", () => {
     expect(providerEventIsAdmitted("REVIEWER", { tag: "TASK_ALREADY_SATISFIED", summary: "already correct" })).toBe(false);
     expect(providerEventIsAdmitted("REVIEWER", { tag: "REVIEW_FAILED", classification: "REVIEW_FAILURE", summary: "", evidence: [] })).toBe(true);
     expect(providerEventIsAdmitted("REVIEWER", { tag: "VALIDATION_PASSED", stage: "V4", evidence: [] })).toBe(false);
+  });
+
+  it("U2-P06-EXECUTION-POLICY", () => {
+    expect([...stageProviderTags].sort()).toEqual([
+      "AGENT_MESSAGE_FINAL",
+      "ARTIFACT_PROPOSAL_CREATED",
+      "HUMAN_INPUT_REQUESTED",
+      "OBSERVATION_RECORDED",
+      "STAGE_BLOCKED",
+      "STAGE_COMPLETED",
+    ]);
+    expect([...builderProviderTags].sort()).toEqual([
+      "AGENT_MESSAGE_FINAL",
+      "GATE_CHECKPOINT_REQUESTED",
+      "OBSERVATION_RECORDED",
+      "STAGE_BLOCKED",
+      "TASK_ALREADY_SATISFIED",
+    ]);
+    expect([...reviewerProviderTags].sort()).toEqual([
+      "OBSERVATION_RECORDED",
+      "REVIEW_FAILED",
+      "REVIEW_PASSED",
+    ]);
+    expect([...remediatorProviderTags].sort()).toEqual([
+      "AGENT_MESSAGE_FINAL",
+      "OBSERVATION_RECORDED",
+      "STAGE_BLOCKED",
+    ]);
+
+    expect(providerEventIsAdmitted("BUILDER", { tag: "TASK_ALREADY_SATISFIED", summary: "already correct" }))
+      .toBe(true);
+    expect(providerEventIsAdmitted("REVIEWER", { tag: "TASK_ALREADY_SATISFIED", summary: "already correct" }))
+      .toBe(false);
+    expect(providerEventIsAdmitted("REMEDIATOR", { tag: "GATE_CHECKPOINT_REQUESTED", gateId: "test" }))
+      .toBe(false);
+    expect(providerEventIsAdmitted("BUILDER", { tag: "STAGE_BLOCKED", reason: "wrong owner", owningStage: "PLAN" }))
+      .toBe(false);
+
+    const taskA = `task_${uuidA}` as ExecutionTaskId;
+    const taskB = `task_${uuidB}` as ExecutionTaskId;
+    const taskC = `task_${uuidC}` as ExecutionTaskId;
+    const taskD = `task_${uuidD}` as ExecutionTaskId;
+    expect(executionCapacityAvailable([taskA, taskB], [taskB, taskC])).toBe(true);
+    expect(executionCapacityAvailable([taskA, taskB, taskC], [taskD])).toBe(false);
+
+    const firstLoss = baseRun({
+      status: "FAILED",
+      terminalClassification: "PROVIDER_FAILURE",
+      endedAt: "2026-11-11T03:31:00.000Z",
+    });
+    const key = { executionTaskId: taskA, role: "BUILDER" as const, triggerEventId: null };
+    expect(decideOperationalRecovery([firstLoss], key)).toBe("REPLACE");
+    const secondLoss = baseRun({
+      id: `run_${uuidB}`,
+      attempt: 2,
+      status: "FAILED",
+      terminalClassification: "COORDINATOR_INTERRUPTED",
+      endedAt: "2026-11-11T03:32:00.000Z",
+    });
+    expect(decideOperationalRecovery([firstLoss, secondLoss], key)).toBe("BLOCK");
+
+    const blocked = baseTask(taskA, "BLOCKED");
+    const independent = baseTask(taskB, "TODO");
+    const dependent = baseTask(taskC, "TODO", [blocked.id]);
+    expect(executionAggregateIsBlocked([blocked, independent])).toBe(false);
+    expect(executionAggregateIsBlocked([blocked, dependent])).toBe(true);
+    expect(executionAggregateIsBlocked([{ ...blocked, state: "CANDIDATE_DONE" }, dependent])).toBe(false);
+    expect(executionTaskIsEligible(dependent, [blocked, dependent])).toBe(false);
   });
 
   it("admits exactly one terminal checkpoint request only for BUILDER", () => {

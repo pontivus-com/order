@@ -49,6 +49,7 @@ import {
   RunModeSchema,
   Sha256Schema,
   WorkItemIdSchema,
+  WorkItemSourceDiagnosticsSchema,
 } from "../core/contracts.ts";
 import { readOrderConfig } from "../shell/config.ts";
 import {
@@ -802,10 +803,10 @@ const routeApi = async (
   }
 
   if (request.method === "GET" && url.pathname === "/api/work-item-sources/diagnostics") {
-    return jsonResponse(await getWorkItemSourceDiagnostics(
+    return jsonResponse(WorkItemSourceDiagnosticsSchema.parse(await getWorkItemSourceDiagnostics(
       runtime,
       await readyRepositoryRoots(runtime.config),
-    ));
+    )));
   }
 
   if (request.method === "POST" && url.pathname === "/api/work-item-sources/reconcile") {

@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Implement the first integrated 0.6.0 remediation slice: strict source-settlement diagnostics and HTTP/read-only diagnostic boundaries, stage-completion rationale admission, measured Workbench containment/layout corrections, and focused core verification cases. Release impact: patch; target: `release/v0.6.0`; remaining UAT implementation, exact-candidate verification and installed qualification are outstanding.
+
 - Specify integrated December 1 UAT and F01–F06 remediation: proposal/dialogue and workflow progression, visual/Settings corrections, concurrent task and recovery ownership, retained authority/method/model custody, signed-context selection and migration isolation. Allocate exact-case regression, actual installed and matched qualification proof. Consolidate current implementation and verification instructions in the integrated PLAN; preserve signed history. Release impact: patch; target: `release/v0.6.0`; no completed implementation or test PASS claimed.
 
 - Remove elapsed-time pass conditions from test cases and the required-case runner: cases prove their propositions or fail, with no per-case timeout arguments or runner timeout field; the remaining web-server timeout is fixture provisioning only. Exclude mutable task state from ordinary execution context identity so admission and reconstruction hash the same immutable signed task.

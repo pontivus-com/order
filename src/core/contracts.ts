@@ -542,6 +542,7 @@ export const WorkItemSourceDiagnosticCodeSchema = z.enum([
   "MISSING_SOURCE",
   "COMPLETED_SOURCE_CHANGED",
   "COMPLETED_SOURCE_MISSING",
+  "SOURCE_SETTLEMENT_REQUIRED",
 ]);
 
 export const WorkItemSourceDiagnosticSchema = z.strictObject({
@@ -550,6 +551,14 @@ export const WorkItemSourceDiagnosticSchema = z.strictObject({
   workItemId: WorkItemIdSchema.nullable(),
   code: WorkItemSourceDiagnosticCodeSchema,
   detail: z.string().min(1),
+}).superRefine((value, ctx) => {
+  if (value.code === "SOURCE_SETTLEMENT_REQUIRED" &&
+      (value.path === null || value.workItemId === null)) {
+    ctx.addIssue({
+      code: "custom",
+      message: "source settlement requires exact path and WorkItem identity",
+    });
+  }
 });
 
 export const UpstreamReturnStageSchema = z.enum([
@@ -599,13 +608,31 @@ export const OrderHttpErrorSchema = z.strictObject({
       message: "stale authority and source diagnostic recovery owners are mutually exclusive",
     });
   }
+  if (value.sourceDiagnostic?.code === "SOURCE_SETTLEMENT_REQUIRED" &&
+      (value.code !== "WORK_ITEM_SOURCE_CONFLICT" || value.staleAuthorityOwner !== null)) {
+    ctx.addIssue({
+      code: "custom",
+      message: "source settlement requires the source-conflict error boundary",
+    });
+  }
 });
+
+export const WorkItemSourceDiagnosticsSchema = z.array(WorkItemSourceDiagnosticSchema)
+  .readonly()
+  .superRefine((values, ctx) => {
+    if (values.some((value) => value.code === "SOURCE_SETTLEMENT_REQUIRED")) {
+      ctx.addIssue({
+        code: "custom",
+        message: "source settlement is a command-only diagnostic",
+      });
+    }
+  });
 
 export const WorkItemSourceReconciliationSchema = z.strictObject({
   registered: z.array(WorkItemIdSchema).readonly(),
   updated: z.array(WorkItemIdSchema).readonly(),
   unchanged: z.array(WorkItemIdSchema).readonly(),
-  diagnostics: z.array(WorkItemSourceDiagnosticSchema).readonly(),
+  diagnostics: WorkItemSourceDiagnosticsSchema,
 });
 
 export type WorkItemKind = z.infer<typeof WorkItemKindSchema>;
@@ -635,6 +662,7 @@ export type CreateWorkItemSource = Readonly<z.infer<typeof CreateWorkItemSourceS
 export type WorkItemSchemaCatalogEntry = Readonly<z.infer<typeof WorkItemSchemaCatalogEntrySchema>>;
 export type WorkItemSourceDiagnosticCode = z.infer<typeof WorkItemSourceDiagnosticCodeSchema>;
 export type WorkItemSourceDiagnostic = Readonly<z.infer<typeof WorkItemSourceDiagnosticSchema>>;
+export type WorkItemSourceDiagnostics = Readonly<z.infer<typeof WorkItemSourceDiagnosticsSchema>>;
 export type WorkItemSourceReconciliation = Readonly<z.infer<typeof WorkItemSourceReconciliationSchema>>;
 
 export const WorkStageSchema = z.enum([

@@ -814,6 +814,15 @@ export const validateStageProviderTurn = (
   }
   if (
     payloads.some((payload) => payload.tag === "STAGE_COMPLETED") &&
+    (payloads.filter((payload) => payload.tag === "AGENT_MESSAGE_FINAL").length !== 1 ||
+      payloads.find((payload) => payload.tag === "AGENT_MESSAGE_FINAL")?.text.trim().length === 0)
+  ) {
+    throw new TypeError(
+      "STAGE_COMPLETED requires one non-blank final-message rationale",
+    );
+  }
+  if (
+    payloads.some((payload) => payload.tag === "STAGE_COMPLETED") &&
     !durableDecisionCompletionIsAdmitted(run, priorEvents)
   ) {
     throw new TypeError(

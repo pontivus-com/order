@@ -51,7 +51,7 @@ import {
   WorkItemDocumentationGitStatusSchema,
   WorkItemSchema,
   WorkItemSchemaCatalogEntrySchema,
-  WorkItemSourceDiagnosticSchema,
+  WorkItemSourceDiagnosticsSchema,
   WorkItemSourceReconciliationSchema,
   WorkItemSourceSnapshotSchema,
   type AgentInstructionsPut,
@@ -188,7 +188,7 @@ export const listProjects = async (): Promise<readonly ProjectManifest[]> =>
   ProjectManifestSchema.array().parse(await json("/api/projects"));
 
 export const listWorkItemSourceDiagnostics = async (): Promise<readonly WorkItemSourceDiagnostic[]> =>
-  WorkItemSourceDiagnosticSchema.array().parse(await json("/api/work-item-sources/diagnostics"));
+  WorkItemSourceDiagnosticsSchema.parse(await json("/api/work-item-sources/diagnostics"));
 
 export const reconcileWorkItemSources = async (): Promise<WorkItemSourceReconciliation> =>
   WorkItemSourceReconciliationSchema.parse(await json(

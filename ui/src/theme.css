@@ -692,10 +692,12 @@
 }
 .order-workbench-resource-detail {
   display: block;
+  min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 .order-workbench-review-decisions {
+  min-width: 0;
   position: sticky;
   inset-block-end: 0;
   z-index: 1;
@@ -793,6 +795,7 @@
 .order-workbench-timeline-list {
   border: 1px solid var(--color-border-emphasized);
   border-radius: var(--radius-container);
+  min-width: 0;
 }
 .order-workbench-master-detail-constrained {
   height: 100%;
@@ -811,13 +814,16 @@
 }
 
 .order-workbench-context-panel {
+  min-width: 0;
   min-height: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--spacing-3);
   padding: var(--spacing-3);
 }
 .order-workbench-context-header {
+  min-width: 0;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -838,6 +844,7 @@
 .order-workbench-context-selected {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-3);
 }
 
@@ -866,9 +873,15 @@
 .order-workbench-status[data-tone="info"] { color: var(--color-text-info); }
 
 .order-workbench-timeline-description {
+  min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-1);
   color: var(--color-text-secondary);
+}
+.order-workbench-timeline-description > *,
+.order-workbench-resource-list > li {
+  min-width: 0;
 }
 
 .order-state {
@@ -1083,7 +1096,7 @@
 .order-activity-technical>div{min-width:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--spacing-2);align-items:start}
 .order-activity-technical dt{font-weight:700}
 .order-activity-technical dd{min-width:0;margin:0;overflow-wrap:anywhere}
-.order-proposal-decisions{margin-inline-start:auto;display:flex;align-items:center;gap:var(--spacing-2)}
+.order-proposal-decisions{min-width:0;max-width:100%;margin-inline-start:auto;display:flex;align-items:center;justify-content:flex-end;gap:var(--spacing-2);flex-wrap:wrap}
 .order-workflow-event-history,.order-workflow-event-technical{min-width:0;display:grid;gap:var(--spacing-2)}
 .order-workflow-event-technical pre{max-width:100%;overflow:auto;font-family:var(--font-family-code);font-size:var(--order-font-size-technical-xs)}
 
