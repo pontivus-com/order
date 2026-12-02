@@ -1,6 +1,6 @@
 # December 1 UAT — transition guard and causal recovery investigation
 
-**Evidence revision:** current review at branch HEAD `aa29fd54723f225b44f1cef4420c07dbe8faefdd` on release/v0.6.0; product source remains pinned to report baseline `e1042ec3c61cf91725a83403af1beba5a0cc69a1`. [Coverage audit](coverage-audit.md) owns E01–E44, C01–C10 and proof dispositions; [plan](../implementation-plan.md) governs admission. This review owns guard evidence and source counterexamples. Integrated candidate design resides in existing proposed functional/technical passages; neither establishes independent acceptance or executable PASS.
+**Evidence revision:** current review at branch HEAD `aa29fd54723f225b44f1cef4420c07dbe8faefdd` on release/v0.6.0; product source remains pinned to report baseline `e1042ec3c61cf91725a83403af1beba5a0cc69a1`. [Coverage audit](coverage-audit.md) owns findings and C01–C10 and proof dispositions; [plan](../implementation-plan.md) governs admission. This review owns guard evidence and source counterexamples. Integrated candidate design resides in existing proposed functional/technical passages; neither establishes independent acceptance or executable PASS.
 
 ## 1. Exact mutation ingress crosswalk
 
@@ -125,7 +125,7 @@ R2 owns functional dispositions; DESIGN owns realization; PLAN §§2–5 own imp
 
 Apply the repository's [AGENTS.md](https://github.com/pontivus-com/order/blob/b86fd0a81b859d616da19e8157c4ce78a40557e2/AGENTS.md) canonicality and editing rules. For each affected behavioral boundary, trace authority → producer → canonical carrier → consumer → effect → durable reaction → observable successor. Examine actual source and case bodies, not names or earlier closure claims. Separate observed facts, demonstrated contradictions, inferred risks and untested capability. Record the exact revision, source locator, counterexample or reasoning, material limits and affected owning passage. Where facts are uncertain, establish the decisive evidence before selecting a correction.
 
-Use the existing C01–C10 inventory and E01–E44 findings as the finite review surface. Check each applicable edge and its composition with adjacent edges: normal progression, rejection, cancellation, stale ownership, recovery, interruption, concurrency, information continuity and terminal outcomes. Establish the legitimate outcome or explicit prerequisite for each reachable condition; do not invent a transition merely to make a table exhaustive. Inspect cross-cutting entry points, state/identity boundaries and canonical projections even where no original UAT observation exists, but keep corrections within the demonstrated remediation scope.
+Use the existing C01–C10 inventory and current findings in coverage audit §1 as the finite review surface. Check each applicable edge and its composition with adjacent edges: normal progression, rejection, cancellation, stale ownership, recovery, interruption, concurrency, information continuity and terminal outcomes. Establish the legitimate outcome or explicit prerequisite for each reachable condition; do not invent a transition merely to make a table exhaustive. Inspect cross-cutting entry points, state/identity boundaries and canonical projections even where no original UAT observation exists, but keep corrections within the demonstrated remediation scope.
 
 ### A01 Terminal-stage recovery
 
