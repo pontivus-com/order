@@ -2284,7 +2284,7 @@ Pre-v3 lifecycle ArtifactRefs retain their recorded paths as immutable history. 
 
 ### 32.3 WorkItem source diagnostics
 
-`WorkItemSourceDiagnostic` adds required project identity because the same repository-relative path may occur in multiple configured projects:
+`WorkItemSourceDiagnostic` adds required project identity because the same repository-relative path may occur in multiple configured projects. The current `WorkItemSourceDiagnosticCodeSchema` also admits `SOURCE_SETTLEMENT_REQUIRED` for the command-scoped publication/settlement conflict defined in §34.5; this is not an invalid-source classification or a persisted lifecycle state:
 
 ```ts
 const WorkItemSourceDiagnosticSchema = z.strictObject({
@@ -2320,7 +2320,7 @@ There is no productive `moved` outcome in v3. A source outside the computed dete
 
 After a valid source is established, Order inspects only the five deterministic lifecycle-document paths for that WorkItem. A present regular file is hashed and materialized/reused as an ArtifactRef for the corresponding role. `gitCommit` is current `HEAD` only when the working-tree bytes equal that exact `HEAD` blob; otherwise it is `null`. Discovery records no conformance/dependency edges and emits no stage-completion event. On a fresh runtime projection the WorkItem remains IDEA until the normal lifecycle revalidates those drafts.
 
-Browser/source creation writes exactly the computed `SOURCE` path; it never accepts a caller-supplied source path.
+Browser/source creation writes exactly the computed `SOURCE` path, never a caller-supplied path. After resolving the project, generate one identity and recheck the current configured repository, manifest/root, concerns and any linked-parent admission under the shared root/target mutation exclusion before creating anything. Publish the complete regular file exclusively (no overwrite), synchronize and verify exact bytes and identity before registering IDEA/ACTIVE. If publication is proved but projection settlement fails, retry only the exact existing registration/settlement under that guard, accepting an already committed identical projection; never delete the source or regenerate its id. If the effect or settlement cannot be proved, use §34.5 `SOURCE_SETTLEMENT_REQUIRED`; ordinary explicit/startup reconciliation under the current root law registers the same durable source, without replaying Create. A proved pre-publication refusal has no source/projection effect. Shared durable-integrity uncertainty follows §21. No new request-replay contract is implied.
 
 
 ### 32.4 OrderConfig v3
@@ -2937,9 +2937,9 @@ Admission requires:
 - current canonical `WorkItem.archived === expectedArchived`;
 - `archived !== expectedArchived`;
 - no Run for that WorkItem has status `RUNNING` or `WAITING_FOR_INPUT`;
-- WorkItem stage is not `EXECUTION`.
+- WorkItem stage is neither `EXECUTION` nor `AWAITING_ACCEPTANCE`.
 
-For archive, the shell exclusively creates the exact marker and read-back verifies it. For restore, it removes only that exact validated regular marker. The daemon then refreshes the projection and returns the same WorkItem id/stage/status/outcome with only `archived` changed.
+Under the shared root/target and WorkItem mutation exclusion, recheck persisted identity, stage, Run exclusion, unchanged admitted source and exact marker/expected flag immediately before effect. For archive, exclusively publish the complete marker; for restore, remove only the exact validated marker. Synchronize the containing directory and prove marker presence/bytes or absence respectively before settling the archive projection. Return the same WorkItem with only `archived` changed after exact settlement. On post-effect failure retry only that marker projection settlement against the proved marker and current persisted identity, accepting an already committed identical projection. Do not repeat or reverse the marker effect. Unproved publication/settlement uses §34.5 `SOURCE_SETTLEMENT_REQUIRED`; explicit/startup reconciliation derives the flag from the valid marker independently of source revision. Independent source drift remains subject to ordinary source law, not an archive-induced lifecycle change.
 
 No lifecycle transition or source/artifact mutation occurs.
 
@@ -3026,7 +3026,7 @@ Status classification is:
 - **409** — optimistic concurrency, source-boundary, lifecycle/current-state or other known operation conflict;
 - **500** — unexpected daemon defect.
 
-A source-boundary 409 sets `sourceDiagnostic` to the exact diagnostic and `staleAuthorityOwner = null`.
+A source-boundary 409 uses `WORK_ITEM_SOURCE_CONFLICT`, sets `sourceDiagnostic` to the exact diagnostic and `staleAuthorityOwner = null`. For unresolved creation or archive/restore publication/settlement (§§32.3/34.3), the diagnostic code is `SOURCE_SETTLEMENT_REQUIRED` with non-null generated/existing WorkItem id, project id and deterministic SOURCE path (not the marker path); detail reports the actual safe failure and proved effect facts, without implying rejection or success. Consumers invoke existing explicit reconciliation, not another Create/archive/restore or message parsing. This diagnostic is command-scoped, not a new durable record. Ordinary source diagnostics and shared integrity failures retain their existing classification.
 
 A known approval/material-currentness conflict uses `code = "STALE_AUTHORITY"`, `sourceDiagnostic = null`, and sets `staleAuthorityOwner` to the exact earliest canonical upstream owner in `R1 | R2 | DESIGN | PLAN | R3`. `STALE_AUTHORITY` requires a non-null owner; every other error code requires `staleAuthorityOwner = null`. Consumers use this field to derive `MaterialCurrentness.STALE(owner)`; parsing `message` for workflow semantics is forbidden.
 

@@ -564,6 +564,8 @@ Source/title/body and lifecycle-artifact Save:
 
 IDEA Work request Save remains IDEA. Progressed source mutation returns to R1. Lifecycle-artifact Save returns to the already-reached artifact owner.
 
+Creation and archive/restore consume P6 §§32.3/34.3/34.5 at their existing command and feedback owners. A settlement-required response keeps the submitted identity and form/confirmation context, suppresses repeat mutation and exposes explicit source reconciliation; refresh active and archived queue, diagnostics, relevant source/selected-WorkItem and readiness observations. Only a coherent observation of the exact affected identity permits success navigation or the next lawful action. An unconfirmed transport outcome is not proof of refusal; refresh/reconcile before deliberately starting another creation, without claiming request-level idempotence. No read-side reconciliation.
+
 ### 5.8 Sign-off and resume
 
 Sign-off is the only AWAITING_SIGNOFF -> EXECUTION command and executes under the per-WorkItem operator-mutation guard.
