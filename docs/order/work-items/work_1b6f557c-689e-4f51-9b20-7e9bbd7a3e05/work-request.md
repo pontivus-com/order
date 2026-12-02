@@ -20,7 +20,7 @@
 
 ## Requested outcome
 
-Operator-requested factory capability: parallel implementation remains an intended 0.6.0 outcome. Reassess F01–F06 against the replacement product direction in the integration boundary below; the prior design is evidence, not a preservation requirement.
+Operator direction (2026-11-30): establish parallel implementation as a mandatory foundational addition to the official Order 0.6.0 implementation scope. Retain the separate WorkItem's functional requirements and technical design; delivery follows the integrated route below.
 
 Order must efficiently execute multiple approved implementation plans at the same time, and multiple independently executable tasks within each plan at the same time. Both dimensions must operate together, including across configured projects and, where safe, multiple WorkItems against the same repository. The intended outcome is correct, fast implementation and targeted remediation of approved work with minimum sufficient token expenditure; implementation must not itself become the bottleneck. Correctness, approved authority, traceability and evidence must not be traded for speed.
 
@@ -32,7 +32,7 @@ The original 0.6.0 campaign is [work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21](../wo
 
 ### Integrated implementation and release boundary
 
-Operator direction (2026-12-02): withdraw the integrated F01–F06/UAT remediation implementation route and reassess 0.6.0 around the software-factory product intent. Replace the primary task-list overview with a cross-repository engineering Kanban board of WorkItems, visibly identifying each owning repository. Category-specific workflow lanes determine the working context; opening a card presents the relevant workflow-step detail view. Reuse existing step-specific screens, document/dialogue/review compositions and execution monitoring where they satisfy the revised intent; simplify their lifecycle-dependent controls rather than redesigning the entire workbench. The operator controls lane placement except for explicitly delegated automation. Cross-repository visibility does not change project authority or execution isolation. One explicit implementation authorization initiates unattended specification-bound implementation, test execution, independent QA and bounded repair iterations. Efficient use of agent context, tokens and execution capacity is a primary objective. OpenCode is the initial integration; other coding-agent CLIs are future integration candidates, not required new providers for this change. Reduce or delete lifecycle machinery that makes semantic progression decisions on the operator's behalf; preserve technical integrity, exact authority and evidence, independent verification and explicit human acceptance. The [original campaign WorkItem](../work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/work-request.md) owns the replacement change package; reconcile P2–P7 and its frozen campaign/fitness boundary before any new execution authorization. The [former integrated PLAN](../work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-2026-12-01/implementation-plan.md) is investigation and proposed-solution evidence only. Preserve signed artifacts and historical pins. No production mutation, resumed remediation or public release is authorized by this direction.
+Operator direction (2026-12-02): implement and verify F01–F06 and the December 1 UAT remediation together. The earlier sequential predecessor-acceptance and historical combined-application benchmark prerequisites are superseded. Use the [integrated implementation plan](../work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-2026-12-01/implementation-plan.md) as the sole execution, scope and verification owner on `release/v0.6.0` under GW-DOC-PUBLIC-REPOSITORY-DELIVERY. Preserve the original signed artifacts, retained authority and substantive acceptance obligations. Do not manufacture a native Approval or claim predecessor acceptance. Public release requires the applicable exact integrated verification, installation and human acceptance.
 
 ### Functional outcome boundary to resolve in R2
 
@@ -40,11 +40,11 @@ Operator direction (2026-11-30): require application-wide best-practice workflow
 
 ### Design and evidence owners
 
-[R1](research.md), [R2](requirements.md), [DESIGN](solution-design.md) and [PLAN](implementation-plan.md) retain the evidence and prior F01–F06 dispositions for reassessment under the integration boundary above.
+[R1](research.md) retains revision-bound evidence; [R2](requirements.md) and [DESIGN](solution-design.md) own F01–F06 outcomes and realization. The [earlier PLAN](implementation-plan.md) retains A01–A05 traceability only; the integrated PLAN owns current implementation and testing.
 
 ## Constraints/non-goals
 
-Apply `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` and `GW-DOC-MINIMUM-CHANGE-V1` under the integration boundary above; preserve historical exact authority. Do not infer replacement R2/DESIGN semantics from this intake.
+Apply `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-MINIMUM-CHANGE-V1` within the integrated release boundary. No public release or version change is authorized here. R2 owns functional exclusions; DESIGN owns technical alternatives.
 
 ## Evidence/references
 
