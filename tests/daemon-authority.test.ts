@@ -447,8 +447,8 @@ describe("daemon control plane", () => {
       },
       {
         repositoryPath: "docs/requirements/lifecycle-context.md",
-        ref: "GW-DOC-LIFECYCLE-CONTEXT-V3",
-        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V4",
+        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V4",
       },
       {
         repositoryPath: "docs/requirements/work-lifecycle.v1.md",
@@ -480,8 +480,8 @@ describe("daemon control plane", () => {
       },
       {
         repositoryPath: "docs/requirements/lifecycle-context.md",
-        ref: "GW-DOC-LIFECYCLE-CONTEXT-V3",
-        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V3",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V4",
+        ownerVersion: "GW-DOC-LIFECYCLE-CONTEXT-V4",
       },
       {
         repositoryPath: "docs/requirements/work-lifecycle.v1.md",
@@ -680,7 +680,7 @@ describe("daemon control plane", () => {
     // mapping neither refuses Start Research nor changes the material.
     const catalogMaterial = [
       { repositoryPath: "docs/requirements/lifecycle-context.v2.md", ref: "GW-DOC-LIFECYCLE-CONTEXT-V2" },
-      { repositoryPath: "docs/requirements/lifecycle-context.md", ref: "GW-DOC-LIFECYCLE-CONTEXT-V3" },
+      { repositoryPath: "docs/requirements/lifecycle-context.md", ref: "GW-DOC-LIFECYCLE-CONTEXT-V4" },
       { repositoryPath: "docs/requirements/work-lifecycle.v1.md", ref: "GW-DOC-WORK-LIFECYCLE-V1" },
     ];
     expect(output.withProjectMappingStale).toBeNull();
@@ -1408,6 +1408,67 @@ describe("daemon control plane", () => {
     expect(output.replayed).toBe(output.expected);
   });
 
+  it("preserves V3 range identity and rejects a mismatched retained lifecycle owner", () => {
+    const output = bunEval(`
+      const selection = await import("./src/core/authority-selection.ts");
+      const fs = await import("node:fs");
+      const prefix = "GW-DOC-LIFECYCLE-CONTEXT";
+      const old = fs.readFileSync("docs/requirements/lifecycle-context.v3.md");
+      const current = fs.readFileSync("docs/requirements/lifecycle-context.md");
+      const legacy = selection.selectOrderAuthorityRanges(prefix + "-V3", old);
+      const stable = selection.selectOrderAuthorityRanges(prefix, old, prefix + "-V3");
+      const v4 = selection.selectOrderAuthorityRanges(prefix, current, prefix + "-V4");
+      let refused = false;
+      try { selection.selectOrderAuthorityRanges(prefix + "-V4", old, prefix + "-V3"); }
+      catch { refused = true; }
+      console.log(JSON.stringify({
+        retained: JSON.stringify(legacy) === JSON.stringify(stable),
+        current: JSON.stringify(v4) !== JSON.stringify(legacy),
+        refused,
+      }));
+    `);
+    expect(output).toEqual({ retained: true, current: true, refused: true });
+  });
+
+  it("rejects an incomplete signed baseline concern expansion even when one member matches", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-v4-pattern-");
+    mkdirSync(join(repository, "docs", "concern"), { recursive: true });
+    writeFileSync(join(repository, "docs", "concern", "a.md"), "# A\n");
+    writeFileSync(join(repository, "docs", "concern", "b.md"), "# B\n");
+    const manifest = fixtureManifest.replace('authority = ["AGENTS.md"]',
+      'authority = ["AGENTS.md", "docs/concern/*.md"]');
+    expect(manifest).not.toBe(fixtureManifest);
+    writeFileSync(join(repository, "pontivus-order.toml"), manifest);
+    runGit(repository, "add", ".");
+    runGit(repository, "commit", "-m", "signed concern pattern fixture");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const task = (await coord.listExecutionTasks(runtime, work))[0];
+      const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
+      const closure = await authority.verifyApprovalClosureBytes(runtime, approval);
+      const {manifest} = await authority.signedManifestForClosure(runtime, approval, closure);
+      const tree = await repo.enumerateCommittedTree(repositoryRoot, approval.baselineCommit);
+      const incomplete = {...closure, material: closure.material.filter(
+        value => value.repositoryPath !== "docs/concern/b.md")};
+      let error = null;
+      try {
+        authority.selectSignedExecutionPromptMaterial({
+          workItemId: work, closure: incomplete, manifest, task,
+          v4: {authority: context.authority, declarations: [], baselineTree: tree, tasks: [task]},
+        });
+      } catch (caught) { error = caught instanceof Error ? caught.message : String(caught); }
+      console.log(JSON.stringify({
+        selected: context.promptArtifacts.filter(value => value.repositoryPath.startsWith("docs/concern/"))
+          .map(value => value.repositoryPath).sort(),
+        error,
+      }));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state)) as { selected: string[]; error: string | null };
+    expect(output.selected).toEqual(["docs/concern/a.md", "docs/concern/b.md"]);
+    expect(output.error).toContain("signed pattern member absent or ambiguous: docs/concern/b.md");
+  });
+
   it("narrows retained Order authority by baseline-resolved ranges in execution context", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-order-ranges-");
@@ -1424,7 +1485,7 @@ describe("daemon control plane", () => {
       const reprojected = selected.every((artifact) => {
         const source = artifact.orderSource;
         const bytes = custody.readRetainedOrderAuthority(runtime.stateRoot, artifact);
-        const projection = selection.selectOrderAuthorityRanges(source.ref, bytes);
+        const projection = selection.selectOrderAuthorityRanges(source.ref, bytes, source.ownerVersion);
         const ranges = selection.applicableOrderSource({
           repositoryPath: artifact.repositoryPath, authorityLayer: artifact.authorityLayer,
           sha256: artifact.sha256,

@@ -2,7 +2,7 @@
 
 **Status:** Binding design standard
 **Canonical concern ID:** `GW-DOC-LIFECYCLE-CONTEXT`  
-**Versioned concern ID:** `GW-DOC-LIFECYCLE-CONTEXT-V3`  
+**Versioned concern ID:** `GW-DOC-LIFECYCLE-CONTEXT-V4`  
 
 ## 1. Purpose
 
@@ -137,7 +137,7 @@ A prompt cannot compensate for an invalid context package.
 
 ### Interactive stage runs
 
-R1, R2, DESIGN and PLAN may execute as bounded interactive Runs.
+R1, R2, DESIGN, PLAN and R3 may execute as bounded interactive Runs. R3 may propose only its own canonical output; upstream corrections return to the owning stage. A linked continuation retains the exact admitted feedback and output lineage of its owning stage; an independent attempt does not inherit unrelated interaction, proposals or decisions.
 
 Interactive conversation does not become canonical authority.
 
@@ -393,6 +393,8 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 P2 context is included only where materially necessary to interpret the approved task.
 
+Execution context is selected from the verified signed Approval closure and immutable baseline manifest, never the live tree or current catalog. Retain signed lifecycle and other common material, exact inherited and mandatory Order authority, stage declarations and their transitive dependencies, applicable project governance, and the selected task's authority, concern and gate material. Prove complete baseline pattern membership and distinct source origins; omit only material attributable exclusively to other signed tasks. R3 remains the approval root, not a routine prompt member. Bind the ordered source-aware selected projection and immutable task (including exact QA trigger/event identity where applicable) into the context hash; render that same projection. The complete signed closure remains the protection and verification boundary. An exact signed V4 runtime pin selects this interpretation; retained prior pins preserve their original interpretation and cannot be silently upgraded.
+
 **May decide:**
 
 - local implementation mechanics within the signed design and semantic scope;
@@ -514,7 +516,7 @@ A lower stage may become more specific. It may not silently weaken an obligation
 
 Continuous conformance does **not** require a fresh independent agent at every boundary. By default, independent semantic review is mandatory at R3 and post-implementation V4. Earlier stages use deterministic/mechanical checks plus their stage-owned conformance result unless explicit project governance requires an additional independent review.
 
-For R2/DESIGN/PLAN, the productive prompt makes the applicable stage conformance questions explicit before the stage may declare completion. For delivery-schema v2 R2 this includes canonical P3 ownership/disposition, absence of shadow specifications, closure of acceptance/failure/scope semantics and zero unresolved material product/authority decisions. DESIGN proves every material solution decision traces to accepted functional authority. PLAN proves every task traces upward and leaves no material P1-P6 decision to implementation. R3 independently re-evaluates the whole authority topology rather than trusting those earlier stage-owned conclusions.
+For R1/R2/DESIGN/PLAN/R3, the productive prompt makes the applicable stage conformance questions explicit before the stage may declare completion. The current stage owns resolution of each admitted material input and linked feedback item, with a stage-owned rationale and evidence of coverage. An authorized artifact write is required only for a material change; unchanged decisions close without a write under P6 §§12/37.3. R3 independently challenges the evidence of that coverage and does not rewrite upstream output. For delivery-schema v2 R2 this includes canonical P3 ownership/disposition, absence of shadow specifications, closure of acceptance/failure/scope semantics and zero unresolved material product/authority decisions. DESIGN proves every material solution decision traces to accepted functional authority. PLAN proves every task traces upward and leaves no material P1-P6 decision to implementation. R3 independently re-evaluates the whole authority topology rather than trusting those earlier stage-owned conclusions.
 
 ### GW-FR-097-STAGE-CONFORMANCE-OUTPUT-CLOSURE
 

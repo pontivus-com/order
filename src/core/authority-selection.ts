@@ -69,6 +69,12 @@ const lifecycleV3=definition(lifecycle+"-V3","P3",[
   p("Authority applicability is deterministic. Mandatory Order kernel"),
   p("Current material comparison uses the source-aware semantic identity"),
 ]);
+const lifecycleV4=definition(lifecycle+"-V4","P3",[
+  ...lifecycleV3.include,
+  p("R1, R2, DESIGN, PLAN and R3 may execute as bounded interactive Runs."),
+  p("Execution context is selected from the verified signed Approval closure"),
+  p("For R1/R2/DESIGN/PLAN/R3, the productive prompt makes the applicable stage conformance questions explicit"),
+]);
 const technicalV1=definition(technical+"-V1","P4",sections(9,10,11));
 const technicalV2=definition(technical+"-V2","P4",[...sections(9,10,11),sub("35.2"),sub("35.3")]);
 const technicalV3=definition(technical+"-V3","P4",[...sections(12),
@@ -137,7 +143,7 @@ export const orderAuthoritySelectors:Readonly<Record<string,Selection>>={
   "GW-DOC-WORK-LIFECYCLE-V2":workLifecycleCurrent,
   "GW-FR-002-REPRODUCIBLE-AUTHORITY":workLifecycleCurrent,
   "GW-DOC-VALIDATION-STANDARD":validation,"GW-DOC-VALIDATION-STANDARD-V1":validation,
-  [lifecycle]:lifecycleV3,[lifecycle+"-V1"]:lifecycleV1,[lifecycle+"-V2"]:lifecycleV2,[lifecycle+"-V3"]:lifecycleV3,
+  [lifecycle]:lifecycleV4,[lifecycle+"-V1"]:lifecycleV1,[lifecycle+"-V2"]:lifecycleV2,[lifecycle+"-V3"]:lifecycleV3,[lifecycle+"-V4"]:lifecycleV4,
   [technical]:technicalV3,[technical+"-V1"]:technicalV1,[technical+"-V2"]:technicalV2,[technical+"-V3"]:technicalV3,
   [contracts]:contractsV3,[contracts+"-V1"]:contractsV1,[contracts+"-V2"]:contractsV2,[contracts+"-V3"]:contractsV3,
   [sourceBindingRef]:sourceBinding,[authorityDecisionsRef]:authorityDecisions,
@@ -150,18 +156,19 @@ export const orderAuthoritySelectors:Readonly<Record<string,Selection>>={
 };
 
 type AuthorityStage=Extract<WorkStage,"R1"|"R2"|"DESIGN"|"PLAN"|"R3">;
-const commonRuntimeRefs=[defaultOwner,lifecycle+"-V3",sourceBindingRef,productiveAdmissionRef] as const;
+const commonRuntimeRefs=[defaultOwner,lifecycle+"-V4",sourceBindingRef,productiveAdmissionRef] as const;
 const r2RuntimeRefs=[...commonRuntimeRefs,authorityDecisionsRef] as const;
 const designRuntimeRefs=[...r2RuntimeRefs,technical+"-V3"] as const;
 const planRuntimeRefs=[...designRuntimeRefs,signedExecutionRef,"GW-DOC-WORK-LIFECYCLE-V2"] as const;
-const runtimeRefsByStage:Readonly<Record<AuthorityStage,readonly AuthorityRef[]>>={
+const runtimeRefsByStageV4:Readonly<Record<AuthorityStage,readonly AuthorityRef[]>>={
   R1:commonRuntimeRefs,R2:r2RuntimeRefs,DESIGN:designRuntimeRefs,PLAN:planRuntimeRefs,
   R3:[...planRuntimeRefs,candidateAcceptanceRef,"GW-DOC-VALIDATION-STANDARD-V1"],
 };
 export const mandatoryOrderRuntimeRefs = (stage:AuthorityStage):readonly AuthorityRef[] =>
-  runtimeRefsByStage[stage];
+  runtimeRefsByStageV4[stage];
+export const signedV4RuntimeRefs = ():readonly AuthorityRef[] => runtimeRefsByStageV4.R3;
 export const mandatoryOrderInstallationRefs = ():readonly AuthorityRef[] =>
-  [...new Set([...defaultRuleIds,...Object.values(runtimeRefsByStage).flat()])].sort();
+  [...new Set([...defaultRuleIds,...Object.values(runtimeRefsByStageV4).flat()])].sort();
 
 export const coalesceAuthorityRanges = (ranges:readonly Range[]):readonly Range[]=>{
   const merged:[number,number][]=[];
@@ -208,11 +215,13 @@ const subtract = (ranges:readonly Range[],excluded:Range):readonly Range[]=>rang
   return [...(start<a?[[start,a] as const]:[]),...(end>b?[[b,end] as const]:[])];
 });
 
-export const selectOrderAuthorityRanges = (ref:AuthorityRef,bytes:Uint8Array):Readonly<{
+export const selectOrderAuthorityRanges = (ref:AuthorityRef,bytes:Uint8Array,retainedOwnerVersion?:AuthorityRef):Readonly<{
   ranges:readonly Range[];conditional:OrderAuthorityCatalog["entries"][number]["conditional"];
 }>=>{
-  const selected=orderAuthoritySelectors[ref];
-  if(selected===undefined)throw new TypeError("Order reference is not admitted: "+ref);
+  const selectorRef=ref===lifecycle && retainedOwnerVersion===lifecycle+"-V3" ? retainedOwnerVersion : ref;
+  const selected=orderAuthoritySelectors[selectorRef];
+  if(selected===undefined || (retainedOwnerVersion!==undefined && selected.ownerVersion!==retainedOwnerVersion))
+    throw new TypeError("Order reference/owner version is not admitted: "+ref);
   const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
   const ownerLine="**Versioned concern ID:** \x60"+selected.ownerVersion+"\x60";
   if(text.split(/\r?\n/).filter(line=>line.trimEnd()===ownerLine).length!==1)

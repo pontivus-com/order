@@ -130,6 +130,7 @@ import {
   currentApprovalForWorkItem,
   approvalContext,
   approvalContextForRun,
+  signedContextUsesV4,
   observeCurrentCandidateReview,
   requireCurrentAcceptanceIdentity,
   candidateReviewObservationBlocksAdmission,
@@ -173,7 +174,7 @@ export const executionPrompt = async (
     `Order execution role: ${role}`,
     roleInstruction,
     "Return only a JSON array of canonical provider-emittable RunEventPayload values for this role.",
-    `ExecutionTask: ${canonicalJson(context.qa === undefined ? task : immutableTask)}`,
+    `ExecutionTask: ${canonicalJson(context.qa === undefined && !signedContextUsesV4(context.artifacts) ? task : immutableTask)}`,
     context.qa === undefined ? "" : [
       "Exact QA correction trigger: " + context.qa.triggerEventId,
       "Immutable submitted QA events (original report and any preceding failed retest; historical observations are not automatically current evidence):",

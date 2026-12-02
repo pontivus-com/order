@@ -31,6 +31,7 @@ import {
   artifactSemanticIdentityKey,
   canonicalApprovalPackageJson,
   canonicalJson,
+  signedArtifactIdentity,
   normalizeRepositoryPath,
 } from "../core/canonical.ts";
 import {
@@ -92,11 +93,14 @@ import {
 import {
   applicableOrderSource,
   mandatoryOrderRuntimeRefs,
+  signedV4RuntimeRefs,
   selectOrderAuthorityRanges,
 } from "../core/authority-selection.ts";
 import { readCurrentOrderAuthorityCatalog, readCurrentOrderAuthoritySource } from "../shell/authority-catalog.ts";
 import { readArtifactBytes, readRetainedOrderAuthority, retainOrderAuthority, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 import {
+  enumerateCommittedTree,
+  type CommittedTreeEntry,
   readCommittedFile,
   readWorkingTreeFile,
   resolveHeadCommit,
@@ -304,11 +308,28 @@ const signedCriterionResolver = async (
   return ref => signedAuthorityMember(manifest,signed,ref);
 };
 
+// Runtime semantics are pinned by Order-origin versioned membership, not by
+// template references or a same-spelled project binding.
+export const signedContextUsesV4 = (material: readonly ArtifactRef[]): boolean => {
+  const prefix = "GW-DOC-LIFECYCLE-CONTEXT";
+  const pins = material.filter(value => value.orderSource?.ref === prefix + "-V3" ||
+    value.orderSource?.ref === prefix + "-V4");
+  if (pins.length !== 1 || pins[0]!.orderSource!.ref !== pins[0]!.orderSource!.ownerVersion)
+    throw new TypeError("signed execution lifecycle-context runtime pin is absent or ambiguous");
+  return pins[0]!.orderSource!.ref === prefix + "-V4";
+};
+
 export type SignedPromptSelectionInput = Readonly<{
   workItemId: WorkItemId;
   closure: SignedClosure;
   manifest: ProjectManifest;
   task: ExecutionTask;
+  v4?: Readonly<{
+    authority: ResolvedProjectAuthority;
+    declarations: readonly ReturnType<typeof stageArtifactAuthorityRefs>[];
+    baselineTree: readonly CommittedTreeEntry[];
+    tasks: readonly ExecutionTask[];
+  }>;
 }>;
 
 const comparePromptArtifacts = (left: ArtifactRef, right: ArtifactRef): number => {
@@ -332,6 +353,69 @@ export const selectSignedExecutionPromptMaterial = (
   const ordered = [...signed].sort(comparePromptArtifacts);
   const selected: ArtifactRef[] = [];
   const add = (artifact: ArtifactRef): void => { selected.push(artifact); };
+
+  if (input.v4 !== undefined) {
+    const { authority, declarations, baselineTree, tasks } = input.v4;
+    const orderMembers = ordered.filter(value => value.orderSource !== undefined);
+    const replaced = new Set<AuthorityRef>(authority.overrides.map(rule => rule.defaultRuleId));
+    const catalogRefs = orderMembers.map(value => value.orderSource!.ref).filter(ref => !replaced.has(ref));
+    const mandatory = [...signedV4RuntimeRefs(), ...authority.inheritedDefaultRuleIds,
+      ...declarations.flatMap(value => value.mandatory)];
+    const explicit = [...Object.values(manifest.stageAuthorityRefs).flatMap(refs => refs ?? []),
+      ...declarations.flatMap(value => value.explicit)];
+    const projectOnly = [...authority.overrides.map(rule => rule.authorityRef),
+      ...authority.extensions.map(rule => rule.authorityRef), ...declarations.flatMap(value => value.projectOnly)];
+    const common = ordered.filter(value => value.id !== closure.r3.id &&
+      (value.role !== "GOVERNANCE" || value.authorityLayer === "P1"));
+    const patternMembers = (pattern: string, concern: boolean): readonly ArtifactRef[] => {
+      const entries = baselineTree.filter(entry => repositoryPatternMatches(pattern, entry.repositoryPath));
+      if (entries.length === 0) throw new TypeError("signed pattern has no baseline members: " + pattern);
+      return entries.map(entry => {
+        if (entry.type !== "blob" || (entry.mode !== "100644" && entry.mode !== "100755"))
+          throw new TypeError("signed pattern contains nonregular baseline member: " + entry.repositoryPath);
+        const layers = projectAuthorityLayers.filter(layer =>
+          manifest.authority[layer].some(value => repositoryPatternMatches(value, entry.repositoryPath)))
+          .map(authorityLayerForManifestLayer);
+        const members = ordered.filter(value => value.orderSource === undefined &&
+          value.repositoryPath === entry.repositoryPath &&
+          (concern ? value.role === "GOVERNANCE" &&
+            (value.authorityLayer === null ? layers.length === 0 : layers.includes(value.authorityLayer))
+            : value.role === "VERIFICATION_MATERIAL" && value.authorityLayer === null));
+        if (members.length !== 1)
+          throw new TypeError("signed pattern member absent or ambiguous: " + entry.repositoryPath);
+        return members[0]!;
+      });
+    };
+    const selectTask = (candidate: ExecutionTask): ReadonlySet<ArtifactRefId> => {
+      const members = [...common];
+      const refs = resolveSourceAwareAuthorityRefs(authority, catalogRefs, manifest.refDependencies,
+        mandatory, [...explicit, ...candidate.authorityRefs, ...candidate.acceptanceRefs], projectOnly);
+      for (const ref of refs.projectRefs) members.push(resolve(ref));
+      for (const ref of refs.orderRefs) {
+        const matches = orderMembers.filter(value => value.orderSource!.ref === ref);
+        if (matches.length !== 1) throw new TypeError("signed Order reference absent or ambiguous: " + ref);
+        members.push(matches[0]!);
+      }
+      for (const id of candidate.concernIds) {
+        const concern = manifest.concerns[id];
+        if (concern === undefined) throw new TypeError("unresolved signed concern: " + id);
+        for (const pattern of concern.authority) members.push(...patternMembers(pattern, true));
+      }
+      for (const id of candidate.gateIds) {
+        const gate = manifest.verification[id];
+        if (gate === undefined) throw new TypeError("unresolved signed gate: " + id);
+        for (const pattern of gate.materialRefs) members.push(...patternMembers(pattern, false));
+      }
+      return new Set(members.map(value => value.id));
+    };
+    const own = selectTask(task);
+    const siblingOnly = new Set(tasks.filter(candidate => candidate.id !== task.id)
+      .flatMap(candidate => [...selectTask(candidate)]));
+    // Retain unknown provenance conservatively; omit only proved sibling-only
+    // members. This is the single final ordered V4 projection.
+    return deduplicateArtifactsPreservingOrder(ordered.filter(value => value.id !== closure.r3.id &&
+      (own.has(value.id) || !siblingOnly.has(value.id))));
+  }
 
   // Whole signed lifecycle outputs. R3 is the approval root, not injected
   // merely for membership.
@@ -430,7 +514,7 @@ const narrowRetainedOrderAuthority = (
     throw new TypeError("signed Order authority is not an admitted governance member");
   }
   const bytes = readRetainedOrderAuthority(runtime.stateRoot, artifact);
-  const selected = selectOrderAuthorityRanges(source.ref, bytes);
+  const selected = selectOrderAuthorityRanges(source.ref, bytes, source.ownerVersion);
   const projected = applicableOrderSource({
     repositoryPath: artifact.repositoryPath,
     authorityLayer: authorityLayer as "P1" | "P3" | "P4" | "P6",
@@ -784,7 +868,8 @@ const stageTemplateAuthorityRefs = (
 
 const stageArtifactAuthorityRefs = (
   workItem: WorkItem, manifest: ProjectManifest, authority: ResolvedProjectAuthority,
-  artifact: ArtifactRef,
+  artifact: ArtifactRef, bytes: Uint8Array,
+  includeAllPlanTasks = true,
 ): Readonly<{mandatory:readonly AuthorityRef[];explicit:readonly AuthorityRef[];projectOnly:readonly AuthorityRef[]}> => {
   const role=artifact.role;
   if(role!=="R1"&&role!=="R2"&&role!=="DESIGN"&&role!=="PLAN"&&role!=="R3")
@@ -793,14 +878,13 @@ const stageArtifactAuthorityRefs = (
     (workItem.schemaId.endsWith("-v2") &&
       artifact.repositoryPath!==workItemDocumentPath(manifest.workItems.root,workItem.id,role)))
     throw new TypeError("authority declarations require the exact canonical WorkItem output");
-  const bytes=readWorkingTreeFile(workItem.repositoryRoot,artifact.repositoryPath);
   if(sha256(bytes)!==artifact.sha256)throw new TypeError("authority declaration output bytes are stale");
   const markdown=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
   const mandatory=stageTemplateAuthorityRefs(workItem,role);
   const explicit=workItem.schemaId.endsWith("-v2")
     ? stageDocumentAuthorityRefs(workItem.schemaId,role,markdown).filter(ref=>!mandatory.includes(ref))
     : authority.authorityRefs.map(([ref])=>ref).filter(ref=>!mandatory.includes(ref)&&bodyContainsAuthorityRef(markdown,ref));
-  return {mandatory,explicit:[...explicit,...(role==="PLAN"?
+  return {mandatory,explicit:[...explicit,...(role==="PLAN"&&includeAllPlanTasks?
     parseSignedTaskBlockFromPlan(bytes).tasks.flatMap(task=>[...task.acceptanceRefs,...task.authorityRefs]):[])],
     projectOnly:authorityDispositionOwnerRefs(workItem.schemaId,role,markdown)};
 };
@@ -825,7 +909,8 @@ const applicableAuthorityPaths = async (
   if(currentV2&&producingOutput!==null&&producingOutput.role!==stage)
     throw new TypeError("producing output does not belong to the current stage");
   const declarations=[...upstreamArtifacts,...(currentV2&&producingOutput!==null?[producingOutput]:[])]
-    .map(artifact=>stageArtifactAuthorityRefs(workItem,manifest,authority,artifact));
+    .map(artifact=>stageArtifactAuthorityRefs(workItem,manifest,authority,artifact,
+      readWorkingTreeFile(workItem.repositoryRoot,artifact.repositoryPath)));
   const mandatory=[...mandatoryOrderRuntimeRefs(stage),...authority.inheritedDefaultRuleIds,
     ...stageTemplateAuthorityRefs(workItem,stage),...declarations.flatMap(value=>value.mandatory)];
   const explicit=[...(currentV2?manifest.stageAuthorityRefs[stage]??[]:[]),
@@ -1530,14 +1615,27 @@ export const approvalContext = async (
   const retainedOrder = material.filter((artifact) => artifact.orderSource !== undefined);
   // D02.1a: authority identity and payload selection come from the verified
   // baseline manifest and signed members, never from the current tree/catalog.
-  const authority = projectAuthorityForSources(
-    resolveProjectAuthority(
-      manifest,
-      signedAuthoritySources(manifest, signedGov),
-      retainedOrder.map((artifact) => artifact.orderSource!.ref),
-    ),
-    signedGov.map((artifact) => artifact.repositoryPath),
-  );
+  const usesV4 = signedContextUsesV4(material);
+  const baselineTree = usesV4
+    ? await enumerateCommittedTree(validated.workItem.repositoryRoot, approval.baselineCommit) : undefined;
+  const expanded: ExpandedAuthoritySources = baselineTree === undefined
+    ? signedAuthoritySources(manifest, signedGov)
+    : Object.fromEntries(projectAuthorityLayers.map(layer => [layer, baselineTree
+      .filter(entry => entry.type === "blob" && (entry.mode === "100644" || entry.mode === "100755") &&
+        manifest.authority[layer].some(pattern => repositoryPatternMatches(pattern, entry.repositoryPath)))
+      .map(entry => entry.repositoryPath)])) as ExpandedAuthoritySources;
+  const resolvedAuthority = resolveProjectAuthority(manifest, expanded,
+    retainedOrder.map(artifact => artifact.orderSource!.ref));
+  const authority = projectAuthorityForSources(resolvedAuthority, signedGov.map(artifact => artifact.repositoryPath));
+  const v4 = baselineTree === undefined ? undefined : {
+    authority: resolvedAuthority,
+    declarations: await Promise.all([closure.plan, closure.r3, ...closure.material]
+      .filter(artifact => ["R1","R2","DESIGN","PLAN","R3"].includes(artifact.role))
+      .map(async artifact => stageArtifactAuthorityRefs(validated.workItem, manifest, resolvedAuthority, artifact,
+        await readArtifactBytes(runtime.stateRoot, validated.workItem.repositoryRoot, artifact), false))),
+    baselineTree,
+    tasks: await canonicalTasksForApproval(runtime, approval),
+  };
   const narrowedOrder = narrowRetainedOrderAuthority(
     runtime, retainedOrder, authority.inheritedDefaultRuleIds,
   );
@@ -1549,11 +1647,12 @@ export const approvalContext = async (
     closure,
     manifest,
     task,
+    ...(v4 === undefined ? {} : {v4}),
   });
   const selectedIds = new Set(selected.map((artifact) => artifact.id));
   const promptArtifacts = deduplicateArtifactsPreservingOrder([
     ...selected.map((artifact) => narrowedById.get(artifact.id) ?? artifact),
-    ...narrowedOrder.filter((artifact) => !selectedIds.has(artifact.id)),
+    ...(usesV4 ? [] : narrowedOrder.filter((artifact) => !selectedIds.has(artifact.id))),
   ]);
   let qaContext: ResolvedContext["qa"];
   if (qa !== undefined) {
@@ -1603,6 +1702,7 @@ export const approvalContext = async (
       ...(qaContext === undefined ? {} : { triggerEventId: qaContext.triggerEventId, qaEvents: qaContext.events }),
       resolvedAuthority: authority,
       materialArtifacts: sortedMaterialProjection(material),
+      ...(usesV4 ? {promptMaterial: promptArtifacts.map(signedArtifactIdentity)} : {}),
     }),
   );
   return {
