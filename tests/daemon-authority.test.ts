@@ -77,6 +77,48 @@ const forceFreshRunCompletion = (binary: string): string => {
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
+  it("U2-P03-INTENT-PARTIAL-STAGE", () => {
+    const repository = createRepository();
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const rt = await import("./src/shell/runtime.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const root = ${JSON.stringify(repository)};
+      const target = "docs/intent.md";
+      const absolute = path.join(root,target);
+      const before = "# base\\n";
+      const after = "# admitted postimage\\n";
+      fs.writeFileSync(absolute,before,{mode:0o644});
+      const base = rt.sha256Text(before);
+      const patch = "--- a/docs/intent.md\\n+++ b/docs/intent.md\\n@@ -1 +1 @@\\n-# base\\n+# admitted postimage\\n";
+      const verified = await repo.verifyProposalPatchAdoption(root,target,base,patch);
+      const intent = {id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:rt.newRunEventId(),baseGitMode:verified.baseGitMode,postimageSha256:verified.postimageSha256}};
+      const temporary = path.join(path.dirname(absolute),".order-write-"+intent.id+".tmp");
+      repo.requireProposalIntentStagingAbsent(root,target,intent.id);
+      const refused = async (candidate, proof) => {
+        try { await repo.adoptProposalPatch(root,target,base,patch,candidate,proof); return false; }
+        catch { return true; }
+      };
+      const wrongHash = await refused({...intent,event:{...intent.event,postimageSha256:rt.sha256Text("other")}},verified);
+      fs.chmodSync(absolute,0o755);
+      const wrongMode = await refused(intent,verified);
+      fs.chmodSync(absolute,0o644);
+      fs.writeFileSync(temporary,"unrelated",{mode:0o600});
+      const foreignStage = await refused(intent,verified);
+      const unchanged = fs.readFileSync(absolute,"utf8")===before && fs.readFileSync(temporary,"utf8")==="unrelated";
+      fs.unlinkSync(temporary);
+      fs.writeFileSync(temporary,after.slice(0,5),{mode:0o600});
+      const settled = await repo.adoptProposalPatch(root,target,base,patch,intent);
+      const repeated = await repo.adoptProposalPatch(root,target,base,patch,intent);
+      const legacy = await refused({id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:intent.event.proposalEventId}});
+      console.log(JSON.stringify({wrongHash,wrongMode,foreignStage,unchanged,settled,repeated,expected:verified.postimageSha256,bytes:fs.readFileSync(absolute,"utf8"),staging:fs.existsSync(temporary),legacy}));
+    `) as {wrongHash:boolean;wrongMode:boolean;foreignStage:boolean;unchanged:boolean;settled:string;repeated:string;expected:string;bytes:string;staging:boolean;legacy:boolean};
+    expect(output).toMatchObject({wrongHash:true,wrongMode:true,foreignStage:true,unchanged:true,legacy:true,staging:false,bytes:"# admitted postimage\n"});
+    expect(output.settled).toBe(output.expected);
+    expect(output.repeated).toBe(output.expected);
+  });
+
   it("U2-P06-BASELINE-TREE", () => {
     const repository = createRepository();
     const output = bunEval(`
@@ -794,7 +836,7 @@ describe("daemon control plane", () => {
       catch (error) { changedOwnerError = String(error); }
       fs.writeFileSync(manifestPath, originalManifest);
       // An exact postimage without persisted human intent is still stale.
-      await repo.adoptProposalPatch(repositoryRoot, productPath, base, proposal.event.unifiedDiff);
+      fs.writeFileSync(repositoryRoot + "/" + productPath, "# product adopted\\n");
       let noIntentError = null;
       try { await coord.adoptArtifactProposal(runtime, proposal.id); }
       catch (error) { noIntentError = String(error); }
@@ -806,13 +848,15 @@ describe("daemon control plane", () => {
         throw new Error("unsafe governance adoption without current owner and intent");
       }
       if (${JSON.stringify(interruption)} !== "ordinary") {
-        runStore.appendRunEvent(runtime, run.id, {
+        const verified = await repo.verifyProposalPatchAdoption(repositoryRoot, productPath, base, proposal.event.unifiedDiff);
+        const intent = runStore.appendRunEvent(runtime, run.id, {
           tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
-          proposalEventId: proposal.id,
+          proposalEventId: proposal.id, baseGitMode: verified.baseGitMode,
+          postimageSha256: verified.postimageSha256,
         });
-      }
-      if (${JSON.stringify(interruption)} === "after-effect") {
-        await repo.adoptProposalPatch(repositoryRoot, productPath, base, proposal.event.unifiedDiff);
+        if (${JSON.stringify(interruption)} === "after-effect") {
+          await repo.adoptProposalPatch(repositoryRoot, productPath, base, proposal.event.unifiedDiff, intent, verified);
+        }
       }
       const adopted = await coord.adoptArtifactProposal(runtime, proposal.id);
       let repeatedError = null;
@@ -826,11 +870,13 @@ describe("daemon control plane", () => {
       const before = "line one\\nline two\\nline three\\nline four\\nline five\\n";
       const driftPatch = "--- a/docs/drift.md\\n+++ b/docs/drift.md\\n@@ -1,3 +1,3 @@\\n-line one\\n+adopted one\\n line two\\n line three\\n";
       fs.writeFileSync(repositoryRoot + "/" + driftPath, before);
-      await repo.adoptProposalPatch(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch);
+      const driftProof = await repo.verifyProposalPatchAdoption(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch);
+      const driftIntent = {id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:proposal.id,baseGitMode:driftProof.baseGitMode,postimageSha256:driftProof.postimageSha256}};
+      await repo.adoptProposalPatch(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch, driftIntent, driftProof);
       fs.appendFileSync(repositoryRoot + "/" + driftPath, "unrelated change\\n");
       const observed = fs.readFileSync(repositoryRoot + "/" + driftPath, "utf8");
       try {
-        await repo.adoptProposalPatch(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch, true);
+        await repo.adoptProposalPatch(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch, driftIntent);
       } catch (error) {
         driftError = error instanceof Error ? error.message : String(error);
       }
@@ -840,7 +886,7 @@ describe("daemon control plane", () => {
       fs.symlinkSync(danglingTarget, repositoryRoot + "/" + danglingPath);
       const newPatch = "diff --git a/docs/dangling.md b/docs/dangling.md\\nnew file mode 100644\\n--- /dev/null\\n+++ b/docs/dangling.md\\n@@ -0,0 +1 @@\\n+new\\n";
       let danglingRejected = false;
-      try { await repo.adoptProposalPatch(repositoryRoot, danglingPath, null, newPatch, true); }
+      try { await repo.adoptProposalPatch(repositoryRoot, danglingPath, null, newPatch, {id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:proposal.id,baseGitMode:null,postimageSha256:rt.sha256Text("new\\n")}}); }
       catch (error) { danglingRejected = String(error).includes("symlink"); }
       const danglingPreserved = fs.lstatSync(repositoryRoot + "/" + danglingPath).isSymbolicLink() &&
         fs.readlinkSync(repositoryRoot + "/" + danglingPath) === danglingTarget && !fs.existsSync(danglingTarget);
@@ -929,7 +975,7 @@ describe("daemon control plane", () => {
     expect(output.staleError).toContain("baseSha256 is stale");
     expect(output.adoptionRequests).toBe(1);
     expect(output.stage).toBe(ownerStage);
-    expect(output.driftError).toContain("reconstructed base");
+    expect(output.driftError).toContain("differs from durable intent postimage or mode");
     expect(output.driftPreserved).toBe(true);
     expect(output.danglingRejected).toBe(true);
     expect(output.danglingPreserved).toBe(true);

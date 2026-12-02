@@ -63,7 +63,10 @@ import {
   materializeStageInspectionWorkspace,
   readWorkingTreeFile,
   readProposalBase,
+  requireProposalIntentStagingAbsent,
+  requireProposalIntentPostimage,
   verifyProposalPatchAdoption,
+  type ProposalPatchVerification,
   resolveHeadCommit,
 } from "../shell/repository.ts";
 import {
@@ -75,6 +78,7 @@ import {
 } from "../shell/opencode.ts";
 import {
   newArtifactRefId,
+  newRunEventId,
   newRunId,
   nowIsoDateTime,
   sha256,
@@ -1450,8 +1454,8 @@ const adoptArtifactProposalUnlocked = async (
     throw new TypeError("artifact proposals are pre-signoff only");
   }
   const initialDecision = requireCurrentProposalDecision(runtime, proposal, run);
-  const existingAdoptionRequest = proposalAdoptionRequest(runtime, proposal);
-  let adoptionRequested = existingAdoptionRequest !== null;
+  let adoptionRequest = proposalAdoptionRequest(runtime, proposal);
+  const adoptionRequested = adoptionRequest !== null;
   if (
     adoptionRequested !== (initialDecision.tag === "ADOPTION_IN_PROGRESS")
   ) {
@@ -1511,20 +1515,18 @@ const adoptArtifactProposalUnlocked = async (
     }
   }
 
-  let verifiedPostimageSha256: Sha256 | null = existingAdoptionRequest?.event.tag ===
-      "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
-      "postimageSha256" in existingAdoptionRequest.event
-    ? existingAdoptionRequest.event.postimageSha256
-    : null;
+  let verification: ProposalPatchVerification | undefined;
   if (!adoptionRequested) {
-    const verification = await verifyProposalPatchAdoption(
+    verification = await verifyProposalPatchAdoption(
       workItem.repositoryRoot,
       proposal.event.targetPath,
       proposal.event.baseSha256,
       proposal.event.unifiedDiff,
     );
-    verifiedPostimageSha256 = verification.postimageSha256;
-    withTransaction(runtime.database, () => {
+    const admitted = verification;
+    const intentId = newRunEventId();
+    requireProposalIntentStagingAbsent(workItem.repositoryRoot, proposal.event.targetPath, intentId);
+    adoptionRequest = withTransaction(runtime.database, () => {
       const currentRun = getRun(runtime, run.id);
       const currentDecision = requireCurrentProposalDecision(
         runtime,
@@ -1543,26 +1545,25 @@ const adoptArtifactProposalUnlocked = async (
       if (proposalAdoptionRequest(runtime, proposal) !== null) {
         throw new TypeError("artifact proposal adoption intent was already recorded");
       }
-      appendRunEvent(runtime, currentRun.id, {
+      return appendRunEvent(runtime, currentRun.id, {
         tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
         proposalEventId: proposal.id,
-        baseGitMode: verification.baseGitMode,
-        postimageSha256: verification.postimageSha256,
-      });
+        baseGitMode: admitted.baseGitMode,
+        postimageSha256: admitted.postimageSha256,
+      }, intentId);
     });
-    adoptionRequested = true;
   }
 
+  if (adoptionRequest === null) throw new TypeError("proposal adoption lacks durable intent");
+  const admittedIntent = adoptionRequest;
   const resultingHash = await adoptProposalPatch(
     workItem.repositoryRoot,
     proposal.event.targetPath,
     proposal.event.baseSha256,
     proposal.event.unifiedDiff,
-    adoptionRequested,
+    admittedIntent,
+    verification,
   );
-  if (verifiedPostimageSha256 !== null && resultingHash !== verifiedPostimageSha256) {
-    throw new TypeError("adopted proposal does not match the intent postimage identity");
-  }
   if (proposal.event.role === "GOVERNANCE") {
     const [, currentAuthority] = await resolveCurrentStageAuthority(
       workItem,
@@ -1577,18 +1578,6 @@ const adoptArtifactProposalUnlocked = async (
     ) {
       throw new TypeError(
         "permanent authority proposal target stopped being admitted before disposition",
-      );
-    }
-    if (
-      sha256(
-        readWorkingTreeFile(
-          workItem.repositoryRoot,
-          proposal.event.targetPath,
-        ),
-      ) !== resultingHash
-    ) {
-      throw new TypeError(
-        "permanent authority proposal target changed before disposition",
       );
     }
   }
@@ -1619,6 +1608,7 @@ const adoptArtifactProposalUnlocked = async (
     ) {
       throw new TypeError("proposal adoption is no longer the current decision");
     }
+    requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
     const currentWorkItem = getWorkItem(runtime, workItem.id);
     const transition = transitionWorkItem(currentWorkItem, {
       tag: "LIFECYCLE_ARTIFACT_CHANGED",

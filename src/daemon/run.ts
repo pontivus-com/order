@@ -94,9 +94,10 @@ export const appendRunEvent = (
   runtime: CoordinatorRuntime,
   runId: RunId,
   event: RunEventPayload,
+  eventId: RunEventId = newRunEventId(),
 ): RunEvent => {
   const value = RunEventSchema.parse({
-    id: newRunEventId(),
+    id: eventId,
     runId,
     sequence: nextRunEventSequence(runtime.database, runId),
     occurredAt: nowIsoDateTime(),

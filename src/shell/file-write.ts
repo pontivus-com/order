@@ -3,6 +3,7 @@ import {
   constants,
   fchmodSync,
   fsyncSync,
+  fstatSync,
   lstatSync,
   linkSync,
   openSync,
@@ -15,11 +16,13 @@ import { dirname, join } from "node:path";
 
 import {
   ExpectedHashWriteResultSchema,
+  RunEventIdSchema,
   Sha256Schema,
   type ExpectedHashWriteResult,
+  type RunEventId,
   type Sha256,
 } from "../core/contracts.ts";
-import { sha256 } from "./runtime.ts";
+import { byteEqual, sha256 } from "./runtime.ts";
 
 const enoent = (error: unknown): boolean =>
   typeof error === "object" &&
@@ -63,26 +66,35 @@ const writeTemporary = (
   target: string,
   bytes: Uint8Array,
   mode: number,
+  intentTemporary?: string,
 ): string => {
-  const temporary = join(
+  const temporary = intentTemporary ?? join(
     dirname(target),
     `.order-write-${process.pid}-${crypto.randomUUID()}.tmp`,
   );
   const descriptor = openSync(
     temporary,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    mode,
+    intentTemporary === undefined ? mode : 0o600,
   );
   try {
-    fchmodSync(descriptor, mode);
+    fchmodSync(descriptor, intentTemporary === undefined ? mode : 0o600);
     writeFileSync(descriptor, bytes);
     fsyncSync(descriptor);
+    if (intentTemporary !== undefined) {
+      fchmodSync(descriptor, mode);
+      fsyncSync(descriptor);
+      const held = fstatSync(descriptor);
+      const named = lstatSync(temporary);
+      if (!named.isFile() || named.isSymbolicLink() || named.dev !== held.dev ||
+          named.ino !== held.ino || named.nlink !== 1 || held.nlink !== 1 ||
+          (named.mode & 0o777) !== mode) {
+        throw new TypeError("proposal intent staging identity changed during write");
+      }
+    }
   } catch (error) {
-    try {
-      removeIfPresent(temporary);
-    } catch {
-      // Preserve the original write failure; the unresolved temporary is not
-      // publication authority and remains discoverable for reconciliation.
+    if (intentTemporary === undefined) {
+      try { removeIfPresent(temporary); } catch { /* preserve the original failure */ }
     }
     throw error;
   } finally {
@@ -178,6 +190,133 @@ export const replaceRegularFileExpectedHash = (
     removeIfPresent(temporary);
     throw error;
   }
+};
+
+// The durable intent owns exactly one reserved sibling. Ordinary guarded
+// writes retain their existing ephemeral staging and permission semantics.
+const proposalTemporary = (target: string, intentId: RunEventId): string =>
+  join(dirname(target), `.order-write-${RunEventIdSchema.parse(intentId)}.tmp`);
+
+export const requireProposalTemporaryAbsent = (target: string, intentId: RunEventId): void => {
+  verifyParentDirectory(target);
+  if (lstatSync(proposalTemporary(target, intentId), { throwIfNoEntry: false }) !== undefined) {
+    throw new TypeError("proposal intent staging path already exists");
+  }
+};
+
+const gitMode = (mode: number): "100644" | "100755" =>
+  (mode & 0o111) === 0 ? "100644" : "100755";
+
+const inspectProposalTemporary = (
+  target: string, temporary: string, bytes: Uint8Array, mode: number,
+  published: boolean, remove: boolean,
+): void => {
+  const initial = lstatSync(temporary, { throwIfNoEntry: false });
+  if (initial === undefined) {
+    if (remove) return;
+    throw new TypeError("proposal intent staging disappeared");
+  }
+  const uid = process.getuid?.();
+  if (uid === undefined || !initial.isFile() || initial.isSymbolicLink() ||
+      initial.uid !== uid || ![0o600, mode].includes(initial.mode & 0o777)) {
+    throw new TypeError("proposal intent staging custody is unproved");
+  }
+  const descriptor = openSync(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const before = fstatSync(descriptor);
+    if (before.dev !== initial.dev || before.ino !== initial.ino ||
+        before.uid !== uid || before.mode !== initial.mode || before.nlink !== initial.nlink) {
+      throw new TypeError("proposal intent staging identity changed");
+    }
+    const observed = new Uint8Array(readFileSync(descriptor));
+    if (observed.length > bytes.length || !byteEqual(observed, bytes.subarray(0, observed.length))) {
+      throw new TypeError("proposal intent staging bytes are not an admitted prefix");
+    }
+    if (!remove && (before.nlink !== 1 || (before.mode & 0o777) !== mode ||
+        !byteEqual(observed, bytes))) {
+      throw new TypeError("proposal intent staging is not the complete admitted postimage");
+    }
+    if (before.nlink !== 1) {
+      const actual = lstatSync(target, { throwIfNoEntry: false });
+      if (!published || before.nlink !== 2 || actual === undefined ||
+          actual.dev !== before.dev || actual.ino !== before.ino ||
+          (before.mode & 0o777) !== mode || !byteEqual(observed, bytes)) {
+        throw new TypeError("proposal intent staging link custody is unproved");
+      }
+    }
+    const after = lstatSync(temporary);
+    const held = fstatSync(descriptor);
+    if (after.dev !== before.dev || after.ino !== before.ino || after.mode !== before.mode ||
+        after.uid !== uid || after.nlink !== before.nlink || after.size !== before.size ||
+        held.size !== before.size || held.mtimeMs !== before.mtimeMs ||
+        held.ctimeMs !== before.ctimeMs ||
+        !byteEqual(new Uint8Array(readFileSync(temporary)), observed)) {
+      throw new TypeError("proposal intent staging changed before settlement");
+    }
+    if (remove) {
+      unlinkSync(temporary);
+      fsyncParent(target);
+    }
+  } finally {
+    closeSync(descriptor);
+  }
+};
+
+// Publish or settle only the exact postimage and Git mode admitted by the
+// durable intent. Unknown staging is never removed. Re-observation of an
+// admitted postimage does not repeat the publication effect.
+export const settleProposalFilePublication = (
+  target: string, intentId: RunEventId, baseSha256: Sha256 | null,
+  baseGitMode: "100644" | "100755" | null, postimageSha256: Sha256,
+  bytes: Uint8Array, dispositionOnly: boolean,
+): Sha256 => {
+  verifyParentDirectory(target);
+  if ((baseSha256 === null) !== (baseGitMode === null) ||
+      sha256(bytes) !== Sha256Schema.parse(postimageSha256)) {
+    throw new TypeError("proposal publication does not match durable intent");
+  }
+  const expectedMode = baseGitMode ?? "100644";
+  const temporary = proposalTemporary(target, intentId);
+  const observe = () => {
+    const stat = lstatSync(target, { throwIfNoEntry: false });
+    if (stat === undefined) {
+      if (baseSha256 !== null) throw new TypeError("proposal intent base is absent");
+      return { published: false, mode: 0o644 };
+    }
+    const current = verifyRegularTarget(target);
+    const hash = sha256(current.bytes);
+    if (gitMode(current.mode) !== expectedMode) {
+      throw new TypeError("proposal target mode differs from durable intent");
+    }
+    if (hash === postimageSha256 && byteEqual(current.bytes, bytes)) {
+      return { published: true, mode: current.mode };
+    }
+    if (baseSha256 === null || hash !== baseSha256) {
+      throw new TypeError("proposal target differs from durable intent base and postimage");
+    }
+    return { published: false, mode: current.mode };
+  };
+  const current = observe();
+  if (current.published !== dispositionOnly) {
+    throw new TypeError("proposal target changed between exact proof and settlement");
+  }
+  inspectProposalTemporary(target, temporary, bytes, current.mode, current.published, true);
+  if (!current.published) {
+    writeTemporary(target, bytes, current.mode, temporary);
+    inspectProposalTemporary(target, temporary, bytes, current.mode, false, false);
+    const checked = observe();
+    if (checked.published || checked.mode !== current.mode) {
+      throw new TypeError("proposal target changed before publication");
+    }
+    if (baseSha256 === null) linkSync(temporary, target);
+    else renameSync(temporary, target);
+    fsyncParent(target);
+    inspectProposalTemporary(target, temporary, bytes, current.mode, true, true);
+  }
+  fsyncParent(target);
+  const after = observe();
+  if (!after.published) throw new TypeError("proposal publication read-back is not the admitted postimage");
+  return postimageSha256;
 };
 
 export type ExpectedHashRemovalResult = Readonly<

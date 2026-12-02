@@ -25,12 +25,14 @@ import {
   type ExpectedHashWriteResult,
   type GitCommit,
   type RepositoryPath,
+  type RunEvent,
+  type RunEventId,
   type Sha256,
   type WorkItemDocumentGitPathStatus,
   type WorkItemDocumentationExpectedPath,
 } from "../core/contracts.ts";
 import { interpretMarkdownProposal } from "../core/markdown-proposal.ts";
-import { createRegularFileExclusive, replaceRegularFileExpectedHash } from "./file-write.ts";
+import { createRegularFileExclusive, replaceRegularFileExpectedHash, requireProposalTemporaryAbsent, settleProposalFilePublication } from "./file-write.ts";
 import { runProcess } from "./process.ts";
 import { byteEqual, sha256 } from "./runtime.ts";
 
@@ -450,13 +452,43 @@ export const verifyProposalPatchAdoption = async (
   return verification;
 };
 
+export const requireProposalIntentStagingAbsent = (
+  repositoryRoot: string, targetPath: RepositoryPath, intentId: RunEventId,
+): void => requireProposalTemporaryAbsent(ensureInsideRoot(repositoryRoot, targetPath, true), intentId);
+
+export const requireProposalIntentPostimage = (
+  repositoryRoot: string, targetPath: RepositoryPath,
+  intent: Pick<RunEvent, "event">,
+): Uint8Array => {
+  const identity = intent.event;
+  if (identity.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+      !("postimageSha256" in identity)) {
+    throw new TypeError("proposal adoption intent mode/postimage is unproved");
+  }
+  const target = ensureInsideRoot(repositoryRoot, targetPath, false);
+  const observed = new Uint8Array(readFileSync(target));
+  const mode = (lstatSync(target).mode & 0o111) === 0 ? "100644" : "100755";
+  if (sha256(observed) !== identity.postimageSha256 ||
+      mode !== (identity.baseGitMode ?? "100644")) {
+    throw new TypeError("proposal target differs from durable intent postimage or mode");
+  }
+  return observed;
+};
+
 export const adoptProposalPatch = async (
   repositoryRoot: string,
   targetPath: RepositoryPath,
   baseSha256: Sha256 | null,
   unifiedDiff: string,
-  reconcileAlreadyApplied = false,
+  intent: Pick<RunEvent, "id" | "event">,
+  verified?: ProposalPatchVerification,
 ): Promise<Sha256> => {
+  const identity = intent.event;
+  if (identity.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+      !("postimageSha256" in identity) ||
+      (baseSha256 === null) !== (identity.baseGitMode === null)) {
+    throw new TypeError("proposal adoption intent mode/postimage is unproved");
+  }
   const canonicalTarget = RepositoryPathSchema.parse(targetPath);
   const patch = new TextEncoder().encode(unifiedDiff);
   const target = ensureInsideRoot(
@@ -465,11 +497,16 @@ export const adoptProposalPatch = async (
     baseSha256 === null,
   );
   await requireProposalPatchTarget(repositoryRoot, patch, canonicalTarget);
-  const reconcileApplied = async (): Promise<Sha256> => {
-    if (!reconcileAlreadyApplied || !existsSync(target)) {
-      throw new TypeError("proposal base hash does not match current target bytes");
+  const requireIntent = (verification: ProposalPatchVerification): void => {
+    if (verification.baseGitMode !== identity.baseGitMode ||
+        verification.postimageSha256 !== identity.postimageSha256 ||
+        sha256(verification.postimage) !== identity.postimageSha256) {
+      throw new TypeError("proposal verification differs from durable intent");
     }
-    const observed = readWorkingTreeFile(repositoryRoot, canonicalTarget);
+  };
+  if (verified !== undefined) requireIntent(verified);
+  const reconcileApplied = async (): Promise<Sha256> => {
+    const observed = requireProposalIntentPostimage(repositoryRoot, canonicalTarget, intent);
     const observedMode = lstatSync(target).mode & 0o777;
     const scratch = mkdtempSync(join(tmpdir(), "order-proposal-reconcile-"));
     try {
@@ -500,55 +537,28 @@ export const adoptProposalPatch = async (
           (lstatSync(target).mode & 0o777) !== observedMode) {
         throw new TypeError("proposal target changed during adoption reconciliation");
       }
-      return sha256(observed);
+      return settleProposalFilePublication(target, intent.id, baseSha256,
+        identity.baseGitMode, identity.postimageSha256, observed, true);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
   };
 
-  if (baseSha256 === null) {
-    if (existsSync(target)) return reconcileApplied();
-  } else {
-    const currentBytes = readFileSync(target);
-    if (sha256(currentBytes) !== Sha256Schema.parse(baseSha256)) {
+  if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) {
+    const currentHash = sha256(readWorkingTreeFile(repositoryRoot, canonicalTarget));
+    if (currentHash === identity.postimageSha256 || currentHash !== baseSha256) {
       return reconcileApplied();
     }
   }
-
-  const verification = await previewProposalPatch(
-    repositoryRoot,
-    canonicalTarget,
-    target,
-    baseSha256,
-    patch,
-    unifiedDiff,
+  // A new intent consumes the original scratch-proved bytes. Recovery may
+  // reconstruct them only from the exact admitted base and compare against the
+  // persisted intent before performing any publication.
+  const verification = verified ?? await previewProposalPatch(
+    repositoryRoot, canonicalTarget, target, baseSha256, patch, unifiedDiff,
   );
-  readProposalBase(repositoryRoot, canonicalTarget, baseSha256);
-
-  if (baseSha256 === null) {
-    createRegularFileExclusive(target, verification.postimage, 0o644);
-  } else {
-    const result = replaceRegularFileExpectedHash(
-      target,
-      Sha256Schema.parse(baseSha256),
-      verification.postimage,
-    );
-    if (result.tag === "STALE") {
-      throw new TypeError("proposal target changed before publication");
-    }
-  }
-
-  const adoptedTarget = ensureInsideRoot(repositoryRoot, canonicalTarget, false);
-  const adoptedBytes = new Uint8Array(readFileSync(adoptedTarget));
-  const adoptedHash = sha256(adoptedBytes);
-  const adoptedExecutable = (lstatSync(adoptedTarget).mode & 0o111) !== 0;
-  if (
-    adoptedHash !== verification.postimageSha256 ||
-    adoptedExecutable !== (verification.baseGitMode === "100755")
-  ) {
-    throw new TypeError("adopted proposal does not match the verified postimage");
-  }
-  return adoptedHash;
+  requireIntent(verification);
+  return settleProposalFilePublication(target, intent.id, baseSha256,
+    identity.baseGitMode, identity.postimageSha256, verification.postimage, false);
 };
 
 export const enumerateAgentInstructions = async (
