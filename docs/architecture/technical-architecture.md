@@ -2491,13 +2491,7 @@ An adopted permanent-authority proposal creates the ordinary immutable `GOVERNAN
 
 ### 35.3 Durable-decision human input remains input, never authority
 
-The existing HumanInput categories remain the only input taxonomy.
-
-`INFORMATION` and `EVIDENCE` may be consumed as ordinary conversational facts.
-
-`STAGE_CHOICE`, `AUTHORITY_DECISION` and `AUTHORITY_CONFLICT` are durable-decision categories. A human reply may supply the decision input, but the reply event itself never becomes durable product/technical authority. Before a STAGE Run can complete after the most recent answered durable-decision request, a later adopted artifact proposal must exist in that Run history (current lifecycle output or an admitted permanent-authority proposal as applicable). Otherwise completion admission fails and the stage remains with its current owner.
-
-This is enforced by pure Run-event-history admission logic plus the existing daemon stage owner. No decision database or conversational-authority record is added.
+GW-DOC-CANONICAL-CONTRACTS §37.3 owns input categories and decision-closure admission. The pure core validates canonical batch grammar, exact input/attempt lineage and required rationale presence; the existing daemon stage owner resolves selected current material and verifies the same-turn evidence and completion binding before the §12 conformance transaction. `src/daemon/run.ts` retains the actual prepared/confirmed request evidence; `src/daemon/authority.ts` selects the exact admitted upstream conformance for R3. Do not infer semantic coverage from event chronology, another write or rationale presence. No decision database, second conformance engine or conversational-authority record is added.
 
 ### 35.4 Existing source, queue and Workbench owners are corrected in place
 
