@@ -306,7 +306,12 @@ const stageDecisionEvidence = (
             ? byId.get(started.event.continuedFromRunId!)
             : undefined;
         }
-        return chain.reverse();
+        // A fresh Run has no continuation link, but its owning-stage history
+        // remains admissible evidence. Only linked continuations are narrowed
+        // to their explicit causal chain.
+        return chain.length > 1
+          ? chain.reverse()
+          : allAttempts.filter((attempt) => attempt.attempt <= currentRun.attempt);
       })();
   const evidence: RunEvent[] = [];
   for (const attempt of attempts) {
@@ -737,6 +742,7 @@ const persistAndReactStageBatch = async (
   run: Run,
   payloads: readonly RunEventPayload[],
   triggeringEventId: RunEventId | null = null,
+  historicalDecisionEvidence: readonly RunEvent[] = [],
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
   const currentRun = getRun(runtime, run.id);
   if (currentRun.status === "CANCELLED") {
@@ -761,6 +767,7 @@ const persistAndReactStageBatch = async (
         proposal,
         currentAuthority,
       ),
+    historicalDecisionEvidence,
   );
   for (const payload of payloads) {
     if (
@@ -1076,6 +1083,7 @@ export const runStageTurn = async (
       run,
       events,
       triggeringEventId,
+      decisionEvidence.filter((event) => event.runId !== run.id),
     );
     const reacted = reaction.run;
     if (!activeRunStatuses.has(reacted.status)) {

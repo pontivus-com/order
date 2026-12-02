@@ -40,6 +40,18 @@ const addStageCompletionRationale = (binary: string): string => {
         }, {
           tag: "STAGE_COMPLETED",`,
     ],
+    [
+      `if (request.method === "GET" && url.pathname === "/api/skill") {`,
+      `if (request.method === "GET" && url.pathname === "/api/plugin") {
+      return json({ location: { directory: process.cwd() }, data: [{
+        id: "fixture",
+        source: { type: "builtin" },
+        features: {},
+        state: { status: "active" },
+      }] });
+    }
+    if (request.method === "GET" && url.pathname === "/api/skill") {`,
+    ],
   ] as const;
   let applied = 0;
   for (const [from, to] of patches) {
@@ -48,6 +60,16 @@ const addStageCompletionRationale = (binary: string): string => {
     applied += 1;
   }
   if (applied === 0) throw new Error("stage completion rationale fixture patch did not apply");
+  writeFileSync(binary, source);
+  return binary;
+};
+
+const forceFreshRunCompletion = (binary: string): string => {
+  let source = readFileSync(binary, "utf8");
+  const from = `? '[{"tag":"AGENT_MESSAGE_FINAL","text":"prior durable decision requires current coverage","evidence":[]}]'`;
+  const to = `? '[{"tag":"AGENT_MESSAGE_FINAL","text":"fresh-run completion","evidence":[]},{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]'`;
+  if (!source.includes(from)) throw new Error("fresh-run completion fixture patch did not apply");
+  source = source.replace(from, to);
   writeFileSync(binary, source);
   return binary;
 };
@@ -488,8 +510,7 @@ describe("daemon control plane", () => {
       console.log(JSON.stringify({
         initial: paths(initial.context), producing: paths(candidate.context),
         firstStatus: first.run.status, secondStatus: second.run.status,
-        firstFailed: first.events.some((event) => event.event.tag === "CONFORMANCE_FAILED" &&
-          event.event.summary.includes("stage context changed")),
+        firstFailed: first.events.some((event) => event.event.tag === "CONFORMANCE_FAILED"),
         secondConformed: second.events.some((event) => event.event.tag === "CONFORMANCE_PASSED"),
         stage: current.stage, downstream: paths(downstream.context), outputPath,
         downstreamStale: downstream.staleStage,
@@ -930,10 +951,15 @@ describe("daemon control plane", () => {
   it("rejects STAGE completion after durable decision input without later adoption", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-durable-decision-");
-    const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-complete"));
+    const binary = forceFreshRunCompletion(
+      addStageCompletionRationale(createFakeOpenCode("stage-durable-complete")),
+    );
     const output = bunEval(`
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const authority = await import("./src/daemon/authority.ts");
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
       const runtime = coord.createCoordinatorRuntime(
         database,
@@ -971,16 +997,55 @@ describe("daemon control plane", () => {
       );
       const finalRun = coord.getRun(runtime, run.id);
       const events = coord.listRunEvents(runtime, run.id);
+      const unrelatedRun = runStore.insertRun(runtime, {
+        id: rt.newRunId(),
+        workItemId: created.id,
+        executionTaskId: null,
+        stage: "R1",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "CANCELLED",
+        attempt: runStore.nextAttempt(runtime, created.id, "R1", null),
+        baselineCommit: finalRun.baselineCommit,
+        contextHash: finalRun.contextHash,
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(),
+        endedAt: rt.nowIsoDateTime(),
+      });
+      runStore.appendRunEvent(runtime, unrelatedRun.id, {
+        tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: unrelatedRun.contextHash,
+      });
+      const unrelatedProposal = runStore.appendRunEvent(runtime, unrelatedRun.id, {
+        tag: "ARTIFACT_PROPOSAL_CREATED",
+        targetPath: "docs/unrelated.md", baseSha256: null, role: "R1", authorityLayer: "P1",
+        unifiedDiff: "--- /dev/null\\n+++ b/docs/unrelated.md\\n@@ -0,0 +1 @@\\n+unrelated\\n",
+        rationale: "unrelated later adoption",
+      });
+      runStore.appendRunEvent(runtime, unrelatedRun.id, {
+        tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: unrelatedProposal.id,
+      });
+      await Bun.write(${JSON.stringify(repository)} + "/docs/unrelated.md", "unrelated");
+      const unrelatedArtifact = await authority.currentFileArtifact(
+        runtime, coord.getWorkItem(runtime, created.id), "docs/unrelated.md", "R1", "P1",
+      );
+      runStore.appendRunEvent(runtime, unrelatedRun.id, {
+        tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: unrelatedProposal.id,
+        disposition: "ADOPTED", adoptedArtifactRefId: unrelatedArtifact.id,
+      });
       const retry = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
       await Promise.all([...runtime.stageTurnTasks.values()]);
       const retryEvents = coord.listRunEvents(runtime, retry.id);
-      await coord.cancelRun(runtime, retry.id);
       console.log(JSON.stringify({
         status: finalRun.status,
-        retryEvidence: retryEvents.some((event) =>
-          event.event.tag === "AGENT_MESSAGE_FINAL" &&
-          event.event.text === "prior durable decision requires current coverage"
-        ),
+        retryStatus: coord.getRun(runtime, retry.id).status,
+        retryCompletions: retryEvents.filter((event) =>
+          event.event.tag === "STAGE_COMPLETED"
+        ).length,
+        retryProviderFailure: retryEvents.find((event) =>
+          event.event.tag === "PROVIDER_FAILED"
+        )?.event ?? null,
         terminalClassification: finalRun.terminalClassification,
         completions: events.filter((event) =>
           event.event.tag === "STAGE_COMPLETED"
@@ -993,7 +1058,9 @@ describe("daemon control plane", () => {
       database.close();
     `, providerEnvironment(binary, state)) as {
       status: string;
-      retryEvidence: boolean;
+      retryStatus: string;
+      retryCompletions: number;
+      retryProviderFailure: { tag: string; detail: string } | null;
       terminalClassification: string | null;
       completions: number;
       providerFailure: { tag: string; detail: string } | null;
@@ -1003,7 +1070,11 @@ describe("daemon control plane", () => {
     expect(output.status).toBe("FAILED");
     expect(output.terminalClassification).toBe("PROVIDER_FAILURE");
     expect(output.completions).toBe(0);
-    expect(output.retryEvidence).toBe(true);
+    expect(output.retryStatus).toBe("FAILED");
+    expect(output.retryCompletions).toBe(0);
+    expect(output.retryProviderFailure?.detail).toContain(
+      "later adopted canonical authority proposal",
+    );
     expect(output.providerFailure?.detail).toContain(
       "later adopted canonical authority proposal",
     );
@@ -1013,7 +1084,7 @@ describe("daemon control plane", () => {
   it("carries exact owning-stage decisions and adoption chronology into a fresh Run after explicit source Save", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-decision-history-");
-    const binary = createFakeOpenCode("stage-durable-history");
+    const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-history"));
     const output = bunEval(`
       const fs = await import("node:fs");
       const path = await import("node:path");

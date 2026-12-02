@@ -69,9 +69,12 @@ import {
   sha256,
   sha256Text,
   statePaths,
+  claimStateRootCustody,
+  settleStateRootCustody,
   writeRunEvidenceBytes,
 } from "../src/shell/runtime.ts";
 import {
+  closeOrderDatabase,
   openOrderDatabase,
   storeApproval,
   storeArtifact,
@@ -117,9 +120,77 @@ if (!Number.isInteger(fixturePort) || fixturePort < 1 || fixturePort > 65535 || 
 }
 const baseURL = "http://" + browserBind;
 const fixtureControlURL = "http://127.0.0.1:" + fixturePort;
+const repositoryRoot = stateRoot + "-e2e-project";
+let openedDatabase: ReturnType<typeof openOrderDatabase> | undefined;
+let runningDaemon: Awaited<ReturnType<typeof startOrderDaemon>> | undefined;
+let fixtureControl: ReturnType<typeof Bun.serve> | undefined;
+let stopping = false;
+let stateRootCustodyClaimed = false;
+
+const stop = async (exitCode?: number): Promise<void> => {
+  if (stopping) return;
+  stopping = true;
+  const failures: unknown[] = [];
+  try {
+    fixtureControl?.stop(true);
+  } catch (error) {
+    failures.push(error);
+  }
+  if (runningDaemon !== undefined) {
+    try {
+      await runningDaemon.stop();
+      openedDatabase = undefined;
+    } catch (error) {
+      failures.push(error);
+    }
+    runningDaemon = undefined;
+  }
+  if (openedDatabase !== undefined) {
+    try {
+      await closeOrderDatabase(stateRoot, openedDatabase);
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      openedDatabase = undefined;
+    }
+  }
+  if (stateRootCustodyClaimed) {
+    try {
+      await settleStateRootCustody(stateRoot);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (stateRootCustodyClaimed && process.env.PONTIVUS_ORDER_E2E_KEEP_STATE !== "1") {
+    try {
+      rmSync(stateRoot, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      rmSync(repositoryRoot, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) {
+    process.exitCode = 1;
+    console.error(new AggregateError(failures, "E2E server cleanup failed"));
+  }
+  if (exitCode === undefined) process.exit();
+  process.exit(exitCode);
+};
+const stopOnException = (error: unknown): void => {
+  process.exitCode = 1;
+  console.error(error);
+  void stop(1);
+};
+process.once("SIGINT", () => void stop());
+process.once("SIGTERM", () => void stop());
+process.once("uncaughtException", stopOnException);
+process.once("unhandledRejection", stopOnException);
 
 mkdirSync(stateRoot, { recursive: true });
-writeFileSync(join(stateRoot, "browser-addresses.json"), JSON.stringify({ baseURL, fixtureControlURL }, null, 2));
 const paths = statePaths(stateRoot);
 for (const path of [
   paths.database,
@@ -132,8 +203,10 @@ for (const path of [
 ]) {
   rmSync(path, { recursive: true, force: true });
 }
+claimStateRootCustody(stateRoot);
+stateRootCustodyClaimed = true;
+writeFileSync(join(stateRoot, "browser-addresses.json"), JSON.stringify({ baseURL, fixtureControlURL }, null, 2));
 
-const repositoryRoot = stateRoot + "-e2e-project";
 rmSync(repositoryRoot, { recursive: true, force: true });
 mkdirSync(join(repositoryRoot, "docs"), { recursive: true });
 mkdirSync(join(repositoryRoot, "src"), { recursive: true });
@@ -616,6 +689,8 @@ if (process.env.PONTIVUS_ORDER_SKIP_BUILD !== "1") {
 }
 
 const database = openOrderDatabase(stateRoot);
+openedDatabase = database;
+const seedRuntime = createCoordinatorRuntime(database, stateRoot, process.env, orderConfig);
 const stamp = nowIsoDateTime();
 const encoder = new TextEncoder();
 const requirementsSha = sha256(
@@ -905,8 +980,6 @@ persistEvent(retryRun.id, 1, {
   detail: "Synthetic provider failure for browser retry certification.",
   evidence: [],
 });
-
-const seedRuntime = createCoordinatorRuntime(database, stateRoot, process.env, orderConfig);
 
 for (const [title, schemaId, path] of [
   ["Change research contract", "change-v1", "docs/change-r1.md"],
@@ -2453,6 +2526,7 @@ writeFileSync(
 );
 
 database.close();
+openedDatabase = undefined;
 
 const environment: NodeJS.ProcessEnv = {
   ...process.env,
@@ -2460,6 +2534,8 @@ const environment: NodeJS.ProcessEnv = {
   PONTIVUS_ORDER_BIND: browserBind,
 };
 const daemon = await startOrderDaemon(environment);
+runningDaemon = daemon;
+
 for(const {run,approvalId,submissionId,sequence} of liveCorrections){
   withTransaction(daemon.coordinator.database,()=>{
     storeRun(daemon.coordinator.database,run);
@@ -2596,7 +2672,7 @@ appendRunEvent(daemon.coordinator, adoptionPendingRun.id, {
   proposalEventId: liveAdoptionPendingProposal.id,
 });
 
-const fixtureControl = Bun.serve({
+fixtureControl = Bun.serve({
   hostname: "127.0.0.1",
   port: fixturePort,
   async fetch(request) {
@@ -2749,23 +2825,6 @@ const fixtureControl = Bun.serve({
     return new Response("fixture mutation not found", { status: 404 });
   },
 });
-
-let stopping = false;
-const stop = async (): Promise<void> => {
-  if (stopping) return;
-  stopping = true;
-  fixtureControl.stop(true);
-  await daemon.stop();
-  // Each invocation owns its state and project root; remove both on every
-  // exit path so a concurrent invocation cannot inherit stale fixtures.
-  if (process.env.PONTIVUS_ORDER_E2E_KEEP_STATE !== "1") {
-    rmSync(stateRoot, { recursive: true, force: true });
-    rmSync(repositoryRoot, { recursive: true, force: true });
-  }
-  process.exit(0);
-};
-process.once("SIGINT", () => void stop());
-process.once("SIGTERM", () => void stop());
 
 console.log(JSON.stringify({
   status: "ready",

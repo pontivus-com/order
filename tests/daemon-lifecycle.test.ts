@@ -795,8 +795,19 @@ describe("daemon control plane", () => {
       const rt = await import("./src/shell/runtime.ts");
       const repo = await import("./src/shell/repository.ts");
       const coord = await import("./src/daemon/coordinator.ts");
+      const cfg = await import("./src/shell/config.ts");
+      const srv = await import("./src/daemon/server.ts");
       const runStore = await import("./src/daemon/run.ts");
 
+      rt.claimStateRootCustody(${JSON.stringify(state)});
+      cfg.writeOrderConfig(
+        ${JSON.stringify(state)},
+        cfg.buildOrderConfig(
+          { providerID: "opencode", id: "glm-5.3-flash-free" },
+          [${JSON.stringify(repository)}],
+          [],
+        ),
+      );
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
       const runtime = coord.createCoordinatorRuntime(
         database,
@@ -890,28 +901,36 @@ describe("daemon control plane", () => {
         diff,
       );
 
-      const tick = await coord.runCoordinatorTick(runtime);
-      const events = coord.listRunEvents(runtime, run.id);
-      const disposition = events.find((event) =>
-        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
-      );
-      console.log(JSON.stringify({
-        tick,
-        disposition: disposition?.event ?? null,
-        content: await Bun.file(absoluteProposal).text(),
-        stage: coord.getWorkItem(runtime, workItem.id).stage,
-        proposalPath,
-      }));
       database.close();
+      const daemon = await srv.startOrderDaemon({
+        ...process.env,
+        PONTIVUS_ORDER_STATE_ROOT: ${JSON.stringify(state)},
+        PONTIVUS_ORDER_BIND: "127.0.0.1:" + (20000 + (process.pid % 20000)),
+      });
+      try {
+        const events = coord.listRunEvents(daemon.coordinator, run.id);
+        const disposition = events.find((event) =>
+          event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+        );
+        console.log(JSON.stringify({
+          startupRecovered: disposition !== undefined,
+          disposition: disposition?.event ?? null,
+          content: await Bun.file(absoluteProposal).text(),
+          stage: coord.getWorkItem(daemon.coordinator, workItem.id).stage,
+          proposalPath,
+        }));
+      } finally {
+        await daemon.stop();
+      }
     `) as {
-      tick: { result: string };
+      startupRecovered: boolean;
       disposition: { tag: string; disposition: string } | null;
       content: string;
       stage: string;
       proposalPath: string;
     };
 
-    expect(output.tick.result).toBe("NO_WORK");
+    expect(output.startupRecovered).toBe(true);
     expect(output.disposition).toMatchObject({
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
       disposition: "ADOPTED",

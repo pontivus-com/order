@@ -747,11 +747,19 @@ export const isDurableDecisionRequest = (
 export const durableDecisionCompletionIsAdmitted = (
   run: Run,
   events: readonly RunEvent[],
+  historicalDecisionEvidence: readonly RunEvent[] = [],
 ): boolean => {
-  const history = orderedEvents(run, events);
+  const history = [
+    ...historicalDecisionEvidence,
+    ...orderedEvents(run, events),
+  ].map((event, index) => ({ event, index }));
   const durableRequests = new Set<RunEventId>();
-  let latestAnsweredDurableSequence: number | null = null;
-  for (const event of history) {
+  let latestAnsweredDurable: Readonly<{
+    index: number;
+    runId: RunId;
+    sequence: number;
+  }> | null = null;
+  for (const { event, index } of history) {
     if (isDurableDecisionRequest(event.event)) {
       durableRequests.add(event.id);
       continue;
@@ -761,27 +769,35 @@ export const durableDecisionCompletionIsAdmitted = (
       event.event.requestEventId !== null &&
       durableRequests.has(event.event.requestEventId)
     ) {
-      latestAnsweredDurableSequence = event.sequence;
+      latestAnsweredDurable = {
+        index,
+        runId: event.runId,
+        sequence: event.sequence,
+      };
     }
   }
-  if (latestAnsweredDurableSequence === null) return true;
+  if (latestAnsweredDurable === null) return true;
 
   const proposals = history.filter(
-    (event) =>
-      event.sequence > latestAnsweredDurableSequence &&
+    ({ event, index }) =>
+      index > latestAnsweredDurable!.index &&
+      event.runId === latestAnsweredDurable!.runId &&
+      event.sequence > latestAnsweredDurable!.sequence &&
       event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
   );
-  return proposals.some((proposal) => {
+  return proposals.some(({ event: proposal, index: proposalIndex }) => {
     const adoption = history.find(
-      (event) =>
-        event.sequence > proposal.sequence &&
+      ({ event, index }) =>
+        index > proposalIndex &&
+        event.runId === proposal.runId &&
         event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
         event.event.proposalEventId === proposal.id,
     );
     if (adoption === undefined) return false;
     return history.some(
-      (event) =>
-        event.sequence > adoption.sequence &&
+      ({ event, index }) =>
+        index > adoption.index &&
+        event.runId === proposal.runId &&
         event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
         event.event.proposalEventId === proposal.id &&
         event.event.disposition === "ADOPTED",
@@ -795,6 +811,7 @@ export const validateStageProviderTurn = (
   payloads: readonly RunEventPayload[],
   permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission =
     () => false,
+  historicalDecisionEvidence: readonly RunEvent[] = [],
 ): void => {
   if (run.role !== "STAGE" || run.status !== "RUNNING") {
     throw new TypeError("provider turn requires RUNNING STAGE Run");
@@ -819,6 +836,18 @@ export const validateStageProviderTurn = (
   ) {
     throw new TypeError(
       "STAGE_COMPLETED requires one non-blank final-message rationale",
+    );
+  }
+  if (
+    payloads.some((payload) => payload.tag === "STAGE_COMPLETED") &&
+    !durableDecisionCompletionIsAdmitted(
+      run,
+      priorEvents,
+      historicalDecisionEvidence,
+    )
+  ) {
+    throw new TypeError(
+      "stage completion after durable decision input requires a later adopted canonical authority proposal",
     );
   }
 };
