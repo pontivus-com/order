@@ -62,6 +62,8 @@ const PreSignoffStageWorkspace = lazy(() =>
   import("./PreSignoffStageWorkspace.tsx").then((module) => ({ default: module.PreSignoffStageWorkspace })));
 const ReadinessWorkspace = lazy(() =>
   import("./ReadinessWorkspace.tsx").then((module) => ({ default: module.ReadinessWorkspace })));
+const ProposalReview = lazy(() =>
+  import("./ProposalReview.tsx").then((module) => ({ default: module.ProposalReview })));
 const SignoffReview = lazy(() =>
   import("./SignoffReview.tsx").then((module) => ({ default: module.SignoffReview })));
 const ExecutionWorkspace = lazy(() =>
@@ -1494,6 +1496,18 @@ export const WorkItemWorkspace = ({
         </Suspense>
       ) : material.kind === "UNREACHED" ? (
         <WorkbenchSurface material={<WorkbenchState kind="empty" title={selectedWorkflow.label + " has not been reached"} />} />
+      ) : material.kind === "PROPOSAL" && selectedStep === "R3" ? (
+        <Suspense fallback={<WorkbenchState kind="loading" title="Loading proposal review…" />}>
+          <ProposalReview
+            workItem={workItem}
+            selection={{ runId: material.runId, eventId: material.eventId }}
+            currentRunId={currentStageRun?.id ?? null}
+            currentInteraction={currentStageInteraction}
+            mutationsDisabled={workflowMutationsDisabled}
+            onBack={returnFromTransient}
+            onMutationError={reportMutationError}
+          />
+        </Suspense>
       ) : sharedPreSignoffStage ? (
         <Suspense fallback={<WorkbenchState kind="loading" title="Loading workflow step…" />}>
           <PreSignoffStageWorkspace

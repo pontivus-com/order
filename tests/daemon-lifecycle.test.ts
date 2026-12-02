@@ -16,13 +16,46 @@ import {
   registerDaemonCleanup,
 } from "./daemon-support.ts";
 
+const addStageCompletionRationale = (binary: string): string => {
+  let source = readFileSync(binary, "utf8");
+  const patches = [
+    [
+      `? '[{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]'`,
+      `? '[{"tag":"AGENT_MESSAGE_FINAL","text":"durable decision completed","evidence":[]},{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]'`,
+    ],
+    [
+      `output = '[{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]';`,
+      `output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"stage completion prepared","evidence":[]},{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]';`,
+    ],
+    [
+      `output = JSON.stringify([{
+          tag: "STAGE_COMPLETED",`,
+      `output = JSON.stringify([{
+          tag: "AGENT_MESSAGE_FINAL",
+          text: "stage completion prepared",
+          evidence: [],
+        }, {
+          tag: "STAGE_COMPLETED",`,
+    ],
+  ] as const;
+  let applied = 0;
+  for (const [from, to] of patches) {
+    if (!source.includes(from)) continue;
+    source = source.replace(from, to);
+    applied += 1;
+  }
+  if (applied === 0) throw new Error("stage completion rationale fixture patch did not apply");
+  writeFileSync(binary, source);
+  return binary;
+};
+
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
   it("blocks a stage completion that has no lifecycle output artifact", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-empty-stage-output-");
-    const binary = createFakeOpenCode("stage-empty-output");
+    const binary = addStageCompletionRationale(createFakeOpenCode("stage-empty-output"));
 
     const output = bunEval(`
       const sql = await import("./src/shell/sqlite.ts");
@@ -84,7 +117,7 @@ describe("daemon control plane", () => {
   it("preserves schema-outcome conformance after exact output binding passes", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-kind-invalid-r1-");
-    const binary = createFakeOpenCode("stage-invalid-r1");
+    const binary = addStageCompletionRationale(createFakeOpenCode("stage-invalid-r1"));
 
     const output = bunEval(`
       const fs = await import("node:fs");
@@ -196,7 +229,7 @@ describe("daemon control plane", () => {
   it("promotes only when completion binds the exact current lifecycle artifact", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-bound-r1-");
-    const binary = createFakeOpenCode("stage-bound-r1");
+    const binary = addStageCompletionRationale(createFakeOpenCode("stage-bound-r1"));
 
     const output = bunEval(`
       const fs = await import("node:fs");

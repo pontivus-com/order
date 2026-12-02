@@ -368,7 +368,7 @@ const server = Bun.serve({
         output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"history captured for inspection","evidence":[]}]';
       } else if (mode === "stage-durable-complete") {
         output = text.includes("Human input:")
-          ? '[{"tag":"AGENT_MESSAGE_FINAL","text":"durable decision completed","evidence":[]},{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]'
+          ? '[{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]'
           : text.includes("Owning-stage durable decision evidence across attempts") &&
             text.includes("Use the canonical authority.") &&
             text.includes("Which authority governs?") &&
@@ -383,26 +383,18 @@ const server = Bun.serve({
           ? readFileSync(bindingPath, "utf8").trim()
           : "";
         output = JSON.stringify([{
-          tag: "AGENT_MESSAGE_FINAL",
-          text: "stage completion prepared",
-          evidence: [],
-        }, {
           tag: "STAGE_COMPLETED",
           completion: { stage: "R1", outcome: "CONFIRMED" },
           artifactRefIds: bindingId.length === 0 ? [] : [bindingId],
         }]);
       } else if (mode === "stage-empty-output" || mode === "stage-complete-delay") {
-        output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"stage completion prepared","evidence":[]},{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]';
+        output = '[{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]';
       } else if (mode === "stage-plan-complete") {
         const bindingPath = join(own, "binding-id");
         const bindingId = existsSync(bindingPath)
           ? readFileSync(bindingPath, "utf8").trim()
           : "";
         output = JSON.stringify([{
-          tag: "AGENT_MESSAGE_FINAL",
-          text: "stage completion prepared",
-          evidence: [],
-        }, {
           tag: "STAGE_COMPLETED",
           completion: { stage: "PLAN", outcome: "ACCEPTED" },
           artifactRefIds: bindingId.length === 0 ? [] : [bindingId],
@@ -413,10 +405,6 @@ const server = Bun.serve({
           ? readFileSync(bindingPath, "utf8").trim()
           : "";
         output = JSON.stringify([{
-          tag: "AGENT_MESSAGE_FINAL",
-          text: "stage completion prepared",
-          evidence: [],
-        }, {
           tag: "STAGE_COMPLETED",
           completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" },
           artifactRefIds: bindingId.length === 0 ? [] : [bindingId],

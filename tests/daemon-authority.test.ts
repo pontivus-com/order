@@ -19,6 +19,39 @@ import {
   registerDaemonCleanup,
 } from "./daemon-support.ts";
 
+const addStageCompletionRationale = (binary: string): string => {
+  let source = readFileSync(binary, "utf8");
+  const patches = [
+    [
+      `? '[{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]'`,
+      `? '[{"tag":"AGENT_MESSAGE_FINAL","text":"durable decision completed","evidence":[]},{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]'`,
+    ],
+    [
+      `output = '[{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]';`,
+      `output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"stage completion prepared","evidence":[]},{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]';`,
+    ],
+    [
+      `output = JSON.stringify([{
+          tag: "STAGE_COMPLETED",`,
+      `output = JSON.stringify([{
+          tag: "AGENT_MESSAGE_FINAL",
+          text: "stage completion prepared",
+          evidence: [],
+        }, {
+          tag: "STAGE_COMPLETED",`,
+    ],
+  ] as const;
+  let applied = 0;
+  for (const [from, to] of patches) {
+    if (!source.includes(from)) continue;
+    source = source.replace(from, to);
+    applied += 1;
+  }
+  if (applied === 0) throw new Error("stage completion rationale fixture patch did not apply");
+  writeFileSync(binary, source);
+  return binary;
+};
+
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
@@ -405,7 +438,7 @@ describe("daemon control plane", () => {
   it("requires fresh producing context for new exact declarations and excludes prose-only authority", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-producing-authority-");
-    const binary = createFakeOpenCode("stage-bound-r1");
+    const binary = addStageCompletionRationale(createFakeOpenCode("stage-bound-r1"));
     for (const name of ["additional", "dependency", "historical"]) {
       writeFileSync(join(repository, "docs", name + ".md"), "# " + name + "\n");
     }
@@ -897,7 +930,7 @@ describe("daemon control plane", () => {
   it("rejects STAGE completion after durable decision input without later adoption", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-durable-decision-");
-    const binary = createFakeOpenCode("stage-durable-complete");
+    const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-complete"));
     const output = bunEval(`
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");

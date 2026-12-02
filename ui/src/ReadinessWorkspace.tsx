@@ -21,7 +21,6 @@ import type {
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
-import { ProposalReview } from "./ProposalReview.tsx";
 import {
   eventEvidence,
   exactReadinessPackageDocuments,
@@ -356,19 +355,6 @@ export const ReadinessWorkspace = ({
           <EvidenceViewer
             selection={material.selection}
             onBack={onReturnFromTransient}
-          />
-        );
-
-      case "PROPOSAL":
-        return (
-          <ProposalReview
-            workItem={workItem}
-            selection={{ runId: material.runId, eventId: material.eventId }}
-            currentRunId={workItem.stage === "R3" ? currentRunId : null}
-            currentInteraction={workItem.stage === "R3" ? currentInteraction : null}
-            mutationsDisabled={mutationsDisabled}
-            onBack={onReturnFromTransient}
-            onMutationError={onMutationError}
           />
         );
 
