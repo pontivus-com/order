@@ -390,6 +390,7 @@ if(mode==="--console-child"){
 const model={providerID:"simulation",id:"order-sim-model"};
 // Seed only the isolated provider credential prerequisite through the real
 // pinned integration API. This is controlled simulation, not live OAuth.
+runtime.claimStateRootCustody(state);
 const control=await op.startOpenCodeAccountControl(state,env);
 try{
   assert((await op.listOpenCodeAccounts(control)).length===0,"account store was not fresh");
