@@ -560,11 +560,11 @@ Source/title/body and lifecycle-artifact Save:
 - recheck active-Run/current-stage admission immediately before the filesystem effect;
 - read back/hash the exact written bytes;
 - persist the projection plus the pure lifecycle transition;
-- on a post-effect persistence failure, synchronously attempt the existing explicit reconciliation path before returning; if reconciliation cannot complete, return an explicit reconciliation-required failure rather than a generic rejected-action message.
+- on uncertain publication or failed post-effect persistence, apply P6 §34.5's exact settlement and typed recovery contract before returning.
 
 IDEA Work request Save remains IDEA. Progressed source mutation returns to R1. Lifecycle-artifact Save returns to the already-reached artifact owner.
 
-Creation and archive/restore consume P6 §§32.3/34.3/34.5 at their existing command and feedback owners. A settlement-required response keeps the submitted identity and form/confirmation context, suppresses repeat mutation and exposes explicit source reconciliation; refresh active and archived queue, diagnostics, relevant source/selected-WorkItem and readiness observations. Only a coherent observation of the exact affected identity permits success navigation or the next lawful action. An unconfirmed transport outcome is not proof of refusal; refresh/reconcile before deliberately starting another creation, without claiming request-level idempotence. No read-side reconciliation.
+All direct source/document/marker mutations consume P6 §§32.3/34.5 at their existing command and feedback owners. A settlement-required response retains the submitted identity, exact target and form/confirmation/editor context, suppresses repeat mutation and exposes the applicable explicit source/authority recovery. Refresh active/archived queue, diagnostics, relevant source/artifact/currentness/selected-WorkItem and readiness observations. Only coherent readback of the exact affected target and lifecycle settlement permits clearing the accepted draft or success navigation; otherwise retain the buffer and actual diagnostic, permit explicit discard/reload and only a newly admitted deliberate edit after recovery. Transport uncertainty is not a refusal; refresh/reconcile before a deliberate new creation or write. No read-side reconciliation or request-level idempotence claim.
 
 ### 5.8 Sign-off and resume
 
@@ -2026,7 +2026,7 @@ A new exact required-input request receives one focus transition keyed by its `R
 
 - Create renders **Concerns**, not “Concern IDs”.
 - Linked remediation fixes Project to the parent project and does not render an editable cross-project selector.
-- App-level queue state owns archive inclusion, project and search filtering as one derivation before rows reach `WorkItemQueue`.
+- App-level queue state owns archive inclusion, project and search filtering as one derivation before rows reach `WorkItemQueue`. Show archived exposes the existing exact WorkItem route as well as the admitted Restore action. The marker governs queue inclusion, not lifecycle authority (P6 §34.1 and GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM §14.2); do not make otherwise lawful current actions unreachable because a valid marker was added externally. Restore remains subject to §34.3, including active-Run and signed-stage refusal.
 - Documentation Git confirmation lists the exact changed governed paths from the already-loaded canonical Git-status projection before operator confirmation.
 
 ### 16.5 Renderer and theme certification owner
