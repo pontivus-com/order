@@ -14,6 +14,44 @@ import {
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
+  it("U2-P10-SETTLEMENT-HTTP", () => {
+    const output = bunEval(`
+      const contracts = await import("./src/core/contracts.ts");
+      const server = await import("./src/daemon/server.ts");
+      const sourceDiagnostic = contracts.WorkItemSourceDiagnosticSchema.parse({
+        projectId: "fixture",
+        path: "docs/order/work-items/work_11111111-1111-4111-8111-111111111111/work-request.md",
+        workItemId: "work_11111111-1111-4111-8111-111111111111",
+        code: "SOURCE_SETTLEMENT_REQUIRED",
+        detail: "source publication settled physically but projection confirmation is unavailable",
+      });
+      const error = Object.assign(new TypeError(sourceDiagnostic.detail), {
+        orderCode: "WORK_ITEM_SOURCE_BOUNDARY",
+        sourceDiagnostic,
+      });
+      const classified = server.classifyHttpFailure(error);
+      const commandDiagnosticRejected = contracts.WorkItemSourceReconciliationSchema.safeParse({
+        registered: [], updated: [], unchanged: [], diagnostics: [sourceDiagnostic],
+      }).success;
+      console.log(JSON.stringify({classified, commandDiagnosticRejected}));
+    `) as {
+      classified: { status: number; code: string; message: string; sourceDiagnostic: { code: string; path: string; workItemId: string }; staleAuthorityOwner: null };
+      commandDiagnosticRejected: boolean;
+    };
+    expect(output.classified).toMatchObject({
+      status: 409,
+      code: "WORK_ITEM_SOURCE_CONFLICT",
+      sourceDiagnostic: {
+        code: "SOURCE_SETTLEMENT_REQUIRED",
+        path: "docs/order/work-items/work_11111111-1111-4111-8111-111111111111/work-request.md",
+        workItemId: "work_11111111-1111-4111-8111-111111111111",
+      },
+      staleAuthorityOwner: null,
+    });
+    expect(output.classified.message).toContain("projection confirmation");
+    expect(output.commandDiagnosticRejected).toBe(false);
+  });
+
   it("classifies canonical HTTP failures without leaking unexpected daemon detail", () => {
     const output = bunEval(`
       const contracts = await import("./src/core/contracts.ts");

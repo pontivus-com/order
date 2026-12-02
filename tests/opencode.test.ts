@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -292,6 +293,9 @@ const server = Bun.serve({
     if (request.method === "POST" && suffix === "prompt") {
       const body = await request.json();
       promptCounter += 1;
+      if (config.promptRecordPath) {
+        writeFileSync(config.promptRecordPath, JSON.stringify({ count: promptCounter, body }));
+      }
       const output =
         config.outputs?.[promptCounter - 1] ??
         '[{"tag":"AGENT_MESSAGE_FINAL","text":"ok","evidence":[]}]';
@@ -1010,6 +1014,72 @@ describe("OpenCode shell", () => {
       "startupDeadline",
       "workspace",
     ]);
+  });
+
+  it("U2-P06", () => {
+    const workspace = tempDir("order-opencode-transport-fence-");
+    const state = tempDir("order-opencode-transport-fence-state-");
+    const promptRecordPath = join(workspace, "prompt-record.json");
+    writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
+    const binary = createFakeOpenCode(workspace, {
+      promptRecordPath,
+      accountConnections: [{
+        type: "credential",
+        id: "cred_transport",
+        label: "transport@example.com",
+        method: "oauth",
+      }],
+    });
+
+    const output = bunEval(`
+      const o = await import("./src/shell/opencode.ts");
+      const runtime = await import("./src/shell/runtime.ts");
+      const repository = await import("./src/shell/repository.ts");
+      const admission = await o.admitProductiveOpenCode(
+        ${JSON.stringify(state)},
+        ${JSON.stringify(workspace)},
+        { providerID: "opencode", id: "glm-5.3-flash-free" },
+        process.env,
+        "STAGE",
+        null,
+        [{ authorityLayer: "P1", repositoryPath: "AGENTS.md",
+          sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
+        [],
+      );
+      let diagnostic = null;
+      let failure = null;
+      Object.assign(admission.server, { binding: null });
+      try {
+        await o.runOpenCodeTurn(
+          admission.server,
+          admission.sessionId,
+          { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
+          "event_22222222-2222-4222-8222-222222222222",
+          "STAGE",
+          null,
+          [],
+          "Return the canonical event array.",
+          null,
+          value => { diagnostic = value; },
+        );
+      } catch (error) {
+        failure = String(error);
+      } finally {
+        await o.stopOpenCodeServer(admission.server);
+      }
+      console.log(JSON.stringify({ diagnostic, failure }));
+    `, providerEnvironment(binary)) as {
+      diagnostic: { outcome: string; failurePhase: string; formatRepairAttempted: boolean } | null;
+      failure: string | null;
+    };
+
+    expect(output.failure).toContain("matching admitted permissions");
+    expect(output.diagnostic).toMatchObject({
+      outcome: "FAILED",
+      failurePhase: "ADMISSION",
+      formatRepairAttempted: false,
+    });
+    expect(existsSync(promptRecordPath)).toBe(false);
   });
 
   it("uses exactly one deny-all format repair and restores productive permissions", () => {

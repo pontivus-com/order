@@ -228,6 +228,8 @@ describe("daemon control plane", () => {
       const competing = await coord.runCoordinatorTick(runtime);
       const afterCompeting = {
         executionTaskId: competing.executionTaskId,
+        runId: competing.runId,
+        result: competing.result,
         runCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null).length,
         drives: runtime.executionDrives.size,
         taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
@@ -262,6 +264,8 @@ describe("daemon control plane", () => {
       };
       afterCompeting: {
         executionTaskId: string | null;
+        runId: string | null;
+        result: string;
         runCount: number;
         drives: number;
         taskStates: string[];
@@ -288,10 +292,7 @@ describe("daemon control plane", () => {
     expect(output.afterCompeting.runCount).toBe(2);
     expect(output.afterCompeting.drives).toBe(2);
     expect(output.afterCompeting.taskStates).toEqual(["RUNNING", "RUNNING"]);
-    expect(output.afterCompeting.executionTaskId).not.toBeNull();
-    expect(output.beforeRelease.taskIds).toContain(
-      output.afterCompeting.executionTaskId as string,
-    );
+    expect(output.afterCompeting).toMatchObject({result: "NO_WORK", executionTaskId: null, runId: null});
     expect(output.after.taskStates).toEqual(["ALREADY_SATISFIED", "ALREADY_SATISFIED"]);
     expect(output.after.runResults.every((run) =>
       run.status === "COMPLETED" && run.terminalClassification === "ALREADY_SATISFIED"

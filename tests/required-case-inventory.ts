@@ -27,6 +27,7 @@ export const requiredOpenCodeCaseNames = [
   "retains an exact v1 target and provisions its missing manifest without prompting",
   "upgrades broad v1 target roots from persisted WorkItem repository evidence",
   "executes provider login through exact standalone argv in the private namespace",
+  "U2-P06",
 ].map(title => openCodeIntegrationTitle + " " + title);
 export const installerSuite = "tests/installer.test.ts";
 export const requiredInstallerCaseNames = [
@@ -58,6 +59,7 @@ export const additionalCaseIds = [
   "PV-STAGE", "PV-RUN", "PV-PROPOSAL", "PV-EXECUTION", "PV-MIGRATION",
   "PV-UI", "PV-RUNNER", "PV-V0", "PV-V1", "PV-V2", "PV-V3",
   "PV-V4", "PV-V5", "PV-V6", "PV-V7",
+  "PV-CONTEXT", "PV-METHODS", "PV-CAPACITY", "PV-QUALIFICATION",
   ...f06CaseIds,
 ] as const;
 
@@ -87,6 +89,7 @@ export const caseEvidenceScope: Readonly<Record<string, RequiredCaseScope>> = {
   "F06-EVIDENCE": "model", "F06-READONLY": "model", "F06-CONCURRENT": "model",
   "PV-INTAKE": "full", "PV-QA": "full", "PV-TASK": "full", "PV-STAGE": "full", "PV-RUN": "full",
   "PV-PROPOSAL": "full", "PV-UI": "full",
+  "PV-CONTEXT": "full", "PV-METHODS": "full", "PV-CAPACITY": "full", "PV-QUALIFICATION": "full",
 };
 export function scopeForCase(id: string): RequiredCaseScope {
   const scope = caseEvidenceScope[id];

@@ -15,6 +15,70 @@ import {
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
+  it("U2-P02-PUBLICATION", () => {
+    const repository = createRepository();
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const rt = await import("./src/shell/runtime.ts");
+      const core = await import("./src/core/work-item-source.ts");
+      const shell = await import("./src/shell/work-item-source.ts");
+      const id = rt.newWorkItemId();
+      const markdown = core.renderWorkItemSourceMarkdown({
+        formatVersion: 1, id, projectId: "fixture", concernIds: ["shell"], schemaId: "change-v1",
+      }, "publication proof");
+      const created = shell.createWorkItemSourceFile(${JSON.stringify(repository)}, "docs/order/work-items", id, markdown);
+      const target = ${JSON.stringify(repository)} + "/" + created.path;
+      const mode = fs.statSync(target).mode & 0o777;
+      let duplicate = null;
+      try { shell.createWorkItemSourceFile(${JSON.stringify(repository)}, "docs/order/work-items", id, markdown); }
+      catch (error) { duplicate = String(error); }
+      const stale = shell.replaceWorkItemSourceFile(${JSON.stringify(repository)}, created.path,
+        "sha256:" + "0".repeat(64), markdown.replace("publication proof", "stale proof"));
+      const current = shell.readWorkItemSource(${JSON.stringify(repository)}, created.path);
+      console.log(JSON.stringify({created, mode, duplicate, stale, currentSha256: current.sha256, bytes: fs.readFileSync(target, "utf8")}));
+    `) as {
+      created: { path: string; sha256: string };
+      mode: number;
+      duplicate: string | null;
+      stale: { tag: string; currentSha256?: string };
+      currentSha256: string;
+      bytes: string;
+    };
+    expect(output.mode).toBe(0o600);
+    expect(output.duplicate).toContain("already exists");
+    expect(output.stale).toEqual({tag: "STALE", currentSha256: output.created.sha256});
+    expect(output.currentSha256).toBe(output.created.sha256);
+    expect(output.bytes).toContain("publication proof");
+  });
+
+  it("U2-P08-SOURCE-SHELL", () => {
+    const repository = createRepository();
+    const output = bunEval(`
+      const rt = await import("./src/shell/runtime.ts");
+      const core = await import("./src/core/work-item-source.ts");
+      const shell = await import("./src/shell/work-item-source.ts");
+      const id = rt.newWorkItemId();
+      const markdown = core.renderWorkItemSourceMarkdown({
+        formatVersion: 1, id, projectId: "fixture", concernIds: ["shell"], schemaId: "change-v1",
+      }, "source shell proof");
+      const created = shell.createWorkItemSourceFile(${JSON.stringify(repository)}, "docs/order/work-items", id, markdown);
+      shell.setWorkItemArchivedFile(${JSON.stringify(repository)}, "docs/order/work-items", id, true);
+      const archived = shell.readWorkItemArchived(${JSON.stringify(repository)}, "docs/order/work-items", id);
+      shell.setWorkItemArchivedFile(${JSON.stringify(repository)}, "docs/order/work-items", id, false);
+      const restored = shell.readWorkItemArchived(${JSON.stringify(repository)}, "docs/order/work-items", id);
+      const current = shell.readWorkItemSource(${JSON.stringify(repository)}, created.path);
+      console.log(JSON.stringify({created, archived, restored, currentSha256: current.sha256}));
+    `) as {
+      created: { path: string; sha256: string };
+      archived: boolean;
+      restored: boolean;
+      currentSha256: string;
+    };
+    expect(output.archived).toBe(true);
+    expect(output.restored).toBe(false);
+    expect(output.currentSha256).toBe(output.created.sha256);
+  });
+
   it("rejects cross-project IDEA source reclassification outside the owning repository", () => {
     const originalRepository = createRepository("original");
     const reclassifiedRepository = createRepository("reclassified");

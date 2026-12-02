@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { requiredCaseNames, mandatoryTitle, requiredOpenCodeCaseNames, openCodeIntegrationSuite, requiredInstallerCaseNames, installerSuite } from "./required-case-inventory.ts";
-import { verifyRequiredReport } from "./required-report.ts";
+import { verifyRequiredReport, verifyStandaloneRequiredReport } from "./required-report.ts";
 const root = "/candidate";
 const name = mandatoryTitle + " OC-01";
 const file = (assertions: unknown[], path = root + "/tests/productive-certification.test.ts") =>
@@ -53,9 +53,25 @@ describe("required certification report rejection", () => {
   it("does not permit shrinking or duplicating the canonical matrix", () => {
     const matrix = "### 14.4 Required permanent test matrix\n" +
       Array.from({ length: 73 }, (_, i) => (i + 1) + ". proposition").join("\n");
-    expect(requiredCaseNames(matrix)).toHaveLength(104);
-    expect(new Set([...requiredCaseNames(matrix),...requiredOpenCodeCaseNames,...requiredInstallerCaseNames]).size).toBe(127);
+    expect(requiredCaseNames(matrix)).toHaveLength(108);
+    expect(new Set([...requiredCaseNames(matrix),...requiredOpenCodeCaseNames,...requiredInstallerCaseNames]).size).toBe(132);
     expect(() => requiredCaseNames(matrix.replace("73. proposition", ""))).toThrow();
     expect(() => requiredCaseNames(matrix.replace("73. proposition", "72. proposition"))).toThrow();
+  });
+  it("rejects an unselected failed assertion even when the selected report claims success", () => {
+    const selected = { fullName: name, status: "passed" };
+    const unselected = { fullName: mandatoryTitle + " OC-02", status: "failed" };
+    const standalone = {
+      success: true,
+      startTime: 100,
+      numFailedTests: 0,
+      numFailedTestSuites: 0,
+      numRuntimeErrorTestSuites: 0,
+      testResults: [file([selected, unselected])],
+    };
+    expect(() => verifyStandaloneRequiredReport(standalone, root, {
+      suite: "tests/productive-certification.test.ts",
+      fullName: name,
+    }, 100)).toThrow("failed assertion");
   });
 });

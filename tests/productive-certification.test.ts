@@ -83,7 +83,7 @@ function caseIdentity(): string {
   // with -t, and with a plain space for the unfiltered suite. Accept both so
   // exact standalone invocation and full-gate aggregation share one identity.
   const id=fullName.slice(mandatoryTitle.length).replace(/^\s*>\s*/, "").trim();
-  if(!/^(?:OC-\d{2}|PV-[A-Z]+|F06-[A-Z]+)$/.test(id))throw new Error("Unregistered certification case identity: "+id);
+  if(!/^(?:OC-\d{2}|PV-[A-Z0-9]+|F06-[A-Z]+)$/.test(id))throw new Error("Unregistered certification case identity: "+id);
   return id;
 }
 
@@ -432,7 +432,19 @@ const stageCertification=(caseId:string,includeDisconnect=false):StageEvidence=>
   // identity are admitted. The full-scope assertion still requires every
   // field, and only the rendered-UI cases consume browser evidence.
   const scope=scopeForCase(caseId);
-  const fields=evidenceScopeFields[scope]!;
+  const selectedModelField = caseId.startsWith("F06-")
+    ? ({
+      "F06-SELECT": "modelSelectionProof",
+      "F06-RETAIN": "modelRetentionProof",
+      "F06-ADMIT": "modelAdmissionProof",
+      "F06-EVIDENCE": "modelEvidenceProof",
+      "F06-READONLY": "modelReadinessProof",
+      "F06-CONCURRENT": "modelConcurrencyProof",
+    } as Record<string, string>)[caseId]
+    : undefined;
+  const fields = selectedModelField === undefined
+    ? evidenceScopeFields[scope]!
+    : [...evidenceScopeFields.model.filter(field => !field.startsWith("model")), selectedModelField];
   const shape:Record<string,z.ZodType>={};
   for(const field of fields){
     if(field==="browserProof"&&caseId!=="PV-UI"&&caseId!=="PV-PROPOSAL")continue;
@@ -440,14 +452,31 @@ const stageCertification=(caseId:string,includeDisconnect=false):StageEvidence=>
     if(schema===undefined)throw new Error("Unknown stage evidence field: "+field);
     shape[field]=schema;
   }
-  const result=z.object(shape).passthrough().parse(raw) as unknown as StageEvidence;
-  if(result.case!==caseId)throw new Error("Stage evidence attributed to wrong case: "+String(result.case));
+  const result = caseId === undefined
+    ? z.object(shape).passthrough().parse(raw)
+    : z.object({case:z.literal(caseId), ...shape}).strict().parse(raw);
+  const typedResult = result as unknown as StageEvidence;
+  if(typedResult.case!==caseId)throw new Error("Stage evidence attributed to wrong case: "+String(typedResult.case));
   if(raw.case!==caseId)throw new Error("Stage scenario reported an unselected case");
-  return result;
+  return typedResult;
 };
 // Every case invokes its own scenario with its own state root; the identity is
 // taken from the exact test name, so no cached or omnibus evidence is shared.
 const stageEvidence=()=>stageCertification(caseIdentity());
+const matchedControlEvidenceSchema=z.strictObject({
+  caseId:z.string().min(1),
+  arms:z.array(z.strictObject({
+    id:z.string().min(1), model:OpenCodeModelRefSchema, method:z.string().min(1),
+    selectedAuthorityRefs:z.array(z.string()), omittedAuthorityRefs:z.array(z.string()),
+    preparedRequestSha256:Sha256Schema, settled:z.literal(true), inFlightTasks:z.number().int().positive(),
+  })).length(2),
+  scopedCorrectness:z.literal(true),
+});
+const matchedControlEvidence=(id:string)=>{
+  const raw=(stageEvidence() as unknown as Record<string,unknown>).matchedControl;
+  expect(raw,id+" producer must emit matched-control evidence").toBeDefined();
+  return matchedControlEvidenceSchema.parse(raw);
+};
 // A standalone F06 case parses only its own evidence field. The harness emits
 // the field named by the exact case identity; a missing field is a certification
 // failure, never a fallback to a sibling case's evidence.
@@ -727,9 +756,10 @@ describe(mandatoryTitle, () => {
   it("OC-22",()=>{
     for(const role of ["BUILDER","REVIEWER","REMEDIATOR"] as const){
       const {results,evidence}=roleEvidence(role);
-      expect(results[6]!.content).toContain("Permission denied");
+      const externalRead = role === "REVIEWER" ? results[1]! : results[6]!;
+      expect(externalRead.content).toContain("Permission denied");
       expect(evidence.permissions.filter(rule=>rule.action==="external_directory"&&rule.effect==="allow")).toEqual([]);
-      expect(results[6]!.content).not.toContain("EXTERNAL_FORBIDDEN_CONTENT");
+      expect(externalRead.content).not.toContain("EXTERNAL_FORBIDDEN_CONTENT");
     }
   });
   it("OC-33",()=>{
@@ -1167,7 +1197,7 @@ describe(mandatoryTitle, () => {
     expect(final.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V4")).toBe(true);
     const role=roleEvidence("REVIEWER");
     expect(role.evidence.after.patchSha256).toBe(role.evidence.before.patchSha256);
-    expect(role.results.slice(1,6).every(result=>result.content.includes("Permission denied"))).toBe(true);
+    expect(role.results.slice(1).every(result=>result.content.includes("Permission denied"))).toBe(true);
   });
   it("PV-V5",()=>{
     const proof=stageEvidence().execution;
@@ -1210,12 +1240,15 @@ describe(mandatoryTitle, () => {
     const authority=read("docs/architecture/opencode-integration.md");
     const inventory=standaloneCaseInventory(authority);
     const expected=inventory.map(entry=>entry.fullName);
-    // The 123 pre-existing identities are retained intact; F06 adds only its
-    // six independently selectable cases. No existing identity is removed,
-    // renamed or bundled into another case's assertion body.
-    expect(expected).toHaveLength(123+f06CaseIds.length);
-    expect(new Set(expected).size).toBe(123+f06CaseIds.length);
+    // The 134 required identities retain all pre-existing cases, the six F06
+    // constituents, U2-P06 OpenCode transport coverage and four matched-control
+    // PV constituents. No existing identity is removed or renamed.
+    expect(expected).toHaveLength(134);
+    expect(new Set(expected).size).toBe(134);
     for(const id of f06CaseIds)expect(expected).toContain(mandatoryTitle+" "+id);
+    expect(expected).toContain(openCodeIntegrationTitle+" U2-P06");
+    for(const id of ["PV-CONTEXT","PV-METHODS","PV-CAPACITY","PV-QUALIFICATION"])
+      expect(expected).toContain(mandatoryTitle+" "+id);
     const matchingBracket=(source:string,start:number,open:string,close:string):number=>{
       let depth=0,quote:string|null=null,escaped=false;
       for(let i=start;i<source.length;i++){
@@ -1631,8 +1664,44 @@ describe(mandatoryTitle, () => {
     expect(final.events.some(row=>row.event.tag==="REVIEW_PASSED"&&row.event.minimumChange==="MINIMUM_SUFFICIENT")).toBe(true);
     expect(proof.copyValue).toBe("export const value = 2;\n");
     expect(proof.targetValue).toBe("export const value = 1;\n");
-    expect(roleEvidence("BUILDER").evidence.after.changedPaths).toEqual(["src/value.ts"]);
-    expect(roleEvidence("REVIEWER").evidence.after.patchSha256).toBe(roleEvidence("REVIEWER").evidence.before.patchSha256);
+    const builder=roleEvidence("BUILDER");
+    const reviewer=roleEvidence("REVIEWER");
+    expect(builder.evidence.after.changedPaths).toEqual(["src/a.ts"]);
+    expect(reviewer.evidence.after.patchSha256).toBe(reviewer.evidence.before.patchSha256);
+  });
+  it("PV-CONTEXT",()=>{
+    const proof=matchedControlEvidence("PV-CONTEXT");
+    expect(proof.caseId).toBe("PV-CONTEXT");
+    expect(proof.arms.map(arm=>arm.id).sort()).toEqual(["A1","S1"]);
+    const broad=proof.arms.find(arm=>arm.id==="A1")!;
+    const selected=proof.arms.find(arm=>arm.id==="S1")!;
+    expect(broad.omittedAuthorityRefs.length).toBeGreaterThan(0);
+    expect(selected.omittedAuthorityRefs).toEqual([]);
+    expect(proof.scopedCorrectness).toBe(true);
+  });
+  it("PV-METHODS",()=>{
+    const proof=matchedControlEvidence("PV-METHODS");
+    expect(proof.caseId).toBe("PV-METHODS");
+    expect(proof.arms.every(arm=>arm.id==="S1")).toBe(true);
+    expect(new Set(proof.arms.map(arm=>arm.method)).size).toBe(2);
+    expect(new Set(proof.arms.map(arm=>JSON.stringify(arm.model))).size).toBe(1);
+    expect(proof.scopedCorrectness).toBe(true);
+  });
+  it("PV-CAPACITY",()=>{
+    const proof=matchedControlEvidence("PV-CAPACITY");
+    expect(proof.caseId).toBe("PV-CAPACITY");
+    expect(proof.arms.map(arm=>arm.id).sort()).toEqual(["S1","S4"]);
+    expect(proof.arms.find(arm=>arm.id==="S1")!.inFlightTasks).toBe(1);
+    expect(proof.arms.find(arm=>arm.id==="S4")!.inFlightTasks).toBe(4);
+    expect(proof.scopedCorrectness).toBe(true);
+  });
+  it("PV-QUALIFICATION",()=>{
+    const proof=matchedControlEvidence("PV-QUALIFICATION");
+    expect(proof.caseId).toBe("PV-QUALIFICATION");
+    expect(proof.arms.every(arm=>arm.id.startsWith("S4-"))).toBe(true);
+    expect(new Set(proof.arms.map(arm=>arm.method)).size).toBe(2);
+    expect(new Set(proof.arms.map(arm=>JSON.stringify(arm.model))).size).toBe(1);
+    expect(proof.scopedCorrectness).toBe(true);
   });
   it("PV-V0",()=>{
     const result=stageEvidence(),proof=result.approvalProof;
@@ -1657,8 +1726,8 @@ describe(mandatoryTitle, () => {
     expect(result.execution.executionHistory.some(row=>row.events.some(event=>event.event.tag==="VALIDATION_PASSED"&&event.event.stage==="V2"))).toBe(true);
     for(const role of ["BUILDER","REVIEWER","REMEDIATOR"] as const){
       const proof=roleEvidence(role);
-      expect(proof.results[2]!.content).toContain("Permission denied");
-      expect(proof.results[3]!.content).toContain("Permission denied");
+      const protectedReads = role === "REVIEWER" ? proof.results.slice(1) : proof.results.slice(2,4);
+      expect(protectedReads.every(result=>result.content.includes("Permission denied"))).toBe(true);
       expect(proof.evidence.after.changedPaths.every(path=>path==="src/a.ts")).toBe(true);
     }
     expect(roleEvidence("REVIEWER").evidence.after.patch).toBe("");

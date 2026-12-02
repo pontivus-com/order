@@ -111,6 +111,9 @@ export function verifyStandaloneRequiredReport(
     if (!["passed", "pending", "skipped", "todo", "disabled", "failed"].includes(assertion.status)) {
       throw new Error("Invalid standalone assertion status: " + assertion.status);
     }
+    if (assertion.status === "failed") {
+      throw new Error("Standalone report contains a failed assertion: " + assertion.fullName);
+    }
     if (assertion.status === "passed") {
       passed += 1;
       if (assertion.fullName !== selection.fullName) {

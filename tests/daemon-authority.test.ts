@@ -22,6 +22,38 @@ import {
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
+  it("U2-P06-BASELINE-TREE", () => {
+    const repository = createRepository();
+    const output = bunEval(`
+      const repo = await import("./src/shell/repository.ts");
+      const head = await repo.resolveHeadCommit(${JSON.stringify(repository)});
+      const entries = await repo.enumerateCommittedTree(${JSON.stringify(repository)}, head);
+      let missing = null;
+      try { await repo.enumerateCommittedTree(${JSON.stringify(repository)}, "0".repeat(40)); }
+      catch (error) { missing = String(error); }
+      console.log(JSON.stringify({
+        head,
+        paths: entries.map(entry => entry.repositoryPath),
+        modes: entries.map(entry => entry.mode),
+        regular: entries.every(entry => entry.type === "blob" && ["100644", "100755"].includes(entry.mode)),
+        missing,
+      }));
+    `) as {
+      head: string;
+      paths: string[];
+      modes: string[];
+      regular: boolean;
+      missing: string | null;
+    };
+    expect(output.head).toMatch(/^[0-9a-f]{40}$/);
+    expect(output.paths).toEqual([...output.paths].sort());
+    expect(output.paths).toContain("AGENTS.md");
+    expect(output.paths).toContain("pontivus-order.toml");
+    expect(output.modes.length).toBe(output.paths.length);
+    expect(output.regular).toBe(true);
+    expect(output.missing).toContain("Needed a single revision");
+  });
+
   it("resolves manifest precedence and P1 governance before STAGE provider use", () => {
     const repository = createRepository();
     writeFileSync(join(repository, "docs", "principles.md"), "# project principles\n");
