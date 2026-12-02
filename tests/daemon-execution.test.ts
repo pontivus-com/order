@@ -1258,6 +1258,47 @@ describe("daemon control plane", () => {
     expect(output.mixed).toEqual(["approval_b", "approval_a", "approval_c"]);
   });
 
+  it("settles the aggregate from transaction-local task states and rolls back together", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-aggregate-atomic-");
+    const binary = createFakeOpenCode("fix");
+    writeFileSync(join(repository, "docs", "plan.md"),
+      multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]));
+    runGit(repository, "add", "docs/plan.md");
+    runGit(repository, "commit", "--amend", "--no-edit");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const exec = await import("./src/daemon/execution.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      const plan = await authority.signedPlanBytes(runtime, approval);
+      sql.withTransaction(database, () => {
+        exec.markTaskState(runtime, tasks[0].id, "BLOCKED");
+        exec.applyExecutionBlockDecision(runtime, approval, plan);
+      });
+      const first = coord.getWorkItem(runtime, work).status;
+      try {
+        sql.withTransaction(database, () => {
+          exec.markTaskState(runtime, tasks[1].id, "BLOCKED");
+          exec.applyExecutionBlockDecision(runtime, approval, plan);
+          throw new Error("rollback probe");
+        });
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "rollback probe") throw error;
+      }
+      const rolledBack = coord.getWorkItem(runtime, work).status;
+      const rollbackTask = (await coord.listExecutionTasks(runtime, work))[1].state;
+      sql.withTransaction(database, () => {
+        exec.markTaskState(runtime, tasks[1].id, "BLOCKED");
+        exec.applyExecutionBlockDecision(runtime, approval, plan);
+      });
+      console.log(JSON.stringify({first, rolledBack, rollbackTask, final:coord.getWorkItem(runtime, work).status}));
+      database.close();
+    `, providerEnvironment(binary, state));
+    expect(output).toEqual({first:"ACTIVE",rolledBack:"ACTIVE",rollbackTask:"TODO",final:"BLOCKED"});
+  });
+
   it("keeps the owner ACTIVE while an eligible sibling can progress after a task-local block", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-active-mixed-");

@@ -58,6 +58,7 @@ import {
 } from "../shell/runtime.ts";
 import {
   loadRunningRuns,
+  loadTaskStatesForApproval,
   loadCandidateReviewEvents,
   blockExecutionTasksForApproval,
   storeCandidateReviewEvent,
@@ -98,6 +99,7 @@ import {
   signoffPackageForWorkItem,
   observeSignoffPackageArtifacts,
   signOffWorkItem,
+  signedPlanBytes,
   staleAuthorityOwnerForFailure,
 } from "./authority.ts";
 import {
@@ -110,12 +112,11 @@ import {
   submitRunInput,
 } from "./stage.ts";
 import {
-  blockOldApprovalAndReturn,
   activeExecutionRun,
   applyExecutionBlockDecision,
   executionAdmissionHasCapacity,
-  executionAggregateBlockDecision,
   loadCandidateCapture,
+  latestRunForTask,
   continuationForRunningTask,
   executePostSignoffRun,
   markTaskState,
@@ -309,7 +310,6 @@ const continuationForLiveRunningTask = async (
     ) {
       return null;
     }
-    if (await settleContinuationPreparationFailure(runtime, running, error)) return null;
     throw error;
   }
 };
@@ -341,101 +341,6 @@ const requestCoalescedRefill = (runtime: CoordinatorRuntime): void => {
     });
   };
   state.timer = setTimeout(wake, 0);
-};
-
-const continuationFailureSuccessor = (
-  last: Run,
-  events: readonly RunEvent[],
-): Readonly<{
-  nextRole: "BUILDER" | "REVIEWER" | "REMEDIATOR";
-  triggerEventId: RunEventId | null;
-}> => {
-  const candidate = events.findLast((event) => event.event.tag === "CANDIDATE_STATE_RECORDED");
-  if (candidate !== undefined) return { nextRole: "REVIEWER", triggerEventId: candidate.id };
-  const failure = events.findLast((event) =>
-    event.event.tag === "VALIDATION_FAILED" &&
-    (event.event.classification === "TEST_FAILURE" ||
-      event.event.classification === "REVIEW_FAILURE" ||
-      event.event.classification === "CHANGE_BLOAT"));
-  if (failure !== undefined) return { nextRole: "REMEDIATOR", triggerEventId: failure.id };
-  if (last.role === "STAGE") throw new TypeError("execution successor cannot follow a STAGE Run");
-  return {
-    nextRole: last.role,
-    triggerEventId: last.role === "BUILDER" ? null : last.triggerEventId,
-  };
-};
-
-const continuationFailureClassification = (
-  error: unknown,
-): Readonly<{
-  classification: "PRECONDITION_FAILED" | "SPEC_INVALID" | "APPROVAL_STALE";
-  returnTo: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" | null;
-}> => {
-  const staleOwner = staleAuthorityOwnerForFailure(error);
-  if (staleOwner !== null) return { classification: "APPROVAL_STALE", returnTo: staleOwner };
-  const detail = error instanceof Error ? error.message : String(error);
-  if (/signed (?:PLAN|package)|packageHash|not materialized|unknown signed dependency/i.test(detail)) {
-    return { classification: "SPEC_INVALID", returnTo: "PLAN" };
-  }
-  return { classification: "PRECONDITION_FAILED", returnTo: null };
-};
-
-const settleContinuationPreparationFailure = async (
-  runtime: CoordinatorRuntime,
-  running: RunningExecutionTask,
-  error: unknown,
-): Promise<boolean> => {
-  const last = listRuns(runtime, running.workItem.id)
-    .filter((run) => run.executionTaskId === running.task.id)
-    .sort((left, right) => right.attempt - left.attempt)[0];
-  // There is no durable predecessor to carry E44 when a RUNNING link is
-  // entirely orphaned. Preserve the existing diagnostic instead of inventing
-  // a Run, event, budget charge, or successor.
-  if (last === undefined) return false;
-
-  const successor = continuationFailureSuccessor(last, listRunEvents(runtime, last.id));
-  const failure = continuationFailureClassification(error);
-  const blockDecision = failure.classification === "PRECONDITION_FAILED"
-    ? await executionAggregateBlockDecision(runtime, running.approval, {
-        [running.task.id]: "BLOCKED",
-      })
-    : false;
-
-  withTransaction(runtime.database, () => {
-    const workItem = getWorkItem(runtime, running.workItem.id);
-    const approval = currentApprovalForWorkItem(runtime, workItem.id);
-    if (
-      approval?.id !== running.approval.id ||
-      workItem.stage !== "EXECUTION" ||
-      workItem.status !== "ACTIVE"
-    ) return;
-
-    const existing = listRunEvents(runtime, last.id).some((event) =>
-      event.event.tag === "EXECUTION_CONTINUATION_FAILED" &&
-      event.event.nextRole === successor.nextRole &&
-      event.event.triggerEventId === successor.triggerEventId &&
-      event.event.classification === failure.classification);
-    if (!existing) {
-      appendRunEvent(runtime, last.id, {
-        tag: "EXECUTION_CONTINUATION_FAILED",
-        nextRole: successor.nextRole,
-        triggerEventId: successor.triggerEventId,
-        classification: failure.classification,
-        returnTo: failure.returnTo,
-        summary: error instanceof Error && error.message.trim().length > 0
-          ? error.message
-          : "execution successor preparation failed",
-        evidence: [],
-      });
-    }
-    if (failure.returnTo !== null) {
-      blockOldApprovalAndReturn(runtime, approval, failure.returnTo);
-      return;
-    }
-    markTaskState(runtime, running.task.id, "BLOCKED");
-    if (blockDecision) applyExecutionBlockDecision(runtime, workItem.id, approval.id);
-  });
-  return true;
 };
 
 const driveExecutionTask = async (
@@ -647,7 +552,8 @@ const cancelRunUnlocked = async (
   ) {
     throw new TypeError("STAGE Run is not cancellable while a proposal owns attention");
   }
-  const approval = currentApprovalForWorkItem(runtime, run.workItemId);
+  const approval = run.executionTaskId === null ? null : currentApprovalForWorkItem(runtime, run.workItemId);
+  const plan = approval === null ? null : await signedPlanBytes(runtime, approval);
   const cancelled = withTransaction(runtime.database, () => {
     const current = getRun(runtime, run.id);
     if (current.status !== "RUNNING" && current.status !== "WAITING_FOR_INPUT") {
@@ -655,6 +561,19 @@ const cancelRunUnlocked = async (
     }
     if (current.role === "STAGE" && !stageRunCancellationIsAdmitted(current, listRunEvents(runtime, current.id))) {
       throw new TypeError("STAGE Run proposal state changed before Cancel commit");
+    }
+    if (current.executionTaskId !== null) {
+      const owner = getWorkItem(runtime, current.workItemId);
+      if (approval === null || plan === null ||
+          owner.stage !== "EXECUTION" || owner.status !== "ACTIVE" ||
+          currentApprovalForWorkItem(runtime, owner.id)?.id !== approval.id ||
+          latestRunForTask(runtime, current.executionTaskId)?.id !== current.id ||
+          !loadTaskStatesForApproval(runtime.database, approval.id)
+            .some(([id, state]) => id === current.executionTaskId && state === "RUNNING")) {
+        throw new TypeError("execution cancellation owner changed before Cancel commit");
+      }
+      markTaskState(runtime, current.executionTaskId, "BLOCKED");
+      applyExecutionBlockDecision(runtime, approval, plan);
     }
     return updateRun(runtime, current.id, {
       status: "CANCELLED",
@@ -673,20 +592,6 @@ const cancelRunUnlocked = async (
   await stopActiveProvider(runtime, run.id);
   if (run.executionTaskId !== null) {
     await runtime.executionDrives.get(run.executionTaskId)?.catch(() => undefined);
-    const currentApproval = currentApprovalForWorkItem(runtime, run.workItemId);
-    const blockDecision = currentApproval === null
-      ? false
-      : await executionAggregateBlockDecision(runtime, currentApproval, {
-          [run.executionTaskId]: "BLOCKED",
-        });
-    withTransaction(runtime.database, () => {
-      const current = getRun(runtime, run.id);
-      if (current.status !== "CANCELLED") return;
-      markTaskState(runtime, current.executionTaskId!, "BLOCKED");
-      if (blockDecision && currentApproval !== null) {
-        applyExecutionBlockDecision(runtime, current.workItemId, currentApproval.id);
-      }
-    });
   }
   return cancelled;
 };

@@ -1943,10 +1943,18 @@ export const reconstructExecutionTask = (
     if (typeof row.planTaskId !== "string") {
       throw new TypeError("persisted execution task planTaskId must be text");
     }
+    if (idByPlanTaskId.has(row.planTaskId)) {
+      throw new TypeError("duplicate materialized plan task identity");
+    }
     idByPlanTaskId.set(
       row.planTaskId,
       ExecutionTaskIdSchema.parse(row.id),
     );
+  }
+
+  if (idByPlanTaskId.size !== block.tasks.length ||
+      block.tasks.some((task) => !idByPlanTaskId.has(task.id))) {
+    throw new TypeError("materialized execution tasks do not match signed PLAN membership");
   }
 
   return ExecutionTaskSchema.parse({
