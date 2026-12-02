@@ -770,7 +770,7 @@ order provider login <provider>
 - `open` performs the one-time browser-session bootstrap in [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md) and emits the authenticated connect URL; core v1 does not depend on a host default-browser opener;
 - `status` uses the public liveness/version query; the installer separately uses the authenticated readiness query under P6 §35.3 for fresh completion. `tick` uses daemon/CLI Bearer authentication. `tick` is an operational/global coordinator command and is not the Workbench task-local Start action. Lifecycle resume, exact current-task start and sign-off remain Workbench actions rather than duplicate CLI workflows.
 
-`orderd` owns the existing coordinator scheduler. Establish §21 invocation custody and complete P6 §21 recovery before admitting work. The single timer, coalesced refill, exact admission and acknowledgment follow GW-DOC-CANONICAL-CONTRACTS §23; the decision lock does not extend over productive task lifetimes.
+`orderd` owns the existing coordinator scheduler. Establish §21 invocation custody and P6 §21 shared integrity and exact owner recovery admission before admitting work; locally deferred recovery is governed by P6 §§21/23, not a startup-wide productive barrier. The single timer, coalesced refill, exact admission and acknowledgment follow GW-DOC-CANONICAL-CONTRACTS §23; the decision lock does not extend over productive task lifetimes.
 
 Manual `order tick` invokes the same global coordinator operation. It does not create another scheduler, queue or mutation path.
 
