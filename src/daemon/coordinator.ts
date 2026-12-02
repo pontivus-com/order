@@ -583,6 +583,7 @@ const cancelRunUnlocked = async (
   });
   // Cancellation wins the durable race first. Only after the winning Run
   // state is committed may provider/session interruption begin.
+  runtime.executionGateAborts.get(run.id)?.abort();
   const active = runtime.activeProviders.get(run.id);
   if (active !== undefined) {
     await active.server.client.session
@@ -764,6 +765,7 @@ export const stopCoordinatorScheduler = async (
     clearTimeout(runtime.schedulerTimer);
     runtime.schedulerTimer = null;
   }
+  for (const controller of runtime.executionGateAborts.values()) controller.abort();
   for (const runId of [...runtime.activeProviders.keys()]) {
     await stopActiveProvider(runtime, runId);
   }

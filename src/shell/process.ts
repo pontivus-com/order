@@ -208,6 +208,10 @@ export const runProcess = async (
     throw new TypeError("process timeoutSeconds must be an integer from 1 through 86400");
   }
 
+  if (cancellationSignal?.aborted) {
+    return { exitCode: 1, stdout: new Uint8Array(), stderr: new Uint8Array(),
+      timedOut: false, cancelled: true };
+  }
   const child = startManagedProcess(argv, cwd, environment, { stdin });
 
   let stopReason: "TIMEOUT" | "CANCELLED" | "OUTPUT_LIMIT" | null = null;

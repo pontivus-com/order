@@ -54,6 +54,9 @@ import {
 } from "../shell/runtime.ts";
 import {
   loadRun,
+  loadCurrentApprovalForWorkItem,
+  loadRunningExecutionTaskLinks,
+  loadRunsForExecutionTask,
   loadRunEvent,
   loadRunEvents,
   loadRunsForWorkItem,
@@ -73,6 +76,20 @@ export const getRun = (
   runtime: CoordinatorRuntime,
   runId: RunId,
 ): Run => loadRun(runtime.database, runId);
+
+// One post-signoff owner predicate for effect and settlement admission.
+// The Approval is the admitted identity, not a replacement selected after await.
+export const runAcceptsFinalization = (
+  runtime: CoordinatorRuntime, runId: RunId, approvalId: ApprovalId,
+): boolean => {
+  const run = getRun(runtime, runId);
+  if (run.status !== "RUNNING" || run.executionTaskId === null || run.role === "STAGE") return false;
+  const approval = loadCurrentApprovalForWorkItem(runtime.database, run.workItemId);
+  if (approval?.id !== approvalId || approval.baselineCommit !== run.baselineCommit) return false;
+  return loadRunningExecutionTaskLinks(runtime.database).some(([taskId, ownerApprovalId, workItemId]) =>
+    taskId === run.executionTaskId && ownerApprovalId === approvalId && workItemId === run.workItemId) &&
+    loadRunsForExecutionTask(runtime.database, run.executionTaskId).at(-1)?.id === run.id;
+};
 
 export const listRuns = (
   runtime: CoordinatorRuntime,
@@ -861,61 +878,71 @@ export const stopActiveProvider = async (
   runtime: CoordinatorRuntime,
   runId: RunId,
 ): Promise<void> => {
+  const draining = runtime.activeProviderDrains.get(runId);
+  if (draining !== undefined) return draining;
   const active = runtime.activeProviders.get(runId);
   if (active === undefined) return;
-  await stopOpenCodeServer(active.server);
-  runtime.activeProviders.delete(runId);
+  const drain = (async () => {
+    await stopOpenCodeServer(active.server);
+    if (runtime.activeProviders.get(runId) !== active) throw new TypeError("provider drain ownership changed");
+    runtime.activeProviders.delete(runId);
+  })();
+  runtime.activeProviderDrains.set(runId, drain);
+  try {
+    await drain;
+  } finally {
+    // Failed drain retains the active provider and its ownership.
+    runtime.activeProviderDrains.delete(runId);
+  }
+};
+
+type RunFailurePayload = Extract<RunEventPayload, { tag: "PROVIDER_FAILED" | "PRODUCTIVE_INVOCATION_FAILED" }>;
+
+// Synchronous writer for an existing mutation transaction. Execution alone
+// owns the corresponding task/budget/aggregate settlement.
+export const persistRunFailure = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+  payload: RunFailurePayload,
+): Run => {
+  const current = getRun(runtime, runId);
+  if (!activeRunStatuses.has(current.status)) return current;
+  validatePayloadEvidence(runtime, runId, payload);
+  appendRunEvent(runtime, runId, payload);
+  return updateRun(runtime, runId, {
+    status: "FAILED",
+    terminalClassification: payload.tag === "PROVIDER_FAILED" ? "PROVIDER_FAILURE" : payload.classification,
+    endedAt: nowIsoDateTime(),
+  });
+};
+
+export const runFailurePayload = (
+  classification: Extract<NonNullable<Run["terminalClassification"]>, "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED"> | null,
+  error: unknown,
+  evidence: readonly EvidenceRef[] = [],
+): RunFailurePayload => {
+  const detail = error instanceof Error ? error.message : String(error);
+  return classification === null
+    ? { tag: "PROVIDER_FAILED", detail: detail.length === 0 ? "provider invocation failed" : detail, evidence }
+    : { tag: "PRODUCTIVE_INVOCATION_FAILED", classification, detail: detail.length === 0 ? classification : detail, evidence };
 };
 
 export const failRunForProductiveInvocation = (
   runtime: CoordinatorRuntime,
   runId: RunId,
-  classification: Extract<
-    NonNullable<Run["terminalClassification"]>,
-    "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED"
-  >,
+  classification: Extract<NonNullable<Run["terminalClassification"]>, "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED">,
   error: unknown,
   evidence: readonly EvidenceRef[] = [],
-): Run => {
-  const current = getRun(runtime, runId);
-  if (current.status === "CANCELLED") return current;
-  const detail = error instanceof Error ? error.message : String(error);
-  return withTransaction(runtime.database, () => {
-    appendRunEvent(runtime, runId, {
-      tag: "PRODUCTIVE_INVOCATION_FAILED",
-      classification,
-      detail: detail.length === 0 ? classification : detail,
-      evidence,
-    });
-    return updateRun(runtime, runId, {
-      status: "FAILED",
-      terminalClassification: classification,
-      endedAt: nowIsoDateTime(),
-    });
-  });
-};
+): Run => withTransaction(runtime.database, () =>
+  persistRunFailure(runtime, runId, runFailurePayload(classification, error, evidence)));
 
 export const failRunForProvider = (
   runtime: CoordinatorRuntime,
   runId: RunId,
   error: unknown,
   evidence: readonly EvidenceRef[] = [],
-): Run => {
-  const current = getRun(runtime, runId);
-  if (current.status === "CANCELLED") return current;
-  return withTransaction(runtime.database, () => {
-    appendRunEvent(runtime, runId, {
-      tag: "PROVIDER_FAILED",
-      detail: error instanceof Error ? error.message : String(error),
-      evidence,
-    });
-    return updateRun(runtime, runId, {
-      status: "FAILED",
-      terminalClassification: "PROVIDER_FAILURE",
-      endedAt: nowIsoDateTime(),
-    });
-  });
-};
+): Run => withTransaction(runtime.database, () =>
+  persistRunFailure(runtime, runId, runFailurePayload(null, error, evidence)));
 
 /* ------------------------------------------------------------------------ *
  * D06.4 — read-only affected-work readiness projection

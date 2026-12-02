@@ -271,7 +271,7 @@ export type SignedClosure = Readonly<{
 // The immutable baseline manifest is the only manifest law a signed closure may
 // use. Shared with the signed criterion resolver so both consume the same exact
 // committed bytes, never a current manifest, working tree or catalog.
-const signedManifestForClosure = async (
+export const signedManifestForClosure = async (
   runtime: CoordinatorRuntime,
   approval: Approval,
   closure: SignedClosure,
@@ -280,7 +280,11 @@ const signedManifestForClosure = async (
   const signed = [closure.plan, closure.r3, ...closure.material];
   const manifests = signed.filter(value => value.role === "PROJECT_MANIFEST");
   if (manifests.length !== 1) throw new TypeError("signed project manifest membership is inconsistent");
-  const manifestBytes = await readCommittedFile(workItem.repositoryRoot, approval.baselineCommit, manifests[0]!.repositoryPath);
+  const manifestRef = manifests[0]!;
+  if (manifestRef.gitCommit !== approval.baselineCommit || manifestRef.workItemId !== workItem.id ||
+      manifestRef.orderSource !== undefined) throw new TypeError("signed project manifest identity is inconsistent");
+  const manifestBytes = await readCommittedFile(workItem.repositoryRoot, approval.baselineCommit, manifestRef.repositoryPath);
+  if (sha256(manifestBytes) !== manifestRef.sha256) throw new TypeError("signed project manifest bytes do not match the Approval");
   // Keep parse/identity failures distinct from operational repository reads.
   let manifest: ProjectManifest;
   try {

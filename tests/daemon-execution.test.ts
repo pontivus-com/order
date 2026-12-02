@@ -1258,6 +1258,90 @@ describe("daemon control plane", () => {
     expect(output.mixed).toEqual(["approval_b", "approval_a", "approval_c"]);
   });
 
+  it("settles an actual failed signed gate and its controlling validation result atomically", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-gate-settlement-");
+    const workspace = join(tempDir("order-daemon-gate-workspace-"), "candidate");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const exec = await import("./src/daemon/execution.ts");
+      const validation = await import("./src/daemon/validation.ts");
+      const fs = await import("node:fs");
+      const task = (await authority.canonicalTasksForApproval(runtime, approval))[0];
+      const run = sql.withTransaction(database, () => {
+        exec.markTaskState(runtime, task.id, "RUNNING");
+        return runStore.insertRun(runtime, {
+          id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
+          stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
+          status: "RUNNING", attempt: 1, baselineCommit: approval.baselineCommit,
+          contextHash: rt.sha256Text("gate settlement fixture"), providerSessionId: null,
+          terminalClassification: null, startedAt: timestamp, endedAt: null
+        });
+      });
+      const runningTask = (await authority.canonicalTasksForApproval(runtime, approval))[0];
+      const workspace = ${JSON.stringify(workspace)};
+      await repo.createFreshCheckout(repositoryRoot, workspace, approval.baselineCommit);
+      fs.unlinkSync(workspace + "/src/target.ts");
+      const result = await validation.runRequiredGates(runtime, run, approval, runningTask, workspace, "V3");
+      if (result === null || !Array.isArray(result)) throw new Error("actual signed gate must fail");
+      const [failure, preceding] = result;
+      const before = coord.listRunEvents(runtime, run.id);
+      let rollback = false;
+      try {
+        await exec.reviewFailureReaction(runtime, run, approval, runningTask, failure, [
+          ...preceding,
+          {tag:"OBSERVATION_RECORDED",title:"rollback",detail:"missing evidence",
+            evidence:[{relativePath:"missing.json",sha256:rt.sha256Text("absent"),mediaType:"application/json"}]}
+        ]);
+      } catch { rollback = true; }
+      const afterRollback = coord.listRunEvents(runtime, run.id);
+      const rollbackRun = coord.getRun(runtime, run.id).status;
+      await exec.reviewFailureReaction(runtime, run, approval, runningTask, failure, preceding);
+      const final = coord.getRun(runtime, run.id);
+      console.log(JSON.stringify({before:before.length,afterRollback:afterRollback.length,rollback,rollbackRun,
+        status:final.status,classification:final.terminalClassification,
+        task:(await authority.canonicalTasksForApproval(runtime, approval))[0].state,
+        events:coord.listRunEvents(runtime,run.id).map(value=>value.event.tag)}));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state));
+    expect(output).toEqual({before:0,afterRollback:0,rollback:true,rollbackRun:"RUNNING",
+      status:"FAILED",classification:"TEST_FAILURE",task:"RUNNING",events:["GATE_FAILED","VALIDATION_FAILED"]});
+  });
+
+  it("retires only the old Approval's active sibling Runs in the upstream return transaction", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-retire-siblings-");
+    writeFileSync(join(repository, "docs", "plan.md"), multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]));
+    runGit(repository, "add", "docs/plan.md");
+    runGit(repository, "commit", "--amend", "--no-edit");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const exec = await import("./src/daemon/execution.ts");
+      const validation = await import("./src/daemon/validation.ts");
+      const tasks = await authority.canonicalTasksForApproval(runtime, approval);
+      const runs = sql.withTransaction(database, () => tasks.map(task => {
+        exec.markTaskState(runtime, task.id, "RUNNING");
+        return runStore.insertRun(runtime, {
+          id:rt.newRunId(),workItemId:work,executionTaskId:task.id,stage:"EXECUTION",mode:"UNATTENDED",
+          role:"BUILDER",triggerEventId:null,status:"RUNNING",attempt:1,baselineCommit:approval.baselineCommit,
+          contextHash:rt.sha256Text("retirement fixture"),providerSessionId:null,terminalClassification:null,
+          startedAt:timestamp,endedAt:null
+        });
+      }));
+      const running = await authority.canonicalTasksForApproval(runtime, approval);
+      await exec.reviewFailureReaction(runtime, runs[0], approval, running[0], validation.validationFailure("V2","SCOPE_BREACH","actual scope refusal"));
+      const states = runs.map(run=>coord.getRun(runtime,run.id));
+      await exec.reviewFailureReaction(runtime, runs[1], approval, running[1], validation.validationFailure("V2","SCOPE_BREACH","late sibling result"));
+      console.log(JSON.stringify({owner:coord.getWorkItem(runtime,work).stage,
+        tasks:sql.loadTaskStatesForApproval(database,approval.id).map(row=>row[1]),
+        runs:states.map(run=>[run.status,run.terminalClassification]),
+        events:runs.map(run=>coord.listRunEvents(runtime,run.id).map(value=>value.event.tag))}));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state));
+    expect(output).toEqual({owner:"PLAN",tasks:["BLOCKED","BLOCKED"],
+      runs:[["BLOCKED","SCOPE_BREACH"],["CANCELLED",null]],events:[["VALIDATION_FAILED"],[]]});
+  });
+
   it("settles the aggregate from transaction-local task states and rolls back together", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-aggregate-atomic-");

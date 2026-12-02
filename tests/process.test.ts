@@ -74,6 +74,26 @@ describe("process shell", () => {
     });
   });
 
+  it("does not spawn an already cancelled verification process", () => {
+    const root = tempDir("order-process-pre-abort-");
+    const marker = join(root, "spawned");
+    const output = bunEval(`
+      const p = await import("./src/shell/process.ts");
+      const fs = await import("node:fs");
+      const controller = new AbortController();
+      controller.abort();
+      const result = await p.runProcess(
+        ["bash", "-c", 'printf started > "$MARKER"'],
+        ${JSON.stringify(root)},
+        {PATH:process.env.PATH ?? "/usr/bin:/bin",MARKER:${JSON.stringify(marker)}},
+        30,controller.signal,
+      );
+      console.log(JSON.stringify({cancelled:result.cancelled,timedOut:result.timedOut,
+        spawned:fs.existsSync(${JSON.stringify(marker)})}));
+    `);
+    expect(output).toEqual({cancelled:true,timedOut:false,spawned:false});
+  });
+
   it("uses the same group cleanup path for explicit cancellation", () => {
     const root = tempDir("order-process-cancel-");
     const pidFile = join(root, "descendant.pid");
