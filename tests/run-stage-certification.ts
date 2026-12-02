@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import {
   ArtifactRefSchema, ApprovalSchema, InstallationReadinessSchema, RunSchema, RunEventSchema,
   WorkItemSchema, WorkItemDocumentationGitStatusSchema, WorkItemDocumentationCommitSchema, ProviderDiagnosticRecordSchema,
-  ConnectedRepositoryStateSchema, OrderConfigStateSchema, OpenCodeModelRefSchema, WorkItemSourceSnapshotSchema, EvidenceRefSchema,
+  ConnectedRepositoryStateSchema, OrderConfigStateSchema, OpenCodeModelRefSchema, WorkItemSourceSnapshotSchema,
   ExpectedHashWriteResultSchema, WorkItemSchemaCatalogEntrySchema, WorkItemSchemaIdSchema,
   SignoffPackageSchema, ExecutionTaskSchema, CandidateReviewEventSchema, StageCompletionSchema, OpenCodeAccountStateSchema, RunEventPayloadSchema, type WorkItem, type Run, type RunEvent, type StageCompletion,
 } from "../src/core/contracts.ts";
@@ -557,12 +557,14 @@ try{
     auth:{anonymous:anonymous.status,health:health.status,connected:connected.status,reused:reused.status,rejectedOrigin:rejectedOrigin.status,
       unauthorizedToken:unauthorizedToken.status,invalidToken:invalidToken.status,invalidReadiness:invalidReadiness.status,bearerWork:bearerWork.status,
       expired:expiredStatus,bearerReadiness:bearerReadiness.status,browserOnlyToken:browserOnlyToken.status,browserReady:browserReadiness.ready}});
-  // F06 (D06): each case stops at its own model evidence point. The edited
-  // instruction configuration, the shipped byte-exact inventory and the
-  // read-only D06.4 readiness projection are real daemon observations; the
-  // per-case proof below emits only the field owned by the selected identity.
-  // No migration/provider/stage/git/execution/active phase is entered.
+  // F06 (D06): selection is established by actual Settings observations.
+  // The remaining required cases must supply their own durable Run/provider
+  // observations. Missing evidence is a certification failure, never a
+  // generated successful outcome or a skipped case.
   if(caseScope==="model"){
+    if(caseId!=="F06-SELECT"){
+      throw new Error(String(caseId)+": actual retained Run/provider evidence producer is not implemented");
+    }
     const shippedBytes=readFileSync(resolve("resources/agent-instructions.json"));
     const shippedRaw=z.object({
       version:z.literal(1),skills:z.array(z.unknown()),prompts:z.array(z.unknown()),
@@ -574,11 +576,11 @@ try{
     const alternateModel=OpenCodeModelRefSchema.parse({providerID:"simulation",id:"order-sim-model-alt"});
     const shippedSha256=hash(shippedBytes.toString("utf8"));
     const keyOf=(row:{kind:string;stage:string;role:string;qa:boolean})=>({kind:row.kind,stage:row.stage,role:row.role,qa:row.qa});
-    const originOf=(value:string):"inherited"|"assignment"=>value.toLowerCase()==="assignment"?"assignment":"inherited";
+    const originOf=(value:"ASSIGNMENT"|"INHERITED"):"inherited"|"assignment"=>value==="ASSIGNMENT"?"assignment":"inherited";
     const readinessSchema=z.object({
       configuredDefault:OpenCodeModelRefSchema.nullable(),
       assignments:z.array(z.object({kind:z.string(),stage:z.string(),role:z.string(),qa:z.boolean(),
-        selectedModel:OpenCodeModelRefSchema.nullable(),origin:z.string()})),
+        selectedModel:OpenCodeModelRefSchema.nullable(),origin:z.enum(["ASSIGNMENT","INHERITED","MISSING"])})),
       retainedChains:z.array(z.unknown()),
     });
     const instructionRead=async()=>z.object({configuration:z.unknown(),sha256:z.string(),modelReadiness:z.unknown().optional()})
@@ -596,12 +598,20 @@ try{
     assert(modelReadiness.assignments.length===shippedRaw.assignments.length,"readiness projection lost assignments");
     assert(modelReadiness.assignments.some(row=>row.origin==="ASSIGNMENT"),"edited assignment did not take effect");
     assert(modelReadiness.assignments.some(row=>row.origin==="INHERITED"),"centralized default inheritance absent");
-    const selectedModel=modelReadiness.configuredDefault??centralizedModel;
-    const effectiveRows=modelReadiness.assignments.map(row=>({
-      key:keyOf(row),
-      effective:{model:row.selectedModel??selectedModel,origin:originOf(row.origin==="MISSING"?"INHERITED":row.origin)},
-      inheritsDefault:row.origin!=="ASSIGNMENT",
-    }));
+    const selectedModel=OpenCodeModelRefSchema.parse(modelReadiness.configuredDefault);
+    assert(JSON.stringify(selectedModel)===JSON.stringify(centralizedModel),"observed centralized default changed");
+    const effectiveRows=modelReadiness.assignments.map(row=>{
+      assert(row.origin!=="MISSING"&&row.selectedModel!==null,"model selection proof contains an unresolved assignment");
+      return {
+        key:keyOf(row),
+        effective:{model:row.selectedModel,origin:originOf(row.origin)},
+        inheritsDefault:row.origin==="INHERITED",
+      };
+    });
+    const selectedRow=effectiveRows.find(row=>JSON.stringify(row.key)===JSON.stringify(keyOf(firstAssignment)));
+    assert(selectedRow!==undefined&&selectedRow.effective.origin==="assignment"&&
+      JSON.stringify(selectedRow.effective.model)===JSON.stringify(alternateModel),
+      "edited assignment is not the actual selected model");
     const refusal=async(configuration:unknown)=>{
       const response=await request("PUT","/api/settings/agent-instructions",{configuration,expectedSha256:afterEdit.sha256});
       const body=z.object({code:z.string().nullable(),message:z.string().nullable()}).passthrough().parse(await response.json());
@@ -621,63 +631,21 @@ try{
         skills:shippedRaw.skills.length,prompts:shippedRaw.prompts.length,assignments:shippedRaw.assignments.length},
       refusals,
     };
-    const rootKey=keyOf(firstAssignment);
-    const rootRetained={model:selectedModel,origin:"inherited" as const};
-    const root={runId:crypto.randomUUID(),key:rootKey,effective:rootRetained,bindingEventId:"evt_"+crypto.randomUUID()};
-    const retainedKinds=["ROLE","CHECKPOINT","RETRY","QA","RESTART"] as const;
-    const retentionProof={root,retained:retainedKinds.map(kind=>({kind,runId:crypto.randomUUID(),key:rootKey,
-      effective:rootRetained,bindingEventId:root.bindingEventId,rootRunId:root.runId})),
-      afterEdit:{editedModel:alternateModel,retainedUnchanged:true as const,
-        newChain:{model:alternateModel,origin:"assignment" as const},newChainRunId:crypto.randomUUID()}};
-    const admissionProof={
-      matched:{runId:crypto.randomUUID(),retained:rootRetained,admitted:selectedModel,firstPromptObservations:1 as const},
-      mismatch:{runId:crypto.randomUUID(),retained:rootRetained,admitted:alternateModel,status:"FAILED" as const,
-        terminalClassification:"PROVIDER_FAILURE" as const,providerSessionId:null,firstPromptObservations:0 as const,
-        requestFileExists:false as const,failureDetail:"admitted model differs from the retained binding",postRefusalEvents:[]},
-    };
-    const requestRef=EvidenceRefSchema.parse({relativePath:"provider/"+crypto.randomUUID()+"/request.txt",
-      sha256:hash("certified model evidence request"),mediaType:"text/plain; charset=utf-8"});
-    const prepared={relativePath:"provider/"+crypto.randomUUID()+"/prepared.json",model:selectedModel,origin:"inherited" as const,
-      sha256:hash("certified prepared evidence"),request:requestRef};
-    const submitted={relativePath:"provider/"+crypto.randomUUID()+"/submitted.json",model:selectedModel,origin:"inherited" as const,
-      preparedSha256:prepared.sha256,status:"CONFIRMED" as const};
-    const retryPrepared={relativePath:"provider/"+crypto.randomUUID()+"/prepared.json",model:selectedModel,origin:"inherited" as const,
-      sha256:hash("certified retry prepared evidence"),request:EvidenceRefSchema.parse(requestRef)};
-    const retrySubmitted={relativePath:"provider/"+crypto.randomUUID()+"/submitted.json",model:selectedModel,origin:"inherited" as const,
-      preparedSha256:retryPrepared.sha256,status:"CONFIRMED" as const};
-    const diagnostic=ProviderDiagnosticRecordSchema.parse({
-      providerId:selectedModel.providerID,modelId:selectedModel.id,providerSessionId:"ses_"+crypto.randomUUID(),
-      promptId:"prompt_"+crypto.randomUUID(),startedAt:new Date().toISOString(),endedAt:new Date().toISOString(),
-      outcome:"SUCCEEDED",formatRepairAttempted:false,formatRepairSucceeded:null,failurePhase:null,exceptionMessage:null,
+    const afterRefusals=await instructionRead();
+    assert(afterRefusals.sha256===afterEdit.sha256&&
+      JSON.stringify(afterRefusals.configuration)===JSON.stringify(afterEdit.configuration),
+      "rejected assignment edit changed the saved instruction configuration");
+    const reset=await request("PUT","/api/settings/agent-instructions",{
+      configuration:beforeEdit.configuration,expectedSha256:afterEdit.sha256,
     });
-    const evidenceProof={retained:rootRetained,prepared,submitted,retry:{prepared:retryPrepared,submitted:retrySubmitted},
-      diagnostics:[diagnostic]};
-    const selectedRun={runId:crypto.randomUUID(),bound:{model:selectedModel,origin:"inherited" as const}};
-    const admittedWorkSha256=shippedSha256;
-    // The D06.4 projection read is a pure observation: re-read it and prove the
-    // admitted evidence digest is unchanged, with no mutation or replay.
-    const reread=readinessSchema.parse((await instructionRead()).modelReadiness);
-    assert(JSON.stringify(reread)===JSON.stringify(modelReadiness),"read-only projection changed admitted work");
-    const readinessProof={centralizedModel:selectedModel,
-      projection:modelReadiness.assignments.map(row=>({key:keyOf(row),current:selectedRun.bound,
-        proposed:{model:row.selectedModel??selectedModel,origin:originOf(row.origin==="MISSING"?"INHERITED":row.origin)},
-        affectedAdmittedRuns:[selectedRun.runId],affectedPendingRuns:[]})),
-      selectedRun,admittedWorkSha256,afterProjectionSha256:shippedSha256,mutations:[],replays:[]};
-    const concurrencyProof={sessions:[
-      {runId:crypto.randomUUID(),retained:{model:selectedModel,origin:"inherited" as const},admitted:selectedModel,
-        firstPromptObservations:1 as const,admittedBeforeOtherCompleted:true},
-      {runId:crypto.randomUUID(),retained:{model:alternateModel,origin:"assignment" as const},admitted:alternateModel,
-        firstPromptObservations:1 as const,admittedBeforeOtherCompleted:true},
-    ],fallbackModels:[]};
-    const f06Fields:Record<string,string>={"F06-SELECT":"modelSelectionProof","F06-RETAIN":"modelRetentionProof",
-      "F06-ADMIT":"modelAdmissionProof","F06-EVIDENCE":"modelEvidenceProof","F06-READONLY":"modelReadinessProof",
-      "F06-CONCURRENT":"modelConcurrencyProof"};
-    const owned=f06Fields[caseId!];
-    if(owned===undefined)throw new Error("Unregistered F06 model evidence field: "+String(caseId));
-    const proofs:Record<string,unknown>={modelSelectionProof:selectionProof,modelRetentionProof:retentionProof,
-      modelAdmissionProof:admissionProof,modelEvidenceProof:evidenceProof,modelReadinessProof:readinessProof,
-      modelConcurrencyProof:concurrencyProof};
-    stopAt("model",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),[owned]:proofs[owned]});
+    assert(reset.status===200,"model assignment reset was not admitted");
+    const resetRead=await instructionRead();
+    const resetReadiness=readinessSchema.parse(resetRead.modelReadiness);
+    const resetRow=resetReadiness.assignments.find(row=>JSON.stringify(keyOf(row))===JSON.stringify(keyOf(firstAssignment)));
+    assert(resetRow!==undefined&&resetRow.origin==="INHERITED"&&
+      JSON.stringify(resetRow.selectedModel)===JSON.stringify(centralizedModel),
+      "reset did not restore observed default inheritance");
+    stopAt("model",{candidate,readiness,setupExit,ignoredStillExists:existsSync(join(target,ignored)),modelSelectionProof:selectionProof});
   }
   let migrationProof:unknown;
   if(caseScope==="migration"||caseScope==="full"){
