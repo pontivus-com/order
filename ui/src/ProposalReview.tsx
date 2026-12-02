@@ -13,6 +13,22 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 
+const failureTitle = (error: unknown): string => {
+  if (!api.isOrderHttpRequestFailure(error)) return "Proposal action failed";
+  switch (error.orderError.code) {
+    case "STALE_AUTHORITY": return "Workflow authority is stale";
+    case "CURRENT_STATE_CONFLICT": return "Workflow state changed during the action";
+    case "WORK_ITEM_SOURCE_CONFLICT": return "Proposal target requires settlement";
+    case "SOURCE_AUTHORITY_STALE": return "Work request source is stale";
+    default: return "Proposal action failed";
+  }
+};
+
+const failureDescription = (error: unknown): string =>
+  api.isOrderHttpRequestFailure(error)
+    ? error.orderError.message
+    : error instanceof Error ? error.message : String(error);
+
 export const ProposalReview = ({
   workItem, selection, currentRunId, currentInteraction,
   mutationsDisabled = false, onBack, onMutationError,
@@ -42,10 +58,6 @@ export const ProposalReview = ({
   });
   const disposition = proposal === null
     ? null : proposalDispositionFor(events, selection.eventId);
-  const adoptionRequested = events.some((event) =>
-    event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
-    event.event.proposalEventId === selection.eventId);
-
   const invalidate = (): Promise<void> =>
     invalidateWorkbenchMutation(queryClient, workItem.id);
   const decision = useMutation({
@@ -74,8 +86,11 @@ export const ProposalReview = ({
 
   const ownsDecision = selection.runId === currentRunId && currentInteraction?.tag === "OPEN";
   const currentDecision = deriveProposalDecision(events);
+  const adoptionRequested = currentDecision.tag === "ADOPTION_IN_PROGRESS" &&
+    currentDecision.proposalEventId === selection.eventId;
   const decisionOpen = ownsDecision && currentDecision.tag === "PENDING" &&
     currentDecision.proposalEventId === selection.eventId;
+  const adoptionRetryOpen = ownsDecision && adoptionRequested;
   const verdict =
     disposition === "ADOPTED"
       ? { label: "Adopted", tone: "success" as const, currentness: "Proposal history" }
@@ -143,10 +158,8 @@ export const ProposalReview = ({
               content: (
                 <WorkbenchNotice
                   tone="danger"
-                  title="Proposal decision failed"
-                  description={decision.error instanceof Error
-                    ? decision.error.message
-                    : String(decision.error)}
+                  title={failureTitle(decision.error)}
+                  description={failureDescription(decision.error)}
                 />
               ),
             }]),
@@ -171,6 +184,15 @@ export const ProposalReview = ({
                   onClick={() => decision.mutate("ADOPT")}
                 />
               </div>
+            ) : null}
+            {adoptionRetryOpen ? (
+              <WorkbenchAction
+                label="Retry adoption"
+                tone="primary"
+                loading={decision.isPending}
+                disabled={mutationsDisabled || decision.isPending}
+                onClick={() => decision.mutate("ADOPT")}
+              />
             ) : null}
           </>
         }

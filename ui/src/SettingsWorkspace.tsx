@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@astryxdesign/core/Link";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -616,7 +616,9 @@ const RepositorySettings = () => {
   );
 };
 
-const ModelRuntimeSettings = () => {
+const ModelRuntimeSettings = ({
+  onDirtyChange,
+}: Readonly<{ onDirtyChange?: (dirty: boolean) => void }>) => {
   const queryClient = useQueryClient();
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
@@ -651,10 +653,46 @@ const ModelRuntimeSettings = () => {
     })),
   ];
   const [selection, setSelection] = useState("");
+  const [loadedConfigSha, setLoadedConfigSha] = useState<string | null>(null);
+  const [configurationConflict, setConfigurationConflict] = useState(false);
+  const loadedSelection = useRef("");
 
   useEffect(() => {
+    const config = configQuery.data;
+    if (config === undefined) return;
+    if (loadedConfigSha === null) {
+      loadedSelection.current = configuredKey;
+      setSelection(configuredKey);
+      setLoadedConfigSha(config.sha256);
+      return;
+    }
+    if (config.sha256 === loadedConfigSha) return;
+    if (selection !== loadedSelection.current || configurationConflict) {
+      // A refresh must never silently rebase a dirty selection. Keep the
+      // operator's buffer and require an explicit reload/discard decision.
+      setConfigurationConflict(true);
+      return;
+    }
+    loadedSelection.current = configuredKey;
     setSelection(configuredKey);
-  }, [configured?.providerID, configured?.id, configuredKey]);
+    setLoadedConfigSha(config.sha256);
+  }, [configQuery.data, configuredKey, configurationConflict, loadedConfigSha, selection]);
+
+  const dirty = selection !== configuredKey || configurationConflict;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+
+  const reloadCurrentConfiguration = (): void => {
+    const config = configQuery.data;
+    if (config === undefined) return;
+    loadedSelection.current = configuredKey;
+    setSelection(configuredKey);
+    setLoadedConfigSha(config.sha256);
+    setConfigurationConflict(false);
+    updateModel.reset();
+  };
 
   const updateModel = useMutation({
     mutationFn: () => {
@@ -666,7 +704,7 @@ const ModelRuntimeSettings = () => {
         throw new TypeError("select an available model");
       }
       return api.updateConfiguredModel({
-        expectedConfigSha256: config.sha256,
+        expectedConfigSha256: loadedConfigSha === null ? config.sha256 : loadedConfigSha,
         model,
       });
     },
@@ -681,6 +719,9 @@ const ModelRuntimeSettings = () => {
       />
       {configQuery.isError ? <WorkbenchNotice tone="danger" title="Configuration unavailable"
         description={errorText(configQuery.error)} action={<WorkbenchAction label="Retry configuration" onClick={() => { void configQuery.refetch(); }} />} /> : null}
+      {configurationConflict ? <WorkbenchNotice tone="danger" title="Configuration changed while editing"
+        description="The current default changed after this selection was loaded. Your selection was retained and was not rebased. Reload the current configuration before saving."
+        action={<WorkbenchAction label="Reload current configuration" onClick={reloadCurrentConfiguration} />} /> : null}
       {modelsQuery.isPending ? (
         <WorkbenchState
           kind="loading"
@@ -728,7 +769,7 @@ const ModelRuntimeSettings = () => {
               disabled={
                 updateModel.isPending || configQuery.data === undefined || modelsQuery.isError ||
                 !availableModels.some((model) => modelKey(model) === selection) ||
-                selection === configuredKey
+                selection === configuredKey || configurationConflict || loadedConfigSha === null
               }
               onClick={() => updateModel.mutate()}
             />

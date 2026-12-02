@@ -21,6 +21,7 @@ import type {
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
+import { ProposalReview } from "./ProposalReview.tsx";
 import {
   eventEvidence,
   exactReadinessPackageDocuments,
@@ -358,6 +359,19 @@ export const ReadinessWorkspace = ({
           />
         );
 
+      case "PROPOSAL":
+        return (
+          <ProposalReview
+            workItem={workItem}
+            selection={{ runId: material.runId, eventId: material.eventId }}
+            currentRunId={workItem.stage === "R3" ? currentRunId : null}
+            currentInteraction={workItem.stage === "R3" ? currentInteraction : null}
+            mutationsDisabled={mutationsDisabled}
+            onBack={onReturnFromTransient}
+            onMutationError={onMutationError}
+          />
+        );
+
       default:
         return null;
     }
@@ -375,14 +389,15 @@ export const ReadinessWorkspace = ({
       requiredInputOwnsAttention ||
       activeDialogueSelected ||
       historicalRunSelected ||
-      material.kind === "SUPPORTING_DOCUMENT"
+      material.kind === "SUPPORTING_DOCUMENT" ||
+      material.kind === "PROPOSAL"
     )
   ) {
     return (
       <div className={material.kind === "SUPPORTING_DOCUMENT" ? "order-document-inspection" : "order-readiness-dialogue"} data-testid="review-workspace">
         {requiredInputOwnsAttention ? null : (
           <div className="order-inline-actions">
-            {reviewAction}
+            {material.kind === "PROPOSAL" ? reviewAction : null}
             <WorkbenchAction
               label="Back to Readiness review"
               tone="ghost"

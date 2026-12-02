@@ -53,12 +53,14 @@ import {
 } from "../core/contracts.ts";
 import { readOrderConfig } from "../shell/config.ts";
 import {
+  claimStateRootCustody,
   isoDateTimeFromEpochMillis,
   loadOrCreateDaemonToken,
   resolveStateRoot,
+  settleStateRootCustody,
   secureTokenHex,
 } from "../shell/runtime.ts";
-import { openOrderDatabase } from "../shell/sqlite.ts";
+import { closeOrderDatabase, openOrderDatabase } from "../shell/sqlite.ts";
 import { gitVersion } from "../shell/repository.ts";
 import {
   adoptArtifactProposal,
@@ -1027,6 +1029,12 @@ const routeApi = async (
       requireKeys(body, ["executionTaskId"]);
       const executionTaskId = await parseRequest(() =>
         ExecutionTaskIdSchema.parse(body.executionTaskId));
+      const selected = getWorkItem(runtime, workItemId);
+      if (selected.stage === "EXECUTION") {
+        requireOpenCodeAccountStableForRunStart(owner);
+        await requireExecutionReadiness(owner);
+        if (owner.current !== runtime) throw new TypeError("Order configuration changed before Resume");
+      }
       return jsonResponse(await resumeWorkItem(runtime, workItemId, executionTaskId));
     }
     if (
@@ -1248,6 +1256,22 @@ export type RunningDaemon = Readonly<{
   stop: () => Promise<void>;
 }>;
 
+const cleanupFailedDaemonStart = async (
+  stateRoot: string,
+  database: Database | undefined,
+  owner: CoordinatorRuntimeOwner | undefined,
+  http: DaemonServer | undefined,
+): Promise<void> => {
+  if (http !== undefined) http.server.stop(true);
+  if (owner !== undefined) {
+    const current = owner.current;
+    await stopSavedOpenCodeAccountControl(current).catch(() => undefined);
+    await stopCoordinatorScheduler(current).catch(() => undefined);
+  }
+  if (database !== undefined) database.close();
+  await settleStateRootCustody(stateRoot).catch(() => undefined);
+};
+
 export const startOrderDaemon = async (
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<RunningDaemon> => {
@@ -1255,13 +1279,18 @@ export const startOrderDaemon = async (
     throw new TypeError(`Order requires Bun 1.4.4; found ${Bun.version}`);
   }
   const stateRoot = resolveStateRoot(environment);
-  const config = readOrderConfig(stateRoot);
-  const database = openOrderDatabase(stateRoot);
-  const daemonToken = loadOrCreateDaemonToken(stateRoot);
-  const initial = createCoordinatorRuntime(database, stateRoot, environment, config);
-  const owner = createCoordinatorRuntimeOwner(initial);
+  claimStateRootCustody(stateRoot);
+  let database: Database | undefined;
+  let owner: CoordinatorRuntimeOwner | undefined;
+  let http: DaemonServer | undefined;
 
   try {
+    const config = readOrderConfig(stateRoot);
+    database = openOrderDatabase(stateRoot);
+    const daemonToken = loadOrCreateDaemonToken(stateRoot);
+    const initial = createCoordinatorRuntime(database, stateRoot, environment, config);
+    owner = createCoordinatorRuntimeOwner(initial);
+
     const git = await gitVersion();
     if (!/^git version [0-9]+\.[0-9]+\.[0-9]+/.test(git)) {
       throw new TypeError("Git version probe returned an unexpected result");
@@ -1271,26 +1300,35 @@ export const startOrderDaemon = async (
     await reconcileSources(initial, readyRoots);
     await resumeSchedulerForReadiness(owner);
 
-    const http = startDaemonServer(owner, daemonToken);
+    http = startDaemonServer(owner, daemonToken);
+    let stopped = false;
+    let stopping: Promise<void> | undefined;
     return {
       database,
       get coordinator() {
-        return owner.current;
+        return owner!.current;
       },
       http,
       stop: async () => {
-        const current = owner.current;
-        await stopCoordinatorScheduler(current);
-        await stopSavedOpenCodeAccountControl(current);
-        http.server.stop(true);
-        database.close();
+        if (stopped) return;
+        if (stopping !== undefined) return stopping;
+        stopping = (async () => {
+          http!.server.stop(true);
+          const current = owner!.current;
+          await stopSavedOpenCodeAccountControl(current);
+          await stopCoordinatorScheduler(current);
+          await closeOrderDatabase(stateRoot, database!);
+          stopped = true;
+        })();
+        try {
+          await stopping;
+        } finally {
+          if (!stopped) stopping = undefined;
+        }
       },
     };
   } catch (error) {
-    const current = owner.current;
-    await stopCoordinatorScheduler(current).catch(() => undefined);
-    await stopSavedOpenCodeAccountControl(current).catch(() => undefined);
-    database.close();
+    await cleanupFailedDaemonStart(stateRoot, database, owner, http);
     throw error;
   }
 };

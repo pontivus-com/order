@@ -83,7 +83,7 @@ type SourceBoundaryFailure = TypeError & Readonly<{
   sourceDiagnostic: WorkItemSourceDiagnostic;
 }>;
 
-const sourceBoundaryFailure = (
+export const sourceBoundaryFailure = (
   sourceDiagnostic: WorkItemSourceDiagnostic,
 ): SourceBoundaryFailure =>
   Object.assign(new TypeError(sourceDiagnostic.detail), {
@@ -161,6 +161,21 @@ const diagnostic = (
     code,
     detail,
   });
+
+const sourceSettlementFailure = (
+  projectId: ProjectId,
+  path: WorkItemSourceSnapshot["path"],
+  workItemId: WorkItemId,
+  error: unknown,
+  effect: "source" | "archive marker" = "source",
+): SourceBoundaryFailure => sourceBoundaryFailure(WorkItemSourceDiagnosticSchema.parse({
+  projectId,
+  path,
+  workItemId,
+  code: "SOURCE_SETTLEMENT_REQUIRED",
+  detail: `${effect} publication succeeded but durable WorkItem settlement is uncertain: ` +
+    (error instanceof Error ? error.message : String(error)),
+}));
 
 const resolveSourceProject = async (
   runtime: CoordinatorRuntime,
@@ -732,9 +747,18 @@ export const createWorkItemFromSource = async (
     id,
     markdown,
   );
-  const source = readWorkItemSource(project.repositoryRoot, created.path);
+  let source: ParsedWorkItemSource;
+  try {
+    source = readWorkItemSource(project.repositoryRoot, created.path);
+  } catch (error) {
+    throw sourceSettlementFailure(project.manifest.projectId, created.path, id, error);
+  }
   const plan = planNewSource(source, project, "CREATED", false);
-  withTransaction(runtime.database, () => applyPlan(runtime, plan));
+  try {
+    withTransaction(runtime.database, () => applyPlan(runtime, plan));
+  } catch (error) {
+    throw sourceSettlementFailure(project.manifest.projectId, created.path, id, error);
+  }
   return plan.workItem;
 };
 
@@ -811,7 +835,12 @@ const saveWorkItemSourceUnlocked = async (
   );
   if (result.tag === "STALE") return result;
 
-  const source = readWorkItemSource(sourceRepositoryRoot, sourcePath);
+  let source: ParsedWorkItemSource;
+  try {
+    source = readWorkItemSource(sourceRepositoryRoot, sourcePath);
+  } catch (error) {
+    throw sourceSettlementFailure(existing.projectId, sourcePath, existing.id, error);
+  }
   const lifecycle = classification.disposition === "UPDATED"
     ? transitionWorkItem(existing, { tag: "SOURCE_AUTHORITY_CHANGED" })
     : {
@@ -830,18 +859,22 @@ const saveWorkItemSourceUnlocked = async (
     concernIds: source.metadata.concernIds,
     ...lifecycle,
   });
-  withTransaction(runtime.database, () => {
-    if (activeRunExists(runtime, existing.id)) {
-      throw new TypeError("a Run became active before WorkItem source commit");
-    }
-    updateWorkItemSourceProjection(runtime.database, next);
-    if (classification.disposition === "UPDATED") {
-      const approval = loadCurrentApprovalForWorkItem(runtime.database, existing.id);
-      if (approval !== null) {
-        blockExecutionTasksForApproval(runtime.database, approval.id);
+  try {
+    withTransaction(runtime.database, () => {
+      if (activeRunExists(runtime, existing.id)) {
+        throw new TypeError("a Run became active before WorkItem source commit");
       }
-    }
-  });
+      updateWorkItemSourceProjection(runtime.database, next);
+      if (classification.disposition === "UPDATED") {
+        const approval = loadCurrentApprovalForWorkItem(runtime.database, existing.id);
+        if (approval !== null) {
+          blockExecutionTasksForApproval(runtime.database, approval.id);
+        }
+      }
+    });
+  } catch (error) {
+    throw sourceSettlementFailure(existing.projectId, sourcePath, existing.id, error);
+  }
   return result;
 };
 
@@ -964,17 +997,31 @@ const setWorkItemArchivedUnlocked = async (
     [workItem.repositoryRoot],
     workItem.projectId,
   );
-  setWorkItemArchivedFile(
+  // The diagnostic remains a WorkItem source diagnostic: callers can recover
+  // through the source boundary while the detail identifies the marker effect.
+  const markerPath = workItem.sourcePath;
+  const markerState = readWorkItemArchived(
     project.repositoryRoot,
     project.manifest.workItems.root,
     workItem.id,
-    command.archived,
   );
-  return updateWorkItemArchivedProjection(
-    runtime.database,
-    workItem.id,
-    command.archived,
-  );
+  try {
+    if (markerState !== command.archived) {
+      setWorkItemArchivedFile(
+        project.repositoryRoot,
+        project.manifest.workItems.root,
+        workItem.id,
+        command.archived,
+      );
+    }
+    return updateWorkItemArchivedProjection(
+      runtime.database,
+      workItem.id,
+      command.archived,
+    );
+  } catch (error) {
+    throw sourceSettlementFailure(workItem.projectId, markerPath, workItem.id, error, "archive marker");
+  }
 };
 
 export const setWorkItemArchived = (

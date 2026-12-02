@@ -1137,9 +1137,19 @@ export const StageCompletionSchema = z.discriminatedUnion("stage", [
 ]);
 
 const evidenceArray = z.array(EvidenceRefSchema).readonly();
+const ContinuationFailureSummarySchema = z.string()
+  .trim()
+  .min(1)
+  .refine((value) => !value.includes("\0"), "continuation summary must not contain NUL");
 
 const RunEventPayloadBaseSchema = z.union([
-  z.strictObject({ tag: z.literal("STAGE_STARTED"), stage: WorkStageSchema, mode: RunModeSchema, contextHash: Sha256Schema }),
+  z.strictObject({
+    tag: z.literal("STAGE_STARTED"),
+    stage: WorkStageSchema,
+    mode: RunModeSchema,
+    contextHash: Sha256Schema,
+    continuedFromRunId: RunIdSchema.optional(),
+  }),
   z.strictObject({ tag: z.literal("AGENT_MESSAGE_FINAL"), text: z.string(), evidence: evidenceArray }),
   z.strictObject({ tag: z.literal("HUMAN_INPUT_REQUESTED"), category: HumanInputCategorySchema, question: z.string() }),
   z.strictObject({ tag: z.literal("HUMAN_INPUT_RECEIVED"), requestEventId: RunEventIdSchema.nullable(), text: z.string() }),
@@ -1161,6 +1171,12 @@ const RunEventPayloadBaseSchema = z.union([
   z.strictObject({
     tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
     proposalEventId: RunEventIdSchema,
+  }),
+  z.strictObject({
+    tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
+    proposalEventId: RunEventIdSchema,
+    baseGitMode: z.enum(["100644", "100755"]).nullable(),
+    postimageSha256: Sha256Schema,
   }),
   z.strictObject({
     tag: z.literal("ARTIFACT_PROPOSAL_DISPOSITIONED"),
@@ -1195,6 +1211,48 @@ const RunEventPayloadBaseSchema = z.union([
     classification: z.enum(["PRECONDITION_FAILED", "ENVIRONMENT_BLOCKED"]),
     detail: NonEmptyNoNulStringSchema,
     evidence: evidenceArray,
+  }),
+  z.strictObject({
+    tag: z.literal("EXECUTION_CONTINUATION_FAILED"),
+    nextRole: z.enum(["BUILDER", "REVIEWER", "REMEDIATOR"]),
+    triggerEventId: RunEventIdSchema.nullable(),
+    classification: z.enum([
+      "PRECONDITION_FAILED",
+      "ENVIRONMENT_BLOCKED",
+      "SPEC_INVALID",
+      "APPROVAL_STALE",
+    ]),
+    returnTo: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"]).nullable(),
+    summary: ContinuationFailureSummarySchema,
+    evidence: evidenceArray,
+  }).superRefine((value, ctx) => {
+    if ((value.nextRole === "BUILDER") !== (value.triggerEventId === null)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "BUILDER continuation failure requires a null trigger and later roles require a trigger",
+      });
+    }
+    if (
+      (value.classification === "PRECONDITION_FAILED" || value.classification === "ENVIRONMENT_BLOCKED") &&
+      value.returnTo !== null
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: `${value.classification} continuation failure cannot return upstream`,
+      });
+    }
+    if (value.classification === "SPEC_INVALID" && value.returnTo !== "PLAN") {
+      ctx.addIssue({
+        code: "custom",
+        message: "SPEC_INVALID continuation failure must return to PLAN",
+      });
+    }
+    if (value.classification === "APPROVAL_STALE" && value.returnTo === null) {
+      ctx.addIssue({
+        code: "custom",
+        message: "APPROVAL_STALE continuation failure requires a material owner",
+      });
+    }
   }),
   z.strictObject({ tag: z.literal("PROVIDER_FAILED"), detail: z.string(), evidence: evidenceArray }),
   z.strictObject({ tag: z.literal("GATE_CHECKPOINT_REQUESTED"), gateId: GateIdSchema }),
@@ -1312,6 +1370,111 @@ export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((valu
     ctx.addIssue({ code: "custom", message: "PRECONDITION_FAILED requires a non-empty summary" });
   }
 });
+
+export type RunEventPayloadTag = RunEventPayload["tag"];
+
+type RunEventPayloadJsonSchemaOptions = Readonly<{
+  stageBlockedOwningStage?: WorkStage;
+  requireReviewerMinimumChange?: boolean;
+}>;
+
+const isJsonSchemaObject = (value: unknown): value is z.core.JSONSchema.JSONSchema =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const jsonSchemaTag = (branch: z.core.JSONSchema.JSONSchema): string | null => {
+  const tag = branch.properties?.tag;
+  if (!isJsonSchemaObject(tag) || typeof tag.const !== "string") return null;
+  return tag.const;
+};
+
+const projectRunEventPayloadJsonSchema = (
+  allowedTags: readonly RunEventPayloadTag[],
+  options: RunEventPayloadJsonSchemaOptions,
+): z.core.JSONSchema.JSONSchema => {
+  const full = z.toJSONSchema(RunEventPayloadSchema, { unrepresentable: "any" });
+  const branches = full.anyOf;
+  if (branches === undefined) {
+    throw new TypeError("canonical RunEventPayload JSON Schema must be a union");
+  }
+  const allowed = new Set<string>(allowedTags);
+  const projected = branches
+    .filter((branch) => allowed.has(jsonSchemaTag(branch) ?? ""))
+    .map((branch) => {
+      const tag = jsonSchemaTag(branch);
+      if (tag !== "STAGE_BLOCKED" && tag !== "REVIEW_PASSED") return branch;
+      const properties = branch.properties;
+      if (properties === undefined) return branch;
+      const projectedProperties = { ...properties };
+      if (tag === "STAGE_BLOCKED" && options.stageBlockedOwningStage !== undefined) {
+        const owningStage = properties.owningStage;
+        if (!isJsonSchemaObject(owningStage)) {
+          throw new TypeError("STAGE_BLOCKED JSON Schema must expose owningStage");
+        }
+        projectedProperties.owningStage = {
+          ...owningStage,
+          enum: undefined,
+          const: options.stageBlockedOwningStage,
+        };
+      }
+      if (tag === "REVIEW_PASSED" && options.requireReviewerMinimumChange === true) {
+        const required = new Set(branch.required ?? []);
+        required.add("minimumChange");
+        required.add("minimumChangeSummary");
+        return {
+          ...branch,
+          properties: projectedProperties,
+          required: [...required],
+          oneOf: [
+            {
+              properties: {
+                minimumChange: { const: "MINIMUM_SUFFICIENT" as const },
+                minimumChangeSummary: { const: null as null },
+              },
+            },
+            {
+              properties: {
+                minimumChange: { const: "CHANGE_BLOAT" as const },
+                minimumChangeSummary: { type: "string" as const, minLength: 1 },
+              },
+            },
+          ],
+        };
+      }
+      return { ...branch, properties: projectedProperties };
+    });
+  return { ...full, anyOf: projected };
+};
+
+/** Build the provider-emittable item schema from the canonical payload union. */
+export const runEventPayloadJsonSchemaTextForTags = (
+  allowedTags: readonly RunEventPayloadTag[],
+  options: RunEventPayloadJsonSchemaOptions = {},
+): string => JSON.stringify(projectRunEventPayloadJsonSchema(allowedTags, options));
+
+/** Runtime counterpart of the role projection; persisted/history decoding stays canonical. */
+export const runEventPayloadSchemaForTags = (
+  allowedTags: readonly RunEventPayloadTag[],
+  options: RunEventPayloadJsonSchemaOptions = {},
+) => RunEventPayloadSchema.superRefine((value, ctx) => {
+  if (!allowedTags.includes(value.tag)) {
+    ctx.addIssue({ code: "custom", message: `provider event tag ${value.tag} is not admitted` });
+  }
+  if (
+    options.stageBlockedOwningStage !== undefined &&
+    value.tag === "STAGE_BLOCKED" &&
+    value.owningStage !== options.stageBlockedOwningStage
+  ) {
+    ctx.addIssue({ code: "custom", message: "STAGE_BLOCKED owningStage is not admitted for this role" });
+  }
+  if (
+    options.requireReviewerMinimumChange === true &&
+    value.tag === "REVIEW_PASSED" &&
+    value.minimumChange === undefined
+  ) {
+    ctx.addIssue({ code: "custom", message: "REVIEW_PASSED requires current minimum-change fields" });
+  }
+});
+
 export const RunEventPayloadJsonSchemaText = JSON.stringify(
   z.toJSONSchema(RunEventPayloadSchema, { unrepresentable: "any" }),
 );
@@ -1728,6 +1891,9 @@ export const InstructionBindingSchema = z.strictObject({
   binding.methods.every(method => method.model !== undefined) ||
   (binding.version === 1 && binding.methods.every(method => method.model === undefined)),
   "new bindings require complete model custody; historical bindings must not mix bound and unbound methods",
+).refine(
+  binding => unique(binding.methods.map(instructionAssignmentKey)),
+  "duplicate retained instruction method key",
 );
 export type InstructionBinding = Readonly<z.infer<typeof InstructionBindingSchema>>;
 

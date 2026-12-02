@@ -15,7 +15,10 @@ export const RunEventTimeline = ({
   onOpenEvidence: (selection: EvidenceSelection) => void;
   onOpenProposalReview?: (selection: ProposalSelection) => void;
 }>) => {
-  const workflowEvents = workflowRunEvents(events);
+  // The lifecycle fold consumes canonical sequence order; this copy is the
+  // human-facing activity log and is intentionally newest-first.
+  const workflowEvents = [...workflowRunEvents(events)].sort((left, right) =>
+    right.sequence - left.sequence || right.id.localeCompare(left.id));
   return <section className="order-workflow-event-history" data-testid="run-event-timeline">
     <WorkbenchTimeline label="Workflow activity" items={workflowEvents.map((event) => {
       const presentation = runEventPresentation(event);

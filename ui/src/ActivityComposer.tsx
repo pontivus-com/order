@@ -54,6 +54,11 @@ export const ActivityComposer = ({
     /> : null}
     <div className="order-activity-composer-context">
       <strong>{required ? "Your response" : "Continue conversation"}</strong>
+      <span data-testid="activity-current-action">
+        {required
+          ? "Current action: answer the current agent question."
+          : "Current action: continue the current workflow stage."}
+      </span>
       {required ? <span>Answer the current agent question to continue.</span> : null}
       {durableDecision ? <span data-testid="durable-decision-guidance">Your reply is not itself durable authority. Progression requires adoption of the owning governed artifact or proposal.</span> : null}
     </div>

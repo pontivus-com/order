@@ -98,6 +98,7 @@ import {
   appendRunEvent,
   createAgentActivityRecorder,
   createInvocationEvidenceSink,
+  evidenceRefsInPayload,
   failRunForProductiveInvocation,
   failRunForProvider,
   getRun,
@@ -283,14 +284,37 @@ const stageDecisionEvidence = (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
   stage: PreSignoffStage,
+  currentRun?: Run,
+  triggeringEventId?: RunEventId,
 ): readonly RunEvent[] => {
-  const attempts = listRuns(runtime, workItem.id)
-    .filter((run) => run.role === "STAGE" && run.stage === stage)
-    .sort((left, right) => left.attempt - right.attempt || left.id.localeCompare(right.id));
+  const allAttempts = listRuns(runtime, workItem.id)
+    .filter((run) => run.role === "STAGE" && run.stage === stage);
+  const attempts = currentRun === undefined
+    ? allAttempts.sort((left, right) => left.attempt - right.attempt || left.id.localeCompare(right.id))
+    : (() => {
+        const byId = new Map(allAttempts.map((run) => [run.id, run] as const));
+        const chain: Run[] = [];
+        const seen = new Set<RunId>();
+        let cursor: Run | undefined = currentRun;
+        while (cursor !== undefined && !seen.has(cursor.id)) {
+          seen.add(cursor.id);
+          chain.push(cursor);
+          const started: RunEvent | undefined = listRunEvents(runtime, cursor.id).find((event) =>
+            event.event.tag === "STAGE_STARTED" && event.event.continuedFromRunId !== undefined
+          );
+          cursor = started?.event.tag === "STAGE_STARTED"
+            ? byId.get(started.event.continuedFromRunId!)
+            : undefined;
+        }
+        return chain.reverse();
+      })();
   const evidence: RunEvent[] = [];
-  let hasAnsweredDecision = false;
   for (const attempt of attempts) {
-    const events = listRunEvents(runtime, attempt.id);
+    const triggerSequence = attempt.id === currentRun?.id && triggeringEventId !== undefined
+      ? listRunEvents(runtime, attempt.id).find((event) => event.id === triggeringEventId)?.sequence ?? Number.MAX_SAFE_INTEGER
+      : Number.MAX_SAFE_INTEGER;
+    const events = listRunEvents(runtime, attempt.id)
+      .filter((event) => event.sequence <= triggerSequence);
     const requests = events.filter((event) => isDurableDecisionRequest(event.event));
     const answers = events.filter((event) => {
       const payload = event.event;
@@ -302,17 +326,26 @@ const stageDecisionEvidence = (
       event.event.tag === "HUMAN_INPUT_RECEIVED" && event.event.requestEventId !== null
         ? [event.event.requestEventId] : [],
     ));
-    if (answers.length > 0) hasAnsweredDecision = true;
     const answerIds = new Set(answers.map((event) => event.id));
-    evidence.push(...events.filter((event) =>
-      answeredIds.has(event.id) ||
-      answerIds.has(event.id) ||
-      event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
-      event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
-      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED",
-    ));
+    evidence.push(...events.filter((event) => {
+      if (answeredIds.has(event.id) || answerIds.has(event.id)) return true;
+      if (
+        event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
+        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+      ) return true;
+      if (event.event.tag !== "AGENT_MESSAGE_FINAL") return false;
+      return events.some((candidate) => {
+        const input = candidate.event;
+        if (input.tag !== "HUMAN_INPUT_RECEIVED") return false;
+        const requestEventId = input.requestEventId;
+        return candidate.sequence > event.sequence &&
+          requestEventId !== null &&
+          requests.some((request) => request.id === requestEventId);
+      });
+    }));
   }
-  return hasAnsweredDecision ? evidence : [];
+  return [...new Map(evidence.map((event) => [event.id, event] as const)).values()];
 };
 
 export const stagePrompt = async (
@@ -403,6 +436,13 @@ export const stagePrompt = async (
         "Current canonical WorkItem source for decision coverage (evidence only, not additional stage authority):\n" + context.source.markdown,
       "Use the current source and artifact bytes below/above to evaluate coverage, including explicit canonical Save followed by a fresh Run. INFORMATION/EVIDENCE replies are not durable decisions.",
     ].join("\n"),
+    stage === "R3" && context.upstreamConformance !== undefined
+      ? [
+          "Compact admitted upstream conformance/input projection (review evidence, not new authority):",
+          canonicalJson(context.upstreamConformance),
+          "Review/adopt only the current R3 output. A material upstream deficiency returns to its owning stage; do not rewrite upstream output here.",
+        ].join("\n")
+      : "",
     userInput === undefined ? "" : `Human input: ${userInput}`,
     referenceRoots.length === 0
       ? ""
@@ -424,6 +464,7 @@ const persistStageCompletionBatch = async (
   run: Run,
   payloads: readonly RunEventPayload[],
   completionPayload: Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }>,
+  triggeringEventId: RunEventId | null = null,
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
   const completion = completionPayload.completion;
   if (!isPreSignoffStage(run.stage) || completion.stage !== run.stage) {
@@ -440,6 +481,8 @@ const persistStageCompletionBatch = async (
   const outputArtifacts = completionPayload.artifactRefIds.map((id) =>
     getArtifact(runtime, id)
   );
+  const offeredArtifacts = currentStageCompletionArtifacts(runtime, workItem, run.stage);
+  const offeredIds = new Set(offeredArtifacts.map((artifact) => artifact.id));
   const outputEvaluation = evaluateStageConformance(
     run.stage,
     workItem.id,
@@ -448,6 +491,13 @@ const persistStageCompletionBatch = async (
   );
   let outputConformanceFailure =
     outputEvaluation.tag === "FAIL" ? outputEvaluation.summary : null;
+  if (
+    outputConformanceFailure === null &&
+    (outputArtifacts.length !== 1 || !outputArtifacts.every((artifact) => offeredIds.has(artifact.id)))
+  ) {
+    outputConformanceFailure =
+      "stage completion must bind exactly one current offered output identity";
+  }
   let producingOutput: ArtifactRef | null = null;
   if (outputEvaluation.tag === "PASS") {
     const bytes = readWorkingTreeFile(
@@ -569,6 +619,15 @@ const persistStageCompletionBatch = async (
 
     const persisted = persistProviderEvents(runtime, currentRun, payloads);
     const currentWorkItem = getWorkItem(runtime, run.workItemId);
+    const triggerSequence = triggeringEventId === null
+      ? 0
+      : listRunEvents(runtime, run.id).find((event) => event.id === triggeringEventId)?.sequence ?? 0;
+    const completionEvidence = [...new Map(
+      listRunEvents(runtime, run.id)
+        .filter((event) => event.sequence > triggerSequence)
+        .flatMap((event) => evidenceRefsInPayload(event.event))
+        .map((ref) => [ref.relativePath + "\0" + ref.sha256, ref] as const),
+    ).values()];
 
     if (staleReturnTo !== null) {
       const transition = transitionWorkItem(currentWorkItem, {
@@ -660,7 +719,7 @@ const persistStageCompletionBatch = async (
       stage: run.stage,
       outputArtifactRefIds: outputArtifacts.map((artifact) => artifact.id),
       contextHash: current.context.contextHash,
-      evidence: [],
+      evidence: completionEvidence,
     });
     updateWorkItemLifecycle(runtime.database, workItem.id, transition);
     return {
@@ -677,6 +736,7 @@ const persistAndReactStageBatch = async (
   runtime: CoordinatorRuntime,
   run: Run,
   payloads: readonly RunEventPayload[],
+  triggeringEventId: RunEventId | null = null,
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
   const currentRun = getRun(runtime, run.id);
   if (currentRun.status === "CANCELLED") {
@@ -748,6 +808,7 @@ const persistAndReactStageBatch = async (
       currentRun,
       payloads,
       completion,
+      triggeringEventId,
     );
   }
 
@@ -914,7 +975,13 @@ export const runStageTurn = async (
       return failRunForProductiveInvocation(runtime,run.id,"PRECONDITION_FAILED",
         new TypeError("STAGE context changed before the productive prompt; retry after re-resolution"));
     }
-    const decisionEvidence = stageDecisionEvidence(runtime, workItem, run.stage);
+    const decisionEvidence = stageDecisionEvidence(
+      runtime,
+      workItem,
+      run.stage,
+      run,
+      triggeringEventId,
+    );
     const adoptedDecisionArtifacts = decisionEvidence.flatMap((event) => {
       const payload = event.event;
       return payload.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && payload.adoptedArtifactRefId !== null
@@ -1008,6 +1075,7 @@ export const runStageTurn = async (
       runtime,
       run,
       events,
+      triggeringEventId,
     );
     const reacted = reaction.run;
     if (!activeRunStatuses.has(reacted.status)) {
@@ -1374,7 +1442,8 @@ const adoptArtifactProposalUnlocked = async (
     throw new TypeError("artifact proposals are pre-signoff only");
   }
   const initialDecision = requireCurrentProposalDecision(runtime, proposal, run);
-  let adoptionRequested = proposalAdoptionRequest(runtime, proposal) !== null;
+  const existingAdoptionRequest = proposalAdoptionRequest(runtime, proposal);
+  let adoptionRequested = existingAdoptionRequest !== null;
   if (
     adoptionRequested !== (initialDecision.tag === "ADOPTION_IN_PROGRESS")
   ) {
@@ -1434,13 +1503,19 @@ const adoptArtifactProposalUnlocked = async (
     }
   }
 
+  let verifiedPostimageSha256: Sha256 | null = existingAdoptionRequest?.event.tag ===
+      "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+      "postimageSha256" in existingAdoptionRequest.event
+    ? existingAdoptionRequest.event.postimageSha256
+    : null;
   if (!adoptionRequested) {
-    await verifyProposalPatchAdoption(
+    const verification = await verifyProposalPatchAdoption(
       workItem.repositoryRoot,
       proposal.event.targetPath,
       proposal.event.baseSha256,
       proposal.event.unifiedDiff,
     );
+    verifiedPostimageSha256 = verification.postimageSha256;
     withTransaction(runtime.database, () => {
       const currentRun = getRun(runtime, run.id);
       const currentDecision = requireCurrentProposalDecision(
@@ -1463,6 +1538,8 @@ const adoptArtifactProposalUnlocked = async (
       appendRunEvent(runtime, currentRun.id, {
         tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
         proposalEventId: proposal.id,
+        baseGitMode: verification.baseGitMode,
+        postimageSha256: verification.postimageSha256,
       });
     });
     adoptionRequested = true;
@@ -1475,6 +1552,9 @@ const adoptArtifactProposalUnlocked = async (
     proposal.event.unifiedDiff,
     adoptionRequested,
   );
+  if (verifiedPostimageSha256 !== null && resultingHash !== verifiedPostimageSha256) {
+    throw new TypeError("adopted proposal does not match the intent postimage identity");
+  }
   if (proposal.event.role === "GOVERNANCE") {
     const [, currentAuthority] = await resolveCurrentStageAuthority(
       workItem,
@@ -1571,11 +1651,27 @@ export const reconcilePendingArtifactProposals = async (
         if (event.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED") continue;
         const proposal = getRunEvent(runtime, event.event.proposalEventId);
         if (proposalDisposition(runtime, proposal) !== null) continue;
-        await adoptArtifactProposal(runtime, proposal.id);
+        try {
+          await adoptArtifactProposal(runtime, proposal.id);
+        } catch {
+          // An unresolved intent is retained as an actionable safety conflict.
+          // Cold recovery must not retire its owning Run or fabricate a result.
+        }
       }
     }
   }
 };
+
+export const hasUnresolvedArtifactProposal = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+): boolean => listRunEvents(runtime, runId).some((event) =>
+  event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+  (() => {
+    const proposal = getRunEvent(runtime, event.event.proposalEventId);
+    return proposalDisposition(runtime, proposal) === null;
+  })()
+);
 
 const rejectArtifactProposalUnlocked = (
   runtime: CoordinatorRuntime,

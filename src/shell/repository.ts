@@ -155,23 +155,51 @@ export const createFreshCheckout = async (
   }
 };
 
-const parseLsTree = (bytes: Uint8Array, expectedPath: RepositoryPath): string => {
-  const text = utf8.decode(bytes);
-  const records = text.split("\0").filter((record) => record.length > 0);
-  if (records.length !== 1) throw new TypeError("committed path must resolve to exactly one Git tree entry");
-  const record = records[0]!;
+export type CommittedTreeEntry = Readonly<{
+  mode: "100644" | "100755" | "120000" | "160000";
+  type: "blob" | "commit";
+  objectId: string;
+  repositoryPath: RepositoryPath;
+}>;
+
+const parseLsTreeRecord = (record: string): CommittedTreeEntry => {
   const tab = record.indexOf("\t");
   if (tab < 0) throw new TypeError("invalid git ls-tree output");
   const metadata = record.slice(0, tab).split(" ");
   const path = RepositoryPathSchema.parse(record.slice(tab + 1));
-  if (path !== expectedPath || metadata.length !== 3 || metadata[1] !== "blob") {
-    throw new TypeError("committed artifact must resolve to one regular Git blob");
-  }
+  if (metadata.length !== 3) throw new TypeError("invalid git ls-tree metadata");
+  const mode = metadata[0];
+  const type = metadata[1];
   const objectId = metadata[2];
-  if (!objectId || !/^[0-9a-f]{40,64}$/.test(objectId)) {
+  if (
+    (mode !== "100644" && mode !== "100755" && mode !== "120000" && mode !== "160000") ||
+    (type !== "blob" && type !== "commit") ||
+    (mode === "160000" ? type !== "commit" : type !== "blob") ||
+    !objectId ||
+    !/^[0-9a-f]{40,64}$/.test(objectId)
+  ) {
     throw new TypeError("invalid Git blob object id");
   }
-  return objectId;
+  return Object.freeze({
+    mode,
+    type,
+    objectId,
+    repositoryPath: path,
+  });
+};
+
+const parseLsTree = (bytes: Uint8Array, expectedPath: RepositoryPath): string => {
+  const records = utf8.decode(bytes).split("\0").filter((record) => record.length > 0);
+  if (records.length !== 1) throw new TypeError("committed path must resolve to exactly one Git tree entry");
+  const entry = parseLsTreeRecord(records[0]!);
+  if (
+    entry.repositoryPath !== expectedPath ||
+    entry.type !== "blob" ||
+    (entry.mode !== "100644" && entry.mode !== "100755")
+  ) {
+    throw new TypeError("committed artifact must resolve to one regular Git blob");
+  }
+  return entry.objectId;
 };
 
 export const readCommittedFile = async (
@@ -192,6 +220,37 @@ export const readCommittedFile = async (
   ]);
   const objectId = parseLsTree(entry, canonicalPath);
   return runGit(repositoryRoot, ["cat-file", "blob", objectId]);
+};
+
+/**
+ * Enumerate only the immutable leaf entries of an approved commit. The live
+ * working tree is deliberately not consulted; callers receive path, Git mode,
+ * object type and object id as facts proved by one recursive NUL-delimited
+ * `ls-tree` result.
+ */
+export const enumerateCommittedTree = async (
+  repositoryRoot: string,
+  commit: GitCommit,
+): Promise<readonly CommittedTreeEntry[]> => {
+  const canonicalCommit = GitCommitSchema.parse(commit);
+  await verifyCommit(repositoryRoot, canonicalCommit);
+  const output = await runGit(repositoryRoot, [
+    "ls-tree",
+    "-r",
+    "-z",
+    "--full-tree",
+    canonicalCommit,
+    "--",
+  ]);
+  const records = utf8.decode(output).split("\0").filter((record) => record.length > 0);
+  const entries = records.map(parseLsTreeRecord);
+  const paths = new Set<string>();
+  for (const entry of entries) {
+    if (paths.has(entry.repositoryPath)) throw new TypeError("committed tree contains a duplicate path");
+    paths.add(entry.repositoryPath);
+  }
+  entries.sort((left, right) => left.repositoryPath.localeCompare(right.repositoryPath));
+  return Object.freeze(entries);
 };
 
 export const createWorkingTreeFileExclusive = (
@@ -317,6 +376,12 @@ const requireProposalPatchTarget = async (
   }
 };
 
+export type ProposalPatchVerification = Readonly<{
+  baseGitMode: "100644" | "100755" | null;
+  postimage: Uint8Array;
+  postimageSha256: Sha256;
+}>;
+
 // Check the exact proposed postimage away from the live repository. A
 // single-target patch can still delete its target or turn it into a symlink.
 const previewProposalPatch = async (
@@ -326,11 +391,12 @@ const previewProposalPatch = async (
   baseSha256: Sha256 | null,
   patch: Uint8Array,
   unifiedDiff: string,
-): Promise<Sha256> => {
+): Promise<ProposalPatchVerification> => {
   const scratch = mkdtempSync(join(tmpdir(), "order-proposal-preview-"));
   try {
     const bytes = readProposalBase(repositoryRoot, canonicalTarget, baseSha256);
     const executable = bytes !== null && (lstatSync(target).mode & 0o111) !== 0;
+    const baseGitMode = bytes === null ? null : executable ? "100755" : "100644";
     const interpreted = interpretMarkdownProposal(canonicalTarget, baseSha256, bytes, unifiedDiff);
     if (interpreted.kind === "failure") throw new TypeError(interpreted.reason);
     if (bytes !== null) {
@@ -346,7 +412,11 @@ const previewProposalPatch = async (
     const actual = readWorkingTreeFile(scratch, canonicalTarget);
     if (!byteEqual(actual, interpreted.postimage))
       throw new TypeError("Git postimage differs from exact proposal interpretation");
-    return sha256(actual);
+    const postimageSha256 = sha256(actual);
+    if (baseSha256 !== null && postimageSha256 === Sha256Schema.parse(baseSha256)) {
+      throw new TypeError("proposal postimage must differ from its existing base");
+    }
+    return { baseGitMode, postimage: actual, postimageSha256 };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -357,7 +427,7 @@ export const verifyProposalPatchAdoption = async (
   targetPath: RepositoryPath,
   baseSha256: Sha256 | null,
   unifiedDiff: string,
-): Promise<void> => {
+): Promise<ProposalPatchVerification> => {
   const canonicalTarget = RepositoryPathSchema.parse(targetPath);
   const target = ensureInsideRoot(
     repositoryRoot,
@@ -368,8 +438,16 @@ export const verifyProposalPatchAdoption = async (
 
   const patch = new TextEncoder().encode(unifiedDiff);
   await requireProposalPatchTarget(repositoryRoot, patch, canonicalTarget);
-  await previewProposalPatch(repositoryRoot, canonicalTarget, target, baseSha256, patch, unifiedDiff);
+  const verification = await previewProposalPatch(
+    repositoryRoot,
+    canonicalTarget,
+    target,
+    baseSha256,
+    patch,
+    unifiedDiff,
+  );
   await runGit(repositoryRoot, ["apply", "--check", "--binary", "-"], patch);
+  return verification;
 };
 
 export const adoptProposalPatch = async (
@@ -437,18 +515,37 @@ export const adoptProposalPatch = async (
     }
   }
 
-  const expectedExecutable = baseSha256 !== null && (lstatSync(target).mode & 0o111) !== 0;
-  const expectedPostimage = await previewProposalPatch(repositoryRoot, canonicalTarget, target, baseSha256, patch, unifiedDiff);
-  await runGit(repositoryRoot, ["apply", "--check", "--binary", "-"], patch);
+  const verification = await previewProposalPatch(
+    repositoryRoot,
+    canonicalTarget,
+    target,
+    baseSha256,
+    patch,
+    unifiedDiff,
+  );
   readProposalBase(repositoryRoot, canonicalTarget, baseSha256);
-  if (baseSha256 !== null && ((lstatSync(target).mode & 0o111) !== 0) !== expectedExecutable) {
-    throw new TypeError("proposal target mode changed before adoption");
+
+  if (baseSha256 === null) {
+    createRegularFileExclusive(target, verification.postimage, 0o644);
+  } else {
+    const result = replaceRegularFileExpectedHash(
+      target,
+      Sha256Schema.parse(baseSha256),
+      verification.postimage,
+    );
+    if (result.tag === "STALE") {
+      throw new TypeError("proposal target changed before publication");
+    }
   }
-  await runGit(repositoryRoot, ["apply", "--binary", "-"], patch);
 
   const adoptedTarget = ensureInsideRoot(repositoryRoot, canonicalTarget, false);
-  const adoptedHash = sha256(readFileSync(adoptedTarget));
-  if (adoptedHash !== expectedPostimage || ((lstatSync(adoptedTarget).mode & 0o111) !== 0) !== expectedExecutable) {
+  const adoptedBytes = new Uint8Array(readFileSync(adoptedTarget));
+  const adoptedHash = sha256(adoptedBytes);
+  const adoptedExecutable = (lstatSync(adoptedTarget).mode & 0o111) !== 0;
+  if (
+    adoptedHash !== verification.postimageSha256 ||
+    adoptedExecutable !== (verification.baseGitMode === "100755")
+  ) {
     throw new TypeError("adopted proposal does not match the verified postimage");
   }
   return adoptedHash;
@@ -759,6 +856,21 @@ export const replaceWorkingTreeMarkdown = (
     target,
     Sha256Schema.parse(expectedSha256),
     new TextEncoder().encode(canonicalMarkdown),
+  );
+};
+
+export const replaceWorkingTreeFile = (
+  repositoryRoot: string,
+  path: RepositoryPath,
+  expectedSha256: Sha256,
+  bytes: Uint8Array,
+): ExpectedHashWriteResult => {
+  const canonicalPath = RepositoryPathSchema.parse(path);
+  const target = ensureInsideRoot(repositoryRoot, canonicalPath, false);
+  return replaceRegularFileExpectedHash(
+    target,
+    Sha256Schema.parse(expectedSha256),
+    bytes,
   );
 };
 

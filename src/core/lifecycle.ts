@@ -821,14 +821,6 @@ export const validateStageProviderTurn = (
       "STAGE_COMPLETED requires one non-blank final-message rationale",
     );
   }
-  if (
-    payloads.some((payload) => payload.tag === "STAGE_COMPLETED") &&
-    !durableDecisionCompletionIsAdmitted(run, priorEvents)
-  ) {
-    throw new TypeError(
-      "stage completion after durable decision input requires a later adopted canonical authority proposal",
-    );
-  }
 };
 
 const completionDestination = (completion: StageCompletion): WorkStage => {

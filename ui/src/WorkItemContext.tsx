@@ -79,7 +79,10 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
     enabled:acceptanceSelected||material.kind==="EXECUTION_TASK"||(material.kind==="APPROVAL_PACKAGE"&&material.approvalId!==undefined&&material.taskId!==undefined),
   });
   const diagnosticsQuery=useQuery({queryKey:workbenchQueryKeys.workItemSourceDiagnostics,queryFn:api.listWorkItemSourceDiagnostics});
-  const diagnostics=(diagnosticsQuery.data??[]).filter((item)=>item.workItemId===workItem.id||item.path===workItem.sourcePath);
+  const diagnostics=(diagnosticsQuery.data??[]).filter((item)=>(
+    item.projectId===workItem.projectId &&
+    (item.workItemId===workItem.id||item.path===workItem.sourcePath)
+  ));
   const kind=schemasQuery.data?.find((schema)=>schema.schemaId===workItem.schemaId)?.kind??workItem.schemaId;
   const selectedRun=(runsQuery.data??[]).find((run)=>run.id===selectedRunId &&
     run.workItemId===workItem.id &&
@@ -524,6 +527,10 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
               ...(selectedTask===null?[]:[
                 {id:"plan-task",label:"Plan task id",value:<code>{selectedTask.planTaskId}</code>},
                 {id:"approval-id",label:"Approval id",value:<code>{selectedTask.approvalId}</code>},
+                {id:"task-state",label:"Task state",value:<WorkbenchStatus
+                  tone={selectedTask.state==="BLOCKED"?"danger":selectedTask.state==="RUNNING"?"info":selectedTask.state==="CANDIDATE_DONE"||selectedTask.state==="ALREADY_SATISFIED"?"success":"neutral"}
+                  label={selectedTask.state.replaceAll("_", " ")}/>},
+                {id:"task-objective",label:"Objective",value:selectedTask.objective},
               ]),
               ...(material.runId===null?[]:[{id:"selected-run",label:"Selected Run id",value:<code>{material.runId}</code>}]),
             ]}

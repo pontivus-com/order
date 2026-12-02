@@ -18,6 +18,7 @@ import {
   repositoryPathNamesAgentInstruction,
   type RunRole,
   type Sha256,
+  type EvidenceRef,
   type SignoffPackage,
   SignoffPackageSchema,
   type UpstreamReturnStage,
@@ -703,6 +704,16 @@ export type ResolvedContext = Readonly<{
   p1Paths: readonly RepositoryPath[];
   contextHash: Sha256;
   qa?: Readonly<{ triggerEventId: RunEventId; events: readonly CandidateReviewEvent[] }>;
+  /** Compact, admitted upstream completion material supplied to R3. */
+  upstreamConformance?: readonly StageUpstreamConformance[];
+}>;
+
+export type StageUpstreamConformance = Readonly<{
+  stage: PreSignoffStage;
+  runId: Run["id"];
+  contextHash: Sha256;
+  outputArtifactRefIds: readonly ArtifactRefId[];
+  evidence: readonly EvidenceRef[];
 }>;
 
 const resolvedContext = (
@@ -711,6 +722,7 @@ const resolvedContext = (
   stage: PreSignoffStage,
   authority: ResolvedProjectAuthority,
   artifacts: readonly ArtifactRef[],
+  upstreamConformance: readonly StageUpstreamConformance[] = [],
 ): ResolvedContext => {
   const resolved = deduplicateArtifactsPreservingOrder(artifacts);
   return {
@@ -729,6 +741,7 @@ const resolvedContext = (
         materialArtifacts: sortedMaterialProjection(resolved),
       }),
     ),
+    upstreamConformance: upstreamConformance.length === 0 ? undefined : upstreamConformance,
   };
 };
 
@@ -879,6 +892,7 @@ export type StageConformanceResolution = Readonly<{
   context: ResolvedContext;
   outputs: readonly ArtifactRef[];
   staleStage: PreSignoffStage | null;
+  admission?: StageUpstreamConformance;
 }>;
 
 const currentArtifactBytesMatch = (
@@ -1142,6 +1156,7 @@ export const resolveStageContextState = async (
       : inspectCurrentFileArtifact(workItem, path, role, authorityLayer);
 
   const priorOutputs: ArtifactRef[] = [];
+  const upstreamConformance: StageUpstreamConformance[] = [];
   let staleStage: PreSignoffStage | null = null;
   for (const priorStage of priorStagesForStage(stage)) {
     const conformance = await resolveStageConformanceState(
@@ -1155,6 +1170,7 @@ export const resolveStageContextState = async (
       break;
     }
     priorOutputs.push(...conformance.outputs);
+    if (conformance.admission !== undefined) upstreamConformance.push(conformance.admission);
   }
 
   const artifacts: ArtifactRef[] = [];
@@ -1241,7 +1257,14 @@ export const resolveStageContextState = async (
 
   artifacts.push(...priorOutputs);
   return {
-    context: resolvedContext(workItem, source, stage, materialAuthority, artifacts),
+    context: resolvedContext(
+      workItem,
+      source,
+      stage,
+      materialAuthority,
+      artifacts,
+      stage === "R3" ? upstreamConformance : [],
+    ),
     staleStage,
   };
 };
@@ -1257,6 +1280,20 @@ export const resolveStageConformanceState = async (
   const completion = latestRun === undefined
     ? null
     : admittedStageCompletion(workItem.id, latestRun, listRunEvents(runtime, latestRun.id));
+  const conformanceEvent = latestRun === undefined
+    ? null
+    : listRunEvents(runtime, latestRun.id).findLast((event) =>
+        event.event.tag === "CONFORMANCE_PASSED" && event.event.stage === stage
+      ) ?? null;
+  const admission = completion !== null && conformanceEvent?.event.tag === "CONFORMANCE_PASSED"
+    ? {
+        stage,
+        runId: latestRun!.id,
+        contextHash: conformanceEvent.event.contextHash,
+        outputArtifactRefIds: conformanceEvent.event.outputArtifactRefIds,
+        evidence: conformanceEvent.event.evidence,
+      }
+    : undefined;
   // A bare CONFORMANCE_PASSED event is not admitted lifecycle authority.
   const outputs = completion === null
     ? []
@@ -1282,10 +1319,11 @@ export const resolveStageConformanceState = async (
     return {
       context: withoutOutput.context, outputs: [],
       staleStage: withoutOutput.staleStage ?? stage,
+      admission: undefined,
     };
   }
   if (state.staleStage !== null) {
-    return { context: state.context, outputs: [], staleStage: state.staleStage };
+    return { context: state.context, outputs: [], staleStage: state.staleStage, admission: undefined };
   }
   if (
     completion === null || latestRun === undefined ||
@@ -1294,9 +1332,9 @@ export const resolveStageConformanceState = async (
       !allowedR1CompletionsForSchema(workItem.schemaId).includes(completion.completion.outcome)) ||
     !outputBytesCurrent || (currentV2 && exactOutput === null)
   ) {
-    return { context: state.context, outputs: [], staleStage: stage };
+    return { context: state.context, outputs: [], staleStage: stage, admission: undefined };
   }
-  return { context: state.context, outputs, staleStage: null };
+  return { context: state.context, outputs, staleStage: null, admission };
 };
 
 export const resolveStageContext = async (

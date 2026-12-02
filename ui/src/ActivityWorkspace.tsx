@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { Markdown } from "@astryxdesign/core/Markdown";
 import type { Run, RunEvent } from "../../src/core/contracts.ts";
 import {
   stageRunCancellationIsAdmitted, type CurrentAttentionTag, type StageRunInteraction,
@@ -43,6 +44,29 @@ const interactionLabel = (
   interaction?.tag === "REQUIRED_INPUT" ? "Waiting for you" :
   runStatusLabel(run.status);
 
+const actionFailureTitle = (error: unknown): string => {
+  if (!api.isOrderHttpRequestFailure(error)) return "Workflow action failed";
+  switch (error.orderError.code) {
+    case "SOURCE_AUTHORITY_STALE":
+      return "Work request source is stale";
+    case "WORK_ITEM_SOURCE_CONFLICT":
+      return error.orderError.sourceDiagnostic?.code === "SOURCE_SETTLEMENT_REQUIRED"
+        ? "Source publication requires settlement"
+        : "Work request source conflicts with the current state";
+    case "STALE_AUTHORITY":
+      return "Workflow authority is stale";
+    case "CURRENT_STATE_CONFLICT":
+      return "Workflow state changed during the action";
+    default:
+      return "Workflow action failed";
+  }
+};
+
+const actionFailureDescription = (error: unknown): string =>
+  api.isOrderHttpRequestFailure(error)
+    ? error.orderError.message
+    : error instanceof Error ? error.message : String(error);
+
 export const StageRunMaterial = ({
   stage, runs, runEvents, companion, selectedRunId, currentRunId,
   currentInteraction, currentAttention, focusedRequiredInputEventId,
@@ -82,9 +106,13 @@ export const StageRunMaterial = ({
     description="Start this workflow step to create its first attempt." />;
 
   const events = runEvents.filter((event) => event.runId === selectedRun.id);
-  const conversationEvents = conversationRunEvents(events);
-  const activityEvents = agentActivityRunEvents(events);
-  const workflowEvents = workflowRunEvents(events);
+  const newestFirst = (left: RunEvent, right: RunEvent): number =>
+    right.sequence - left.sequence || right.id.localeCompare(left.id);
+  // Keep lifecycle folds in their canonical input order elsewhere. These are
+  // presentation copies only, deliberately newest-first by durable sequence.
+  const conversationEvents = [...conversationRunEvents(events)].sort(newestFirst);
+  const activityEvents = [...agentActivityRunEvents(events)].sort(newestFirst);
+  const workflowEvents = [...workflowRunEvents(events)].sort(newestFirst);
   const selectedIsCurrent = selectedRun.id === currentRunId;
   const interaction = selectedIsCurrent ? currentInteraction : null;
   const pending = interaction?.tag === "REQUIRED_INPUT"
@@ -114,9 +142,17 @@ export const StageRunMaterial = ({
           key={event.id} sender="user" timestamp={timestamp} name="You">{event.event.text}</WorkbenchDialogueMessage>;
         if (event.event.tag === "HUMAN_INPUT_REQUESTED") return <WorkbenchDialogueMessage
           key={event.id} sender="assistant" timestamp={timestamp}
-          name={pending?.id === event.id ? "Agent · Waiting for you" : "Agent"}>{event.event.question}</WorkbenchDialogueMessage>;
+          name={pending?.id === event.id ? "Agent · Waiting for you" : "Agent"}>
+          <Markdown contentWidth="var(--order-prose-max-width)" contentAlign="start">
+            {event.event.question}
+          </Markdown>
+        </WorkbenchDialogueMessage>;
         if (event.event.tag === "AGENT_MESSAGE_FINAL") return <WorkbenchDialogueMessage
-          key={event.id} sender="assistant" timestamp={timestamp} name="Agent">{event.event.text}</WorkbenchDialogueMessage>;
+          key={event.id} sender="assistant" timestamp={timestamp} name="Agent">
+          <Markdown contentWidth="var(--order-prose-max-width)" contentAlign="start">
+            {event.event.text}
+          </Markdown>
+        </WorkbenchDialogueMessage>;
         return null;
       })}</WorkbenchDialogueMessages>;
 
@@ -160,8 +196,8 @@ export const StageRunMaterial = ({
         state={actionError === null && stateNotice === undefined && stateAction === undefined && !canCancel
           ? undefined
           : <div className="order-activity-workflow-state">
-              {actionError ? <WorkbenchNotice tone="danger" title="Workflow action failed"
-                description={actionError instanceof Error ? actionError.message : String(actionError)} /> : null}
+              {actionError ? <WorkbenchNotice tone="danger" title={actionFailureTitle(actionError)}
+                description={actionFailureDescription(actionError)} /> : null}
               {stateNotice}
               {stateAction === undefined && !canCancel ? null : (
                 <div className="order-inline-actions">

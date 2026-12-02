@@ -76,10 +76,24 @@ const withAccountControl = async <T>(
     runtime.stateRoot,
     runtime.environment,
   );
+  let operationFailure: unknown = null;
   try {
     return await effect(control);
+  } catch (error) {
+    operationFailure = error;
+    throw error;
   } finally {
-    await stopOpenCodeAccountControl(control).catch(() => undefined);
+    try {
+      await stopOpenCodeAccountControl(control);
+    } catch (error) {
+      if (operationFailure !== null) {
+        throw new AggregateError(
+          [operationFailure, error],
+          "OpenCode account control custody could not be settled",
+        );
+      }
+      throw error;
+    }
   }
 };
 
@@ -246,11 +260,11 @@ const releaseLogin = async (
   terminal: OpenCodeAccountLoginAttempt,
 ): Promise<OpenCodeAccountLoginAttempt> => {
   const control = runtime.openCodeAccountLogin;
+  if (control !== null) {
+    await stopOpenCodeAccountControl(control.process);
+  }
   runtime.openCodeAccountLogin = null;
   runtime.openCodeAccountLoginTerminal = terminal;
-  if (control !== null) {
-    await stopOpenCodeAccountControl(control.process).catch(() => undefined);
-  }
   return terminal;
 };
 
@@ -293,7 +307,7 @@ export const startSavedOpenCodeAccountLogin = async (
   } finally {
     runtime.openCodeAccountMutationActive = false;
     if (control !== null) {
-      await stopOpenCodeAccountControl(control).catch(() => undefined);
+      await stopOpenCodeAccountControl(control);
     }
   }
 };
@@ -400,10 +414,10 @@ export const stopSavedOpenCodeAccountControl = async (
   runtime: CoordinatorRuntime,
 ): Promise<void> => {
   const control = runtime.openCodeAccountLogin;
+  if (control !== null) {
+    await stopOpenCodeAccountControl(control.process);
+  }
   runtime.openCodeAccountLogin = null;
   runtime.openCodeAccountLoginTerminal = null;
   runtime.openCodeAccountMutationActive = false;
-  if (control !== null) {
-    await stopOpenCodeAccountControl(control.process).catch(() => undefined);
-  }
 };

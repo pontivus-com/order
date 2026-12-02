@@ -426,8 +426,18 @@ const parseEvidenceJson = <T>(
   }
 };
 
+const HistoricalInstructionBindingSchema = {
+  parse(value: unknown): InstructionBinding {
+    const binding = InstructionBindingSchema.parse(value);
+    if (binding.version !== 1) throw new TypeError("unsupported retained binding version");
+    return binding;
+  },
+};
+
 export const parseInstructionBindingEvidence = (bytes: Uint8Array): InstructionBinding | null =>
-  parseEvidenceJson(bytes, InstructionBindingSchema);
+  // WorkItemContext is a historical evidence reader; newer binding versions
+  // remain unreadable until this consumer has an explicit projection for them.
+  parseEvidenceJson(bytes, HistoricalInstructionBindingSchema);
 
 export const parseInstructionBindingReferenceEvidence = (bytes: Uint8Array): InstructionBindingReference | null =>
   parseEvidenceJson(bytes, InstructionBindingReferenceSchema);
@@ -1210,6 +1220,8 @@ export const runEventPresentation = (
       return { label: "Approved authority changed", detail: "The approved authority changed and the current execution must be reconciled.", tone: "warning" };
     case "REPOSITORY_DRIFTED":
       return { label: "Repository changed", detail: "The repository baseline changed during execution.", tone: "warning" };
+    case "EXECUTION_CONTINUATION_FAILED":
+      return { label: "Execution continuation failed", detail: payload.summary, tone: "error" };
     case "OBSERVATION_RECORDED":
       return { label: payload.title, detail: payload.detail, tone: "neutral" };
   }

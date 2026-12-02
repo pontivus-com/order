@@ -120,6 +120,7 @@ export const startManagedProcess = (
   options: Readonly<{
     terminal?: boolean;
     stdin?: Uint8Array;
+    fileDescriptor3?: number;
   }> = {},
 ): ManagedProcess => {
   validateProcessRequest(argv, cwd, environment);
@@ -127,13 +128,19 @@ export const startManagedProcess = (
     throw new TypeError("terminal process cannot also receive buffered stdin");
   }
 
+  const stdio: ["ignore", "ignore", "ignore", number] | undefined =
+    options.fileDescriptor3 === undefined
+      ? undefined
+      : ["ignore", "ignore", "ignore", options.fileDescriptor3];
   const child = Bun.spawn([...argv], {
     cwd,
     env: { ...environment },
     detached: true,
-    stdin: options.terminal ? "inherit" : (options.stdin ?? "ignore"),
-    stdout: options.terminal ? "inherit" : "pipe",
-    stderr: options.terminal ? "inherit" : "pipe",
+    ...(stdio === undefined ? {
+      stdin: options.terminal ? "inherit" : (options.stdin ?? "ignore"),
+      stdout: options.terminal ? "inherit" : "pipe",
+      stderr: options.terminal ? "inherit" : "pipe",
+    } : { stdio }),
   });
 
   const processGroupId = child.pid;
@@ -227,10 +234,14 @@ export const runProcess = async (
       child.exited.then((code) => ({ kind: "EXIT" as const, code })),
       stopPromise.then((reason) => ({ kind: "STOP" as const, reason })),
     ]);
-    exitCode =
-      outcome.kind === "EXIT"
-        ? outcome.code
-        : await child.terminate();
+    exitCode = outcome.kind === "EXIT" ? outcome.code : await child.terminate();
+    // A detached leader may exit while descendants still own the group. The
+    // process-group proof is the settlement boundary on every exit path.
+    if (processGroupExists(child.processGroupId)) {
+      await child.terminate();
+    } else {
+      await child.exited;
+    }
 
     const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise]);
     return {
@@ -285,10 +296,12 @@ export const runTerminalProcess = async (
       child.exited.then((exitCode) => ({ kind: "EXIT" as const, exitCode })),
       stopPromise.then(() => ({ kind: "STOP" as const })),
     ]);
-    const exitCode =
-      outcome.kind === "EXIT"
-        ? outcome.exitCode
-        : await child.terminate();
+    const exitCode = outcome.kind === "EXIT" ? outcome.exitCode : await child.terminate();
+    if (processGroupExists(child.processGroupId)) {
+      await child.terminate();
+    } else {
+      await child.exited;
+    }
     return { exitCode, cancelled };
   } finally {
     process.off("SIGINT", interrupt);

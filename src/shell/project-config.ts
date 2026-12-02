@@ -5,9 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
@@ -23,7 +21,11 @@ import {
   parseProjectManifestText,
   validateProjectManifestResolution,
 } from "./project.ts";
-import { gitOperationActive, proveRepositoryRoot } from "./repository.ts";
+import {
+  gitOperationActive,
+  proveRepositoryRoot,
+  replaceWorkingTreeFile,
+} from "./repository.ts";
 import { sha256, sha256Text } from "./runtime.ts";
 
 export type PreparedWorkItemsRootMigration = Readonly<{
@@ -51,6 +53,14 @@ const repositoryContainedAbsolute = (
   const absolute = resolve(repositoryRoot, RepositoryPathSchema.parse(path));
   if (absolute === repositoryRoot || !absolute.startsWith(repositoryRoot + sep)) {
     throw new TypeError("WorkItem document root must remain inside the repository");
+  }
+  let current = repositoryRoot;
+  for (const segment of relative(repositoryRoot, absolute).split(sep)) {
+    current = join(current, segment);
+    const stat = lstatSync(current, { throwIfNoEntry: false });
+    if (stat !== undefined && (stat.isSymbolicLink() || !stat.isDirectory())) {
+      throw new TypeError("WorkItem document root may not traverse a non-directory or symlink");
+    }
   }
   return absolute;
 };
@@ -122,13 +132,19 @@ const mutateWorkItemsRootText = (
   return lines.join(newline);
 };
 
-const atomicReplaceText = (path: string, text: string): void => {
-  const temporary = path + ".order-document-root-migration.tmp";
-  writeFileSync(temporary, text, { encoding: "utf8", flag: "wx", mode: 0o600 });
-  try {
-    renameSync(temporary, path);
-  } finally {
-    rmSync(temporary, { force: true });
+const replaceManifestExpected = (
+  repositoryRoot: string,
+  expectedSha256: Sha256,
+  text: string,
+): void => {
+  const result = replaceWorkingTreeFile(
+    repositoryRoot,
+    "pontivus-order.toml",
+    expectedSha256,
+    new TextEncoder().encode(text),
+  );
+  if (result.tag === "STALE") {
+    throw new TypeError("project manifest changed during WorkItem document-root migration");
   }
 };
 
@@ -296,7 +312,11 @@ export const stageWorkItemsRootMigration = (
 export const activateWorkItemsRootManifest = (
   migration: StagedWorkItemsRootMigration,
 ): void => {
-  atomicReplaceText(migration.manifestPath, migration.afterText);
+  replaceManifestExpected(
+    migration.repositoryRoot,
+    migration.beforeManifestSha256,
+    migration.afterText,
+  );
 };
 
 export const verifyWorkItemsRootMigration = async (
@@ -327,17 +347,36 @@ export const finalizeWorkItemsRootMigration = (
   if (existsSync(migration.oldRootAbsolute)) {
     rmSync(migration.oldRootAbsolute, { recursive: true, force: false });
   }
+  if (existsSync(migration.oldRootAbsolute)) {
+    throw new TypeError("old WorkItem document root remains after migration finalization");
+  }
+  treeSnapshot(migration.targetRootAbsolute);
 };
 
 export const rollbackWorkItemsRootMigration = (
   migration: StagedWorkItemsRootMigration,
 ): void => {
   if (!existsSync(migration.oldRootAbsolute) && existsSync(migration.targetRootAbsolute)) {
+    treeSnapshot(migration.targetRootAbsolute);
     mkdirSync(dirname(migration.oldRootAbsolute), { recursive: true });
     copyTreeExact(migration.targetRootAbsolute, migration.oldRootAbsolute);
   }
-  atomicReplaceText(migration.manifestPath, migration.beforeText);
+  const currentManifestSha256 = sha256Text(readFileSync(migration.manifestPath, "utf8"));
+  if (currentManifestSha256 !== migration.beforeManifestSha256 &&
+      currentManifestSha256 !== migration.afterManifestSha256) {
+    throw new TypeError("project manifest changed during WorkItem document-root migration rollback");
+  }
+  if (currentManifestSha256 === migration.afterManifestSha256) {
+    replaceManifestExpected(
+      migration.repositoryRoot,
+      migration.afterManifestSha256,
+      migration.beforeText,
+    );
+  }
   if (migration.targetCreated && existsSync(migration.targetRootAbsolute)) {
     rmSync(migration.targetRootAbsolute, { recursive: true, force: true });
+  }
+  if (migration.targetCreated && existsSync(migration.targetRootAbsolute)) {
+    throw new TypeError("created WorkItem document root remains after migration rollback");
   }
 };

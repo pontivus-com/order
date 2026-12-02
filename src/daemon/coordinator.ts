@@ -15,6 +15,7 @@ import {
   type ExecutionTaskId,
   type Run,
   type RunId,
+  type RunEvent,
   type WorkItem,
   type WorkItemId,
   WorkItemSchema,
@@ -53,6 +54,7 @@ import {
   newCandidateReviewEventId,
   nowIsoDateTime,
   sha256,
+  settleStateRootCustody,
 } from "../shell/runtime.ts";
 import {
   loadRunningRuns,
@@ -70,6 +72,7 @@ import {
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
 import {
+  appendRunEvent,
   getRun,
   getRunEvent,
   validatePayloadEvidence,
@@ -99,6 +102,7 @@ import {
 } from "./authority.ts";
 import {
   adoptArtifactProposal,
+  hasUnresolvedArtifactProposal,
   reconcilePendingArtifactProposals,
   readArtifactProposalTarget,
   rejectArtifactProposal,
@@ -106,6 +110,7 @@ import {
   submitRunInput,
 } from "./stage.ts";
 import {
+  blockOldApprovalAndReturn,
   activeExecutionRun,
   applyExecutionBlockDecision,
   executionAdmissionHasCapacity,
@@ -304,8 +309,133 @@ const continuationForLiveRunningTask = async (
     ) {
       return null;
     }
+    if (await settleContinuationPreparationFailure(runtime, running, error)) return null;
     throw error;
   }
+};
+
+const continuationWake = new WeakMap<CoordinatorRuntime, {
+  timer: ReturnType<typeof setTimeout> | null;
+  pending: boolean;
+}>();
+
+const requestCoalescedRefill = (runtime: CoordinatorRuntime): void => {
+  if (runtime.schedulerStopped || runtime.schedulerTimer === null) return;
+  const state = continuationWake.get(runtime) ?? { timer: null, pending: false };
+  state.pending = true;
+  continuationWake.set(runtime, state);
+  if (state.timer !== null) return;
+  const wake = () => {
+    state.timer = null;
+    if (runtime.schedulerStopped) {
+      state.pending = false;
+      return;
+    }
+    if (runtime.tickActive) {
+      state.timer = setTimeout(wake, 0);
+      return;
+    }
+    state.pending = false;
+    void runCoordinatorTick(runtime).catch((error: unknown) => {
+      console.error("Order coalesced execution refill failed", error);
+    });
+  };
+  state.timer = setTimeout(wake, 0);
+};
+
+const continuationFailureSuccessor = (
+  last: Run,
+  events: readonly RunEvent[],
+): Readonly<{
+  nextRole: "BUILDER" | "REVIEWER" | "REMEDIATOR";
+  triggerEventId: RunEventId | null;
+}> => {
+  const candidate = events.findLast((event) => event.event.tag === "CANDIDATE_STATE_RECORDED");
+  if (candidate !== undefined) return { nextRole: "REVIEWER", triggerEventId: candidate.id };
+  const failure = events.findLast((event) =>
+    event.event.tag === "VALIDATION_FAILED" &&
+    (event.event.classification === "TEST_FAILURE" ||
+      event.event.classification === "REVIEW_FAILURE" ||
+      event.event.classification === "CHANGE_BLOAT"));
+  if (failure !== undefined) return { nextRole: "REMEDIATOR", triggerEventId: failure.id };
+  if (last.role === "STAGE") throw new TypeError("execution successor cannot follow a STAGE Run");
+  return {
+    nextRole: last.role,
+    triggerEventId: last.role === "BUILDER" ? null : last.triggerEventId,
+  };
+};
+
+const continuationFailureClassification = (
+  error: unknown,
+): Readonly<{
+  classification: "PRECONDITION_FAILED" | "SPEC_INVALID" | "APPROVAL_STALE";
+  returnTo: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" | null;
+}> => {
+  const staleOwner = staleAuthorityOwnerForFailure(error);
+  if (staleOwner !== null) return { classification: "APPROVAL_STALE", returnTo: staleOwner };
+  const detail = error instanceof Error ? error.message : String(error);
+  if (/signed (?:PLAN|package)|packageHash|not materialized|unknown signed dependency/i.test(detail)) {
+    return { classification: "SPEC_INVALID", returnTo: "PLAN" };
+  }
+  return { classification: "PRECONDITION_FAILED", returnTo: null };
+};
+
+const settleContinuationPreparationFailure = async (
+  runtime: CoordinatorRuntime,
+  running: RunningExecutionTask,
+  error: unknown,
+): Promise<boolean> => {
+  const last = listRuns(runtime, running.workItem.id)
+    .filter((run) => run.executionTaskId === running.task.id)
+    .sort((left, right) => right.attempt - left.attempt)[0];
+  // There is no durable predecessor to carry E44 when a RUNNING link is
+  // entirely orphaned. Preserve the existing diagnostic instead of inventing
+  // a Run, event, budget charge, or successor.
+  if (last === undefined) return false;
+
+  const successor = continuationFailureSuccessor(last, listRunEvents(runtime, last.id));
+  const failure = continuationFailureClassification(error);
+  const blockDecision = failure.classification === "PRECONDITION_FAILED"
+    ? await executionAggregateBlockDecision(runtime, running.approval, {
+        [running.task.id]: "BLOCKED",
+      })
+    : false;
+
+  withTransaction(runtime.database, () => {
+    const workItem = getWorkItem(runtime, running.workItem.id);
+    const approval = currentApprovalForWorkItem(runtime, workItem.id);
+    if (
+      approval?.id !== running.approval.id ||
+      workItem.stage !== "EXECUTION" ||
+      workItem.status !== "ACTIVE"
+    ) return;
+
+    const existing = listRunEvents(runtime, last.id).some((event) =>
+      event.event.tag === "EXECUTION_CONTINUATION_FAILED" &&
+      event.event.nextRole === successor.nextRole &&
+      event.event.triggerEventId === successor.triggerEventId &&
+      event.event.classification === failure.classification);
+    if (!existing) {
+      appendRunEvent(runtime, last.id, {
+        tag: "EXECUTION_CONTINUATION_FAILED",
+        nextRole: successor.nextRole,
+        triggerEventId: successor.triggerEventId,
+        classification: failure.classification,
+        returnTo: failure.returnTo,
+        summary: error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : "execution successor preparation failed",
+        evidence: [],
+      });
+    }
+    if (failure.returnTo !== null) {
+      blockOldApprovalAndReturn(runtime, approval, failure.returnTo);
+      return;
+    }
+    markTaskState(runtime, running.task.id, "BLOCKED");
+    if (blockDecision) applyExecutionBlockDecision(runtime, workItem.id, approval.id);
+  });
+  return true;
 };
 
 const driveExecutionTask = async (
@@ -366,6 +496,7 @@ const trackExecutionDrive = (
     )
     .finally(() => {
       runtime.executionDrives.delete(taskId);
+      requestCoalescedRefill(runtime);
     });
   runtime.executionDrives.set(taskId, drive);
 };
@@ -382,6 +513,7 @@ export const runCoordinatorTick = async (
   runtime: CoordinatorRuntime,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
 ): Promise<TickResult> => {
+  if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
   if (runtime.tickActive) throw new TypeError("TICK_ALREADY_ACTIVE");
   runtime.tickActive = true;
   try {
@@ -407,8 +539,6 @@ export const runCoordinatorTick = async (
             runId: continuation.id,
           };
         }
-      } else if (dispatched === null && active !== null) {
-        dispatched = { executionTaskId: running.task.id, runId: active.id };
       }
       trackExecutionDrive(runtime, running.task.id, repositoryRoots);
     }
@@ -487,8 +617,10 @@ export const startCurrentExecutionTask = (
 export const recoverInterruptedRuns = async (
   runtime: CoordinatorRuntime,
 ): Promise<void> => {
+  await reconcilePendingArtifactProposals(runtime);
   const running = loadRunningRuns(runtime.database);
   for (const run of running) {
+    if (hasUnresolvedArtifactProposal(runtime, run.id)) continue;
     if (await reconcileInterruptedCandidate(runtime, run)) continue;
     withTransaction(runtime.database, () => {
       updateRun(runtime, run.id, {
@@ -515,54 +647,48 @@ const cancelRunUnlocked = async (
   ) {
     throw new TypeError("STAGE Run is not cancellable while a proposal owns attention");
   }
+  const approval = currentApprovalForWorkItem(runtime, run.workItemId);
+  const cancelled = withTransaction(runtime.database, () => {
+    const current = getRun(runtime, run.id);
+    if (current.status !== "RUNNING" && current.status !== "WAITING_FOR_INPUT") {
+      throw new TypeError("Run stopped being cancellable before Cancel commit");
+    }
+    if (current.role === "STAGE" && !stageRunCancellationIsAdmitted(current, listRunEvents(runtime, current.id))) {
+      throw new TypeError("STAGE Run proposal state changed before Cancel commit");
+    }
+    return updateRun(runtime, current.id, {
+      status: "CANCELLED",
+      endedAt: nowIsoDateTime(),
+      providerSessionId: null,
+    });
+  });
+  // Cancellation wins the durable race first. Only after the winning Run
+  // state is committed may provider/session interruption begin.
   const active = runtime.activeProviders.get(run.id);
   if (active !== undefined) {
     await active.server.client.session
       .interrupt({ sessionID: active.sessionId, resume: false })
       .catch(() => undefined);
   }
-
-  const approval = currentApprovalForWorkItem(runtime, run.workItemId);
-  const blockDecision = approval !== null && run.executionTaskId !== null
-    ? await executionAggregateBlockDecision(runtime, approval, {
-        [run.executionTaskId]: "BLOCKED",
-      })
-    : false;
-  try {
-    return withTransaction(runtime.database, () => {
+  await stopActiveProvider(runtime, run.id);
+  if (run.executionTaskId !== null) {
+    await runtime.executionDrives.get(run.executionTaskId)?.catch(() => undefined);
+    const currentApproval = currentApprovalForWorkItem(runtime, run.workItemId);
+    const blockDecision = currentApproval === null
+      ? false
+      : await executionAggregateBlockDecision(runtime, currentApproval, {
+          [run.executionTaskId]: "BLOCKED",
+        });
+    withTransaction(runtime.database, () => {
       const current = getRun(runtime, run.id);
-      if (current.status !== "RUNNING" && current.status !== "WAITING_FOR_INPUT") {
-        throw new TypeError("Run stopped being cancellable before Cancel commit");
+      if (current.status !== "CANCELLED") return;
+      markTaskState(runtime, current.executionTaskId!, "BLOCKED");
+      if (blockDecision && currentApproval !== null) {
+        applyExecutionBlockDecision(runtime, current.workItemId, currentApproval.id);
       }
-      if (
-        current.role === "STAGE" &&
-        !stageRunCancellationIsAdmitted(
-          current,
-          listRunEvents(runtime, current.id),
-        )
-      ) {
-        throw new TypeError(
-          "STAGE Run proposal state changed before Cancel commit",
-        );
-      }
-      const cancelled = updateRun(runtime, current.id, {
-        status: "CANCELLED",
-        endedAt: nowIsoDateTime(),
-        providerSessionId: null,
-      });
-      if (current.executionTaskId !== null) {
-        markTaskState(runtime, current.executionTaskId, "BLOCKED");
-        if (blockDecision && approval !== null) {
-          applyExecutionBlockDecision(runtime, current.workItemId, approval.id);
-        }
-      }
-      return cancelled;
     });
-  } finally {
-    if (active !== undefined) {
-      await stopActiveProvider(runtime, run.id);
-    }
   }
+  return cancelled;
 };
 
 export const cancelRun = (
@@ -681,12 +807,15 @@ export const resumeWorkItem = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   executionTaskId?: ExecutionTaskId,
-): Promise<WorkItem> =>
-  withWorkItemOperatorMutation(
+): Promise<WorkItem> => (async () => {
+  const resumed = await withWorkItemOperatorMutation(
     runtime,
     workItemId,
     () => resumeWorkItemUnlocked(runtime, workItemId, executionTaskId),
   );
+  requestCoalescedRefill(runtime);
+  return resumed;
+})();
 
 export const schedulerIntervalMillis = 3_600_000;
 
@@ -737,6 +866,7 @@ export const stopCoordinatorScheduler = async (
     [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
   );
   await waitForExecutionDrains(runtime);
+  await settleStateRootCustody(runtime.stateRoot);
 };
 
 export const readArtifactContent = async (

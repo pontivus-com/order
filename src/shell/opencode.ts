@@ -15,7 +15,6 @@ import {
   OpenCodeModelRefSchema,
   ProviderDiagnosticRecordSchema,
   ProviderTurnOutcomeSchema,
-  RunEventPayloadJsonSchemaText,
   RunEventPayloadSchema,
   type ArtifactRef,
   type ExecutionTask,
@@ -35,11 +34,9 @@ import {
 } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
-  builderProviderTags,
+  providerEventJsonSchemaTextForRole,
   providerEventIsAdmitted,
-  remediatorProviderTags,
-  reviewerProviderTags,
-  stageProviderTags,
+  providerTagsForRole,
 } from "../core/execution.ts";
 import {
   enumerateAgentInstructions,
@@ -1246,6 +1243,21 @@ export type ProductiveOpenCodeAdmission = Readonly<{
   trustedAccountId: OpenCodeAccountId;
 }>;
 
+const resolveAdmittedModel = (
+  requested: OpenCodeModelRef,
+  retained: SelectedInstructionModel | null | undefined,
+): OpenCodeModelRef => {
+  const requestedModel = OpenCodeModelRefSchema.parse(requested);
+  const retainedModel = requireSelectedInstructionModel(retained);
+  if (
+    retainedModel !== null &&
+    canonicalJson(retainedModel.model) !== canonicalJson(requestedModel)
+  ) {
+    throw new TypeError("productive OpenCode model does not match the retained instruction binding");
+  }
+  return retainedModel?.model ?? requestedModel;
+};
+
 export const admitProductiveOpenCode = async (
   stateRoot: string,
   workspace: string,
@@ -1256,8 +1268,14 @@ export const admitProductiveOpenCode = async (
   resolvedArtifacts: readonly ArtifactRef[],
   referenceRoots: readonly string[],
   protectedPaths: readonly RepositoryPath[] = [],
-  _retainedModel?: SelectedInstructionModel | null,
+  retainedModel?: SelectedInstructionModel | null,
 ): Promise<ProductiveOpenCodeAdmission> => {
+  let admittedModel: OpenCodeModelRef;
+  try {
+    admittedModel = resolveAdmittedModel(model, retainedModel);
+  } catch (error) {
+    throw productiveInvocationFailure("PRECONDITION_FAILED", error);
+  }
   let basePermissions: readonly PermissionRule[];
   let symlinkPaths: readonly RepositoryPath[];
   try {
@@ -1279,7 +1297,7 @@ export const admitProductiveOpenCode = async (
   const server = await startOpenCodeServer(
     stateRoot,
     workspace,
-    model,
+    admittedModel,
     sourceEnvironment,
     productiveOpenCodeConfig(role, role === "STAGE" ? referenceRoots : []),
   );
@@ -1411,7 +1429,12 @@ const promptWithReconciliation = async (
   kind: "PRODUCTIVE" | "FORMAT_REPAIR",
   onCapture?: ProviderInvocationCapture,
   selectedModel?: SelectedInstructionModel,
+  beforeSubmission?: () => void | Promise<void>,
 ): Promise<void> => {
+  // This check is deliberately before PREPARED capture: an owner that has
+  // already been retired must not leave provider evidence for a request that
+  // was never lawfully offered.
+  await beforeSubmission?.();
   if (onCapture !== undefined) {
     await onCapture({
       phase: "PREPARED", promptId, kind, providerSessionId: sessionID, text,
@@ -1420,11 +1443,14 @@ const promptWithReconciliation = async (
     });
   }
   try {
+    await beforeSubmission?.();
     await client.session.prompt({ sessionID, id: promptId, text });
   } catch {
     try {
+      await beforeSubmission?.();
       await client.session.prompt({ sessionID, id: promptId, text });
     } catch (error) {
+      if (isProviderTurnFailure(error)) throw error;
       if (onCapture !== undefined) await onCapture({
         phase: "UNCONFIRMED", promptId,
         model: selectedModel?.model,
@@ -1498,15 +1524,6 @@ const validateProviderAdmission = (
   return events;
 };
 
-const providerTagsForRole = (role: RunRole): readonly string[] =>
-  role === "STAGE"
-    ? [...stageProviderTags]
-    : role === "REVIEWER"
-      ? [...reviewerProviderTags]
-      : role === "BUILDER"
-        ? [...builderProviderTags]
-        : [...remediatorProviderTags];
-
 const providerOutputContract = (role: RunRole): string =>
   [
     "Output contract:",
@@ -1523,7 +1540,7 @@ const providerOutputContract = (role: RunRole): string =>
           "For ARTIFACT_PROPOSAL_CREATED, unifiedDiff must be a complete Git unified diff whose decoded string ends with LF (U+000A); in JSON encode that final LF as \\n immediately before the closing quote. Do not omit it and do not rely on Order to append or normalize patch bytes.",
         ].join(" ")
       : "",
-    `Canonical RunEventPayload JSON Schema: ${RunEventPayloadJsonSchemaText}`,
+    `Canonical role-specific RunEventPayload JSON Schema: ${providerEventJsonSchemaTextForRole(role)}`,
   ].filter((value) => value.length > 0).join("\n");
 
 type AgentActivityEvent = Extract<
@@ -1626,6 +1643,26 @@ const recordTerminalContextActivity = async (
   }
 };
 
+const assertTransportOwner = (
+  server: OpenCodeServer,
+  sessionID: string,
+  model: OpenCodeModelRef,
+): void => {
+  const binding = server.binding;
+  if (
+    binding === null ||
+    binding.sessionId !== sessionID ||
+    canonicalJson(server.model) !== canonicalJson(model) ||
+    binding.permissions.length === 0
+  ) {
+    throw providerTurnFailure(
+      "FAILED",
+      "ADMISSION",
+      new TypeError("OpenCode transport owner is no longer admitted"),
+    );
+  }
+};
+
 const consumeLiveActivity = async (
   client: OpenCodeClient,
   sessionID: string,
@@ -1702,6 +1739,7 @@ const runPromptToText = async (
   kind: "PRODUCTIVE" | "FORMAT_REPAIR" = "PRODUCTIVE",
   onCapture?: ProviderInvocationCapture,
   selectedModel?: SelectedInstructionModel,
+  beforeSubmission?: () => void | Promise<void>,
 ): Promise<string> => {
   let before: SessionInfo;
   try {
@@ -1722,7 +1760,16 @@ const runPromptToText = async (
       onActivity,
     ).catch(() => undefined);
   }
-  await promptWithReconciliation(client, sessionID, promptId, prompt, kind, onCapture, selectedModel);
+  await promptWithReconciliation(
+    client,
+    sessionID,
+    promptId,
+    prompt,
+    kind,
+    onCapture,
+    selectedModel,
+    beforeSubmission,
+  );
 
   let terminal: SessionInfo;
   try {
@@ -1828,6 +1875,7 @@ export const runOpenCodeTurn = async (
       throw providerTurnFailure("FAILED", "ADMISSION", new TypeError("OpenCode session has no matching admitted permissions"));
     }
     const productivePermissions = binding.permissions;
+    assertTransportOwner(server, sessionID, admittedModel);
     try {
       const observed = await server.client.mcp.list({ location: { directory: server.workspace } },
         { signal: AbortSignal.timeout(startupTimeoutMillis) });
@@ -1867,6 +1915,7 @@ export const runOpenCodeTurn = async (
       "PRODUCTIVE",
       onCapture,
       retainedModel ?? undefined,
+      () => assertTransportOwner(server, sessionID, admittedModel),
     );
 
     try {
@@ -1880,6 +1929,7 @@ export const runOpenCodeTurn = async (
           permissions: [denyAllRule()],
         });
         requireSessionBinding(await server.client.session.get({sessionID}), admittedModel, [denyAllRule()]);
+        assertTransportOwner(server, sessionID, admittedModel);
       } catch (error) {
         throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
       }
@@ -1894,6 +1944,7 @@ export const runOpenCodeTurn = async (
         "FORMAT_REPAIR",
         onCapture,
         retainedModel ?? undefined,
+        () => assertTransportOwner(server, sessionID, admittedModel),
       ).catch((error: unknown) => {
         if (isProviderTurnFailure(error)) {
           throw providerTurnFailure(
@@ -1906,6 +1957,7 @@ export const runOpenCodeTurn = async (
       });
 
       try {
+        assertTransportOwner(server, sessionID, admittedModel);
         await server.client.session.update({
           sessionID,
           permissions: productivePermissions,

@@ -10,8 +10,11 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
+  renameSync,
   readFileSync,
   statfsSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
@@ -38,6 +41,7 @@ import {
   type Sha256,
   type WorkItemId,
 } from "../core/contracts.ts";
+import { startManagedProcess, type ManagedProcess } from "./process.ts";
 
 const supportedFilesystemTypes = new Set<number>([
   0x0000ef53,
@@ -166,6 +170,8 @@ export const statePaths = (stateRoot: string): Readonly<{
   opencode: string;
   evidence: string;
   workspaces: string;
+  lock: string;
+  custody: string;
 }> => ({
   database: join(stateRoot, "order.sqlite3"),
   daemonToken: join(stateRoot, "daemon-token"),
@@ -173,7 +179,164 @@ export const statePaths = (stateRoot: string): Readonly<{
   opencode: join(stateRoot, "opencode"),
   evidence: join(stateRoot, "evidence"),
   workspaces: join(stateRoot, "workspaces"),
+  lock: join(stateRoot, "order.lock"),
+  custody: join(stateRoot, "invocation-custody.json"),
 });
+
+type InvocationCustodyRecord = Readonly<{
+  version: 1;
+  state: "DRAINED" | "OWNED";
+  stateRoot: string;
+  bootId: string;
+  mode: "FOREGROUND";
+  pid: number;
+}>;
+
+type StateRootCustody = Readonly<{
+  stateRoot: string;
+  descriptor: number;
+  holder: ManagedProcess;
+}>;
+
+const stateRootCustody = new Map<string, StateRootCustody>();
+let custodyExitHookInstalled = false;
+
+const installCustodyExitHook = (): void => {
+  if (custodyExitHookInstalled) return;
+  custodyExitHookInstalled = true;
+  process.once("exit", () => {
+    // An abrupt owner exit cannot publish DRAINED. Kill only the lock-holder
+    // groups and leave the durable OWNED record for next-start proof.
+    for (const custody of stateRootCustody.values()) {
+      try { process.kill(-custody.holder.processGroupId, "SIGTERM"); } catch { /* already gone */ }
+      try { closeSync(custody.descriptor); } catch { /* already closed */ }
+    }
+  });
+};
+
+const currentBootId = (): string => {
+  const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  if (!/^[0-9a-f-]{36}$/.test(bootId)) throw new TypeError("Linux boot ID is unavailable");
+  return bootId;
+};
+
+const custodyRecord = (stateRoot: string, state: "DRAINED" | "OWNED"): InvocationCustodyRecord => ({
+  version: 1,
+  state,
+  stateRoot,
+  bootId: currentBootId(),
+  mode: "FOREGROUND",
+  pid: process.pid,
+});
+
+const readCustodyRecord = (path: string, stateRoot: string): InvocationCustodyRecord | null => {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat === undefined) return null;
+  if (!stat.isFile() || stat.isSymbolicLink()) throw new TypeError("invocation custody is not a regular file");
+  let value: unknown;
+  try { value = JSON.parse(readFileSync(path, "utf8")); } catch (error) {
+    throw new TypeError("invocation custody is malformed", { cause: error });
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("invocation custody is malformed");
+  }
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).sort().join(",") !== "bootId,mode,pid,state,stateRoot,version" ||
+      record.version !== 1 || record.stateRoot !== stateRoot ||
+      typeof record.bootId !== "string" || !/^[0-9a-f-]{36}$/.test(record.bootId) ||
+      record.mode !== "FOREGROUND" || !Number.isInteger(record.pid) || (record.pid as number) <= 0 ||
+      (record.state !== "DRAINED" && record.state !== "OWNED")) {
+    throw new TypeError("invocation custody is malformed");
+  }
+  return { ...record, pid: record.pid as number } as InvocationCustodyRecord;
+};
+
+const writeCustodyRecord = (stateRoot: string, state: "DRAINED" | "OWNED"): void => {
+  const path = statePaths(stateRoot).custody;
+  const existing = lstatSync(path, { throwIfNoEntry: false });
+  if (existing !== undefined && (!existing.isFile() || existing.isSymbolicLink())) {
+    throw new TypeError("invocation custody target is not a regular file");
+  }
+  const temporary = `${path}.tmp-${process.pid}-${crypto.randomUUID()}`;
+  const bytes = utf8.encode(JSON.stringify(custodyRecord(stateRoot, state)) + "\n");
+  const fd = openSync(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeFileSync(fd, bytes);
+    fchmodSync(fd, 0o600);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temporary, path);
+};
+
+const acquireLock = (stateRoot: string): StateRootCustody => {
+  const lockPath = statePaths(stateRoot).lock;
+  const fd = openSync(lockPath, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || (stat.mode & 0o777) !== 0o600) throw new TypeError("state-root lock must be a private regular file");
+    const readyPath = `${lockPath}.ready-${process.pid}-${crypto.randomUUID()}`;
+    const holder = startManagedProcess(
+      ["flock", "-x", "-n", "-E", "75", "3", "/bin/sh", "-c", "printf ready > \"$ORDER_READY\"; exec sleep 86400"],
+      stateRoot,
+      { PATH: process.env.PATH ?? "/usr/bin:/bin", ORDER_READY: readyPath },
+      { fileDescriptor3: fd },
+    );
+    const deadline = Date.now() + 250;
+    while (!existsSync(readyPath) && Date.now() < deadline) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+    if (!existsSync(readyPath)) {
+      void holder.terminate().catch(() => undefined);
+      closeSync(fd);
+      throw new TypeError("state-root custody is already owned or lock acquisition failed");
+    }
+    try { unlinkSync(readyPath); } catch { /* readiness is only a local handoff */ }
+    return { stateRoot, descriptor: fd, holder };
+  } catch (error) {
+    try { closeSync(fd); } catch { /* already closed */ }
+    throw error;
+  }
+};
+
+export const claimStateRootCustody = (stateRoot: string): void => {
+  ensureSupportedStateRoot(stateRoot);
+  if (stateRootCustody.has(stateRoot)) return;
+  const paths = statePaths(stateRoot);
+  const prior = readCustodyRecord(paths.custody, stateRoot);
+  if (prior?.state === "OWNED" && prior.bootId === currentBootId()) {
+    throw new TypeError("state-root custody retains an unproved same-boot owner");
+  }
+  if (prior === null) {
+    const entries = readdirSync(stateRoot).filter((entry) => entry !== "order.lock");
+    if (entries.length > 0) throw new TypeError("existing unmarked state-root footprint requires settlement proof");
+  }
+  const custody = acquireLock(stateRoot);
+  try {
+    installCustodyExitHook();
+    writeCustodyRecord(stateRoot, "OWNED");
+    stateRootCustody.set(stateRoot, custody);
+  } catch (error) {
+    void custody.holder.terminate().catch(() => undefined);
+    closeSync(custody.descriptor);
+    throw error;
+  }
+};
+
+export const settleStateRootCustody = async (stateRoot: string): Promise<void> => {
+  const custody = stateRootCustody.get(stateRoot);
+  if (custody === undefined) return;
+  writeCustodyRecord(stateRoot, "DRAINED");
+  try {
+    await custody.holder.terminate();
+    closeSync(custody.descriptor);
+    stateRootCustody.delete(stateRoot);
+  } catch (error) {
+    try { writeCustodyRecord(stateRoot, "OWNED"); } catch { /* retain the original failure */ }
+    throw error;
+  }
+};
 
 
 export const byteEqual = (left: Uint8Array, right: Uint8Array): boolean =>

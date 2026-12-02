@@ -87,6 +87,7 @@ export const withWorkItemOperatorMutation = async <T>(
   workItemId: WorkItemId,
   operation: () => Promise<T> | T,
 ): Promise<T> => {
+  if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
   if (runtime.operatorMutations.has(workItemId)) {
     throw new TypeError("WORKITEM_MUTATION_IN_PROGRESS");
   }
@@ -104,6 +105,7 @@ export const withWorkItemOperatorMutationSync = <T>(
   workItemId: WorkItemId,
   operation: () => T,
 ): T => {
+  if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
   if (runtime.operatorMutations.has(workItemId)) {
     throw new TypeError("WORKITEM_MUTATION_IN_PROGRESS");
   }

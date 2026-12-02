@@ -501,7 +501,9 @@ export const App = () => {
         showArchived={showArchived}
         emptyTitle={search.trim().length > 0 ? "No matching work items" : "No work items"}
         search={search}
-        sourceDiagnostics={diagnosticsQuery.data ?? []}
+        sourceDiagnostics={(diagnosticsQuery.data ?? []).filter((diagnostic) =>
+          queueProjectId.length === 0 || diagnostic.projectId === queueProjectId,
+        )}
         refreshPending={refresh.isPending}
         loading={workItemsQuery.isPending}
         onShowArchivedChange={setShowArchived}

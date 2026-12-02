@@ -195,13 +195,17 @@ const evidenceRefAtPath = (
   runId: RunId,
   relativePath: string,
 ): EvidenceRef | null => {
+  let found: EvidenceRef | null = null;
   for (const event of listRunEvents(runtime, runId)) {
-    const payload = event.event;
-    if (payload.tag !== "PROVIDER_DIAGNOSTICS_RECORDED") continue;
-    const found = payload.evidence.find((ref) => ref.relativePath === relativePath);
-    if (found !== undefined) return found;
+    for (const ref of evidenceRefsInPayload(event.event)) {
+      if (ref.relativePath !== relativePath) continue;
+      if (found !== null && canonicalJson(found) !== canonicalJson(ref)) {
+        throw new TypeError(`ambiguous persisted evidence path for Run ${runId}: ${relativePath}`);
+      }
+      found = ref;
+    }
   }
-  return null;
+  return found;
 };
 
 const parseStrictJson = <T>(bytes: Uint8Array, schema: { parse(value: unknown): T }): T => {
@@ -254,6 +258,8 @@ export const recordInstructionBinding = (
     runId: run.id,
     ...value,
   });
+  assertRootBindingIdentity(binding, run, value.approvalId);
+  validateRetainedModels(binding);
   const ref = writeRunEvidence(
     runtime,
     run.id,
@@ -279,6 +285,25 @@ export const recordInstructionBindingReference = (
     runId: run.id,
     ...value,
   });
+  if (
+    reference.runId !== run.id ||
+    reference.workItemId !== run.workItemId ||
+    reference.executionTaskId !== run.executionTaskId
+  ) {
+    throw new TypeError("retained instruction binding reference owner does not match its Run");
+  }
+  const root = getRun(runtime, reference.rootRunId);
+  if (
+    root.workItemId !== run.workItemId ||
+    root.executionTaskId !== run.executionTaskId ||
+    root.baselineCommit !== run.baselineCommit
+  ) {
+    throw new TypeError("retained instruction binding reference root belongs to another causal chain");
+  }
+  const rootRef = evidenceRefAtPath(runtime, root.id, INSTRUCTION_BINDING_PATH);
+  if (rootRef === null || canonicalJson(rootRef) !== canonicalJson(reference.binding)) {
+    throw new TypeError("retained instruction binding reference does not resolve to its root evidence");
+  }
   const ref = writeRunEvidence(
     runtime,
     run.id,
@@ -369,11 +394,16 @@ export const findTaskInstructionBindingRoot = (
   runtime: CoordinatorRuntime,
   history: readonly Run[],
 ): { root: Run; ref: EvidenceRef } | null => {
+  let found: { root: Run; ref: EvidenceRef } | null = null;
   for (const candidate of history) {
     const ref = evidenceRefAtPath(runtime, candidate.id, INSTRUCTION_BINDING_PATH);
-    if (ref !== null) return { root: candidate, ref };
+    if (ref === null) continue;
+    if (found !== null) {
+      throw new TypeError("multiple retained instruction binding roots exist for one task chain");
+    }
+    found = { root: candidate, ref };
   }
-  return null;
+  return found;
 };
 
 /** Whether a Run carries a governed binding (root or reference) at all. */
@@ -478,6 +508,55 @@ export const resolveRetainedModelForRun = (
   return { model: selected.model, origin: selected.modelOrigin };
 };
 
+const assertProviderBindingRoot = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  binding: Readonly<{ ref: EvidenceRef; rootRunId: RunId }>,
+): void => {
+  const root = getRun(runtime, binding.rootRunId);
+  if (
+    root.workItemId !== run.workItemId ||
+    root.executionTaskId !== run.executionTaskId ||
+    root.baselineCommit !== run.baselineCommit
+  ) {
+    throw new TypeError("provider evidence binding root belongs to another causal chain");
+  }
+  const rootRef = evidenceRefAtPath(runtime, root.id, INSTRUCTION_BINDING_PATH);
+  if (rootRef === null || canonicalJson(rootRef) !== canonicalJson(binding.ref)) {
+    throw new TypeError("provider evidence binding does not resolve to retained root evidence");
+  }
+};
+
+type CapturedModelSelection = Readonly<{
+  model: OpenCodeModelRef;
+  origin: ModelSelectionOrigin;
+}>;
+
+const capturedModelSelection = (
+  event: Parameters<ProviderInvocationCapture>[0],
+): CapturedModelSelection | null =>
+  event.model !== undefined && event.modelOrigin !== undefined
+    ? { model: event.model, origin: event.modelOrigin }
+    : event.model === undefined && event.modelOrigin === undefined
+      ? null
+      : (() => { throw new TypeError("provider evidence model selection is incomplete"); })();
+
+const assertCapturedModel = (
+  event: Parameters<ProviderInvocationCapture>[0],
+  selectedModel: RetainedModelSelection | null,
+): void => {
+  const captured = capturedModelSelection(event);
+  if (
+    selectedModel === null
+      ? captured !== null
+      : captured === null ||
+        canonicalJson(captured.model) !== canonicalJson(selectedModel.model) ||
+        captured.origin !== selectedModel.origin
+  ) {
+    throw new TypeError("provider evidence model does not match retained instruction binding");
+  }
+};
+
 /** Read-only retained model selections for every bound method of one Run. */
 export const readRunModelSelection = (
   runtime: CoordinatorRuntime,
@@ -521,13 +600,30 @@ export const createInvocationEvidenceSink = (
   selectedModel: RetainedModelSelection | null = null,
 ): ProviderInvocationCapture => {
   const preparedDigests = new Map<string, Sha256>();
+  const submittedPrompts = new Set<string>();
+  assertProviderBindingRoot(runtime, run, binding);
+  const expectedProviderSessionId = run.providerSessionId;
+  const assertCaptureBinding = (event: Parameters<ProviderInvocationCapture>[0]): void => {
+    if (
+      expectedProviderSessionId !== null &&
+      event.phase === "PREPARED" &&
+      event.providerSessionId !== expectedProviderSessionId
+    ) {
+      throw new TypeError("provider evidence session is not owned by the Run");
+    }
+    assertCapturedModel(event, selectedModel);
+  };
   // D06.3: the exact retained model reference and origin accompany every
   // prepared and submitted turn. Legacy chains record no model claim.
   const recordedSelection = selectedModel === null
     ? {}
     : { model: selectedModel.model, modelOrigin: selectedModel.origin };
   return async (event) => {
+    assertCaptureBinding(event);
     if (event.phase === "PREPARED") {
+      if (preparedDigests.has(event.promptId)) {
+        throw new TypeError("provider request was prepared more than once");
+      }
       const root = `provider/${event.promptId}`;
       const request = writeRunEvidence(
         runtime,
@@ -566,6 +662,9 @@ export const createInvocationEvidenceSink = (
     if (preparedSha256 === undefined) {
       throw new TypeError("provider submission has no prepared request evidence: " + event.promptId);
     }
+    if (submittedPrompts.has(event.promptId)) {
+      throw new TypeError("provider request submission was recorded more than once");
+    }
     const submission = ProviderSubmissionSchema.parse({
       version: 1,
       runId: run.id,
@@ -588,6 +687,7 @@ export const createInvocationEvidenceSink = (
       tag: "PROVIDER_DIAGNOSTICS_RECORDED",
       evidence: [ref],
     });
+    submittedPrompts.add(event.promptId);
   };
 };
 
@@ -762,8 +862,8 @@ export const stopActiveProvider = async (
 ): Promise<void> => {
   const active = runtime.activeProviders.get(runId);
   if (active === undefined) return;
+  await stopOpenCodeServer(active.server);
   runtime.activeProviders.delete(runId);
-  await stopOpenCodeServer(active.server).catch(() => undefined);
 };
 
 export const failRunForProductiveInvocation = (

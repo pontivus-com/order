@@ -43,7 +43,12 @@ import {
 import { canonicalJson } from "../core/canonical.ts";
 import { parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { workItemSourcePathForId } from "../core/work-item-source.ts";
-import { ensureSupportedStateRoot, sha256, statePaths } from "./runtime.ts";
+import {
+  ensureSupportedStateRoot,
+  settleStateRootCustody,
+  sha256,
+  statePaths,
+} from "./runtime.ts";
 
 const orderSourceColumnSql = "orderSourceJson TEXT CHECK (orderSourceJson IS NULL OR (json_valid(orderSourceJson) AND role='GOVERNANCE' AND authorityLayer IS NOT NULL AND gitCommit IS NOT NULL))";
 
@@ -885,6 +890,14 @@ export const openOrderDatabase = (stateRoot: string): Database => {
     database.close();
     throw error;
   }
+};
+
+export const closeOrderDatabase = async (
+  stateRoot: string,
+  database: Database,
+): Promise<void> => {
+  database.close();
+  await settleStateRootCustody(stateRoot);
 };
 
 export const withTransaction = <T>(
@@ -1835,7 +1848,11 @@ export const loadRunningExecutionTaskLinks = (
       `SELECT et.id AS taskId, et.approvalId AS approvalId, a.workItemId AS workItemId
        FROM executionTasks et
        JOIN approvals a ON a.id=et.approvalId
-       WHERE et.state='RUNNING'
+       JOIN workItems w ON w.id=a.workItemId
+       WHERE et.state='RUNNING' AND w.stage='EXECUTION' AND w.status='ACTIVE'
+         AND a.id=(SELECT current.id FROM approvals current
+                   WHERE current.workItemId=a.workItemId
+                   ORDER BY current.approvedAt DESC, current.id DESC LIMIT 1)
        ORDER BY a.approvedAt, et.planTaskId, et.id;`,
     )
     .all()

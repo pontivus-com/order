@@ -1,5 +1,7 @@
 import {
   SignedTaskBlockSchema,
+  runEventPayloadJsonSchemaTextForTags,
+  runEventPayloadSchemaForTags,
   type CandidateReviewEventId,
   type ApprovalId,
   type ExecutionTask,
@@ -7,6 +9,7 @@ import {
   type ExecutionTaskState,
   type Run,
   type RunEventPayload,
+  type RunEventPayloadTag,
   type RunRole,
   type SignedTaskBlock,
   type ValidationClassification,
@@ -108,73 +111,71 @@ export const aggregateTaskCompletion = (
   };
 };
 
-export const stageProviderTags = new Set([
-  "AGENT_MESSAGE_FINAL",
-  "HUMAN_INPUT_REQUESTED",
-  "ARTIFACT_PROPOSAL_CREATED",
-  "STAGE_COMPLETED",
-  "STAGE_BLOCKED",
-  "OBSERVATION_RECORDED",
-]);
+const roleProviderTags: Readonly<Record<RunRole, readonly RunEventPayloadTag[]>> = {
+  STAGE: [
+    "AGENT_MESSAGE_FINAL",
+    "HUMAN_INPUT_REQUESTED",
+    "ARTIFACT_PROPOSAL_CREATED",
+    "STAGE_COMPLETED",
+    "STAGE_BLOCKED",
+    "OBSERVATION_RECORDED",
+  ],
+  BUILDER: [
+    "AGENT_MESSAGE_FINAL",
+    "TASK_ALREADY_SATISFIED",
+    "GATE_CHECKPOINT_REQUESTED",
+    "STAGE_BLOCKED",
+    "OBSERVATION_RECORDED",
+  ],
+  REVIEWER: [
+    "REVIEW_PASSED",
+    "REVIEW_FAILED",
+    "OBSERVATION_RECORDED",
+  ],
+  REMEDIATOR: [
+    "AGENT_MESSAGE_FINAL",
+    "STAGE_BLOCKED",
+    "OBSERVATION_RECORDED",
+  ],
+};
 
-const mutatingProviderTags = [
-  "AGENT_MESSAGE_FINAL",
-  "STAGE_BLOCKED",
-  "OBSERVATION_RECORDED",
-] as const;
+/** The single role-to-provider-tag policy used by admission and prompt projection. */
+export const providerTagsForRole = (
+  role: RunRole,
+): readonly RunEventPayloadTag[] => roleProviderTags[role];
 
-export const builderProviderTags = new Set([
-  ...mutatingProviderTags,
-  "TASK_ALREADY_SATISFIED",
-  "GATE_CHECKPOINT_REQUESTED",
-]);
+export const stageProviderTags = new Set(roleProviderTags.STAGE);
 
-export const remediatorProviderTags = new Set<string>(mutatingProviderTags);
+export const builderProviderTags = new Set(roleProviderTags.BUILDER);
 
-export const reviewerProviderTags = new Set([
-  "REVIEW_PASSED",
-  "REVIEW_FAILED",
-  "OBSERVATION_RECORDED",
-]);
+export const remediatorProviderTags = new Set(roleProviderTags.REMEDIATOR);
+
+export const reviewerProviderTags = new Set(roleProviderTags.REVIEWER);
+
+const providerEventSchemaOptionsForRole = (role: RunRole) => ({
+  stageBlockedOwningStage: role === "STAGE" ? undefined : "EXECUTION" as const,
+  requireReviewerMinimumChange: role === "REVIEWER",
+});
+
+/** The exact canonical JSON Schema item projection sent to a provider for a role. */
+export const providerEventJsonSchemaTextForRole = (role: RunRole): string =>
+  runEventPayloadJsonSchemaTextForTags(
+    providerTagsForRole(role),
+    providerEventSchemaOptionsForRole(role),
+  );
+
+/** Runtime role projection used to reject valid-shaped but forbidden provider branches. */
+export const providerEventSchemaForRole = (role: RunRole) =>
+  runEventPayloadSchemaForTags(
+    providerTagsForRole(role),
+    providerEventSchemaOptionsForRole(role),
+  );
 
 export const providerEventIsAdmitted = (
   role: RunRole,
   payload: RunEventPayload,
 ): boolean => {
-  const allowed =
-    role === "STAGE"
-      ? stageProviderTags.has(payload.tag)
-      : role === "REVIEWER"
-        ? reviewerProviderTags.has(payload.tag)
-        : role === "BUILDER"
-          ? builderProviderTags.has(payload.tag)
-          : remediatorProviderTags.has(payload.tag);
-
-  if (!allowed) return false;
-
-  if (
-    role === "REVIEWER" &&
-    payload.tag === "REVIEW_PASSED" &&
-    payload.minimumChange === undefined
-  ) {
-    return false;
-  }
-
-  if (
-    (role === "BUILDER" || role === "REMEDIATOR") &&
-    payload.tag === "STAGE_BLOCKED"
-  ) {
-    return payload.owningStage === "EXECUTION";
-  }
-
-  if (
-    payload.tag === "TASK_ALREADY_SATISFIED" ||
-    payload.tag === "GATE_CHECKPOINT_REQUESTED"
-  ) {
-    return role === "BUILDER";
-  }
-
-  return true;
+  return providerEventSchemaForRole(role).safeParse(payload).success;
 };
 
 // QA assessment admission is deliberately separate from ordinary provider tags.
@@ -316,9 +317,13 @@ export const executionBlockerResolved = (input: Readonly<{
   materialFresh: boolean;
 }>): boolean => {
   if (!input.materialFresh) return false;
-  const last = input.history
+  const runs = input.history
     .filter((run) => run.executionTaskId === input.taskId)
-    .sort((left, right) => right.attempt - left.attempt).at(0);
+    .sort((left, right) => right.attempt - left.attempt);
+  const last = runs[0];
+  if (last !== undefined && runs[1] !== undefined && runs[1].attempt === last.attempt) {
+    return false;
+  }
   if (last === undefined) return false;
   if (last.status === "CANCELLED") return true;
   if (last.status !== "FAILED" && last.status !== "BLOCKED") return false;
