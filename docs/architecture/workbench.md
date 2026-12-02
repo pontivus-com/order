@@ -222,13 +222,14 @@ The daemon is authoritative for mutation admission. The browser uses the same pu
 | Action | Required current condition | State effect |
 |---|---|---|
 | Start Research | IDEA / ACTIVE; source valid/current enough; no active Run; observation coherent | explicit IDEA -> R1 + new STAGE Run / PROCESSING |
-| Start current pre-signoff stage | current R1/R2/DESIGN/PLAN/R3 / ACTIVE; no prior unresolved failed/blocking recovery owner; no active Run; no reconciliation/context blocker | new same-stage STAGE Run / PROCESSING |
-| Retry failed current-stage Run | current stage / ACTIVE; latest current-owner Run is retryable failure; no active Run | new same-stage STAGE Run / PROCESSING; generic Start suppressed |
-| Send free-form continuation | current STAGE Run interaction OPEN; no pending required input; request id null | append input, same stage / PROCESSING |
-| Answer required input | current interaction REQUIRED_INPUT(Q); exact Q; unanswered | append bound input, same stage / PROCESSING |
+| Start current pre-signoff stage | Independent Start admitted by GW-DOC-CANONICAL-CONTRACTS §18; no current recovery owner | new same-stage STAGE Run / PROCESSING, current configuration; no inherited dialogue |
+| Retry failed current-stage Run | Exact linked Retry admitted by P6 §18 | new linked same-stage STAGE Run / PROCESSING; preserve predecessor evidence and retained method/model; generic Start suppressed |
+| Continue current stage with fresh material | Exact linked Continue admitted by P6 §18; prior material/session no longer valid or proved | explicit Continue, then new linked same-stage STAGE Run / PROCESSING; preserve unsent text as draft, never automatically submit it |
+| Send free-form continuation | P6 §§10/18 admission; OPEN/NONE and current material/session | append input, same stage / PROCESSING; otherwise exact recovery action, not a failing composer |
+| Answer required input | P6 §§10/18 exact unanswered question, NONE and current material/session | append bound input, same stage / PROCESSING; stale question remains evidence, not a new submission |
 | Cancel STAGE Run | current Run active in PROCESSING/OPEN/REQUIRED_INPUT **and proposal decision is NONE** | terminal CANCELLED Run; same WorkItem stage |
-| Adopt lifecycle proposal | current stage Run OPEN; exactly one pending proposal; role/path match current stage | persist exact adoption intent -> ADOPTION_IN_PROGRESS; only exact effect/reconciliation + disposition returns proposal state to NONE/OPEN; same WorkItem stage; free-form continuation and Reject suppressed while adopting |
-| Reject lifecycle proposal | same current/pending/open ownership as adoption; no adoption request persisted | same WorkItem/Run interaction, proposal closed; free-form continuation becomes eligible again |
+| Adopt lifecycle proposal | P6 §11 exact current proposal and effect admission | ADOPTION_IN_PROGRESS until disposition; show adopted revision, current-material continuation or linked Continue under §18; suppress Reject/input while intent unresolved |
+| Reject lifecycle proposal | P6 §11 exact current proposal, no persisted adoption intent | close proposal, return to current dialogue or its exact §18 recovery action |
 | Save Work request/source | pre-signoff/AWAITING_SIGNOFF; no active Run; expected hash current | IDEA stays IDEA; progressed work returns R1 |
 | Save lifecycle document | editable already-reached owner; no active Run; expected hash current | return/remain at artifact owner |
 | Resume pre-signoff blocker | same stage / BLOCKED; blocker proven resolved; no active Run | same stage / ACTIVE |
@@ -401,16 +402,9 @@ Existing specialized transition helpers may remain where they are the minimum cl
 
 ### 4.10 Proposal, recovery and execution derivation
 
-`deriveProposalDecision(events)` uses only one current STAGE Run's canonical events:
+`deriveProposalDecision(events)` projects GW-DOC-CANONICAL-CONTRACTS §11's exact decision phase from one current STAGE Run's canonical events. Map absence/disposition to NONE. ADOPTION_IN_PROGRESS suppresses Reject and input across restart until the §11 path settles.
 
-- no unresolved proposal -> NONE;
-- proposal without disposition/adoption request -> PENDING(P);
-- exact `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED(P)` without disposition -> ADOPTION_IN_PROGRESS(P);
-- disposition -> NONE for current decision purposes.
-
-ADOPTION_IN_PROGRESS survives process restart because its owner is the durable adoption-request event. It suppresses Reject/free-form continuation until the exact P6 reconciliation/disposition path completes.
-
-Operator-facing recovery is derived from canonical failure/block/currentness history as `RETRY_CURRENT_STAGE | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY | NONE`. Current-attention precedence treats `STALE(owner)` as `STALE_AUTHORITY` before generic `RECOVERY`; `RECONCILE_AUTHORITY` remains the action route attached to that stale state rather than reclassifying it. Retry/resume recovery continues to project through `RECOVERY`. It does not copy the post-signoff automatic replacement/remediation policy owned by `src/core/execution.ts`. When that execution policy admits automatic work, its canonical Run/task facts project through PROCESSING; when it performs an upstream return, the resulting WorkItem stage becomes the new lifecycle owner. A retry counter/entitlement field is not added.
+Operator-facing recovery is derived from canonical failure/block/currentness history as `RETRY_CURRENT_STAGE | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY | NONE`. Current-attention precedence treats `STALE(owner)` as `STALE_AUTHORITY` before generic `RECOVERY`; `RECONCILE_AUTHORITY` remains the action route attached to that stale state rather than reclassifying it. Retry/resume recovery continues to project through `RECOVERY`; linked Continue derives from the current material/session and §18 admission at the same existing current-action owner, not a second persisted recovery state. It does not copy the post-signoff automatic replacement/remediation policy owned by `src/core/execution.ts`. When that execution policy admits automatic work, its canonical Run/task facts project through PROCESSING; when it performs an upstream return, the resulting WorkItem stage becomes the new lifecycle owner. A retry counter/entitlement field is not added.
 
 `deriveExecutionOwner` and `deriveValidationBoundary` consume current Approval/tasks/Runs/RunEvents. They do not use selected UI task/run as authority. The validation boundary is candidate-current: stale pass/fail events from an earlier candidate/Run cannot advance the projection.
 
@@ -1554,7 +1548,7 @@ Retain all provider-native V2 shapes. Extend the existing shell boundary with be
 
 ### `src/daemon/execution.ts` / `src/daemon/coordinator.ts`
 
-Factor exact current-task start from global task discovery while preserving the same post-signoff task/Run reaction loop. The manual WorkItem/task command creates exactly the submitted canonical current task Run and immediately hands that already-running task to the existing coordinator loop asynchronously. Global automatic scheduling continues to discover eligible tasks exactly as before. Resume uses explicit current blocker/currentness admission and does not reconcile source implicitly. Every lifecycle return remains routed through core lifecycle policy.
+Factor exact current-task start from global task discovery while preserving the same post-signoff task/Run reaction loop. The manual WorkItem/task command creates exactly the submitted canonical current task Run and immediately hands that already-running task to the existing coordinator loop asynchronously. Global automatic scheduling uses the current admission/refill law in GW-DOC-CANONICAL-CONTRACTS §23. Resume consumes P6 §18's exact current-owner admission; it does not reconcile source implicitly. Every lifecycle return remains routed through core lifecycle policy.
 
 ### `ui/src/ActivityWorkspace.tsx` / dialogue adapters
 
@@ -1641,7 +1635,7 @@ The current `Supporting context` disclosure is removed from the leading primary 
 
 The current prominent `OpenCode session` block in `ActivityWorkspace` is removed from primary composition. Canonical workflow interaction state owns the visible status; provider diagnostics remain Context/Evidence-owned unless their human-readable condition is the active blocker.
 
-The owning interaction renders at most one current mutation action. A retryable failed Run must not simultaneously expose both generic Start and Retry controls for the same stage, and no deleted workflow-summary owner may be recreated to arbitrate those actions.
+The owning interaction renders at most one current mutation action. A linked Continue or Retry owner under P6 §18 suppresses generic Start and inapplicable input controls, and no deleted workflow-summary owner may be recreated to arbitrate those actions.
 
 Implementation validation presentation is sparse/current-state-first as defined in §8.8; a full empty V0–V7 matrix is not rendered before validation begins.
 

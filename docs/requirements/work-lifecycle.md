@@ -240,7 +240,7 @@ IDEA / ACTIVE -- Start Research --> R1 / ACTIVE
 
 For each pre-signoff nonterminal stage, a canonical owner blocker is represented as S / BLOCKED; explicit Resume after resolution restores S / ACTIVE without advancing the stage. For EXECUTION, blocking and Resume follow the current Approval aggregate below.
 
-A failed or cancelled pre-signoff Run also does not advance the WorkItem. If the WorkItem remains `S / ACTIVE`, any later retry is a new Run at the same stage and must satisfy the normal Start/admission rules.
+A failed or cancelled pre-signoff Run does not advance the WorkItem. Same-stage recovery or independent new work uses the distinct linked Continue/Retry or independent Start admission under GW-DOC-CANONICAL-CONTRACTS §18; abandoned history does not become a linked predecessor.
 
 ### 2.2 Cross-step transition closure
 
