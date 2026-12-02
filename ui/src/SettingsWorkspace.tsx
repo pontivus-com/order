@@ -12,6 +12,7 @@ import {
   gitIdentityValueStatus,
   GitIdentityValueSchema,
   type OpenCodeModelRef,
+  OrderConfigStateSchema,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import {
@@ -134,7 +135,7 @@ const SettingsNavigation = ({
   </nav>
 );
 
-const RepositorySettings = () => {
+const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?: (dirty: boolean) => void }>) => {
   const queryClient = useQueryClient();
   const [repositoryRoot, setRepositoryRoot] = useState("");
   const [candidate, setCandidate] = useState<ConnectedRepositoryState | null>(null);
@@ -148,6 +149,8 @@ const RepositorySettings = () => {
   const [disconnectRepositoryRoot, setDisconnectRepositoryRoot] =
     useState<string | null>(null);
   const [referenceRootsText, setReferenceRootsText] = useState("");
+  const [referenceBase, setReferenceBase] = useState<Readonly<{sha256:string;text:string}> | null>(null);
+  const [referenceConflict, setReferenceConflict] = useState(false);
   const [migrationRepositoryRoot, setMigrationRepositoryRoot] =
     useState<string | null>(null);
   const [targetWorkItemsRoot, setTargetWorkItemsRoot] = useState("");
@@ -161,12 +164,21 @@ const RepositorySettings = () => {
     queryFn: api.getConnectedRepositories,
   });
 
+  const referenceDirty = referenceBase !== null && referenceRootsText !== referenceBase.text;
+  const referenceStale = referenceBase !== null && configQuery.data !== undefined &&
+    configQuery.data.sha256 !== referenceBase.sha256;
   useEffect(() => {
-    const roots = configQuery.data?.config.referenceRoots;
-    if (roots !== undefined) {
-      setReferenceRootsText(roots.join("\n"));
-    }
-  }, [configQuery.data?.sha256]);
+    const config = configQuery.data;
+    if (config === undefined || config.sha256 === referenceBase?.sha256) return;
+    if (referenceDirty || referenceConflict) { setReferenceConflict(true); return; }
+    const text = config.config.referenceRoots.join("\n");
+    setReferenceBase({sha256:config.sha256,text});
+    setReferenceRootsText(text);
+  }, [configQuery.data, referenceBase, referenceDirty, referenceConflict]);
+  useEffect(() => {
+    onDirtyChange?.(referenceDirty || referenceConflict);
+    return () => onDirtyChange?.(false);
+  }, [referenceDirty, referenceConflict, onDirtyChange]);
 
   const inspectCandidate = useMutation({
     mutationFn: (root:string) => api.inspectRepositoryCandidate(root),
@@ -240,18 +252,26 @@ const RepositorySettings = () => {
   const updateReferences = useMutation({
     mutationFn: () => {
       const config = configQuery.data;
-      if (config === undefined) {
-        throw new TypeError("Order configuration is unavailable");
+      if (config === undefined || referenceBase === null || referenceConflict || config.sha256 !== referenceBase.sha256) {
+        throw new TypeError("Reference roots configuration changed; reload before saving");
       }
       return api.updateReferenceRoots({
-        expectedConfigSha256: config.sha256,
+        expectedConfigSha256: referenceBase.sha256,
         referenceRoots: referenceRootsText
           .split("\n")
           .map((value) => value.trim())
           .filter((value) => value.length > 0),
       });
     },
-    onSuccess: async () => invalidateSettings(queryClient),
+    onSuccess: async result => {
+      const state = OrderConfigStateSchema.parse((result as {configState:unknown}).configState);
+      const text = state.config.referenceRoots.join("\n");
+      setReferenceBase({sha256:state.sha256,text});
+      setReferenceRootsText(text);
+      setReferenceConflict(false);
+      queryClient.setQueryData(workbenchQueryKeys.settingsConfig,state);
+      await invalidateSettings(queryClient);
+    },
   });
 
   const migrate = useMutation({
@@ -528,7 +548,7 @@ const RepositorySettings = () => {
               description="One absolute read-only reference root per line."
               rows={4}
               value={referenceRootsText}
-              onChange={setReferenceRootsText}
+              onChange={value => { if (!updateReferences.isPending) setReferenceRootsText(value); }}
               width="100%"
             />
           }
@@ -538,14 +558,26 @@ const RepositorySettings = () => {
               tone="primary"
               loading={updateReferences.isPending}
               disabled={
-                updateReferences.isPending ||
-                configQuery.data === undefined
+                updateReferences.isPending || !referenceDirty || referenceConflict || referenceStale ||
+                referenceBase === null || configQuery.data === undefined
               }
               onClick={() => updateReferences.mutate()}
             />
           }
           feedback={
-            updateReferences.error ? (
+            referenceConflict || (referenceDirty && referenceStale) ? (
+              <WorkbenchNotice tone="danger" title="Reference roots changed while editing"
+                description="Your draft was retained. Reload the current configuration before saving."
+                action={<WorkbenchAction label="Reload reference roots" onClick={() => {
+                  const current = configQuery.data;
+                  if (current === undefined) return;
+                  const text = current.config.referenceRoots.join("\n");
+                  setReferenceBase({sha256:current.sha256,text});
+                  setReferenceRootsText(text);
+                  setReferenceConflict(false);
+                  updateReferences.reset();
+                }} />} />
+            ) : updateReferences.error ? (
               <WorkbenchNotice
                 tone="danger"
                 title="Reference roots could not be saved"
@@ -700,15 +732,25 @@ const ModelRuntimeSettings = ({
       const model = (modelsQuery.data ?? []).find(
         (candidate) => modelKey(candidate) === selection,
       );
-      if (config === undefined || model === undefined) {
+      if (config === undefined || model === undefined || loadedConfigSha === null ||
+          configurationConflict || config.sha256 !== loadedConfigSha) {
         throw new TypeError("select an available model");
       }
       return api.updateConfiguredModel({
-        expectedConfigSha256: loadedConfigSha === null ? config.sha256 : loadedConfigSha,
+        expectedConfigSha256: loadedConfigSha,
         model,
       });
     },
-    onSuccess: async () => invalidateSettings(queryClient),
+    onSuccess: async result => {
+      const state = OrderConfigStateSchema.parse((result as {configState:unknown}).configState);
+      const key = state.config.model === null ? "" : modelKey(state.config.model);
+      loadedSelection.current = key;
+      setSelection(key);
+      setLoadedConfigSha(state.sha256);
+      setConfigurationConflict(false);
+      queryClient.setQueryData(workbenchQueryKeys.settingsConfig,state);
+      await invalidateSettings(queryClient);
+    },
   });
 
   return (
@@ -757,7 +799,7 @@ const ModelRuntimeSettings = ({
               label="Configured model"
               options={modelOptions}
               value={selection}
-              onChange={setSelection}
+              onChange={value => { if (!updateModel.isPending) setSelection(value); }}
               width="100%"
             />
           }
@@ -769,7 +811,8 @@ const ModelRuntimeSettings = ({
               disabled={
                 updateModel.isPending || configQuery.data === undefined || modelsQuery.isError ||
                 !availableModels.some((model) => modelKey(model) === selection) ||
-                selection === configuredKey || configurationConflict || loadedConfigSha === null
+                selection === configuredKey || configurationConflict || loadedConfigSha === null ||
+                configQuery.data?.sha256 !== loadedConfigSha
               }
               onClick={() => updateModel.mutate()}
             />
@@ -934,7 +977,7 @@ export const SettingsWorkspace = ({
 
   const content =
     section === "repositories" ? (
-      <RepositorySettings />
+      <RepositorySettings onDirtyChange={onDirtyChange} />
     ) : section === "opencode" ? (
       <OpenCodeAccountSettings />
     ) : section === "skills" ? (
@@ -942,7 +985,7 @@ export const SettingsWorkspace = ({
     ) : section === "workflows" ? (
       <WorkflowsSettings onDirtyChange={onDirtyChange} />
     ) : (
-      <ModelRuntimeSettings />
+      <ModelRuntimeSettings onDirtyChange={onDirtyChange} />
     );
 
   return (
