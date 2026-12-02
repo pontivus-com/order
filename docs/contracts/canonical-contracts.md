@@ -509,7 +509,7 @@ type AgentActivityCategory =
   | "WAITING_EXTERNAL";
 
 type RunEventPayload =
-  | { tag: "STAGE_STARTED"; stage: WorkStage; mode: RunMode; contextHash: Sha256 }
+  | { tag: "STAGE_STARTED"; stage: WorkStage; mode: RunMode; contextHash: Sha256; continuedFromRunId?: RunId }
   | { tag: "AGENT_MESSAGE_FINAL"; text: string; evidence: readonly EvidenceRef[] }
   | { tag: "HUMAN_INPUT_REQUESTED"; category: HumanInputCategory; question: string }
   | { tag: "HUMAN_INPUT_RECEIVED"; requestEventId: RunEventId | null; text: string }
@@ -531,6 +531,12 @@ type RunEventPayload =
   | {
       tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED";
       proposalEventId: RunEventId;
+    } // retained historical shape only
+  | {
+      tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED";
+      proposalEventId: RunEventId;
+      baseGitMode: "100644" | "100755" | null;
+      postimageSha256: Sha256;
     }
   | {
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED";
@@ -663,9 +669,9 @@ DISPOSITIONED -> no current proposal-decision owner
 
 There is no independent proposal state field. `ADOPTION_IN_PROGRESS` survives daemon restart because the durable adoption-request event is its exact authority.
 
-Adoption loads the exact persisted proposal event, proves the persisted base hash/path and exact patch applicability without mutating the repository, and only then persists exactly one `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED` event for it. Order may then apply only that exact persisted patch. For a lifecycle proposal, disposition additionally proves that the Run is the current WorkItem stage, the Run is canonically OPEN, the proposal is the Run's single unresolved lifecycle proposal, proposal role equals Run stage, and the deterministic target path is the path for that same stage. After the effect, Order hashes/read-backs the target, records the new ArtifactRef and `ADOPTED` disposition, invalidates dependent conformance, and leaves the WorkItem at that same owning stage / ACTIVE. Adoption does not promote or jump the lifecycle. The adoption request carries no replacement patch or base hash. Non-lifecycle proposals remain governed by their existing authority and cannot use a lifecycle-role return as a shortcut.
+Adoption loads the exact persisted proposal event, proves the persisted base hash/path or absence, regular-file Git mode and exact verified postimage without changing the target, and only then persists exactly one `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED` event containing the admitted baseGitMode (null only for absent base) and postimageSha256. New intents require both fields; decode the closed earlier event without either field for historical compatibility, never a partial pair. The resulting mode is the admitted base mode or 100644 for a new file. Order publishes only the exact verified postimage through the guarded crash-atomic file publication owner; independent Git application in scratch remains required proof. For a lifecycle proposal, disposition additionally proves that the Run is the current WorkItem stage, the Run is canonically OPEN, the proposal is the Run's single unresolved lifecycle proposal, proposal role equals Run stage, and the deterministic target path is the path for that same stage. After the effect, Order hashes/read-backs the target, records the new ArtifactRef and `ADOPTED` disposition, invalidates dependent conformance, and leaves the WorkItem at that same owning stage / ACTIVE. Adoption does not promote or jump the lifecycle. The adoption request carries no replacement patch or duplicate base hash. Non-lifecycle proposals remain governed by their existing authority and cannot use a lifecycle-role return as a shortcut.
 
-If the repository effect succeeded but the final SQLite persistence failed, the next coordinator pass reconciles only because the durable adoption-request event proves human intent for that exact proposal. Reconciliation does not apply the patch again: Order proves the current target is the already-applied exact patch by an exact reverse-apply check and then persists the missing ArtifactRef/disposition. If interruption occurred after intent persistence but before the effect, the same coordinator reconciliation may apply the still-applicable exact patch. Without that durable adoption request, base-hash mismatch remains a hard failure.
+Reconciliation uses the same durable intent, never current observed mode as the admitted expectation. With exact target identity and authority, the admitted base/absence permits publication once; the exact admitted postimage hash and mode permit disposition only after reverse/forward applicability and read-back proof; other bytes, type or mode retain intent as conflict without mutation. The filesystem owner must settle invocation-owned staging and durability before disposition. An unresolved historical intent without the new identity fields is reconciled only if its original mode and postimage are independently proved from retained exact material, never guessed from the observed target. Without durable adoption intent, drift is a hard refusal. No restoration command, independent state field or new event stream.
 
 A different patch is a new proposal event after the old proposal is rejected. Rejection never mutates the repository and is invalid once adoption has been requested.
 
@@ -1166,12 +1172,10 @@ The old create body `{repositoryRoot,title,origin,concernIds}` is removed; there
 
 ```text
 POST /api/work-items/:workItemId/runs
-body { mode: "INTERACTIVE" | "UNATTENDED" }
+body { mode: "INTERACTIVE" | "UNATTENDED" } | { mode: "INTERACTIVE", continueFromRunId: RunId, expectedAdoptedArtifactRefId: ArtifactRefId | null }
 -> Run
 
-This command is valid only when the WorkItem is at IDEA, R1, R2, DESIGN, PLAN or R3 and has no other active Run.
-
-When the WorkItem is at IDEA, the command transactionally performs the valid IDEA -> R1 transition and creates an R1 Run. At R1/R2/DESIGN/PLAN/R3 it creates a Run for that exact current stage. It is rejected at AWAITING_SIGNOFF, EXECUTION, AWAITING_ACCEPTANCE and COMPLETE and cannot skip a lifecycle stage.
+The independent Start branch admits IDEA/R1/R2/DESIGN/PLAN/R3 only with no competing active Run and existing current-owner/readiness law; IDEA transactionally transitions to R1. The closed linked branch is same-stage only: Continue binds the latest settled OPEN or REQUIRED_INPUT STAGE Run whose material/session is invalid or unproved, with no pending proposal/intent or in-flight turn; Retry binds the latest FAILED/BLOCKED STAGE Run after applicable blocker resolution. Require the exact latest adopted ArtifactRef when adoption caused the handoff and null otherwise. Earlier stale authority requires its existing upstream return. Reject changed/foreign/older identities, deliberate CANCELLED abandonment, unresolved intent or competing ownership. Re-resolve fresh material and prove retained predecessor method/model; a new linked Run does not select current configuration. Atomically commit new Run and STAGE_STARTED with continuedFromRunId (only on linked admission), plus retirement of an active predecessor as CANCELLED; preserve terminal predecessors. Link same WorkItem/stage/role, decreasing attempt order and no cycle. Drain predecessor effects before new transport under §21. Independent Start has no lineage link and selects current configuration. No branch skips a stage or admits AWAITING_SIGNOFF, EXECUTION, AWAITING_ACCEPTANCE or COMPLETE.
 
 POST /api/runs/:runId/input
 body { text, requestEventId: "event_<uuid>" | null }
@@ -1313,7 +1317,7 @@ For post-signoff operational recovery Order derives the action key:
 
 `PROVIDER_FAILURE` and `COORDINATOR_INTERRUPTED` consume the same operational-loss budget for that exact key. The first loss permits exactly one automatic replacement Run while the ExecutionTask stays `RUNNING`; the second loss permits no automatic replacement and atomically blocks the ExecutionTask with the aggregate reaction below. A permitted replacement always has a new Run id, fresh P5-D1 baseline checkout, fresh OpenCode session, and the same role/trigger identity, and is created through the §17 continuation transaction. Automatic operational recovery never changes the task to `TODO`. Operational loss does not consume semantic remediation budget.
 
-At daemon startup:
+At daemon startup, establish physical settlement of the preceding daemon's effects under `GW-DOC-TECHNICAL-ARCHITECTURE` §21 before source reconciliation, candidate reconciliation, Run retirement or admission. A prior terminal Run alone is not physical drainage; if proof fails, refuse productive startup with the exact operational prerequisite. Then:
 
 - every post-signoff Run left `RUNNING` becomes `FAILED / COORDINATOR_INTERRUPTED`;
 - its workspace is abandoned and never reused;
@@ -1322,7 +1326,7 @@ At daemon startup:
 - a mutating Run that had already atomically persisted `CANDIDATE_STATE_RECORDED` and terminal Run completion is not treated as interrupted; recovery proceeds from the durable candidate event;
 - if a mutating Run durably wrote/read-back/hash-verified its fixed `candidate/patch.diff` evidence but interruption occurred before the candidate publication transaction, startup may reconcile that orphan evidence only when the retained Run workspace regenerates byte-identical candidate patch bytes and the same canonical changed-path set; it then persists the missing `CANDIDATE_STATE_RECORDED` and Run completion instead of charging an operational loss or re-invoking the provider.
 
-For pre-signoff interactive Runs, `WAITING_FOR_INPUT` survives restart unchanged. A pre-signoff Run left `RUNNING` becomes `FAILED / COORDINATOR_INTERRUPTED`; the WorkItem remains at its owning stage and may start a fresh STAGE Run.
+For pre-signoff interactive Runs, reconcile exact unresolved adoption intent under §11 before generic retirement; retain conflicts without competing effects. `WAITING_FOR_INPUT` survives restart unchanged as historical question/current recovery input, not proof of a live provider session. Other pre-signoff Runs left `RUNNING` become `FAILED / COORDINATOR_INTERRUPTED`; the WorkItem remains at its owning stage and uses §18's linked recovery or independent Start as applicable.
 
 An `EXECUTION_CONTINUATION_FAILED` (§10) represents failure before an entitled successor exists, not an admitted Run failure or second terminal result of the predecessor. `PRODUCTIVE_INVOCATION_FAILED` and `VALIDATION_FAILED` retain their admitted-Run meanings; `OBSERVATION_RECORDED` is noncontrolling. Preserve prior action-key losses and repair attempts. Failed preparation adds no Run, loss or repair and cannot create new entitlement. Only actual invalid specification or stale authority permits the corresponding §17 return; local prerequisite/readiness failure blocks that task with aggregate reaction. Derive current unresolved failure from the unique event on the exact latest terminal predecessor under current Approval with BLOCKED task and no successor, separately from the predecessor's own terminal failure. No independent status/counter, duplicate annotation, automatic retry at tick/restart, foreign reuse or interrupted-Run charge. Explicit §18 Resume rechecks actual blocker resolution, then admits precisely the retained entitled role/trigger/submission and budget once; successor admission resolves the event by lineage, not a disposition field. Failed preparation/recheck retains the original block without new Run/event/budget. Actual later stale authority follows explicit current reconciliation; historical annotation remains inspectable. An admitted successor's subsequent failure follows its own Run history. Explicit human resume does not erase historical losses or create unlimited retry.
 
@@ -1409,7 +1413,7 @@ v1 has one fixed schedule:
 - use the one existing scan of current Approvals for admitted roots, with a fixed four-task limit shared by ordinary and QA work: count distinct RUNNING task IDs and unsettled drive task IDs once, including between-role gaps and invalidated effects not yet drained. First traversal admits at most one eligible task per WorkItem, preferring WorkItems without admitted tasks and preserving approvedAt/Approval id and planTaskId/task id order; repeat traversals while capacity remains. EXECUTION/ACTIVE TODO and the sole current queued SUBMIT at Acceptance are alternative branches, not separate queues. Skip historical, unavailable and ineligible work; retain exact refused task IDs for the whole pass so local refusal cannot hide eligible siblings or abort unrelated Approvals. Actual stale/source/proof loss for queued QA retains §38.3 recovery; actual SPEC_INVALID follows §17. Never infer semantic failure from operational inability. Recheck each exact admission under the short guard/transaction, register its drive before releasing exclusion; no substitution in the rejected attempt. Count capacity until exact effect drain. Internal sign-off, ordinary Resume, QA SUBMIT, drained slot release and readiness restoration request one coalesced readiness-aware pass, deferred until any current decision pass releases; no busy loop or second timer;
 - timer firing itself never creates an OpenCode Run. Only the admitted ordinary TODO-to-RUNNING BUILDER, admitted queued CANDIDATE_DONE-to-RUNNING REVIEWER under §38.3, or exact RUNNING-task continuation under §17 may do so. No eligible work produces NO_WORK.
 
-Scheduler state is not another durable domain concept. Durable execution/task/Run state remains sufficient to recover after daemon restart.
+Scheduler state is not another durable domain concept. After §21 establishes prior physical effect settlement, recover workflow from durable execution/task/Run state.
 
 The productive user-level systemd unit defined by P4 supervises the daemon process only. It does not own or duplicate this scheduler. Order makes no guarantee of periodic execution while the supervised `orderd` process is not running.
 
