@@ -173,7 +173,7 @@ Use the existing C01–C10 inventory and E01–E44 findings as the finite review
 
 **Analysis:** A presentation document that independently specifies admission and successor law can diverge from the canonical transition owner. This is an observed documentation ownership conflict. The local UI consequence remains necessary, including deliberate historical inspection and draft preservation.
 
-**Investigation boundary:** The candidate SD04 table and U2-F05 have been rewritten to consume canonical current-action eligibility, including stale Reject, rather than own transition law. Compare every revised row with the canonical transition and local presentation obligation before closure; correct actual conflicting law at its existing owner. Do not create another transition matrix.
+**Owner/consumer disposition:** Cross-checked SD04's thirteen observation rows: Start/question/dialogue/refinement against P6 §§10/18 and SD05/06; proposal/invalid result/Reject/intent/adoption against §§11/18 and SD03/06; handoff/completion/block/restart against §§12/18/21 and SD06/07. Corrected stale question response, pending proposal disposition, post-adoption next action and deferred restart presentation; U2-F05 and StageRunMaterial/ActivityComposer now consume the canonical admission rather than restate it. Retained selection, dirty draft, primary review and exact feedback/refresh owners. P01/P03/P04 retain actual positive/negative rendered proof; no executable acceptance claimed.
 
 ### A07 Execution-policy ownership
 
@@ -181,7 +181,7 @@ Use the existing C01–C10 inventory and E01–E44 findings as the finite review
 
 **Analysis:** Some source-level transaction, effect sequencing, synchronization and import boundaries are legitimately owned by DESIGN. Repeating canonical state/entitlement semantics is not necessary for that realization and risks divergence. Establish exact overlapping passages before removing text; preserve source allocations, proof obligations and all distinct integration mechanics.
 
-**Investigation boundary:** Candidate SD07 M05 retirement, capacity and next-role wording now references P6 policy and retains concrete ownership/effect mechanics. Compare the revised passages with P6 and earlier D01/D03; verify each preserved obligation has one owner and actual consumer. Do not delete implementation details solely because a keyword is repeated.
+**Owner/consumer disposition:** D01.1 and D03.1 already reference P6 §§17/18/21/23 and P3 aggregate law; retain their exact boundary allocations. SD07 M05 now consumes that law at pure capacity/entitlement, transaction, recovery and drive owners, including local deferral at live settlement, guarded Resume registration and exact tick acknowledgement. D04.1 still treated persisted active Runs/between-role tasks as live progress and filtered history after a combined read; reconciled the exact CANCEL/CONTINUE distinction and Approval-keyed observation with P6 §18 and SD07. CONTINUE eligibility is not proof of active work; Queue counts durable state. Retained source mechanics and P06/P07/P10 proof, no second policy or executable PASS.
 
 ### A08 Verification cost and browser proof ownership
 
