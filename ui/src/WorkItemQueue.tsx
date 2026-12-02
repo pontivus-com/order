@@ -194,14 +194,13 @@ export const WorkItemQueue = ({
     const kind = humanKindLabel(
       schemas.find((schema) => schema.schemaId === item.schemaId)?.kind,
     );
-    const selectable = !item.archived;
     const activity = item.stage === "EXECUTION" ? taskActivity(item) : null;
 
     return {
       id: item.id,
       testId: "work-item-row-" + item.id,
       selected: item.id === selectedWorkItemId,
-      onSelect: selectable ? () => onSelect(item.id) : undefined,
+      onSelect: () => onSelect(item.id),
       cells: {
         workItem: (
           <div className="order-queue-primary">

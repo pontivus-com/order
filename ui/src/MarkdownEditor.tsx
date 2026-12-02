@@ -32,7 +32,10 @@ export type MarkdownEditorProps = Readonly<{
   readOnly: boolean;
   saveDisabled?: boolean;
   onSave: (expectedSha256: Sha256, markdown: string) => Promise<ExpectedHashWriteResult>;
-  onDirtyChange?: (dirty: boolean) => void;
+  onDirtyChange?: (dirty: boolean, loadedSha256?: Sha256) => void;
+  externalDirty?: boolean;
+  externalConflict?: boolean;
+  onDiscardExternal?: () => void;
   saveConsequence?: string;
   toolbarAccessory?: ReactNode;
 }>;
@@ -82,6 +85,9 @@ export const MarkdownEditor = ({
   saveDisabled = false,
   onSave,
   onDirtyChange,
+  externalDirty = false,
+  externalConflict = false,
+  onDiscardExternal,
   saveConsequence,
   toolbarAccessory,
 }: MarkdownEditorProps) => {
@@ -99,13 +105,18 @@ export const MarkdownEditor = ({
   const [presentationMode, setPresentationMode] =
     useState<MarkdownPresentationMode>("SPLIT");
 
-  const dirty = buffer !== loadedMarkdown;
+  const textDirty = buffer !== loadedMarkdown;
+  const dirty = textDirty || externalDirty;
+  const hasConflict = conflicted || externalConflict;
   const sourceVisible = editing && presentationMode !== "PREVIEW";
-  const formattingDisabled = conflicted || saving || !sourceVisible;
+  const formattingDisabled = hasConflict || saving || !sourceVisible;
 
   useEffect(() => {
-    onDirtyChangeRef.current?.(dirty);
-  }, [dirty]);
+    onDirtyChangeRef.current?.(textDirty, loadedSha256);
+  }, [textDirty, loadedSha256]);
+  useEffect(() => {
+    if (externalDirty && !readOnly) setEditing(true);
+  }, [externalDirty, readOnly]);
   useEffect(() => () => onDirtyChangeRef.current?.(false), []);
 
   useEffect(() => {
@@ -115,14 +126,14 @@ export const MarkdownEditor = ({
 
   useEffect(() => {
     if (sha256 === loadedSha256 || saving) return;
-    if (dirty || conflicted) {
+    if (dirty || hasConflict) {
       setConflicted(true);
       return;
     }
     setLoadedSha256(sha256);
     setLoadedMarkdown(markdown);
     setBuffer(markdown);
-  }, [conflicted, dirty, loadedSha256, markdown, saving, sha256]);
+  }, [hasConflict, dirty, loadedSha256, markdown, saving, sha256]);
 
   const reloadCurrent = (): void => {
     setLoadedSha256(sha256);
@@ -131,6 +142,7 @@ export const MarkdownEditor = ({
     setConflicted(false);
     setSaveError(null);
     onDirtyChangeRef.current?.(false);
+    onDiscardExternal?.();
   };
 
   const cancel = (): void => {
@@ -138,11 +150,12 @@ export const MarkdownEditor = ({
     setSaveError(null);
     setEditing(false);
     onDirtyChangeRef.current?.(false);
+    onDiscardExternal?.();
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    if (readOnly || saveDisabled || !dirty || conflicted || saving) return;
+    if (readOnly || saveDisabled || !dirty || hasConflict || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -282,7 +295,7 @@ export const MarkdownEditor = ({
             label={saving ? "Saving…" : "Save"}
             tone="primary"
             loading={saving}
-            disabled={saveDisabled || !dirty || conflicted || saving}
+            disabled={saveDisabled || !dirty || hasConflict || saving}
           />
           <WorkbenchAction
             label="Cancel"
@@ -293,10 +306,10 @@ export const MarkdownEditor = ({
       </div>
 
       <div className="order-editor-notices">
-        {dirty && !saveDisabled && !conflicted && saveConsequence !== undefined ? (
+        {dirty && !saveDisabled && !hasConflict && saveConsequence !== undefined ? (
           <WorkbenchNotice tone="info" title="Effect of saving" description={saveConsequence} />
         ) : null}
-        {conflicted ? (
+        {hasConflict ? (
           <WorkbenchNotice
             tone="danger"
             title="Canonical document changed"
@@ -324,7 +337,7 @@ export const MarkdownEditor = ({
           <MarkdownSourceEditor
             ref={sourceEditorRef}
             value={buffer}
-            disabled={conflicted || saving}
+            disabled={hasConflict || saving}
             ariaLabel={sourceLabel + " Markdown source"}
             onChange={setBuffer}
           />

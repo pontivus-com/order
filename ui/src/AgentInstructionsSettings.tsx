@@ -285,8 +285,12 @@ export const WorkflowsSettings = ({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [requestedKey, setRequestedKey] = useState<string | null>(null);
   const [draft, setDraft] = useState<AgentInstructionsConfig | null>(null);
+  const [draftBase, setDraftBase] = useState<Readonly<{
+    configuration: AgentInstructionsConfig;
+    sha256: Sha256;
+  }> | null>(null);
   const [editorDirty, setEditorDirty] = useState(false);
-  const [conflict, setConflict] = useState(false);
+  const [saveConflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -296,7 +300,8 @@ export const WorkflowsSettings = ({
   const [concernChoice, setConcernChoice] = useState("");
 
   const state = stateQuery.data ?? null;
-  const config = draft ?? state?.configuration ?? null;
+  const config = draft ?? draftBase?.configuration ?? state?.configuration ?? null;
+  const conflict = saveConflict || (!saving && draftBase !== null && state?.sha256 !== draftBase.sha256);
   const assignments = config?.assignments ?? [];
   const firstAssignment = assignments[0];
   const activeKey = selectedKey ??
@@ -321,7 +326,7 @@ export const WorkflowsSettings = ({
   // under the staged model-selection edit. Admitted/retained bindings are not
   // touched or re-resolved.
   const affectedModelChanges = draft === null ? [] : assignmentModelChanges(
-    modelSelectionOf(state?.configuration ?? null),
+    modelSelectionOf(draftBase?.configuration ?? state?.configuration ?? null),
     modelSelection,
     centralizedDefault,
     assignments,
@@ -381,13 +386,31 @@ export const WorkflowsSettings = ({
   }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
-  const handleDirtyChange = (value: boolean): void => {
+  const handleDirtyChange = (value: boolean, loadedSha256?: Sha256): void => {
     setEditorDirty(value);
-    if (value) setSaved(false);
+    if (value) {
+      setSaved(false);
+      if (draftBase === null && state !== null) {
+        if (loadedSha256 !== state.sha256) {
+          setConflict(true);
+        } else {
+          setDraftBase({ configuration: state.configuration, sha256: state.sha256 });
+        }
+      }
+    } else if (draft === null) {
+      setDraftBase(null);
+    }
+  };
+
+  const beginReferenceEdit = (): boolean => {
+    if (state === null || conflict || saving) return false;
+    if (draftBase === null) setDraftBase({ configuration: state.configuration, sha256: state.sha256 });
+    return true;
   };
 
   const resetBuffer = (): void => {
     setDraft(null);
+    setDraftBase(null);
     setEditorDirty(false);
     setConflict(false);
     setSaved(false);
@@ -409,7 +432,7 @@ export const WorkflowsSettings = ({
   };
 
   const updateAssignment = (next: InstructionAssignment): void => {
-    if (config === null || activeKey === null) return;
+    if (config === null || activeKey === null || !beginReferenceEdit()) return;
     setDraft({
       ...config,
       assignments: config.assignments.map((item) =>
@@ -422,7 +445,7 @@ export const WorkflowsSettings = ({
   // than replaced by a copied default reference. Other assignments' entries
   // are preserved in the same staged whole configuration.
   const updateAssignmentModel = (value: string): void => {
-    if (config === null || activeAssignment === null) return;
+    if (config === null || activeAssignment === null || !beginReferenceEdit()) return;
     const model = value === "" ? null :
       availableModels.find((item) => modelRefKey(item) === value) ??
       (activeModelEntry !== null && modelRefKey(activeModelEntry.model) === value
@@ -498,21 +521,27 @@ export const WorkflowsSettings = ({
     if (loaded === undefined || active === null || config === null) {
       throw new TypeError("A loaded workflow assignment is required to save agent instructions");
     }
+    const baseSha256 = draftBase?.sha256 ?? expectedSha256;
+    if (conflict || expectedSha256 !== baseSha256 || loaded.sha256 !== baseSha256) {
+      setConflict(true);
+      return { tag: "STALE", currentSha256: loaded.sha256 };
+    }
     setSaveError(null);
     setSaving(true);
     try {
       const updated = await api.putAgentInstructions({
         configuration: withModelSelection({
-          ...loaded.configuration,
-          prompts: loaded.configuration.prompts.map((item) =>
+          ...config,
+          prompts: config.prompts.map((item) =>
             item.id === active.promptId ? { ...item, markdown } : item),
           assignments: config.assignments,
         }, modelSelectionOf(config)),
-        expectedSha256,
+        expectedSha256: baseSha256,
       });
       queryClient.setQueryData(workbenchQueryKeys.settingsAgentInstructions, updated);
-      await invalidateInstructions(queryClient);
       setDraft(null);
+      setDraftBase(null);
+      await invalidateInstructions(queryClient);
       setSaved(true);
       return { tag: "UPDATED", sha256: updated.sha256 };
     } catch (error) {
@@ -733,28 +762,9 @@ export const WorkflowsSettings = ({
               readOnly={false}
               onDirtyChange={handleDirtyChange}
               onSave={onSave}
-              toolbarAccessory={
-                <div className="order-inline-actions">
-                  {draft !== null && !editorDirty && !conflict ? (
-                    <WorkbenchAction
-                      label="Save reference changes"
-                      tone="primary"
-                      loading={saving}
-                      disabled={saving}
-                      onClick={() => {
-                        void onSave(state.sha256, prompt.markdown).catch(() => undefined);
-                      }}
-                    />
-                  ) : null}
-                  {dirty ? (
-                    <WorkbenchAction
-                      label="Discard all changes"
-                      disabled={saving}
-                      onClick={resetBuffer}
-                    />
-                  ) : null}
-                </div>
-              }
+              externalDirty={draft !== null}
+              externalConflict={conflict}
+              onDiscardExternal={resetBuffer}
               saveConsequence="Saving writes this prompt Markdown together with all staged conditional reference and model-selection changes in one hash-checked configuration write. Other assignments using this prompt are listed above."
             />
           </>
