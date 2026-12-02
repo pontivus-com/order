@@ -131,47 +131,40 @@ const stop = async (exitCode?: number): Promise<void> => {
   if (stopping) return;
   stopping = true;
   const failures: unknown[] = [];
-  try {
-    fixtureControl?.stop(true);
-  } catch (error) {
-    failures.push(error);
-  }
-  if (runningDaemon !== undefined) {
+  const attempt = async (cleanup: () => void | Promise<void>): Promise<void> => {
     try {
-      await runningDaemon.stop();
-      openedDatabase = undefined;
+      await cleanup();
     } catch (error) {
       failures.push(error);
     }
-    runningDaemon = undefined;
+  };
+
+  await attempt(() => fixtureControl?.stop(true));
+  if (runningDaemon !== undefined) {
+    const daemon = runningDaemon;
+    await attempt(async () => {
+      try {
+        await daemon.stop();
+        openedDatabase = undefined;
+      } finally {
+        runningDaemon = undefined;
+      }
+    });
   }
   if (openedDatabase !== undefined) {
-    try {
-      await closeOrderDatabase(stateRoot, openedDatabase);
-    } catch (error) {
-      failures.push(error);
-    } finally {
-      openedDatabase = undefined;
-    }
+    const database = openedDatabase;
+    await attempt(async () => {
+      try {
+        await closeOrderDatabase(stateRoot, database);
+      } finally {
+        openedDatabase = undefined;
+      }
+    });
   }
-  if (stateRootCustodyClaimed) {
-    try {
-      await settleStateRootCustody(stateRoot);
-    } catch (error) {
-      failures.push(error);
-    }
-  }
+  if (stateRootCustodyClaimed) await attempt(() => settleStateRootCustody(stateRoot));
   if (stateRootCustodyClaimed && process.env.PONTIVUS_ORDER_E2E_KEEP_STATE !== "1") {
-    try {
-      rmSync(stateRoot, { recursive: true, force: true });
-    } catch (error) {
-      failures.push(error);
-    }
-    try {
-      rmSync(repositoryRoot, { recursive: true, force: true });
-    } catch (error) {
-      failures.push(error);
-    }
+    await attempt(() => rmSync(stateRoot, { recursive: true, force: true }));
+    await attempt(() => rmSync(repositoryRoot, { recursive: true, force: true }));
   }
   if (failures.length > 0) {
     process.exitCode = 1;
