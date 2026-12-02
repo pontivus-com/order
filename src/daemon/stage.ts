@@ -473,6 +473,7 @@ const persistStageCompletionBatch = async (
   run: Run,
   payloads: readonly RunEventPayload[],
   completionPayload: Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }>,
+  offeredArtifacts: readonly ArtifactRef[],
   triggeringEventId: RunEventId | null = null,
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
   const completion = completionPayload.completion;
@@ -490,8 +491,7 @@ const persistStageCompletionBatch = async (
   const outputArtifacts = completionPayload.artifactRefIds.map((id) =>
     getArtifact(runtime, id)
   );
-  const offeredArtifacts = currentStageCompletionArtifacts(runtime, workItem, run.stage);
-  const offeredIds = new Set(offeredArtifacts.map((artifact) => artifact.id));
+  const offeredById = new Map(offeredArtifacts.map((artifact) => [artifact.id, artifact]));
   const outputEvaluation = evaluateStageConformance(
     run.stage,
     workItem.id,
@@ -502,7 +502,10 @@ const persistStageCompletionBatch = async (
     outputEvaluation.tag === "FAIL" ? outputEvaluation.summary : null;
   if (
     outputConformanceFailure === null &&
-    (outputArtifacts.length !== 1 || !outputArtifacts.every((artifact) => offeredIds.has(artifact.id)))
+    (outputArtifacts.length !== 1 || !outputArtifacts.every((artifact) => {
+      const offered = offeredById.get(artifact.id);
+      return offered !== undefined && canonicalJson(offered) === canonicalJson(artifact);
+    }))
   ) {
     outputConformanceFailure =
       "stage completion must bind exactly one current offered output identity";
@@ -626,8 +629,20 @@ const persistStageCompletionBatch = async (
       );
     }
 
-    const persisted = persistProviderEvents(runtime, currentRun, payloads);
     const currentWorkItem = getWorkItem(runtime, run.workItemId);
+    if (currentWorkItem.stage !== workItem.stage || currentRun.contextHash !== run.contextHash) {
+      throw new TypeError("stage completion owner changed during the productive turn");
+    }
+    if (outputConformanceFailure === null && producingOutput !== null) {
+      const currentBindings = currentStageCompletionArtifacts(runtime, currentWorkItem, completion.stage);
+      const currentBinding = currentBindings.find((artifact) => artifact.id === producingOutput!.id);
+      if (currentBinding === undefined ||
+          canonicalJson(currentBinding) !== canonicalJson(producingOutput) ||
+          sha256(readWorkingTreeFile(currentWorkItem.repositoryRoot, producingOutput.repositoryPath)) !== producingOutput.sha256) {
+        outputConformanceFailure = "stage completion binding changed after the productive prompt";
+      }
+    }
+    const persisted = persistProviderEvents(runtime, currentRun, payloads);
     const triggerSequence = triggeringEventId === null
       ? 0
       : listRunEvents(runtime, run.id).find((event) => event.id === triggeringEventId)?.sequence ?? 0;
@@ -745,6 +760,7 @@ const persistAndReactStageBatch = async (
   runtime: CoordinatorRuntime,
   run: Run,
   payloads: readonly RunEventPayload[],
+  offeredArtifacts: readonly ArtifactRef[],
   triggeringEventId: RunEventId | null = null,
   historicalDecisionEvidence: readonly RunEvent[] = [],
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
@@ -819,6 +835,7 @@ const persistAndReactStageBatch = async (
       currentRun,
       payloads,
       completion,
+      offeredArtifacts,
       triggeringEventId,
     );
   }
@@ -998,6 +1015,8 @@ export const runStageTurn = async (
       return payload.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && payload.adoptedArtifactRefId !== null
         ? [getArtifact(runtime, payload.adoptedArtifactRefId)] : [];
     });
+    const drafts = await currentStageDraftArtifacts(runtime, workItem, run.stage);
+    const offeredArtifacts = currentStageCompletionArtifacts(runtime, workItem, run.stage);
     const events = await runOpenCodeTurn(
       active.server,
       active.sessionId,
@@ -1010,10 +1029,10 @@ export const runStageTurn = async (
         workItem,
         run.stage,
         context,
-        await currentStageDraftArtifacts(runtime, workItem, run.stage),
+        drafts,
         runtime.config.referenceRoots,
         userInput,
-        currentStageCompletionArtifacts(runtime, workItem, run.stage),
+        offeredArtifacts,
         decisionEvidence,
         adoptedDecisionArtifacts,
         runtime.stateRoot,
@@ -1086,6 +1105,7 @@ export const runStageTurn = async (
       runtime,
       run,
       events,
+      offeredArtifacts,
       triggeringEventId,
       decisionEvidence.filter((event) => event.runId !== run.id),
     );
