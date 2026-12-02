@@ -505,12 +505,13 @@ node node_modules/@playwright/test/cli.js test
 
 Its v1 automated browser compatibility baseline is the pinned Playwright Chromium **156.0.8078.4** build. Firefox/WebKit support is not claimed by v1 merely because Playwright can drive them.
 
-Playwright Test's `webServer` starts and waits for a suite-level server; it is not a production supervisor. The pinned test declarations also support per-test `TestDetails.annotation`, `TestInfo.annotations`, `test.extend` test/worker fixtures with independent scope/timeout and declaration-time `test.skip(title, details, body)`. These are source-verified API capabilities, not executed fixture-lifecycle qualification.
+Playwright Test's `webServer` starts and waits for a suite-level server; it is not a production supervisor. The pinned test declarations also support per-test `TestDetails.annotation`, `TestInfo.annotations`, `test.extend` test/worker fixtures with independent scope/timeout and declaration-time `test.skip(title, details, body)`. These are source-verified API capabilities, not executed fixture-lifecycle qualification. The pinned runtime's `baseURL` option is test-scoped: packages/playwright/src/index.ts:290–367 combines it into context options, and :139–148 applies those options to both new browser and API request contexts. An overridden fixture can therefore bind both to the selected daemon without a global address.
 
 Sources:
 
 - https://playwright.dev/docs/test-webserver
 - https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright/types/test.d.ts
+- https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright/src/index.ts
 
 ### 4.6 Productive installer delivery facts
 
