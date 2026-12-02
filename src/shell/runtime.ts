@@ -348,11 +348,18 @@ const runEvidenceTarget = (
   runId: RunId,
   relativePath: EvidencePath,
   create: boolean,
-): string => {
-  const root = join(statePaths(stateRoot).evidence, RunIdSchema.parse(runId));
+): string | null => {
+  const evidenceRoot = statePaths(stateRoot).evidence;
+  const root = join(evidenceRoot, RunIdSchema.parse(runId));
+  EvidencePathSchema.parse(relativePath);
+  if (create) mkdirSync(evidenceRoot, { recursive: true, mode: 0o700 });
+  const evidenceStat = lstatSync(evidenceRoot, { throwIfNoEntry: false });
+  if (evidenceStat === undefined) return null;
+  if (!evidenceStat.isDirectory() || evidenceStat.isSymbolicLink())
+    throw new TypeError("evidence root must be a real directory");
   if (create) mkdirSync(root, { recursive: true, mode: 0o700 });
   const rootStat = lstatSync(root, { throwIfNoEntry: false });
-  if (rootStat === undefined) throw new TypeError("referenced evidence does not exist");
+  if (rootStat === undefined) return null;
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
     throw new TypeError("Run evidence root must be a real directory");
   }
@@ -363,7 +370,7 @@ const runEvidenceTarget = (
     current = join(current, part);
     if (create && !existsSync(current)) mkdirSync(current, { mode: 0o700 });
     const stat = lstatSync(current, { throwIfNoEntry: false });
-    if (stat === undefined) throw new TypeError("referenced evidence does not exist");
+    if (stat === undefined) return null;
     if (!stat.isDirectory() || stat.isSymbolicLink()) {
       throw new TypeError("evidence parent must be a real directory");
     }
@@ -388,6 +395,7 @@ export const writeRunEvidenceBytes = (
   bytes: Uint8Array,
 ): Sha256 => {
   const target = runEvidenceTarget(stateRoot, runId, relativePath, true);
+  if (target === null) throw new TypeError("evidence directory disappeared before publication");
   const digest = sha256(bytes);
 
   if (existsSync(target)) {
@@ -421,18 +429,36 @@ export const writeRunEvidenceBytes = (
   return digest;
 };
 
+// Null denotes observed absence only. Unreadable or nonregular evidence is
+// not absence and must never authorize a replacement productive Run.
+export const observeRunEvidenceBytes = (
+  stateRoot: string,
+  runId: RunId,
+  relativePath: EvidencePath,
+): Uint8Array | null => {
+  const target = runEvidenceTarget(stateRoot, runId, relativePath, false);
+  if (target === null) return null;
+  const stat = lstatSync(target, { throwIfNoEntry: false });
+  if (stat === undefined) return null;
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new TypeError("referenced evidence is not a regular file");
+  }
+  const descriptor = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    return new Uint8Array(readFileSync(descriptor));
+  } finally {
+    closeSync(descriptor);
+  }
+};
+
 export const readRunEvidenceBytes = (
   stateRoot: string,
   runId: RunId,
   relativePath: EvidencePath,
 ): Uint8Array => {
-  const target = runEvidenceTarget(stateRoot, runId, relativePath, false);
-  const stat = lstatSync(target, { throwIfNoEntry: false });
-  if (stat === undefined) throw new TypeError("referenced evidence does not exist");
-  if (!stat.isFile() || stat.isSymbolicLink()) {
-    throw new TypeError("referenced evidence is not a regular file");
-  }
-  return new Uint8Array(readFileSync(target));
+  const bytes = observeRunEvidenceBytes(stateRoot, runId, relativePath);
+  if (bytes === null) throw new TypeError("referenced evidence does not exist");
+  return bytes;
 };
 
 export const workspacePathForRun = (

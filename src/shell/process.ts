@@ -35,6 +35,14 @@ export type ManagedProcess = Readonly<{
 const sleep = (milliseconds: number): Promise<void> =>
   new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
 
+export const processSettlementUnproved = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && "code" in error &&
+  error.code === "PROCESS_SETTLEMENT_UNPROVED";
+
+const unprovedSettlement = (cause: unknown): Error =>
+  Object.assign(new Error("process group settlement could not be proved", { cause }),
+    { code: "PROCESS_SETTLEMENT_UNPROVED" as const });
+
 const asErrorCode = (error: unknown): string | null =>
   typeof error === "object" &&
   error !== null &&
@@ -145,7 +153,7 @@ export const startManagedProcess = (
 
   const processGroupId = child.pid;
   if (!Number.isInteger(processGroupId) || processGroupId <= 0) {
-    throw new TypeError("spawned process did not expose a valid process-group id");
+    throw unprovedSettlement(new TypeError("spawned process did not expose a valid process-group id"));
   }
 
   const exited = child.exited;
@@ -256,12 +264,16 @@ export const runProcess = async (
       cancelled: stopReason === "CANCELLED",
     };
   } catch (error) {
-    if (processGroupExists(child.processGroupId)) {
-      await child.terminate();
-    } else {
-      await child.exited;
+    try {
+      if (processGroupExists(child.processGroupId)) {
+        await child.terminate();
+      } else {
+        await child.exited;
+      }
+      await Promise.allSettled([stdoutPromise, stderrPromise]);
+    } catch (settlement) {
+      throw unprovedSettlement(new AggregateError([error, settlement], "process failure and failed drain"));
     }
-    await Promise.allSettled([stdoutPromise, stderrPromise]);
     throw error;
   } finally {
     clearTimeout(timeout);

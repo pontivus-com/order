@@ -24,6 +24,7 @@ import {
 } from "../shell/repository.ts";
 import {
   runVerificationGate,
+  processSettlementUnproved,
 } from "../shell/process.ts";
 import { withTransaction } from "../shell/sqlite.ts";
 import { type CoordinatorRuntime } from "./runtime.ts";
@@ -188,9 +189,12 @@ const runOwnedGate = async (
   const controller = new AbortController();
   runtime.executionGateAborts.set(run.id, controller);
   try {
-    return await runVerificationGate(workspace, manifest, gateId, runtime.environment, controller.signal);
-  } finally {
+    const result = await runVerificationGate(workspace, manifest, gateId, runtime.environment, controller.signal);
     runtime.executionGateAborts.delete(run.id);
+    return result;
+  } catch (error) {
+    if (!processSettlementUnproved(error)) runtime.executionGateAborts.delete(run.id);
+    throw error;
   }
 };
 

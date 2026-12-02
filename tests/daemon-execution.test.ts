@@ -1481,6 +1481,46 @@ describe("daemon control plane", () => {
     expect(genuine.error).toMatch(/no Run history/);
   });
 
+  it("defers an unproved orphan candidate without relaunching its interrupted Run", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-orphan-candidate-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const authority = await import("./src/daemon/authority.ts");
+      const fs = await import("node:fs");
+      const task = (await coord.listExecutionTasks(runtime, work))[0];
+      const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
+      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(task.id);
+      const abandoned = {
+        id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
+        stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
+        status: "RUNNING", attempt: 1, baselineCommit: approval.baselineCommit,
+        contextHash: context.contextHash, providerSessionId: null, terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(), endedAt: null,
+      };
+      runStore.insertRun(runtime, abandoned);
+      rt.writeRunEvidenceBytes(runtime.stateRoot, abandoned.id, "candidate/patch.diff", new TextEncoder().encode("unproved"));
+      const deferred = await coord.runCoordinatorTick(runtime);
+      const preserved = runStore.getRun(runtime, abandoned.id);
+      const before = runStore.listRuns(runtime, work).filter(run => run.executionTaskId === task.id).length;
+      fs.unlinkSync(rt.statePaths(runtime.stateRoot).evidence + "/" + abandoned.id + "/candidate/patch.diff");
+      const resumed = await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
+      const interrupted = runStore.getRun(runtime, abandoned.id);
+      console.log(JSON.stringify({deferred, preserved, before, resumed, interrupted, original:abandoned.id}));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+      deferred: {result:string}; preserved: {status:string}; before:number;
+      resumed: {result:string;runId:string}; interrupted: {terminalClassification:string}; original:string;
+    };
+    expect(output.deferred.result).toBe("NO_WORK");
+    expect(output.preserved.status).toBe("RUNNING");
+    expect(output.before).toBe(1);
+    expect(output.resumed.result).toBe("STARTED");
+    expect(output.resumed.runId).not.toBe(output.original);
+    expect(output.interrupted.terminalClassification).toBe("COORDINATOR_INTERRUPTED");
+  });
+
   it("refuses Resume when the selected task's blocker class is an exhausted repair budget", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-unresolved-resume-");

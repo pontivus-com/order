@@ -93,6 +93,7 @@ import {
   readArtifactContent,
   readArtifactProposalTarget,
   readReferencedEvidence,
+  recoverInterruptedRuns,
   reconcileSources,
   reconcileAcceptanceSource,
   reconcileWorkItemAuthority,
@@ -1265,11 +1266,11 @@ const cleanupFailedDaemonStart = async (
   if (http !== undefined) http.server.stop(true);
   if (owner !== undefined) {
     const current = owner.current;
-    await stopSavedOpenCodeAccountControl(current).catch(() => undefined);
-    await stopCoordinatorScheduler(current).catch(() => undefined);
+    await stopSavedOpenCodeAccountControl(current);
+    await stopCoordinatorScheduler(current);
   }
   if (database !== undefined) database.close();
-  await settleStateRootCustody(stateRoot).catch(() => undefined);
+  await settleStateRootCustody(stateRoot);
 };
 
 export const startOrderDaemon = async (
@@ -1298,6 +1299,7 @@ export const startOrderDaemon = async (
 
     const readyRoots = await readyRepositoryRoots(config);
     await reconcileSources(initial, readyRoots);
+    await recoverInterruptedRuns(initial);
     await resumeSchedulerForReadiness(owner);
 
     http = startDaemonServer(owner, daemonToken);
@@ -1328,7 +1330,11 @@ export const startOrderDaemon = async (
       },
     };
   } catch (error) {
-    await cleanupFailedDaemonStart(stateRoot, database, owner, http);
+    try {
+      await cleanupFailedDaemonStart(stateRoot, database, owner, http);
+    } catch (drainError) {
+      throw new AggregateError([error, drainError], "daemon startup failed and prior custody remains unproved");
+    }
     throw error;
   }
 };

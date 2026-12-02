@@ -54,10 +54,10 @@ import {
   newCandidateReviewEventId,
   nowIsoDateTime,
   sha256,
-  settleStateRootCustody,
 } from "../shell/runtime.ts";
 import {
   loadRunningRuns,
+  loadRunningExecutionTaskLinks,
   loadTaskStatesForApproval,
   loadCandidateReviewEvents,
   blockExecutionTasksForApproval,
@@ -120,8 +120,8 @@ import {
   continuationForRunningTask,
   executePostSignoffRun,
   markTaskState,
-  reconcileInterruptedCandidate,
-  runningExecutionTaskLinks,
+  recoverInterruptedExecutionRun,
+  runHistoryForTask,
   runningTaskById,
   startEligibleTask,
   startExactExecutionTask,
@@ -347,63 +347,56 @@ const driveExecutionTask = async (
   runtime: CoordinatorRuntime,
   taskId: ExecutionTaskId,
   repositoryRoots: readonly string[],
-): Promise<RunId | null> => {
-  let firstRunId: RunId | null = null;
-  while (true) {
-    // Task-local lookup is the fence: a sibling's Run, failure or cancel can
-    // never retarget, complete or interrupt this task's drive.
+  admittedRun: Run,
+): Promise<void> => {
+  // The drive owns only the Run admitted by the decision pass and successors
+  // it creates itself; an abandoned active row is never relaunched.
+  let next: Run | null = admittedRun;
+  while (next !== null && !runtime.schedulerStopped) {
     const refreshed = await runningTaskById(runtime, taskId);
-    if (
-      refreshed === null ||
-      !repositoryRoots.includes(refreshed.workItem.repositoryRoot)
-    ) {
-      break;
+    if (refreshed === null || !repositoryRoots.includes(refreshed.workItem.repositoryRoot)) return;
+    const active = activeExecutionRun(runtime, taskId);
+    if (active?.id !== next.id) {
+      if (active !== null) throw new TypeError("execution drive does not own the active Run");
+      return;
     }
-
-    const active = activeExecutionRun(runtime, refreshed.task.id);
-    if (active !== null) {
-      firstRunId ??= active.id;
-      await executePostSignoffRun(
-        runtime,
-        active,
-        refreshed.task,
-        refreshed.approval,
-      );
-      continue;
-    }
-
-    const continuation = await continuationForLiveRunningTask(runtime, refreshed);
-    if (continuation === null) break;
-    firstRunId ??= continuation.id;
-    await executePostSignoffRun(
-      runtime,
-      continuation,
-      refreshed.task,
-      refreshed.approval,
-    );
+    await executePostSignoffRun(runtime, next, refreshed.task, refreshed.approval);
+    if (activeExecutionRun(runtime, taskId) !== null)
+      throw new TypeError("execution Run did not settle; defer after exact effect drain");
+    if (runtime.schedulerStopped) return;
+    const current = await runningTaskById(runtime, taskId);
+    next = current === null ? null : await continuationForLiveRunningTask(runtime, current);
   }
-  return firstRunId;
 };
 
 const trackExecutionDrive = (
   runtime: CoordinatorRuntime,
   taskId: ExecutionTaskId,
   repositoryRoots: readonly string[],
+  admittedRun: Run,
 ): void => {
-  if (runtime.executionDrives.has(taskId)) return;
-  const drive = driveExecutionTask(runtime, taskId, repositoryRoots)
-    .then(
-      () => undefined,
-      (error: unknown) => {
-        console.error("Order execution task loop failed", error);
-        return undefined;
-      },
-    )
-    .finally(() => {
-      runtime.executionDrives.delete(taskId);
-      requestCoalescedRefill(runtime);
-    });
+  if (runtime.executionDrives.has(taskId) || admittedRun.executionTaskId !== taskId)
+    throw new TypeError("execution drive admission identity is already owned or inconsistent");
+  // Register synchronously before invoking a productive effect or releasing
+  // the admission pass. Rejection retains the slot if drainage is unproved.
+  const drive = Promise.resolve().then(async () => {
+    let failed = false;
+    try {
+      await driveExecutionTask(runtime, taskId, repositoryRoots, admittedRun);
+    } catch (error) {
+      failed = true;
+      console.error("Order execution task loop failed", error);
+    }
+    const runs = runHistoryForTask(runtime, taskId);
+    if (runs.some(run => runtime.activeProviders.has(run.id) ||
+      runtime.activeProviderDrains.has(run.id) || runtime.executionGateAborts.has(run.id)))
+      throw new TypeError("execution drive retains unproved effect custody");
+    runtime.executionDrives.delete(taskId);
+    // An unresolved local proof must not generate an immediate retry loop.
+    if (!failed) requestCoalescedRefill(runtime);
+  });
   runtime.executionDrives.set(taskId, drive);
+  void drive.catch(error => console.error("Order retained execution drive", error));
 };
 
 export const waitForExecutionDrains = async (
@@ -428,24 +421,34 @@ export const runCoordinatorTick = async (
       runId: RunId;
     }> | null = null;
 
-    // Re-admit already RUNNING tasks to a transient drive. The decision pass
-    // never awaits a provider turn; it only resolves the exact continuation
-    // Run identity for dispatch acknowledgement.
-    for (const running of await runningExecutionTaskLinks(runtime)) {
-      if (!repositoryRoots.includes(running.workItem.repositoryRoot)) continue;
-      const active = activeExecutionRun(runtime, running.task.id);
-      const alreadyDriven = runtime.executionDrives.has(running.task.id);
-      if (active === null && !alreadyDriven) {
+    // Recovery and continuation consume the same actual drive capacity as
+    // ordinary Start. Resolve DB-only ownership/root before signed bytes.
+    const refused = new Set<ExecutionTaskId>();
+    const links = loadRunningExecutionTaskLinks(runtime.database);
+    for (const [taskId,,workItemId] of links) {
+      if (!executionAdmissionHasCapacity(runtime)) break;
+      if (runtime.executionDrives.has(taskId) || refused.has(taskId) ||
+          !repositoryRoots.includes(getWorkItem(runtime, workItemId).repositoryRoot)) continue;
+      if (runHistoryForTask(runtime, taskId).length === 0)
+        throw new TypeError("RUNNING ExecutionTask has no Run history");
+      try {
+        let running = await runningTaskById(runtime, taskId);
+        if (running === null) continue;
+        const abandoned = activeExecutionRun(runtime, taskId);
+        if (abandoned !== null) {
+          await recoverInterruptedExecutionRun(runtime, abandoned, running.approval, running.task);
+          running = await runningTaskById(runtime, taskId);
+          if (running === null) continue;
+        }
         const continuation = await continuationForLiveRunningTask(runtime, running);
         if (continuation === null) continue;
-        if (dispatched === null) {
-          dispatched = {
-            executionTaskId: running.task.id,
-            runId: continuation.id,
-          };
-        }
+        trackExecutionDrive(runtime, taskId, repositoryRoots, continuation);
+        if (dispatched === null) dispatched = { executionTaskId: taskId, runId: continuation.id };
+      } catch (error) {
+        if (error instanceof Error && error.name === "SQLiteError") throw error;
+        refused.add(taskId);
+        console.error("Order deferred exact execution owner", taskId, error);
       }
-      trackExecutionDrive(runtime, running.task.id, repositoryRoots);
     }
 
     // First traversal admits at most one eligible task per WorkItem, so a
@@ -458,6 +461,7 @@ export const runCoordinatorTick = async (
         runtime,
         repositoryRoots,
         firstTraversal ? admittedFirstTraversal : new Set<WorkItemId>(),
+        refused,
       );
       if (started === null) {
         if (firstTraversal) {
@@ -467,7 +471,7 @@ export const runCoordinatorTick = async (
         break;
       }
       if (firstTraversal) admittedFirstTraversal.add(started.workItem.id);
-      trackExecutionDrive(runtime, started.task.id, repositoryRoots);
+      trackExecutionDrive(runtime, started.task.id, repositoryRoots, started.run);
       if (dispatched === null) {
         dispatched = {
           executionTaskId: started.task.id,
@@ -501,6 +505,7 @@ const startCurrentExecutionTaskUnlocked = async (
       runtime,
       started.task.id,
       [started.workItem.repositoryRoot],
+      started.run,
     );
     return started.run;
   } finally {
@@ -525,9 +530,12 @@ export const recoverInterruptedRuns = async (
   await reconcilePendingArtifactProposals(runtime);
   const running = loadRunningRuns(runtime.database);
   for (const run of running) {
+    if (run.role !== "STAGE") continue; // bounded decision pass owns post-signoff recovery
     if (hasUnresolvedArtifactProposal(runtime, run.id)) continue;
-    if (await reconcileInterruptedCandidate(runtime, run)) continue;
+    if (runtime.stageTurnTasks.has(run.id) || runtime.activeProviders.has(run.id) ||
+        runtime.activeProviderDrains.has(run.id)) continue;
     withTransaction(runtime.database, () => {
+      if (getRun(runtime, run.id).status !== "RUNNING") return;
       updateRun(runtime, run.id, {
         status: "FAILED",
         terminalClassification: "COORDINATOR_INTERRUPTED",
@@ -752,7 +760,6 @@ export const startCoordinatorScheduler = async (
   initialTick: CoordinatorTick = tick,
 ): Promise<void> => {
   runtime.schedulerStopped = false;
-  await recoverInterruptedRuns(runtime);
   await initialTick();
   armScheduler(runtime, tick);
 };
@@ -765,6 +772,7 @@ export const stopCoordinatorScheduler = async (
     clearTimeout(runtime.schedulerTimer);
     runtime.schedulerTimer = null;
   }
+  while (runtime.tickActive) await Bun.sleep(10);
   for (const controller of runtime.executionGateAborts.values()) controller.abort();
   for (const runId of [...runtime.activeProviders.keys()]) {
     await stopActiveProvider(runtime, runId);
@@ -773,7 +781,11 @@ export const stopCoordinatorScheduler = async (
     [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
   );
   await waitForExecutionDrains(runtime);
-  await settleStateRootCustody(runtime.stateRoot);
+  if (runtime.activeProviders.size !== 0 || runtime.activeProviderDrains.size !== 0 ||
+      runtime.executionGateAborts.size !== 0)
+    throw new TypeError("coordinator effect drain remains unproved");
+  // Live Settings rearm is not invocation shutdown. The daemon/DB owner
+  // releases the state-root claim only after all effects and DB are closed.
 };
 
 export const readArtifactContent = async (

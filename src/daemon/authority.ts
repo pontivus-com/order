@@ -699,11 +699,12 @@ export const signedPlanBytes = async (
 ): Promise<Uint8Array> => {
   const workItem = getWorkItem(runtime, approval.workItemId);
   const plan = getArtifact(runtime, approval.planArtifactRefId);
-  return readCommittedFile(
-    workItem.repositoryRoot,
-    approval.baselineCommit,
-    plan.repositoryPath,
-  );
+  if (plan.workItemId !== workItem.id || plan.role !== "PLAN" ||
+      plan.orderSource !== undefined || plan.gitCommit !== approval.baselineCommit)
+    throw new TypeError("signed PLAN identity does not match the Approval");
+  const bytes = await readCommittedFile(workItem.repositoryRoot, approval.baselineCommit, plan.repositoryPath);
+  if (sha256(bytes) !== plan.sha256) throw new TypeError("signed PLAN bytes do not match the Approval");
+  return bytes;
 };
 
 export const canonicalTasksForApproval = async (
