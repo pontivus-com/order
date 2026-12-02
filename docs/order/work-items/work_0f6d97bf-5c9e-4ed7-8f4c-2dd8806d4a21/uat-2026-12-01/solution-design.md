@@ -1,7 +1,7 @@
 # Order 0.6.0 — December 1 UAT technical solution design
 
 **Baseline:** [PLAN — baseline and admission](implementation-plan.md).
-**Control:** [implementation plan](implementation-plan.md). [Functional design](requirements.md) owns required outcomes; [investigation/coverage-audit.md](investigation/coverage-audit.md) records observed facts and links the intermediate transition review. The technical decisions below constitute the integrated realization governed by PLAN §§2–5; complete remaining source review during implementation and at T08. Preserve all existing contracts except explicitly resolved necessary changes. Permanent-owner exceptions and consolidation are governed by PLAN §§1/6.
+**Control:** [implementation plan](implementation-plan.md). [Functional design](requirements.md) owns required outcomes; [investigation/coverage-audit.md](investigation/coverage-audit.md) records observed facts and links the intermediate transition review. The technical decisions below constitute the integrated realization governed by PLAN §§2–5. T01 and PLAN §3.2 require material design decisions and their source/authority/proof dispositions to be resolved before implementation approval; implementation and T08 check realization against that approved design. Preserve all existing contracts except explicitly resolved necessary changes. Permanent-owner exceptions and consolidation are governed by PLAN §§1/6.
 
 ## 1. Architecture boundary (S6/S7)
 

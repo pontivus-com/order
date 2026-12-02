@@ -517,8 +517,7 @@ The marker owns only active-queue membership. It contains no title, lifecycle st
 
 Archive/restore:
 
-- is permitted only when no Run for the WorkItem is active;
-- is prohibited during `EXECUTION`;
+- follows the exact command-admission and settlement contract in `GW-DOC-CANONICAL-CONTRACTS` §34.3;
 - does not delete source/lifecycle Markdown, Runs, evidence, approvals or history;
 - does not change lifecycle stage/status/outcome;
 - does not change source/lifecycle artifact hashes;

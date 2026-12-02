@@ -240,7 +240,7 @@ The daemon is authoritative for mutation admission. The browser uses the same pu
 | Resume execution | exact current selected task and positive GW-DOC-CANONICAL-CONTRACTS §18 RESUME observation | invoke task-local Resume; reobserve current task and aggregate |
 | Return to planning after exhaustion | exact current selected task and positive GW-DOC-CANONICAL-CONTRACTS §18 RETURN_EXHAUSTED observation | invoke the distinct exhausted-budget return; reobserve PLAN and retained historical Approval |
 | Start current implementation task | EXECUTION / ACTIVE; exact selected current Approval TODO task, signed dependency, currentness and P6 §18/23 capacity/admission proof | exact task RUNNING + BUILDER Run; existing coordinator continues that task asynchronously; unrelated active work is not exclusion |
-| Archive/restore | existing archive policy; no active Run; no active signed Acceptance; no competing mutation | archive projection only; lifecycle unchanged |
+| Archive/restore | exact admission under GW-DOC-CANONICAL-CONTRACTS §34.3 | archive projection only; lifecycle unchanged |
 | Report | current coherent Acceptance; exact current member/hash/sequence; no queued work | REPORT, same stage |
 | Submit | open/retest-failed reports of one current candidate-producing task, exact current identity | SUBMIT, same stage until scheduler admission |
 | Retest/disposition | exact current member/finding and P6 retest or withdrawal predicates; no queued work | RETEST_FAILED or DISPOSITION, same stage |

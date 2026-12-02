@@ -2352,7 +2352,7 @@ describe("architecture fitness", () => {
       const followup = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-documentation-paths\r?\n([\s\S]*?)^~~~$/gm)];
       const followupBytes = followup[0]?.[1];
       if (followup.length !== 1 || followupBytes === undefined ||
-          hashBlob(Buffer.from(followupBytes, "utf8")) !== "3cb7b69e5c89ce13e403ab2b85b21e4e2f1a53a0") {
+          hashBlob(Buffer.from(followupBytes, "utf8")) !== "c06300ff5791149ce02542960bd0b78cf8481b96") {
         throw new Error("missing or changed exact December 1 UAT documentation admission");
       }
       const followupPaths = followupBytes.trimEnd().split("\n");

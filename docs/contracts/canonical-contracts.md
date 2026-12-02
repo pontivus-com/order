@@ -2284,17 +2284,36 @@ Pre-v3 lifecycle ArtifactRefs retain their recorded paths as immutable history. 
 
 ### 32.3 WorkItem source diagnostics
 
-`WorkItemSourceDiagnostic` adds required project identity because the same repository-relative path may occur in multiple configured projects. The current `WorkItemSourceDiagnosticCodeSchema` also admits `SOURCE_SETTLEMENT_REQUIRED` for the command-scoped publication/settlement conflict defined in §34.5; this is not an invalid-source classification or a persisted lifecycle state:
+The current v3 diagnostic schemas supersede the retained §31 diagnostic schemas. Project identity is required because the same repository-relative path may occur in multiple configured projects:
 
 ```ts
+const WorkItemSourceDiagnosticCodeSchema = z.enum([
+  "INVALID_SOURCE",
+  "DUPLICATE_WORK_ITEM_ID",
+  "UNSUPPORTED_SCHEMA",
+  "UNRESOLVED_PROJECT",
+  "UNRESOLVED_CONCERN",
+  "SOURCE_RECLASSIFICATION_BLOCKED",
+  "MISSING_SOURCE",
+  "COMPLETED_SOURCE_CHANGED",
+  "COMPLETED_SOURCE_MISSING",
+  "SOURCE_SETTLEMENT_REQUIRED",
+]);
+
 const WorkItemSourceDiagnosticSchema = z.strictObject({
   projectId: ProjectIdSchema,
   path: WorkItemSourcePathSchema.nullable(),
   workItemId: WorkItemIdSchema.nullable(),
   code: WorkItemSourceDiagnosticCodeSchema,
   detail: z.string().min(1),
-});
+}).refine(
+  (value) => value.code !== "SOURCE_SETTLEMENT_REQUIRED" ||
+    (value.path !== null && value.workItemId !== null),
+  "source settlement requires exact path and WorkItem identity",
+);
 ```
+
+`SOURCE_SETTLEMENT_REQUIRED` is reserved for the command failure in §34.5; the daemon proves its deterministic SOURCE path against the admitted project/root and identity. It is neither a scan/reconciliation-result diagnostic nor a durable state. All other diagnostic variants retain their existing meanings and nullability.
 
 Productive reconciliation scans only:
 
@@ -2305,18 +2324,23 @@ Productive reconciliation scans only:
 A directory/source id mismatch is `INVALID_SOURCE`. A known expected path that is absent is `MISSING_SOURCE`. v3 does not emit/adopt a productive `MOVED` source disposition.
 
 
-The current v3 reconciliation result is:
+The current v3 reconciliation and read-only diagnostic scan share the same exact diagnostic collection schema:
 
 ```ts
+const WorkItemSourceDiagnosticsSchema = z.array(WorkItemSourceDiagnosticSchema).readonly().refine(
+  (values) => values.every((value) => value.code !== "SOURCE_SETTLEMENT_REQUIRED"),
+  "source settlement is a command-only diagnostic",
+);
+
 const WorkItemSourceReconciliationSchema = z.strictObject({
   registered: z.array(WorkItemIdSchema).readonly(),
   updated: z.array(WorkItemIdSchema).readonly(),
   unchanged: z.array(WorkItemIdSchema).readonly(),
-  diagnostics: z.array(WorkItemSourceDiagnosticSchema).readonly(),
+  diagnostics: WorkItemSourceDiagnosticsSchema,
 });
 ```
 
-There is no productive `moved` outcome in v3. A source outside the computed deterministic path is invalid/misplaced and never adopted as the current source location.
+The same collection schema governs `GET /api/work-item-sources/diagnostics` at both server and browser boundaries. There is no productive `moved` outcome in v3. A source outside the computed deterministic path is invalid/misplaced and never adopted as the current source location.
 
 After a valid source is established, Order inspects only the five deterministic lifecycle-document paths for that WorkItem. A present regular file is hashed and materialized/reused as an ArtifactRef for the corresponding role. `gitCommit` is current `HEAD` only when the working-tree bytes equal that exact `HEAD` blob; otherwise it is `null`. Discovery records no conformance/dependency edges and emits no stage-completion event. On a fresh runtime projection the WorkItem remains IDEA until the normal lifecycle revalidates those drafts.
 
@@ -3013,7 +3037,11 @@ const OrderHttpErrorSchema = z.strictObject({
   message: z.string().min(1),
   sourceDiagnostic: WorkItemSourceDiagnosticSchema.nullable(),
   staleAuthorityOwner: UpstreamReturnStageSchema.nullable(),
-});
+}).refine(
+  (value) => value.sourceDiagnostic?.code !== "SOURCE_SETTLEMENT_REQUIRED" ||
+    (value.code === "WORK_ITEM_SOURCE_CONFLICT" && value.staleAuthorityOwner === null),
+  "source settlement requires the source-conflict error boundary",
+);
 ```
 
 Every JSON API failure uses this one shape.
@@ -3026,7 +3054,7 @@ Status classification is:
 - **409** — optimistic concurrency, source-boundary, lifecycle/current-state or other known operation conflict;
 - **500** — unexpected daemon defect.
 
-A source-boundary 409 uses `WORK_ITEM_SOURCE_CONFLICT`, sets `sourceDiagnostic` to the exact diagnostic and `staleAuthorityOwner = null`. For unresolved creation or archive/restore publication/settlement (§§32.3/34.3), the diagnostic code is `SOURCE_SETTLEMENT_REQUIRED` with non-null generated/existing WorkItem id, project id and deterministic SOURCE path (not the marker path); detail reports the actual safe failure and proved effect facts, without implying rejection or success. Consumers invoke existing explicit reconciliation, not another Create/archive/restore or message parsing. This diagnostic is command-scoped, not a new durable record. Ordinary source diagnostics and shared integrity failures retain their existing classification.
+A source-boundary 409 uses `WORK_ITEM_SOURCE_CONFLICT`, sets `sourceDiagnostic` to the exact diagnostic and `staleAuthorityOwner = null`. For unresolved creation or archive/restore publication/settlement (§§32.3/34.3), use the exact §32.3 `SOURCE_SETTLEMENT_REQUIRED` diagnostic: the path identifies SOURCE, not the archive marker; detail reports actual safe failure and proved effect facts without implying rejection or success. Consumers invoke existing explicit reconciliation, not another Create/archive/restore or message parsing. Ordinary source diagnostics and shared integrity failures retain their existing classification.
 
 A known approval/material-currentness conflict uses `code = "STALE_AUTHORITY"`, `sourceDiagnostic = null`, and sets `staleAuthorityOwner` to the exact earliest canonical upstream owner in `R1 | R2 | DESIGN | PLAN | R3`. `STALE_AUTHORITY` requires a non-null owner; every other error code requires `staleAuthorityOwner = null`. Consumers use this field to derive `MaterialCurrentness.STALE(owner)`; parsing `message` for workflow semantics is forbidden.
 
