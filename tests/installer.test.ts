@@ -478,7 +478,7 @@ describe("guided productive installer setup", () => {
       const timeout = setTimeout(() => {
         child.kill("SIGKILL");
         reject(new Error("cancelled setup did not settle"));
-      });
+      }, 10_000);
       child.once("exit", (value) => {
         clearTimeout(timeout);
         resolve(value);
