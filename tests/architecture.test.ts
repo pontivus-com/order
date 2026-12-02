@@ -2362,17 +2362,18 @@ describe("architecture fitness", () => {
       const production = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-production-ownership\r?\n([\s\S]*?)^~~~$/gm)];
       const productionBytes = production[0]?.[1];
       if (production.length !== 1 || productionBytes === undefined ||
-          hashBlob(Buffer.from(productionBytes, "utf8")) !== "947adf9a5087e03eb7a138455fb1f3e71a130b77") {
+          hashBlob(Buffer.from(productionBytes, "utf8")) !== "fccbba08104930a0da6710505a0d884b9fda5917") {
         throw new Error("missing or changed exact December 1 UAT source/test ownership");
       }
       const owners = productionBytes.trimEnd().split("\n");
       const productionPaths = owners.map((row, index) => {
-        const match = row.match(/^T0[3-7]\t((?:src\/|ui\/src\/|tests\/)[^\t\r\n]+)$/);
+        const match = row.match(/^T0[3-7]\t((?:src\/|ui\/src\/|tests\/)[^\t\r\n]+)$/) ??
+          row.match(/^T07\t(playwright\.config\.ts)$/);
         if (!match?.[1] || (index > 0 && owners[index - 1]! >= row)) throw new Error("invalid December 1 ownership row");
         return match[1];
       });
-      if (productionPaths.length !== 78 || new Set(productionPaths).size !== productionPaths.length) {
-        throw new Error("December 1 source/test scope must contain 78 unique owned paths");
+      if (productionPaths.length !== 79 || new Set(productionPaths).size !== productionPaths.length) {
+        throw new Error("December 1 source/test scope must contain 79 unique owned paths");
       }
       return {
         historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231",
