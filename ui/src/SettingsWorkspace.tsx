@@ -79,6 +79,11 @@ const invalidateSettings = async (
 ): Promise<void> => {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemDocumentationGitStatusRoot }),
+    queryClient.invalidateQueries({ queryKey: ["workItem"] }),
+    queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemSourceRoot }),
+    queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.lifecycleArtifactsRoot }),
+    queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.signoffPackageRoot }),
+    queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.currentApprovalRoot }),
     queryClient.invalidateQueries({
       queryKey: workbenchQueryKeys.settingsConfig,
     }),
@@ -288,6 +293,15 @@ const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?: (dirty
       setTargetWorkItemsRoot("");
       await invalidateSettings(queryClient);
     },
+    onError: async () => { await invalidateSettings(queryClient); },
+  });
+
+  const reconcileRepository = useMutation({
+    mutationFn: (repository: ConnectedRepositoryState) => {
+      if (repository.manifestSha256 === null) throw new TypeError("Selected repository manifest identity is unavailable");
+      return api.reconcileRepositorySources(repository.repositoryRoot, repository.manifestSha256);
+    },
+    onSettled: async () => { await invalidateSettings(queryClient); },
   });
 
   const repositories = repositoriesQuery.data ?? [];
@@ -451,6 +465,8 @@ const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?: (dirty
         />
       ) : null}
 
+      {reconcileRepository.error ? <WorkbenchNotice tone="danger" title="Repository reconciliation incomplete" description={errorText(reconcileRepository.error)} /> : null}
+
       {repositories.length === 0 && !repositoriesQuery.isPending ? (
         <WorkbenchState
           kind="empty"
@@ -497,6 +513,12 @@ const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?: (dirty
                       [repository.gitIdentity.authorNameValues, repository.gitIdentity.authorEmailValues].some(values =>
                         ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values)))}
                     onClick={() => beginIdentityEdit(repository)} />}
+                  {repository.status === "ATTENTION" && repository.manifestSha256 !== null && repository.attention.includes("WORKITEM_ROOT_INVALID") ? (
+                    <WorkbenchAction label={"Reconcile WorkItem sources for " + (repository.projectId ?? repository.repositoryRoot)}
+                      loading={reconcileRepository.isPending && reconcileRepository.variables?.repositoryRoot === repository.repositoryRoot}
+                      disabled={reconcileRepository.isPending || migrate.isPending || disconnect.isPending}
+                      onClick={() => reconcileRepository.mutate(repository)} />
+                  ) : null}
                   {repository.status === "READY" ? (
                     <WorkbenchAction
                       label={

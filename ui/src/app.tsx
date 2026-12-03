@@ -187,6 +187,9 @@ export const App = () => {
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItems }),
+        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.projects }),
+        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsRepositories }),
+        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsReadiness }),
         ...(selectedWorkItemId === null
           ? []
           : [queryClient.invalidateQueries({

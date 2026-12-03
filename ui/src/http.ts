@@ -214,6 +214,14 @@ export const reconcileWorkItemSources = async (): Promise<WorkItemSourceReconcil
     mutation("POST", {}),
   ));
 
+export const reconcileRepositorySources = async (
+  repositoryRoot: string, expectedManifestSha256: ConnectedRepositoryState["manifestSha256"],
+): Promise<WorkItemSourceReconciliation> =>
+  WorkItemSourceReconciliationSchema.parse(await json(
+    "/api/work-item-sources/reconcile",
+    mutation("POST", ReconcileWorkItemSourcesCommandSchema.parse({repositoryRoot, expectedManifestSha256})),
+  ));
+
 export const createWorkItem = async (
   input: CreateWorkItemSource,
 ): Promise<WorkItem> =>
