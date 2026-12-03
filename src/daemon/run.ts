@@ -2,6 +2,7 @@ import {
   type AgentActivityCategory,
   type AgentInstructionsConfig,
   type ApprovalId,
+  type CandidateReviewEvent,
   type ArtifactRef,
   EvidencePathSchema,
   type EvidenceRef,
@@ -195,6 +196,50 @@ export const readEvidenceRef = (
   }
   return bytes;
 };
+
+// Productive causal inputs require renderable bytes, not just valid references.
+export const readRequiredTextEvidence = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+  ref: EvidenceRef,
+): string => {
+  const bytes = readEvidenceRef(runtime, runId, ref);
+  const mediaType = ref.mediaType.split(";")[0]!.trim().toLowerCase();
+  if (!mediaType.startsWith("text/") && mediaType !== "application/json") {
+    throw new TypeError(`Required evidence ${runId}/${ref.relativePath} has unsupported media type ${ref.mediaType}`);
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new TypeError(`Required evidence ${runId}/${ref.relativePath} is not valid UTF-8`);
+  }
+};
+
+export const renderRequiredEventEvidence = (
+  runtime: CoordinatorRuntime,
+  events: readonly RunEvent[],
+  seen = new Set<string>(),
+): string => events.flatMap(event => evidenceRefsInPayload(event.event).map(ref => {
+  const identity = canonicalJson([event.runId, ref.relativePath, ref.sha256]);
+  const label = `RunEvent ${event.id}, Run ${event.runId}, EvidenceRef: ${canonicalJson(ref)}`;
+  const content = readRequiredTextEvidence(runtime, event.runId, ref);
+  if (seen.has(identity)) return label + " (bytes supplied above)";
+  seen.add(identity);
+  return label + "\n" + content;
+})).join("\n\n");
+
+export const renderRequiredQaEvidence = (
+  runtime: CoordinatorRuntime,
+  entries: readonly CandidateReviewEvent[],
+  seen = new Set<string>(),
+): string => entries.flatMap(entry => {
+  if (entry.event.tag !== "REPORT" && entry.event.tag !== "RETEST_FAILED") return [];
+  return entry.event.evidence.map(id => {
+    const event = getRunEvent(runtime, id);
+    return [`Historical QA evidence for ${entry.event.tag} ${entry.id}: ${canonicalJson(event)}`,
+      renderRequiredEventEvidence(runtime, [event], seen)].filter(Boolean).join("\n");
+  });
+}).join("\n\n");
 
 export const validatePayloadEvidence = (
   runtime: CoordinatorRuntime,

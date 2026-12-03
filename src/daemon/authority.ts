@@ -141,7 +141,7 @@ import {
   type CoordinatorRuntime,
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
-import { getRun, getRunEvent, listRunEvents, listRuns, validatePayloadEvidence } from "./run.ts";
+import { getRun, getRunEvent, listRunEvents, listRuns, renderRequiredQaEvidence, validatePayloadEvidence } from "./run.ts";
 import {
   currentWorkItemSource,
   isSourceBoundaryFailure,
@@ -1744,13 +1744,7 @@ export const approvalContext = async (
     const successor = linkedSubmission(triggerRun, runs, events, history) === submission.id &&
       (role === "REVIEWER" ? trigger.event.tag === "CANDIDATE_STATE_RECORDED" : trigger.event.tag === "VALIDATION_FAILED");
     if (!direct && !successor) throw new TypeError("QA context trigger is outside the exact submission lineage");
-    for (const entry of input) {
-      if (entry.event.tag !== "REPORT" && entry.event.tag !== "RETEST_FAILED") continue;
-      for (const id of entry.event.evidence) {
-        const evidence = getRunEvent(runtime, id);
-        validatePayloadEvidence(runtime, evidence.runId, evidence.event);
-      }
-    }
+    renderRequiredQaEvidence(runtime, input);
     qaContext = { triggerEventId: qa.triggerEventId, events: input };
   }
   const { state: _mutableState, ...immutableTask } = task;

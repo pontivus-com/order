@@ -116,6 +116,8 @@ import {
   nextAttempt,
   persistProviderEvents,
   readEvidenceRef,
+  renderRequiredEventEvidence,
+  renderRequiredQaEvidence,
   type RetainedModelSelection,
   recordInstructionBinding,
   recordInstructionBindingReference,
@@ -661,23 +663,30 @@ export const executeMutatingRun = async (
   });
   let persisted: readonly RunEvent[] = [];
   let diagnosticEvidence: readonly EvidenceRef[] = [];
-  let providerPhase = true;
+  let providerPhase = false;
   try {
-    const active = await startProviderForExecutionRun(
-      runtime,
-      run,
-      task,
-      context,
-      workspace,
-      protectedPaths,
-    );
-    providerPhase = false;
     const failure = run.role === "REMEDIATOR" && run.triggerEventId !== null
       ? getRunEvent(runtime, run.triggerEventId)
       : undefined;
+    const review = failure === undefined ? undefined : listRunEvents(runtime, failure.runId)
+      .findLast(event => event.sequence < failure.sequence &&
+        (event.event.tag === "REVIEW_FAILED" || event.event.tag === "REVIEW_PASSED"));
+    const causalEvents = [parentCandidate, review, failure].filter((event): event is RunEvent => event != null);
+    const seen = new Set<string>();
+    const causalInputs = [
+      ...causalEvents.map(event => canonicalJson(event)),
+      renderRequiredEventEvidence(runtime, causalEvents, seen),
+      renderRequiredQaEvidence(runtime, context.qa?.events ?? [], seen),
+    ].filter(Boolean).join("\n\n");
     let triggeringEvent = trigger;
-    let prompt = await executionPrompt(workItem, run.role, task, context, failure, undefined,
+    let prompt = await executionPrompt(workItem, run.role, task, context, failure, causalInputs,
       runtime.stateRoot, boundMethodForExecutionRun(runtime, run, workItem, task, context));
+    if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
+    providerPhase = true;
+    const active = await startProviderForExecutionRun(
+      runtime, run, task, context, workspace, protectedPaths,
+    );
+    providerPhase = false;
     let checkpointOrdinal = 0;
 
     while (true) {
@@ -761,6 +770,7 @@ export const executeMutatingRun = async (
       prompt = [
         "Coordinator checkpoint result:",
         canonicalJson(result.event),
+        renderRequiredEventEvidence(runtime, [result]),
         result.event.tag === "GATE_PASSED"
           ? "The signed checkpoint passed. Continue the signed task in this same Run/session. Request the next signed checkpoint only when the PLAN requires it."
           : "The signed checkpoint failed. Correct only within the signed design and scope, then request the required signed checkpoint again if needed; otherwise emit STAGE_BLOCKED for EXECUTION. Do not redesign or broaden scope.",
@@ -925,16 +935,7 @@ const reviewerInputs = (
   mechanicalEvents: readonly RunEvent[],
 ): string => {
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  const evidence = mechanicalEvents.flatMap((event) =>
-    "evidence" in event.event && Array.isArray(event.event.evidence)
-      ? event.event.evidence.map((ref) =>
-          [
-            `EvidenceRef: ${canonicalJson(ref)}`,
-            decoder.decode(readEvidenceRef(runtime, event.runId, ref)),
-          ].join("\n")
-        )
-      : []
-  );
+  const evidence = renderRequiredEventEvidence(runtime, mechanicalEvents);
   return [
     "V4 reviewer inputs supplied by the coordinator:",
     `Replayed candidate changed paths: ${canonicalJson(capture.changedPaths)}`,
@@ -943,7 +944,7 @@ const reviewerInputs = (
     "Mechanical validation events completed before V4:",
     ...mechanicalEvents.map((event) => canonicalJson(event.event)),
     evidence.length === 0 ? "" : "Mechanical validation evidence bytes:",
-    ...evidence,
+    evidence,
     "The mechanical gates above are already executed coordinator evidence. Do not rerun them through shell/execute. Use read/glob/grep only if additional repository inspection is materially required.",
   ].filter((value) => value.length > 0).join("\n\n");
 };
@@ -1008,6 +1009,13 @@ export const executeReviewerRun = async (
   const context = await approvalContextForRun(runtime, approval, task, run);
   let reviewPayloads: readonly RunEventPayload[];
   let diagnosticEvidence: readonly EvidenceRef[] = [];
+  const prompt = await executionPrompt(
+    workItem, "REVIEWER", task, context, undefined,
+    [reviewerInputs(runtime, capture, [...preflight, v2, v3]),
+      renderRequiredQaEvidence(runtime, context.qa?.events ?? [])].filter(Boolean).join("\n\n"),
+    runtime.stateRoot, boundMethodForExecutionRun(runtime, run, workItem, task, context),
+  );
+  if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
   try {
     const active = await startProviderForExecutionRun(
       runtime,
@@ -1028,16 +1036,7 @@ export const executeReviewerRun = async (
       "REVIEWER",
       task,
       runtime.config.referenceRoots,
-      await executionPrompt(
-        workItem,
-        "REVIEWER",
-        task,
-        context,
-        undefined,
-        reviewerInputs(runtime, capture, [...preflight, v2, v3]),
-        runtime.stateRoot,
-        boundMethodForExecutionRun(runtime, run, workItem, task, context),
-      ),
+      prompt,
       resolveRetainedModelForRun(runtime, run, currentApprovalForWorkItem(runtime, workItem.id)?.id ?? null, {
           kind: workItemKindForSchema(workItem.schemaId), stage: "EXECUTION",
           role: run.role as Exclude<RunRole, "STAGE">, qa: context.qa !== undefined,

@@ -35,6 +35,7 @@ import {
 import {
   artifactDirectEditIsAllowed,
   candidateFindingDispositions,
+  candidateSubmissionEvents,
   candidateMemberActionIsAdmitted,
   candidateFindingActionIsAdmitted,
   candidateSubmitIsAdmitted,
@@ -85,7 +86,7 @@ import {
   appendRunEvent,
   getRun,
   getRunEvent,
-  validatePayloadEvidence,
+  renderRequiredQaEvidence,
   listRunEvents,
   listRuns,
   readReferencedEvidence,
@@ -266,10 +267,9 @@ export const recordCandidateReviewDecision = (
   const event=makeEvent(payload.tag==="ACCEPT"?{tag:"ACCEPT",candidateHash:round.event.candidateHash,candidateMembers:members}:payload);
   candidateFindingDispositions([...proof.history,event],proof.rounds,proof.tasks,proof.runs,proof.runEvents);
   if(event.event.tag==="REPORT"||event.event.tag==="RETEST_FAILED") {
-    for(const id of event.event.evidence) {
-      const evidence=getRunEvent(runtime,id);
-      validatePayloadEvidence(runtime,evidence.runId,evidence.event);
-    }
+    renderRequiredQaEvidence(runtime,[event]);
+  } else if(event.event.tag==="SUBMIT") {
+    renderRequiredQaEvidence(runtime,candidateSubmissionEvents(approvalId,[...proof.history,event],event.id));
   }
   return commit(event);
 });
