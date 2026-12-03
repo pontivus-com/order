@@ -96,13 +96,15 @@ describe("Order predecessor cutover boundary", () => {
     writeFileSync(join(legacyInstall, "marker"), "old install\n");
     writeFileSync(join(legacyState, "gateweft.sqlite3"), "db");
     writeFileSync(join(legacyState, "gateweft.sqlite3-wal"), "wal");
-    writeFileSync(legacyLauncher, "#!/bin/sh\n");
+    writeFileSync(legacyLauncher, "#!/bin/sh\nexport GATEWEFT_STATE_ROOT='" + legacyState + "'\n", { mode: 0o755 });
     writeFileSync(legacyUnit, "[Unit]\n");
 
     const result = runBun([
       'const fs = await import("node:fs");',
       'const path = await import("node:path");',
       'const installer = await import("./src/installer.ts");',
+      'const processOwner = await import("./src/shell/process.ts");',
+      'const invocationOwner = await import("./src/shell/runtime.ts");',
       "const home = " + JSON.stringify(home) + ";",
       "const binDir = " + JSON.stringify(binDir) + ";",
       "const configHome = " + JSON.stringify(configHome) + ";",
@@ -116,18 +118,21 @@ describe("Order predecessor cutover boundary", () => {
       "const legacyUnit = " + JSON.stringify(legacyUnit) + ";",
       'const locations = { home, installRoot: path.join(home, ".local", "share", "pontivus-order"), binDir, stateRoot: path.join(home, ".local", "state", "pontivus-order"), bind: "127.0.0.1:7347", userConfigHome: configHome };',
       'const environment = { ...process.env, HOME: home, PATH: fakeBin + ":" + (process.env.PATH ?? ""), SYSTEMCTL_LOG: log, SYSTEMCTL_ACTIVITY: activity, SYSTEMCTL_ENABLEMENT: enablement };',
-      'const blocked = []; for (const mode of ["stuck", "unknown"]) { fs.writeFileSync(activity, "active\\n"); try { installer.migrateLegacyGateweftInstallation(locations, {...environment, SYSTEMCTL_STOP_MODE: mode}); blocked.push(false); } catch { blocked.push(fs.existsSync(legacyInstall) && fs.existsSync(legacyState) && !fs.existsSync(locations.installRoot) && !fs.existsSync(locations.stateRoot) && fs.readFileSync(path.join(legacyState,"gateweft.sqlite3"),"utf8") === "db"); } }',
+      'const groupRoot = "/user.slice/user-1000.slice/user@1000.service"; const group = groupRoot + "/app.slice/gateweft.service";',
+      'const effects = { property: (unit, key) => { if (unit === "-.slice") return groupRoot; const active = fs.readFileSync(activity, "utf8").trim(); return ({ Id: unit, FragmentPath: legacyUnit, ExecStart: "{ path=" + legacyLauncher + " ; argv[]=" + legacyLauncher + " daemon ; }", FinalKillSignal: "9", KillMode: "control-group", SendSIGKILL: "yes", ActiveState: active, MainPID: active === "active" ? "2001" : "0", InvocationID: active === "active" ? "a".repeat(32) : "", ControlGroup: active === "active" ? group : "", Slice: "app.slice" })[key]; }, processGroup: () => group, groupMembers: () => fs.readFileSync(activity,"utf8").trim() === "active" ? [2001] : [] };',
+      'const newCustody = (env = environment) => installer.createInstallerCustody(home, env, processOwner, invocationOwner, effects);',
+      'const blocked = []; for (const mode of ["stuck", "unknown"]) { fs.writeFileSync(activity, "active\\n"); try { installer.migrateLegacyGateweftInstallation(locations, {...environment, SYSTEMCTL_STOP_MODE: mode}, newCustody({...environment, SYSTEMCTL_STOP_MODE: mode})); blocked.push(false); } catch { blocked.push(fs.existsSync(legacyInstall) && fs.existsSync(legacyState) && !fs.existsSync(locations.installRoot) && !fs.existsSync(locations.stateRoot) && fs.readFileSync(path.join(legacyState,"gateweft.sqlite3"),"utf8") === "db"); } }',
       'fs.writeFileSync(activity, "active\\n");',
       'fs.writeFileSync(path.join(legacyState, "order.sqlite3-wal"), "conflict");',
-      'let partialMoveRestored = false; try { installer.migrateLegacyGateweftInstallation(locations, environment); } catch { partialMoveRestored = fs.readFileSync(path.join(legacyState,"gateweft.sqlite3"),"utf8") === "db" && fs.readFileSync(path.join(legacyState,"gateweft.sqlite3-wal"),"utf8") === "wal" && fs.readFileSync(path.join(legacyState,"order.sqlite3-wal"),"utf8") === "conflict" && !fs.existsSync(path.join(legacyState,"order.sqlite3")) && fs.existsSync(legacyInstall) && !fs.existsSync(locations.installRoot) && !fs.existsSync(locations.stateRoot); }',
+      'let partialMoveRestored = false; try { installer.migrateLegacyGateweftInstallation(locations, environment, newCustody()); } catch { partialMoveRestored = fs.readFileSync(path.join(legacyState,"gateweft.sqlite3"),"utf8") === "db" && fs.readFileSync(path.join(legacyState,"gateweft.sqlite3-wal"),"utf8") === "wal" && fs.readFileSync(path.join(legacyState,"order.sqlite3-wal"),"utf8") === "conflict" && !fs.existsSync(path.join(legacyState,"order.sqlite3")) && fs.existsSync(legacyInstall) && !fs.existsSync(locations.installRoot) && !fs.existsSync(locations.stateRoot); }',
       'fs.unlinkSync(path.join(legacyState, "order.sqlite3-wal"));',
-      'const first = installer.migrateLegacyGateweftInstallation(locations, {...environment, SYSTEMCTL_STOP_MODE: "failed-inactive"});',
+      'const firstEnvironment = {...environment, SYSTEMCTL_STOP_MODE: "failed-inactive"}; const firstCustody = newCustody(firstEnvironment); const first = installer.migrateLegacyGateweftInstallation(locations, firstEnvironment, firstCustody);',
       'const inactiveAfterStop = fs.readFileSync(activity, "utf8").trim();',
       'const migrated = { detected:first.detected, installMoved:first.installMoved, stateMoved:first.stateMoved, serviceWasActive:first.serviceWasActive, legacyInstallGone:!fs.existsSync(legacyInstall), legacyStateGone:!fs.existsSync(legacyState), marker:fs.readFileSync(path.join(locations.installRoot,"marker"),"utf8"), db:fs.readFileSync(path.join(locations.stateRoot,"order.sqlite3"),"utf8"), wal:fs.readFileSync(path.join(locations.stateRoot,"order.sqlite3-wal"),"utf8"), launcherRetained:fs.existsSync(legacyLauncher), unitRetained:fs.existsSync(legacyUnit) };',
-      "installer.rollbackLegacyGateweftMigration(first, locations, environment);",
+      "installer.rollbackLegacyGateweftMigration(first, locations, firstCustody, environment);",
       'const rolledBack = { orderInstallGone:!fs.existsSync(locations.installRoot), orderStateGone:!fs.existsSync(locations.stateRoot), marker:fs.readFileSync(path.join(legacyInstall,"marker"),"utf8"), db:fs.readFileSync(path.join(legacyState,"gateweft.sqlite3"),"utf8") };',
-      "const second = installer.migrateLegacyGateweftInstallation(locations, environment);",
-      "installer.retireLegacyGateweftArtifacts(second, locations, environment);",
+      "const secondCustody = newCustody(); const second = installer.migrateLegacyGateweftInstallation(locations, environment, secondCustody);",
+      "secondCustody.release(); installer.retireLegacyGateweftArtifacts(second, locations, environment);",
       'const retired = { launcherGone:!fs.existsSync(legacyLauncher), unitGone:!fs.existsSync(legacyUnit), orderInstallExists:fs.existsSync(locations.installRoot), orderStateExists:fs.existsSync(locations.stateRoot) };',
       'console.log(JSON.stringify({blocked, partialMoveRestored, inactiveAfterStop, migrated, rolledBack, retired, activity:fs.readFileSync(activity,"utf8").trim(), enablement:fs.readFileSync(enablement,"utf8").trim(), log:fs.readFileSync(log,"utf8")}));',
     ]);

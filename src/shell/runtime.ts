@@ -15,6 +15,7 @@ import {
   readFileSync,
   realpathSync,
   statfsSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -395,11 +396,23 @@ export const rebindInstallerStateRootCustody = (from: string, to: string): void 
   stateRootCustody.set(to, moved);
 };
 
-export const settleStateRootCustody = async (stateRoot: string): Promise<void> => {
+export const requireInstallerStateRootCustody = (stateRoot: string): void => {
   const custody = stateRootCustody.get(stateRoot);
-  if (custody === undefined) return;
+  if (custody === undefined || custody.identity.mode !== "FOREGROUND") throw new TypeError("installer state-root claim unavailable");
   requireInvocationOwner(custody);
-  writeCustodyRecord(stateRoot, "DRAINED", custody.identity);
+};
+
+const releaseInvocation = (stateRoot: string, restoreUnmarked: boolean): void => {
+  const custody = stateRootCustody.get(stateRoot);
+  if (custody === undefined) throw new TypeError("state-root custody release has no owner");
+  requireInvocationOwner(custody);
+  if (restoreUnmarked) {
+    unlinkSync(statePaths(stateRoot).custody);
+    const directory = openSync(stateRoot, constants.O_RDONLY | constants.O_DIRECTORY);
+    try { fsyncSync(directory); } finally { closeSync(directory); }
+  } else {
+    writeCustodyRecord(stateRoot, "DRAINED", custody.identity);
+  }
   try {
     closeSync(custody.descriptor);
     stateRootCustody.delete(stateRoot);
@@ -410,6 +423,15 @@ export const settleStateRootCustody = async (stateRoot: string): Promise<void> =
     }
     throw error;
   }
+};
+
+export const releaseInstallerStateRootCustody = (stateRoot: string, restoreUnmarked = false): void => {
+  requireInstallerStateRootCustody(stateRoot);
+  releaseInvocation(stateRoot, restoreUnmarked);
+};
+
+export const settleStateRootCustody = async (stateRoot: string): Promise<void> => {
+  if (stateRootCustody.has(stateRoot)) releaseInvocation(stateRoot, false);
 };
 
 

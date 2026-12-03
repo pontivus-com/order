@@ -528,6 +528,7 @@ type InstallerTransactionFixture = Readonly<{
   failPredecessorRetirement?: boolean;
   failStaging?: boolean;
   stopMode?: "stuck" | "unknown" | "failed-inactive";
+  custodyFault?: "foreign-unit" | "undrained-group" | "unmarked-state";
   readinessStatus?: number;
   readinessError?: "timeout" | "redirect";
   failFinalization?: boolean;
@@ -604,6 +605,34 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
       installRoot, stateRoot: fixture.stateRoot, bind: process.env.PONTIVUS_ORDER_BIND,
     })).toString("base64");
     const restartObservations = [];
+    const custodyObservations = [];
+    const custodyPath = path.join(fixture.stateRoot, "invocation-custody.json");
+    const groupRoot = "/user.slice/user-1000.slice/user@1000.service";
+    const groupFor = unit => groupRoot + "/app.slice/" + unit;
+    const serviceEffects = {
+      property: (unit, key) => {
+        if (unit === "-.slice" && key === "ControlGroup") return groupRoot;
+        const legacy = unit === "gateweft.service";
+        const active = legacy ? legacyActivity : activity;
+        const serviceLauncher = legacy ? path.join(binDir, "gateweft") : launcher;
+        const values = {
+          Id: unit, FragmentPath: fixture.custodyFault === "foreign-unit" ? "/foreign/" + unit : legacy ? legacyUnit : unitPath,
+          ExecStart: "{ path=" + serviceLauncher + " ; argv[]=" + serviceLauncher + " daemon ; ignore_errors=no ; }",
+          FinalKillSignal: "9", KillMode: "control-group", SendSIGKILL: "yes", ActiveState: active,
+          MainPID: active === "active" ? (legacy ? "2001" : "2002") : "0",
+          InvocationID: active === "active" ? (legacy ? "a" : "b").repeat(32) : "",
+          ControlGroup: active === "active" ? groupFor(unit) : "", Slice: "app.slice",
+        };
+        if (!(key in values)) throw new Error("unexpected service property " + key);
+        return values[key];
+      },
+      processGroup: pid => groupFor(pid === 2001 ? "gateweft.service" : "pontivus-order.service"),
+      groupMembers: group => {
+        const legacy = group === groupFor("gateweft.service");
+        const active = legacy ? legacyActivity : activity;
+        return active === "active" || fixture.custodyFault === "undrained-group" ? [legacy ? 2001 : 2002] : [];
+      },
+    };
     const databasePath = path.join(fixture.stateRoot, "order.sqlite3");
     const { Database } = await import("bun:sqlite");
     const databaseSuffixes = ["", "-wal", "-shm"];
@@ -714,6 +743,17 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
       }
     }
     const originalNamespace = readDatabaseNamespace();
+    // For state-only history fixtures, explicitly model a previously
+    // drained Order invocation rather than granting unmarked-state admission.
+    if (!fs.existsSync(unitPath) && !fs.existsSync(legacyUnit) &&
+        fixture.custodyFault !== "unmarked-state" && !fs.existsSync(custodyPath) &&
+        fs.existsSync(fixture.stateRoot) && fs.readdirSync(fixture.stateRoot).some(name => name !== "order.lock")) {
+      fs.writeFileSync(custodyPath, JSON.stringify({
+        version: 1, state: "DRAINED", stateRoot: fixture.stateRoot,
+        bootId: fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
+        mode: "FOREGROUND", pid: process.pid,
+      }) + "\\n", { mode: 0o600 });
+    }
     const originalDatabase = readBytes(databasePath);
     const originalConfig = readBytes(configPath);
     const originalConfigIdentity = readIdentity(configPath);
@@ -802,6 +842,17 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
             readBytes(unitPath) === expectedUnit && readBytes(launcher) === expectedLauncher &&
             readBytes(path.join(installRoot, "app/src/cli.ts")) === readBytes(path.join(sourceRoot, "src/cli.ts"));
           if (prior === candidate) throw new Error("restart deployment identity is ambiguous");
+          if (candidate) {
+            const record = JSON.parse(fs.readFileSync(custodyPath, "utf8"));
+            const lock = fs.openSync(path.join(fixture.stateRoot, "order.lock"), fs.constants.O_RDWR);
+            try {
+              const probe = originalSpawn(["flock", "-x", "-n", "-E", "75", "3"], { stdio: ["ignore", "ignore", "ignore", lock] });
+              custodyObservations.push({ deployment: "candidate", state: record.state, root: record.stateRoot, released: probe.exitCode === 0 });
+              if (record.state !== "DRAINED" || record.stateRoot !== fixture.stateRoot || probe.exitCode !== 0) {
+                throw new Error("installer did not settle the state-root handoff before daemon activation");
+              }
+            } finally { fs.closeSync(lock); }
+          }
           restartObservations.push({
             deployment: prior ? "prior" : "candidate",
             databaseMatchesOriginal: readBytes(databasePath) === originalDatabase,
@@ -1195,12 +1246,13 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
             if (fixture.manifestFault === "unlink-replacement") fs.writeFileSync(target, "unexpected replacement after unlink");
           },
         };
-        await installer.runInstaller({ sourceRoot, sourceCommit }, process.env, question, rename, remove, databaseEffects, configEffects, writeMarker, manifestEffects);
+        await installer.runInstaller({ sourceRoot, sourceCommit }, process.env, question, rename, remove, databaseEffects, configEffects, writeMarker, manifestEffects, serviceEffects);
       } finally { process.getuid = actualGetuid; }
     } catch (error) { failure = String(error); }
     if (walFixtureFailure !== null) throw new Error("SQLite fixture infrastructure failure: " + walFixtureFailure);
     console.log("ORDER_TRANSACTION_RESULT " + JSON.stringify({
-      failure, prompts, events, restartObservations, activity, enablement, legacyActivity, sourceCommit,
+      failure, prompts, events, restartObservations, custodyObservations, activity, enablement, legacyActivity, sourceCommit,
+      custodyRecord: fs.existsSync(custodyPath) ? JSON.parse(fs.readFileSync(custodyPath, "utf8")) : null,
       marker: fs.lstatSync(marker, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(marker, "utf8") : null,
       config: (() => { try { const bytes = readBytes(configPath); return bytes === null ? null : JSON.parse(Buffer.from(bytes, "base64").toString("utf8")); } catch { return null; } })(),
       app: fs.existsSync(installRoot), launcher: fs.existsSync(launcher), unit: fs.existsSync(unitPath),
@@ -1257,6 +1309,9 @@ const nativeV2Predecessor = (
   return { repositoryNativeV2: { root, activeExecution: false } };
 };
 
+const priorLauncherSource = (stateRoot: string): string =>
+  "#!/bin/sh\nexport PONTIVUS_ORDER_STATE_ROOT='" + stateRoot.replaceAll("'", "'\"'\"'") + "'\n# old launcher\n";
+
 const createPriorDeployment = (fixture: ReturnType<typeof transactionFixture>): void => {
   const root = join(fixture.home, ".local/share/pontivus-order");
   const launcher = join(fixture.home, ".local/bin/order");
@@ -1269,7 +1324,7 @@ const createPriorDeployment = (fixture: ReturnType<typeof transactionFixture>): 
   writeFileSync(join(root, "app/src/cli.ts"), "old application");
   writeFileSync(join(root, "app/dist/index.html"), "old browser");
   writeFileSync(join(root, "runtime/bun/bin/bun"), "old runtime", { mode: 0o755 });
-  writeFileSync(launcher, "old launcher", { mode: 0o755 });
+  writeFileSync(launcher, priorLauncherSource(fixture.stateRoot), { mode: 0o755 });
   writeFileSync(unit, "old unit", { mode: 0o644 });
   writeFileSync(join(fixture.stateRoot, "config.json"),
     ' { "version": 4, "model": null, "repositoryRoots": [], "referenceRoots": [] }\n', { mode: 0o600 });
@@ -1283,6 +1338,7 @@ const createPredecessorDeployment = (fixture: ReturnType<typeof transactionFixtu
   renameSync(join(fixture.home, ".local/share/pontivus-order"), root);
   renameSync(fixture.stateRoot, state);
   renameSync(join(fixture.home, ".local/bin/order"), join(fixture.home, ".local/bin/gateweft"));
+  writeFileSync(join(fixture.home, ".local/bin/gateweft"), priorLauncherSource(state), { mode: 0o755 });
   renameSync(join(fixture.home, ".config/systemd/user/pontivus-order.service"),
     join(fixture.home, ".config/systemd/user/gateweft.service"));
   if (withDatabase) {
@@ -1292,6 +1348,35 @@ const createPredecessorDeployment = (fixture: ReturnType<typeof transactionFixtu
 };
 
 describe("actual IA25 installer transaction", () => {
+  it("UAT custody installs and upgrades only after an exclusive drained handoff", () => {
+    const fixture = transactionFixture();
+    createPriorDeployment(fixture);
+    const original = readFileSync(join(fixture.stateRoot, "config.json"), "utf8");
+    const installed = runInstallerTransaction({ ...fixture, establishedHistory: "yes", readiness: { ready: true, blockers: [] } });
+    expect(installed.failure).toBeNull();
+    expect(installed.configBytes).toBe(Buffer.from(original).toString("base64"));
+    expect(installed.custodyObservations).toEqual([
+      { deployment: "candidate", state: "DRAINED", root: fixture.stateRoot, released: true },
+    ]);
+    expect(installed.marker).toBe(installed.sourceCommit + "\n");
+    expect(installed.custodyRecord.state).toBe("DRAINED");
+  });
+
+  it.each(["foreign-unit", "undrained-group", "unmarked-state"] as const)(
+    "UAT custody refuses installation without predecessor settlement: %s", custodyFault => {
+      const fixture = transactionFixture();
+      if (custodyFault === "unmarked-state") {
+        writeFileSync(join(fixture.stateRoot, "config.json"), '{"version":4,"model":null,"repositoryRoots":[],"referenceRoots":[]}\n', { mode: 0o600 });
+      } else createPriorDeployment(fixture);
+      const original = readFileSync(join(fixture.stateRoot, "config.json"));
+      const outcome = runInstallerTransaction({ ...fixture, custodyFault, establishedHistory: "yes", readiness: { ready: true, blockers: [] } });
+      expect(outcome.failure).toContain(custodyFault === "foreign-unit" ? "selected unit" :
+        custodyFault === "undrained-group" ? "unproved processes" : "unmarked state-root footprint");
+      expect(outcome.restartObservations).toEqual([]);
+      expect(readFileSync(join(fixture.stateRoot, "config.json"))).toEqual(original);
+      expect(outcome.marker).toBe(custodyFault === "unmarked-state" ? null : "b".repeat(40) + "\n");
+    });
+
   it.each(["predecessor-app", "predecessor-state", "predecessor-db", "predecessor-wal", "predecessor-shm", "staging"] as const)(
     "compensates exact predecessor paths after %s failure", failure => {
       const fixture = transactionFixture();
@@ -1342,7 +1427,7 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.failure).toContain("injected rename failure: " + failRename);
       expect(outcome.marker).toBe("b".repeat(40) + "\n");
       expect(readFileSync(join(root, "app/src/cli.ts"), "utf8")).toBe("old application");
-      expect(readFileSync(launcher, "utf8")).toBe("old launcher");
+      expect(readFileSync(launcher, "utf8")).toBe(priorLauncherSource(fixture.stateRoot));
       expect(readFileSync(unit, "utf8")).toBe("old unit");
       expect(readFileSync(join(fixture.stateRoot, "config.json"))).toEqual(originalConfig);
       expect(outcome.activity).toBe("active");
@@ -1622,7 +1707,7 @@ describe("actual IA25 installer transaction", () => {
           join(fixture.home, ".local/share", outcome.appBackups.find((name: string) => !name.endsWith(".external-original")));
         expect(readFileSync(join(changed, "external"), "utf8")).toBe("external application");
         expect(existsSync(changed + ".external-original")).toBe(true);
-        expect(readFileSync(launcher, "utf8")).toBe("old launcher");
+        expect(readFileSync(launcher, "utf8")).toBe(priorLauncherSource(fixture.stateRoot));
       } else {
         const changed = deploymentDrift === "launcher" ? launcher :
           join(fixture.home, ".local/bin", outcome.launcherBackups.find((name: string) => !name.endsWith(".external-original")));
@@ -1800,7 +1885,8 @@ describe("actual IA25 installer transaction", () => {
       expect(stopped.stdout).not.toContain("Order installed successfully.");
       const retried = runInstallerTransaction({ ...fixture, establishedHistory: "yes",
         readiness: { ready: false, blockers: ["MODEL_INVALID"] } });
-      expect(retried.failure).toContain("MODEL_INVALID");
+      expect(retried.failure).toContain(interruptAt === "app-activation"
+        ? "unproved same-boot owner" : "MODEL_INVALID");
       expect(retried.prompts.some((prompt: string) => prompt.startsWith("Did installation"))).toBe(false);
       expect(retried.stdout).not.toContain("Order updated successfully.");
     });
@@ -1820,7 +1906,7 @@ describe("actual IA25 installer transaction", () => {
       expect(retried.appBackups).toHaveLength(1);
       expect(retried.launcherBackups).toHaveLength(1);
       expect(readFileSync(join(fixture.home, ".local/share", retried.appBackups[0], "SOURCE_COMMIT"), "utf8")).toBe("b".repeat(40) + "\n");
-      expect(readFileSync(join(fixture.home, ".local/bin", retried.launcherBackups[0]), "utf8")).toBe("old launcher");
+      expect(readFileSync(join(fixture.home, ".local/bin", retried.launcherBackups[0]), "utf8")).toBe(priorLauncherSource(fixture.stateRoot));
       expect(retried.events.some((event: { command: string[] }) => event.command[0] === "stop")).toBe(false);
     });
 

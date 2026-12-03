@@ -258,7 +258,7 @@ const controlGroupMembers = (group: string): readonly number[] => {
 
 const serviceContainmentEffects: ServiceContainmentEffects = {
   property: (unit, property, cwd, environment) => {
-    const result = Bun.spawnSync(["systemctl", "--user", "show", "--property=" + property, "--value", unit], {
+    const result = Bun.spawnSync(["systemctl", "--user", "show", "--property=" + property, "--value", "--", unit], {
       cwd, env: { ...environment }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
     });
     if (result.exitCode !== 0) throw new TypeError("cannot observe systemd " + unit + " " + property);
