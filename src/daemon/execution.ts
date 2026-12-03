@@ -731,7 +731,7 @@ export const executeMutatingRun = async (
           const selectedModel = retainedModelForExecutionTurn(
             runtime, run, workItem, approval.id, context);
           return createInvocationEvidenceSink(
-            runtime, run, triggeringEvent.id, binding, selectedModel);
+            runtime, run, approval.id, triggeringEvent.id, binding, selectedModel);
         })(),
         () => assertExecutionTransportOwner(runtime, run, approval.id, active),
       );
@@ -1064,7 +1064,7 @@ export const executeReviewerRun = async (
         if (binding === null) return undefined;
         const selectedModel = retainedModelForExecutionTurn(
           runtime, run, workItem, approval.id, context);
-        return createInvocationEvidenceSink(runtime, run, v3.id, binding, selectedModel);
+        return createInvocationEvidenceSink(runtime, run, approval.id, v3.id, binding, selectedModel);
       })(),
       () => assertExecutionTransportOwner(runtime, run, approval.id, active),
     );

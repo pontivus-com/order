@@ -43,6 +43,8 @@ import {
 } from "../core/agent-instructions.ts";
 import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 import {
+  formatRepairPromptId,
+  openCodePromptId,
   stopOpenCodeServer,
   type ProviderInvocationCapture,
 } from "../shell/opencode.ts";
@@ -591,20 +593,14 @@ export const resolveRetainedModelForRun = (
 const assertProviderBindingRoot = (
   runtime: CoordinatorRuntime,
   run: Run,
+  approvalId: ApprovalId | null,
   binding: Readonly<{ ref: EvidenceRef; rootRunId: RunId }>,
 ): void => {
-  const root = getRun(runtime, binding.rootRunId);
-  if (
-    root.workItemId !== run.workItemId ||
-    root.executionTaskId !== run.executionTaskId ||
-    root.baselineCommit !== run.baselineCommit
-  ) {
-    throw new TypeError("provider evidence binding root belongs to another causal chain");
+  const retained = instructionBindingEvidenceForRun(runtime, run);
+  if (retained === null || canonicalJson(retained) !== canonicalJson(binding)) {
+    throw new TypeError("provider evidence does not identify the Run's retained binding");
   }
-  const rootRef = evidenceRefAtPath(runtime, root.id, INSTRUCTION_BINDING_PATH);
-  if (rootRef === null || canonicalJson(rootRef) !== canonicalJson(binding.ref)) {
-    throw new TypeError("provider evidence binding does not resolve to retained root evidence");
-  }
+  readInstructionBindingRoot(runtime, run, approvalId);
 };
 
 type CapturedModelSelection = Readonly<{
@@ -675,21 +671,40 @@ export const readRunModelSelection = (
 export const createInvocationEvidenceSink = (
   runtime: CoordinatorRuntime,
   run: Run,
+  approvalId: ApprovalId | null,
   triggeringRunEventId: RunEventId,
   binding: Readonly<{ ref: EvidenceRef; rootRunId: RunId }>,
   selectedModel: RetainedModelSelection | null = null,
 ): ProviderInvocationCapture => {
-  const preparedDigests = new Map<string, Sha256>();
-  const submittedPrompts = new Set<string>();
-  assertProviderBindingRoot(runtime, run, binding);
-  const expectedProviderSessionId = run.providerSessionId;
+  const preparedRefs = new Map<string, EvidenceRef>();
+  const submittedPrompts = new Map<string, "CONFIRMED" | "UNCONFIRMED">();
+  assertProviderBindingRoot(runtime, run, approvalId, binding);
+  const current = getRun(runtime, run.id);
+  const trigger = getRunEvent(runtime, triggeringRunEventId);
+  if (trigger.runId !== run.id || current.contextHash !== run.contextHash ||
+      current.workItemId !== run.workItemId || current.executionTaskId !== run.executionTaskId ||
+      current.baselineCommit !== run.baselineCommit || current.role !== run.role ||
+      current.stage !== run.stage) {
+    throw new TypeError("provider evidence trigger or context is not owned by the Run");
+  }
+  const expectedProviderSessionId = current.providerSessionId;
+  if (expectedProviderSessionId === null) {
+    throw new TypeError("provider evidence requires an admitted Run session");
+  }
+  const productivePromptId = openCodePromptId(run, triggeringRunEventId);
+  const repairPromptId = formatRepairPromptId(productivePromptId);
   const assertCaptureBinding = (event: Parameters<ProviderInvocationCapture>[0]): void => {
-    if (
-      expectedProviderSessionId !== null &&
-      event.phase === "PREPARED" &&
-      event.providerSessionId !== expectedProviderSessionId
-    ) {
+    if (event.phase === "PREPARED" && event.providerSessionId !== expectedProviderSessionId) {
       throw new TypeError("provider evidence session is not owned by the Run");
+    }
+    if (event.phase === "PREPARED") {
+      const expectedPromptId = event.kind === "PRODUCTIVE" ? productivePromptId : repairPromptId;
+      if (event.promptId !== expectedPromptId) {
+        throw new TypeError("provider evidence prompt does not identify the exact Run turn");
+      }
+      if (event.kind === "FORMAT_REPAIR" && submittedPrompts.get(productivePromptId) !== "CONFIRMED") {
+        throw new TypeError("format repair has no confirmed productive request");
+      }
     }
     assertCapturedModel(event, selectedModel);
     if (event.phase === "PREPARED" && selectedModel !== null &&
@@ -705,7 +720,7 @@ export const createInvocationEvidenceSink = (
   return async (event) => {
     assertCaptureBinding(event);
     if (event.phase === "PREPARED") {
-      if (preparedDigests.has(event.promptId)) {
+      if (preparedRefs.has(event.promptId)) {
         throw new TypeError("provider request was prepared more than once");
       }
       const root = `provider/${event.promptId}`;
@@ -736,26 +751,28 @@ export const createInvocationEvidenceSink = (
         new TextEncoder().encode(canonicalJson(prepared) + "\n"),
         "application/json",
       );
-      preparedDigests.set(event.promptId, preparedRef.sha256);
+      preparedRefs.set(event.promptId, preparedRef);
       appendRunEvent(runtime, run.id, {
         tag: "PROVIDER_DIAGNOSTICS_RECORDED",
         evidence: [request, preparedRef],
       });
       return;
     }
-    const preparedSha256 = preparedDigests.get(event.promptId);
-    if (preparedSha256 === undefined) {
+    const preparedRef = preparedRefs.get(event.promptId);
+    if (preparedRef === undefined) {
       throw new TypeError("provider submission has no prepared request evidence: " + event.promptId);
     }
     if (submittedPrompts.has(event.promptId)) {
       throw new TypeError("provider request submission was recorded more than once");
     }
+    const prepared = parseStrictJson(readEvidenceRef(runtime, run.id, preparedRef), ProviderPreparedRequestSchema);
+    readEvidenceRef(runtime, run.id, prepared.request);
     const submission = ProviderSubmissionSchema.parse({
       version: 2,
       runId: run.id,
       promptId: event.promptId,
       status: event.phase,
-      preparedSha256,
+      preparedSha256: preparedRef.sha256,
     });
     const path = event.phase === "CONFIRMED"
       ? `provider/${event.promptId}/submitted.json`
@@ -771,7 +788,7 @@ export const createInvocationEvidenceSink = (
       tag: "PROVIDER_DIAGNOSTICS_RECORDED",
       evidence: [ref],
     });
-    submittedPrompts.add(event.promptId);
+    submittedPrompts.set(event.promptId, event.phase);
   };
 };
 

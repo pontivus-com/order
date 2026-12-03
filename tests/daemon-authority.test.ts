@@ -88,6 +88,7 @@ describe("daemon control plane", () => {
       const repo = await import("./src/shell/repository.ts");
       const shell = await import("./src/shell/runtime.ts");
       const contracts = await import("./src/core/contracts.ts");
+      const opencode = await import("./src/shell/opencode.ts");
       const root = ${JSON.stringify(repository)};
       const stateRoot = ${JSON.stringify(state)};
       const model = { providerID: "opencode", id: "glm-5.3-flash-free" };
@@ -118,35 +119,58 @@ describe("daemon control plane", () => {
             prompt:{id:"fixture",sha256:shell.sha256Text(markdown),markdown},skills:[]}],
         });
         const selected = {model,origin:"ASSIGNMENT"};
-        const capture = runs.createInvocationEvidenceSink(runtime,run,started.id,{ref:binding,rootRunId:run.id},selected);
-        const event = {phase:"PREPARED",promptId:"msg_fixture",kind:"PRODUCTIVE",providerSessionId:"ses_fixture",
+        const owner = {ref:binding,rootRunId:run.id};
+        const refused = async action => { try { await action(); return false; } catch { return true; } };
+        const noSession = await refused(()=>runs.createInvocationEvidenceSink(runtime,run,null,started.id,owner,selected));
+        runs.updateRun(runtime,run.id,{providerSessionId:"ses_fixture"});
+        const capture = runs.createInvocationEvidenceSink(runtime,run,null,started.id,owner,selected);
+        const promptId = opencode.openCodePromptId(run,started.id);
+        const event = {phase:"PREPARED",promptId,kind:"PRODUCTIVE",providerSessionId:"ses_fixture",
           text:"Exact productive request",model,modelOrigin:"ASSIGNMENT",admittedModel:model};
         const before = runs.listRunEvents(runtime,run.id).length;
-        let mismatchRejected = false;
-        try { await capture({...event,admittedModel:{...model,id:"wrong-model"}}); }
-        catch { mismatchRejected = true; }
+        const mismatchRejected = await refused(()=>capture({...event,admittedModel:{...model,id:"wrong-model"}}));
+        const wrongSession = await refused(()=>capture({...event,providerSessionId:"foreign"}));
+        const wrongPrompt = await refused(()=>capture({...event,promptId:"foreign"}));
+        const prematureRepair = await refused(()=>capture({...event,kind:"FORMAT_REPAIR",promptId:opencode.formatRepairPromptId(promptId)}));
+        const wrongApproval = await refused(()=>runs.createInvocationEvidenceSink(runtime,run,"approval_11111111-1111-4111-8111-111111111111",started.id,owner,selected));
+        const wrongBinding = await refused(()=>runs.createInvocationEvidenceSink(runtime,run,null,started.id,{...owner,ref:{...binding,sha256:"sha256:"+"f".repeat(64)}},selected));
         const unchanged = runs.listRunEvents(runtime,run.id).length === before;
         await capture(event);
         await capture({phase:"CONFIRMED",promptId:event.promptId,model,modelOrigin:"ASSIGNMENT"});
+        const repairId = opencode.formatRepairPromptId(promptId);
+        await capture({...event,kind:"FORMAT_REPAIR",promptId:repairId,text:"Exact repair request"});
+        await capture({phase:"CONFIRMED",promptId:repairId,model,modelOrigin:"ASSIGNMENT"});
         const refs = runs.listRunEvents(runtime,run.id).flatMap(e=>runs.evidenceRefsInPayload(e.event));
-        const preparedRef = refs.find(ref=>ref.relativePath==="provider/msg_fixture/prepared.json");
-        const submissionRef = refs.find(ref=>ref.relativePath==="provider/msg_fixture/submitted.json");
+        const preparedRef = refs.find(ref=>ref.relativePath==="provider/"+promptId+"/prepared.json");
+        const submissionRef = refs.find(ref=>ref.relativePath==="provider/"+promptId+"/submitted.json");
         const read = ref=>JSON.parse(new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,ref)));
         const prepared = contracts.ProviderPreparedRequestSchema.parse(read(preparedRef));
         const submission = contracts.ProviderSubmissionSchema.parse(read(submissionRef));
+        const repairRef = refs.find(ref=>ref.relativePath==="provider/"+repairId+"/prepared.json");
+        const repair = contracts.ProviderPreparedRequestSchema.parse(read(repairRef));
+        const repairSubmission = contracts.ProviderSubmissionSchema.parse(read(refs.find(ref=>ref.relativePath==="provider/"+repairId+"/submitted.json")));
+        const repairLinked = repair.kind==="FORMAT_REPAIR" && repair.triggeringRunEventId===started.id &&
+          repair.providerSessionId==="ses_fixture" && repairSubmission.preparedSha256===repairRef.sha256 &&
+          new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,repair.request))==="Exact repair request";
         const {admittedModel,...v1Fields} = prepared;
         const historical = contracts.ProviderPreparedRequestSchema.safeParse({...v1Fields,version:1}).success;
         const badV2 = contracts.ProviderPreparedRequestSchema.safeParse({...prepared,admittedModel:{...model,id:"wrong-model"}}).success;
         const duplicateSelection = contracts.ProviderSubmissionSchema.safeParse({...submission,model,modelOrigin:"ASSIGNMENT"}).success;
         console.log(JSON.stringify({
-          mismatchRejected,unchanged,prepared,submission,
+          mismatchRejected,noSession,wrongSession,wrongPrompt,prematureRepair,wrongApproval,wrongBinding,unchanged,prepared,submission,
           preparedSha:preparedRef.sha256,
           request:new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,prepared.request)),
-          historical,badV2,duplicateSelection,
+          historical,badV2,duplicateSelection,repairLinked,
         }));
       } finally { database.close(); }
     `) as {
       mismatchRejected: boolean;
+      noSession: boolean;
+      wrongSession: boolean;
+      wrongPrompt: boolean;
+      prematureRepair: boolean;
+      wrongApproval: boolean;
+      wrongBinding: boolean;
       unchanged: boolean;
       prepared: { version: number; model: unknown; modelOrigin: string; admittedModel: unknown };
       submission: Record<string, unknown>;
@@ -155,8 +179,15 @@ describe("daemon control plane", () => {
       historical: boolean;
       badV2: boolean;
       duplicateSelection: boolean;
+      repairLinked: boolean;
     };
     expect(output.mismatchRejected).toBe(true);
+    expect(output.noSession).toBe(true);
+    expect(output.wrongSession).toBe(true);
+    expect(output.wrongPrompt).toBe(true);
+    expect(output.prematureRepair).toBe(true);
+    expect(output.wrongApproval).toBe(true);
+    expect(output.wrongBinding).toBe(true);
     expect(output.unchanged).toBe(true);
     const model = { providerID: "opencode", id: "glm-5.3-flash-free" };
     expect(output.prepared).toMatchObject({ version: 2, model, modelOrigin: "ASSIGNMENT", admittedModel: model });
@@ -167,6 +198,7 @@ describe("daemon control plane", () => {
     expect(output.historical).toBe(true);
     expect(output.badV2).toBe(false);
     expect(output.duplicateSelection).toBe(false);
+    expect(output.repairLinked).toBe(true);
   });
 
   it("projects retained model readiness by explicit STAGE continuation, not null task identity", () => {

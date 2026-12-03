@@ -1151,7 +1151,7 @@ export const runStageTurn = async (
           role: "STAGE",
           qa: false,
         });
-        return createInvocationEvidenceSink(runtime, run, triggeringEventId, binding, selectedModel);
+        return createInvocationEvidenceSink(runtime, run, null, triggeringEventId, binding, selectedModel);
       })(),
       () => {
         const current = getRun(runtime, run.id);

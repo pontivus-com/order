@@ -1354,7 +1354,7 @@ export const openCodePromptId = (
     }),
   );
 
-const formatRepairPromptId = (productivePromptId: string): string =>
+export const formatRepairPromptId = (productivePromptId: string): string =>
   "msg_" +
   sha256TextHex(canonicalJson({ kind: "FORMAT_REPAIR", productivePromptId }));
 
