@@ -993,19 +993,18 @@ export const runStageTurn = async (
     const workItem = getWorkItem(runtime, run.workItemId);
     let active = runtime.activeProviders.get(run.id);
     if (active === undefined) {
-      // D06.2/D06.3: governed chains admit only the model retained at binding;
-      // legacy chains (no governed selection) keep the D05.3 configured model.
+      // D06.2/D06.3: admit the retained model or exact legacy proof, never the live default.
       const retainedModel = resolveRetainedModelForRun(runtime, run, null, {
         kind: workItemKindForSchema(workItem.schemaId),
         stage: run.stage,
         role: "STAGE",
         qa: false,
       });
-      const configuredModel = retainedModel?.model ?? runtime.config.model;
+      const configuredModel = retainedModel?.model ?? null;
       if (configuredModel === null) {
         throw productiveInvocationFailure(
-          "ENVIRONMENT_BLOCKED",
-          new TypeError("a configured OpenCode model is required for productive stage work"),
+          "PRECONDITION_FAILED",
+          new TypeError("a proved retained model is required for productive stage work"),
         );
       }
       let workspace: string;
@@ -1543,7 +1542,9 @@ const startStageRunUnlocked = async (
         const method = resolveBoundInstructionMethod(runtime, predecessor, null, stageKey);
         const model = resolveRetainedModelForRun(runtime, predecessor, null, stageKey);
         if (model === null) throw new TypeError("linked stage predecessor has no proved retained model");
-        return {configurationSha256:retainedBinding.configurationSha256, boundMethod:method};
+        if (model.origin === "LEGACY_DEFAULT") throw new TypeError("linked STAGE cannot inherit a new legacy default");
+        return {configurationSha256:retainedBinding.configurationSha256,
+          boundMethod:{...method, model:model.model, modelOrigin:model.origin}};
       })()
     : (() => {
         const instructions = readAgentInstructionsState(runtime.stateRoot);

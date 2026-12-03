@@ -105,6 +105,8 @@ import {
   persistRunFailure,
   runFailurePayload,
   findTaskInstructionBindingRoot,
+  legacyReferenceSelection,
+  readInstructionBindingRoot,
   getRun,
   getRunEvent,
   hasInstructionBinding,
@@ -564,8 +566,7 @@ export const startProviderForExecutionRun = async (
   workspace: string,
   protectedPaths: readonly RepositoryPath[] = [],
 ): Promise<ActiveProvider> => {
-  // D06.2/D06.3: governed chains admit only the model retained at binding;
-  // legacy chains (no governed selection) keep the D05.3 configured model.
+  // D06.2/D06.3: admit the retained model or exact legacy proof, never the live default.
   const workItem = getWorkItem(runtime, run.workItemId);
   const approvalId = task.approvalId;
   if (!runAcceptsFinalization(runtime, run.id, approvalId) || runtime.schedulerStopped ||
@@ -577,11 +578,11 @@ export const startProviderForExecutionRun = async (
     role: run.role as Exclude<RunRole, "STAGE">,
     qa: context.qa !== undefined,
   });
-  const configuredModel = retainedModel?.model ?? runtime.config.model;
+  const configuredModel = retainedModel?.model ?? null;
   if (configuredModel === null) {
     throw productiveInvocationFailure(
-      "ENVIRONMENT_BLOCKED",
-      new TypeError("a configured OpenCode model is required for productive execution work"),
+      "PRECONDITION_FAILED",
+      new TypeError("a proved retained model is required for productive execution work"),
     );
   }
   const admission = await admitProductiveOpenCode(
@@ -1294,6 +1295,16 @@ const bindInstructionMethodsForExecutionRun = (
   const kind = workItemKindForSchema(workItem.schemaId);
   const role = run.role as Exclude<RunRole, "STAGE">;
   if (root !== null) {
+    const retained = readInstructionBindingRoot(runtime, root.root, approval.id);
+    const key = {kind, stage: "EXECUTION" as const, role, qa};
+    const method = retained.methods.find(candidate => candidate.kind === kind &&
+      candidate.stage === key.stage && candidate.role === role && candidate.qa === qa);
+    if (method === undefined) throw new TypeError("retained root has no admitted role method");
+    const qaHistory = loadCandidateReviewEvents(runtime.database, approval.id);
+    const events = history.flatMap(candidate => listRunEvents(runtime, candidate.id));
+    const prior = history.filter(candidate => candidate.role === role &&
+      (qaHistory.length !== 0 && linkedSubmission(candidate, history, events, qaHistory) !== null) === qa);
+    const legacy = method.model === undefined ? legacyReferenceSelection(runtime, approval.id, key, prior) : undefined;
     recordInstructionBindingReference(runtime, run, {
       workItemId: workItem.id,
       approvalId: approval.id,
@@ -1304,7 +1315,7 @@ const bindInstructionMethodsForExecutionRun = (
       stage: "EXECUTION",
       role,
       qa,
-    });
+    }, legacy);
     return;
   }
   const instructions = readAgentInstructionsState(runtime.stateRoot);

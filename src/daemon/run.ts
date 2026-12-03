@@ -13,7 +13,10 @@ import {
   InstructionBindingReferenceSchema,
   type InstructionMethod,
   type InstructionStage,
+  type InstructionModelOrigin,
+  ModelSelectionOriginSchema,
   type ModelSelectionOrigin,
+  OpenCodeModelRefSchema,
   type OpenCodeModelRef,
   ProviderDiagnosticRecordSchema,
   type ProviderDiagnosticRecord,
@@ -311,7 +314,7 @@ const isModelRef = (value: unknown): value is OpenCodeModelRef =>
   (value as { id: string }).id.length > 0;
 
 const isModelOrigin = (value: unknown): value is ModelSelectionOrigin =>
-  value === "INHERITED" || value === "ASSIGNMENT";
+  ModelSelectionOriginSchema.safeParse(value).success;
 
 /**
  * D06.2 fail-closed guard. Chains bound before model selection (and legacy
@@ -360,12 +363,14 @@ export const recordInstructionBinding = (
 export const recordInstructionBindingReference = (
   runtime: CoordinatorRuntime,
   run: Run,
-  value: Omit<InstructionBindingReference, "version" | "runId">,
+  value: Omit<Extract<InstructionBindingReference, {version: 1}>, "version" | "runId">,
+  legacy?: Readonly<{model: OpenCodeModelRef; modelOrigin: "LEGACY_PROVEN" | "LEGACY_DEFAULT"}>,
 ): EvidenceRef => {
   const reference = InstructionBindingReferenceSchema.parse({
-    version: 1,
+    version: legacy === undefined ? 1 : 2,
     runId: run.id,
     ...value,
+    ...legacy,
   });
   if (
     reference.runId !== run.id ||
@@ -385,6 +390,12 @@ export const recordInstructionBindingReference = (
   const rootRef = evidenceRefAtPath(runtime, root.id, INSTRUCTION_BINDING_PATH);
   if (rootRef === null || canonicalJson(rootRef) !== canonicalJson(reference.binding)) {
     throw new TypeError("retained instruction binding reference does not resolve to its root evidence");
+  }
+  const rootBinding = readInstructionBindingRoot(runtime, root, reference.approvalId);
+  const method = findBoundInstructionMethod(rootBinding.methods, reference);
+  if (reference.role !== run.role || reference.stage !== run.stage ||
+      (reference.version === 2) !== (method.model === undefined)) {
+    throw new TypeError("retained instruction reference version or method does not match root");
   }
   const ref = writeRunEvidence(
     runtime,
@@ -428,6 +439,9 @@ export const readInstructionBindingRoot = (
 ): InstructionBinding => {
   const direct = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_PATH);
   if (direct !== null) {
+    if (evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH) !== null) {
+      throw new TypeError("Run has both a root binding and a binding reference");
+    }
     const binding = parseStrictJson(
       readEvidenceRef(runtime, run.id, direct),
       InstructionBindingSchema,
@@ -468,6 +482,11 @@ export const readInstructionBindingRoot = (
   const binding = parseStrictJson(readEvidenceRef(runtime, root.id, rootRef), InstructionBindingSchema);
   assertRootBindingIdentity(binding, root, approvalId);
   validateRetainedModels(binding);
+  const method = findBoundInstructionMethod(binding.methods, reference);
+  if (reference.role !== run.role || reference.stage !== run.stage ||
+      (reference.version === 2 && method.model !== undefined)) {
+    throw new TypeError("retained reference does not identify the admitted Run method");
+  }
   return binding;
 };
 
@@ -541,53 +560,97 @@ export const instructionBindingEvidenceForRun = (
   return { ref: reference.binding, rootRunId: reference.rootRunId };
 };
 
-/**
- * D06.2/D06.3: read only the retained model selection for one Run/turn. A
- * `null` result is admitted only for a legacy chain that carries no governed
- * selection; a governed chain with missing, ambiguous or corrupt selection
- * fails closed before any provider effect.
- */
+/** Recover actual model evidence from the exact legacy Run, never current settings. */
+const proveLegacyRunModel = (
+  runtime: CoordinatorRuntime, run: Run,
+  binding: Readonly<{ref: EvidenceRef; rootRunId: RunId}>,
+): OpenCodeModelRef => {
+  const events = listRunEvents(runtime, run.id);
+  const productiveIds = new Set(events.map(event => openCodePromptId(run, event.id)));
+  const claims: OpenCodeModelRef[] = [];
+  const refs = events.flatMap(event => evidenceRefsInPayload(event.event));
+  const preparedSessions = new Map<string, string>();
+  for (const path of new Set(refs.map(ref => ref.relativePath))) {
+    if (!/^provider\/[^/]+\/prepared\.json$/.test(path)) continue;
+    const ref = evidenceRefAtPath(runtime, run.id, path)!;
+    const prepared = parseStrictJson(readEvidenceRef(runtime, run.id, ref), ProviderPreparedRequestSchema);
+    const productiveId = openCodePromptId(run, prepared.triggeringRunEventId);
+    if (prepared.runId !== run.id || prepared.rootRunId !== binding.rootRunId ||
+        prepared.bindingSha256 !== binding.ref.sha256 || !productiveIds.has(productiveId) ||
+        path !== "provider/" + prepared.promptId + "/prepared.json" ||
+        prepared.promptId !== (prepared.kind === "PRODUCTIVE" ? productiveId : formatRepairPromptId(productiveId)) ||
+        prepared.request.relativePath !== "provider/" + prepared.promptId + "/request.txt") {
+      throw new TypeError("legacy prepared evidence has foreign Run or prompt lineage");
+    }
+    const request = evidenceRefAtPath(runtime, run.id, prepared.request.relativePath);
+    if (request === null || canonicalJson(request) !== canonicalJson(prepared.request)) {
+      throw new TypeError("legacy prepared request is not linked");
+    }
+    readEvidenceRef(runtime, run.id, request);
+    preparedSessions.set(prepared.promptId, prepared.providerSessionId);
+    if (prepared.version === 2) claims.push(prepared.admittedModel);
+  }
+  for (const path of new Set(refs.map(ref => ref.relativePath))) {
+    if (!/^provider\/[^/]+\/diagnostic\.json$/.test(path)) continue;
+    const ref = evidenceRefAtPath(runtime, run.id, path)!;
+    const diagnostic = parseStrictJson(readEvidenceRef(runtime, run.id, ref), ProviderDiagnosticRecordSchema);
+    if (path !== "provider/" + diagnostic.promptId + "/diagnostic.json" || !productiveIds.has(diagnostic.promptId)) {
+      throw new TypeError("legacy diagnostic has foreign prompt lineage");
+    }
+    if (diagnostic.outcome !== "SUCCEEDED" || diagnostic.failurePhase !== null) continue;
+    const session = preparedSessions.get(diagnostic.promptId) ?? run.providerSessionId;
+    if (session === null || diagnostic.providerSessionId !== session) {
+      throw new TypeError("legacy successful diagnostic has no exact session proof");
+    }
+    claims.push(OpenCodeModelRefSchema.parse({providerID: diagnostic.providerId, id: diagnostic.modelId}));
+  }
+  const first = claims[0];
+  if (first === undefined || claims.some(claim => canonicalJson(claim) !== canonicalJson(first))) {
+    throw new TypeError("legacy Run has no unique proved prior model");
+  }
+  return first;
+};
+
+/** D06.2/D06.3: resolve retained selection, or recover exact legacy Run proof. */
 export const resolveRetainedModelForRun = (
   runtime: CoordinatorRuntime,
   run: Run,
   approvalId: ApprovalId | null,
-  key: Readonly<{
-    kind: WorkItemKind;
-    stage: InstructionStage;
-    role: RunRole;
-    qa: boolean;
-  }>,
+  key: Readonly<{kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean}>,
 ): RetainedModelSelection | null => {
   if (!hasInstructionBinding(runtime, run)) return null;
-  const binding = readInstructionBindingRoot(runtime, run, approvalId);
+  const method = resolveBoundInstructionMethod(runtime, run, approvalId, key);
   const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
   if (referenceRef !== null) {
-    const reference = parseStrictJson(
-      readEvidenceRef(runtime, run.id, referenceRef),
-      InstructionBindingReferenceSchema,
-    );
-    if (
-      reference.kind !== key.kind || reference.stage !== key.stage ||
-      reference.role !== key.role || reference.qa !== key.qa
-    ) {
-      throw new TypeError("retained model selection reference has the wrong method key");
+    const reference = parseStrictJson(readEvidenceRef(runtime, run.id, referenceRef), InstructionBindingReferenceSchema);
+    if (reference.version === 2) return {model: reference.model, origin: reference.modelOrigin};
+  }
+  if (method.model !== undefined && method.modelOrigin !== undefined) {
+    return {model: method.model, origin: method.modelOrigin};
+  }
+  return {model: proveLegacyRunModel(runtime, run, instructionBindingEvidenceForRun(runtime, run)!), origin: "LEGACY_PROVEN"};
+};
+
+/** New reference to an unbound historical root: reuse actual prior admission, or the default for a new role only. */
+export const legacyReferenceSelection = (
+  runtime: CoordinatorRuntime,
+  approvalId: ApprovalId,
+  key: Readonly<{kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean}>,
+  history: readonly Run[],
+): Readonly<{model: OpenCodeModelRef; modelOrigin: "LEGACY_PROVEN" | "LEGACY_DEFAULT"}> => {
+  const claims = history.map(run => {
+    resolveBoundInstructionMethod(runtime, run, approvalId, key);
+    return proveLegacyRunModel(runtime, run, instructionBindingEvidenceForRun(runtime, run)!);
+  });
+  const first = claims[0];
+  if (first !== undefined) {
+    if (claims.some(claim => canonicalJson(claim) !== canonicalJson(first))) {
+      throw new TypeError("legacy role has conflicting model evidence");
     }
+    return {model: first, modelOrigin: "LEGACY_PROVEN"};
   }
-  const matching = binding.methods.filter((method) =>
-    method.kind === key.kind && method.stage === key.stage &&
-    method.role === key.role && method.qa === key.qa);
-  if (matching.length !== 1) {
-    throw new TypeError("retained model selection is ambiguous for the bound method key");
-  }
-  const selected = matching[0] as { model?: unknown; modelOrigin?: unknown };
-  if (selected.model === undefined && selected.modelOrigin === undefined) {
-    // Pre-F06 / legacy chain: no governed model claim exists to retain.
-    return null;
-  }
-  if (!isModelRef(selected.model) || !isModelOrigin(selected.modelOrigin)) {
-    throw new TypeError("retained model selection is corrupt");
-  }
-  return { model: selected.model, origin: selected.modelOrigin };
+  if (runtime.config.model === null) throw new TypeError("new legacy role requires centralized default");
+  return {model: runtime.config.model, modelOrigin: "LEGACY_DEFAULT"};
 };
 
 const assertProviderBindingRoot = (
@@ -648,11 +711,18 @@ export const readRunModelSelection = (
 }[] => {
   if (!hasInstructionBinding(runtime, run)) return [];
   const binding = readInstructionBindingRoot(runtime, run, approvalId);
-  return binding.methods.map((method) => {
-    const record = method as { model?: unknown; modelOrigin?: unknown };
-    const selected = isModelRef(record.model) && isModelOrigin(record.modelOrigin)
-      ? { model: record.model, origin: record.modelOrigin }
-      : null;
+  const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
+  const reference = referenceRef === null ? null :
+    parseStrictJson(readEvidenceRef(runtime, run.id, referenceRef), InstructionBindingReferenceSchema);
+  const methods = reference === null ? binding.methods.filter(method =>
+    method.stage === run.stage && method.role === run.role) : [findBoundInstructionMethod(binding.methods, reference)];
+  return methods.map((method) => {
+    let selected: RetainedModelSelection | null = null;
+    try {
+      selected = resolveRetainedModelForRun(runtime, run, approvalId, method);
+    } catch {
+      // Inspection is not admission: corrupt or unproved model evidence stays unknown.
+    }
     return {
       kind: method.kind,
       stage: method.stage,
@@ -1046,7 +1116,7 @@ export type InstructionModelReadinessAssignment = Readonly<{
   role: RunRole;
   qa: boolean;
   selectedModel: OpenCodeModelRef | null;
-  origin: ModelSelectionOrigin | "MISSING";
+  origin: InstructionModelOrigin | "MISSING";
 }>;
 
 export type InstructionModelReadinessChain = Readonly<{
@@ -1083,7 +1153,7 @@ export const projectInstructionModelReadiness = (
   const configuredDefault = runtime.config.model;
   const effectiveFor = (
     key: Readonly<{ kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean }>,
-  ): RetainedModelSelection | null => {
+  ): Readonly<{model: OpenCodeModelRef; origin: InstructionModelOrigin}> | null => {
     try {
       return resolveEffectiveInstructionModel(config, key, configuredDefault);
     } catch {

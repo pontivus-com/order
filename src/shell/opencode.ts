@@ -13,6 +13,8 @@ import {
   OpenCodeAccountIdSchema,
   OpenCodeAccountSchema,
   OpenCodeModelRefSchema,
+  ModelSelectionOriginSchema,
+  type ModelSelectionOrigin,
   ProviderDiagnosticRecordSchema,
   ProviderTurnOutcomeSchema,
   RunEventPayloadSchema,
@@ -125,7 +127,7 @@ export type OpenCodeServer = Readonly<{
 }>;
 
 /** Origin of an effective instruction model selection retained for a Run (D06.2). */
-export type InstructionModelOrigin = "INHERITED" | "ASSIGNMENT";
+export type InstructionModelOrigin = ModelSelectionOrigin;
 
 /**
  * The exact effective model selection retained at a Run's D05.3 binding point.
@@ -150,9 +152,9 @@ const requireSelectedInstructionModel = (
 ): VerifiedInstructionModel | null => {
   if (value === undefined || value === null) return null;
   const model = OpenCodeModelRefSchema.parse(value.model);
-  const origin = value.modelOrigin ?? value.origin;
-  if (origin !== "INHERITED" && origin !== "ASSIGNMENT") {
-    throw new TypeError("retained instruction model origin is not admitted");
+  const origin = ModelSelectionOriginSchema.parse(value.modelOrigin ?? value.origin);
+  if (value.modelOrigin !== undefined && value.origin !== undefined && value.modelOrigin !== value.origin) {
+    throw new TypeError("retained instruction model origins disagree");
   }
   return Object.freeze({ model, modelOrigin: origin });
 };

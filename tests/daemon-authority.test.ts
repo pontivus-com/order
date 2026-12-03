@@ -77,7 +77,7 @@ const forceFreshRunCompletion = (binary: string): string => {
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
-  it("retains actual v2 prepared and submission custody without duplicating model selection", () => {
+  it("U2-P08-RETAINED-BINDING", () => {
     const repository = createRepository();
     const state = tempDir("order-retained-provider-custody-");
     const output = bunEval(`
@@ -156,11 +156,57 @@ describe("daemon control plane", () => {
         const historical = contracts.ProviderPreparedRequestSchema.safeParse({...v1Fields,version:1}).success;
         const badV2 = contracts.ProviderPreparedRequestSchema.safeParse({...prepared,admittedModel:{...model,id:"wrong-model"}}).success;
         const duplicateSelection = contracts.ProviderSubmissionSchema.safeParse({...submission,model,modelOrigin:"ASSIGNMENT"}).success;
+
+        // Historical unbound root: prove a selection from actual linked evidence,
+        // not the current configuration or an unsuccessful admission diagnostic.
+        runs.updateRun(runtime,run.id,{status:"COMPLETED",endedAt:shell.nowIsoDateTime()});
+        const legacy = runs.insertRun(runtime,{...run,id:shell.newRunId(),attempt:2,
+          providerSessionId:"ses_legacy"});
+        const legacyStart = runs.appendRunEvent(runtime,legacy.id,{
+          tag:"STAGE_STARTED",stage:"R1",mode:"INTERACTIVE",contextHash:legacy.contextHash,
+        });
+        const legacyRoot = {...read(binding),version:1,runId:legacy.id,
+          methods:read(binding).methods.map(({model,modelOrigin,...method})=>method)};
+        const legacyRef = runs.writeRunEvidence(runtime,legacy.id,"instructions/binding.json",
+          new TextEncoder().encode(JSON.stringify(legacyRoot)),"application/json");
+        runs.appendRunEvent(runtime,legacy.id,{tag:"PROVIDER_DIAGNOSTICS_RECORDED",evidence:[legacyRef]});
+        const key = {kind:"CHANGE",stage:"R1",role:"STAGE",qa:false};
+        const resolve = ()=>runs.resolveRetainedModelForRun(runtime,legacy,null,key);
+        const noProof = await refused(resolve);
+        const historicalPrompt = opencode.openCodePromptId(legacy,legacyStart.id);
+        const priorModel = {...model,id:"prior-model"};
+        const diagnostic = {
+          providerId:priorModel.providerID,modelId:priorModel.id,providerSessionId:"ses_legacy",
+          promptId:historicalPrompt,startedAt:shell.nowIsoDateTime(),endedAt:shell.nowIsoDateTime(),
+          outcome:"SUCCEEDED",failurePhase:null,exceptionMessage:null,formatRepairAttempted:false,
+          formatRepairSucceeded:null,
+        };
+        runs.recordProviderDiagnostics(runtime,legacy.id,diagnostic,null);
+        const legacySelection = resolve();
+        const nextTrigger = runs.appendRunEvent(runtime,legacy.id,{
+          tag:"HUMAN_INPUT_RECEIVED",requestEventId:null,text:"Continue",
+        });
+        const nextPrompt = opencode.openCodePromptId(legacy,nextTrigger.id);
+        const legacyCapture = runs.createInvocationEvidenceSink(runtime,legacy,null,nextTrigger.id,
+          {ref:legacyRef,rootRunId:legacy.id},legacySelection);
+        await legacyCapture({...event,promptId:nextPrompt,providerSessionId:"ses_legacy",
+          model:priorModel,modelOrigin:"LEGACY_PROVEN",admittedModel:priorModel});
+        await legacyCapture({phase:"CONFIRMED",promptId:nextPrompt,model:priorModel,modelOrigin:"LEGACY_PROVEN"});
+        const persistedLegacy = resolve();
+        const conflictTrigger = runs.appendRunEvent(runtime,legacy.id,{
+          tag:"HUMAN_INPUT_RECEIVED",requestEventId:null,text:"Another turn",
+        });
+        runs.recordProviderDiagnostics(runtime,legacy.id,{...diagnostic,
+          promptId:opencode.openCodePromptId(legacy,conflictTrigger.id),modelId:"conflicting-model"},null);
+        const conflictRejected = await refused(resolve);
+        const newRole = runs.legacyReferenceSelection(runtime,
+          "approval_11111111-1111-4111-8111-111111111111",
+          {kind:"CHANGE",stage:"EXECUTION",role:"REVIEWER",qa:false},[]);
         console.log(JSON.stringify({
           mismatchRejected,noSession,wrongSession,wrongPrompt,prematureRepair,wrongApproval,wrongBinding,unchanged,prepared,submission,
           preparedSha:preparedRef.sha256,
           request:new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,prepared.request)),
-          historical,badV2,duplicateSelection,repairLinked,
+          historical,badV2,duplicateSelection,repairLinked,noProof,legacySelection,persistedLegacy,conflictRejected,newRole,
         }));
       } finally { database.close(); }
     `) as {
@@ -180,6 +226,11 @@ describe("daemon control plane", () => {
       badV2: boolean;
       duplicateSelection: boolean;
       repairLinked: boolean;
+      noProof: boolean;
+      legacySelection: unknown;
+      persistedLegacy: unknown;
+      conflictRejected: boolean;
+      newRole: unknown;
     };
     expect(output.mismatchRejected).toBe(true);
     expect(output.noSession).toBe(true);
@@ -199,6 +250,12 @@ describe("daemon control plane", () => {
     expect(output.badV2).toBe(false);
     expect(output.duplicateSelection).toBe(false);
     expect(output.repairLinked).toBe(true);
+    expect(output.noProof).toBe(true);
+    const prior = {model:{...model,id:"prior-model"},origin:"LEGACY_PROVEN"};
+    expect(output.legacySelection).toEqual(prior);
+    expect(output.persistedLegacy).toEqual(prior);
+    expect(output.conflictRejected).toBe(true);
+    expect(output.newRole).toEqual({model,modelOrigin:"LEGACY_DEFAULT"});
   });
 
   it("projects retained model readiness by explicit STAGE continuation, not null task identity", () => {

@@ -544,7 +544,7 @@ export type ModelSelectionView = Readonly<{
 }>;
 export type EffectiveModelSelection = Readonly<{
   readonly model: OpenCodeModelRef | null;
-  readonly origin: "INHERITED" | "ASSIGNMENT" | null;
+  readonly origin: "INHERITED" | "ASSIGNMENT" | "LEGACY_PROVEN" | "LEGACY_DEFAULT" | null;
 }>;
 
 export const assignmentModelKeyOf = (key: AssignmentModelKey): string =>
@@ -567,6 +567,8 @@ export const modelRefLabel = (model: OpenCodeModelRef | null): string =>
 export const modelOriginLabel = (origin: EffectiveModelSelection["origin"]): string =>
   origin === "ASSIGNMENT" ? "Explicit assignment" :
   origin === "INHERITED" ? "Inherited · centralized default" :
+  origin === "LEGACY_PROVEN" ? "Legacy · proven prior model" :
+  origin === "LEGACY_DEFAULT" ? "Legacy · new role default" :
   "Unresolved";
 
 const assignmentModelEntryFor = (

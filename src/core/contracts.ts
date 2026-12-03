@@ -1764,8 +1764,9 @@ export const InstructionRoleSchema = RunRoleSchema;
 /** Origin of an effective instruction model: centralized default or explicit per-assignment entry. */
 export const InstructionModelOriginSchema = z.enum(["INHERITED", "ASSIGNMENT"]);
 export type InstructionModelOrigin = z.infer<typeof InstructionModelOriginSchema>;
-export const ModelSelectionOriginSchema = InstructionModelOriginSchema;
-export type ModelSelectionOrigin = InstructionModelOrigin;
+const LegacyModelOriginSchema = z.enum(["LEGACY_PROVEN", "LEGACY_DEFAULT"]);
+export const ModelSelectionOriginSchema = z.union([InstructionModelOriginSchema, LegacyModelOriginSchema]);
+export type ModelSelectionOrigin = z.infer<typeof ModelSelectionOriginSchema>;
 
 export const InstructionAssignmentSchema = z.strictObject({
   kind: WorkItemKindSchema,
@@ -1879,7 +1880,7 @@ export const InstructionModelReadinessChainSchema = z.strictObject({
   role: InstructionRoleSchema,
   qa: z.boolean(),
   selectedModel: OpenCodeModelRefSchema.nullable(),
-  origin: z.union([InstructionModelOriginSchema, z.literal("NONE")]),
+  origin: z.union([ModelSelectionOriginSchema, z.literal("NONE")]),
   wouldUseEditedValue: z.boolean(),
 });
 
@@ -1909,7 +1910,7 @@ export const InstructionMethodSchema = z.strictObject({
   role: InstructionRoleSchema,
   qa: z.boolean(),
   model: OpenCodeModelRefSchema.optional(),
-  modelOrigin: InstructionModelOriginSchema.optional(),
+  modelOrigin: z.union([InstructionModelOriginSchema, z.literal("LEGACY_PROVEN")]).optional(),
   prompt: z.strictObject({ id: NonEmptyNoNulStringSchema, sha256: Sha256Schema, markdown: InstructionMarkdownSchema }),
   skills: z.array(z.strictObject({
     id: NonEmptyNoNulStringSchema,
@@ -1941,6 +1942,12 @@ export const InstructionBindingSchema = z.strictObject({
   binding.methods.every(method => method.model !== undefined) ||
   (binding.version === 1 && binding.methods.every(method => method.model === undefined)),
   "new bindings require complete model custody; historical bindings must not mix bound and unbound methods",
+).refine(
+  binding => binding.methods.every(method => method.modelOrigin !== "LEGACY_PROVEN" ||
+    (binding.version === 2 && binding.origin === "NEW_STAGE" && binding.approvalId === null &&
+      binding.executionTaskId === null && binding.legacyPredecessorRunId !== null &&
+      method.role === "STAGE" && binding.methods.length === 1)),
+  "legacy proof origin is restricted to linked STAGE bindings",
 ).refine(
   binding => unique(binding.methods.map(instructionAssignmentKey)),
   "duplicate retained instruction method key",
@@ -1975,7 +1982,7 @@ const ProviderPreparedRequestV2Schema = z.strictObject({
   rootRunId: RunIdSchema,
   bindingSha256: Sha256Schema,
   model: OpenCodeModelRefSchema.optional(),
-  modelOrigin: InstructionModelOriginSchema.optional(),
+  modelOrigin: ModelSelectionOriginSchema.optional(),
   admittedModel: OpenCodeModelRefSchema,
   request: EvidenceRefSchema,
 }).refine(
@@ -2021,7 +2028,7 @@ export const ProviderSubmissionSchema = z.union([
 ]);
 export type ProviderSubmission = Readonly<z.infer<typeof ProviderSubmissionSchema>>;
 
-export const InstructionBindingReferenceSchema = z.strictObject({
+const InstructionBindingReferenceV1Schema = z.strictObject({
   version: z.literal(1),
   runId: RunIdSchema,
   workItemId: WorkItemIdSchema,
@@ -2034,4 +2041,12 @@ export const InstructionBindingReferenceSchema = z.strictObject({
   role: InstructionRoleSchema,
   qa: z.boolean(),
 });
+const InstructionBindingReferenceV2Schema = InstructionBindingReferenceV1Schema.extend({
+  version: z.literal(2),
+  model: OpenCodeModelRefSchema,
+  modelOrigin: LegacyModelOriginSchema,
+});
+export const InstructionBindingReferenceSchema = z.union([
+  InstructionBindingReferenceV1Schema, InstructionBindingReferenceV2Schema,
+]);
 export type InstructionBindingReference = Readonly<z.infer<typeof InstructionBindingReferenceSchema>>;
