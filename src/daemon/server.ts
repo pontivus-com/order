@@ -565,11 +565,18 @@ const requireOpenCodeAccountStableForRunStart = (
   }
 };
 
+const requireCurrentAccountRuntime = (
+  owner: CoordinatorRuntimeOwner,
+  runtime: CoordinatorRuntime,
+): void => {
+  if (owner.current !== runtime) throw new TypeError("Order configuration changed during account operation");
+};
+
 const pauseSchedulerForOpenCodeAccountMutation = (
   owner: CoordinatorRuntimeOwner,
   runtime: CoordinatorRuntime,
 ): void => {
-  if (owner.current !== runtime) throw new TypeError("Order configuration changed before account mutation");
+  requireCurrentAccountRuntime(owner, runtime);
   if (owner.settingsMutationActive) {
     throw new TypeError(
       "OpenCode account mutation is blocked while Settings configuration is changing",
@@ -585,9 +592,10 @@ const pauseSchedulerForOpenCodeAccountMutation = (
 
 const resumeSchedulerAfterOpenCodeAccountMutation = async (
   owner: CoordinatorRuntimeOwner,
+  runtime: CoordinatorRuntime,
 ): Promise<void> => {
-  const runtime = owner.current;
   if (
+    owner.current === runtime &&
     runtime.openCodeAccountLogin === null &&
     !runtime.openCodeAccountMutationActive
   ) {
@@ -840,7 +848,10 @@ const routeApi = async (
 
   if (request.method === "GET" && url.pathname === "/api/opencode/accounts") {
     if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
-    return jsonResponse(await openCodeAccountState(runtime));
+    requireCurrentAccountRuntime(owner, runtime);
+    const state = await openCodeAccountState(runtime);
+    requireCurrentAccountRuntime(owner, runtime);
+    return jsonResponse(state);
   }
 
   if (request.method === "POST" && url.pathname === "/api/opencode/accounts/login") {
@@ -849,9 +860,11 @@ const routeApi = async (
     );
     pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
     try {
-      return jsonResponse(await startSavedOpenCodeAccountLogin(runtime, body), 201);
+      const attempt = await startSavedOpenCodeAccountLogin(runtime, body);
+      requireCurrentAccountRuntime(owner, runtime);
+      return jsonResponse(attempt, 201);
     } catch (error) {
-      await resumeSchedulerAfterOpenCodeAccountMutation(owner);
+      await resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime);
       throw error;
     }
   }
@@ -867,17 +880,20 @@ const routeApi = async (
     const attemptId = await parseRequest(() =>
       OpenCodeAccountLoginAttemptIdSchema.parse(parts[4])
     );
-    if (owner.current !== runtime) throw new TypeError("Order configuration changed before login observation");
+    requireCurrentAccountRuntime(owner, runtime);
+    if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
     if (request.method === "GET") {
       const attempt = await pollSavedOpenCodeAccountLogin(runtime, attemptId);
       if (attempt.status !== "PENDING") {
-        await resumeSchedulerAfterOpenCodeAccountMutation(owner);
+        await resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime);
       }
+      requireCurrentAccountRuntime(owner, runtime);
       return jsonResponse(attempt);
     }
     if (request.method === "DELETE") {
       await cancelSavedOpenCodeAccountLogin(runtime, attemptId);
-      await resumeSchedulerAfterOpenCodeAccountMutation(owner);
+      await resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime);
+      requireCurrentAccountRuntime(owner, runtime);
       return new Response(null, { status: 204, headers: commonHeaders() });
     }
   }
@@ -895,22 +911,22 @@ const routeApi = async (
         RemoveOpenCodeAccountSchema.parse(await readJsonBody(request))
       );
       pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
-      try {
-        return jsonResponse(await removeSavedOpenCodeAccount(runtime, accountId, body));
-      } finally {
-        await resumeSchedulerAfterOpenCodeAccountMutation(owner);
-      }
+      const state = await removeSavedOpenCodeAccount(runtime, accountId, body).finally(
+        () => resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
+      );
+      requireCurrentAccountRuntime(owner, runtime);
+      return jsonResponse(state);
     }
     if (parts.length === 4 && request.method === "PATCH") {
       const body = await parseRequest(async () =>
         RenameOpenCodeAccountSchema.parse(await readJsonBody(request))
       );
       pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
-      try {
-        return jsonResponse(await renameSavedOpenCodeAccount(runtime, accountId, body));
-      } finally {
-        await resumeSchedulerAfterOpenCodeAccountMutation(owner);
-      }
+      const state = await renameSavedOpenCodeAccount(runtime, accountId, body).finally(
+        () => resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
+      );
+      requireCurrentAccountRuntime(owner, runtime);
+      return jsonResponse(state);
     }
     if (
       parts.length === 5 &&
@@ -921,11 +937,11 @@ const routeApi = async (
         ActivateOpenCodeAccountSchema.parse(await readJsonBody(request))
       );
       pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
-      try {
-        return jsonResponse(await activateSavedOpenCodeAccount(runtime, accountId, body));
-      } finally {
-        await resumeSchedulerAfterOpenCodeAccountMutation(owner);
-      }
+      const state = await activateSavedOpenCodeAccount(runtime, accountId, body).finally(
+        () => resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
+      );
+      requireCurrentAccountRuntime(owner, runtime);
+      return jsonResponse(state);
     }
   }
 

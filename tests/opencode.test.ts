@@ -701,6 +701,68 @@ describe("OpenCode shell", () => {
     }, 190_000,
   );
 
+  it("U2-P08-ACCOUNT-OWNERSHIP serializes login initiation and terminal operations", () => {
+    const workspace = tempDir("order-account-ownership-");
+    const state = tempDir("order-account-ownership-state-");
+    const binary = createFakeOpenCode(workspace, {
+      accountConnections: [{ type: "credential", id: "cred_existing", label: "existing@example.com", method: "oauth" }],
+      oauthStatus: "pending",
+    });
+
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/daemon/runtime.ts");
+      const accounts = await import("./src/daemon/opencode-account.ts");
+      const db = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = rt.createCoordinatorRuntime(db, ${JSON.stringify(state)}, process.env, {
+        version: 4, model: null, repositoryRoots: [], referenceRoots: [],
+      });
+      const rejection = async operation => {
+        try { await operation; return null; }
+        catch (error) { return String(error); }
+      };
+      try {
+        const first = accounts.startSavedOpenCodeAccountLogin(runtime, { label: "new@example.com" });
+        const competingStart = await rejection(accounts.startSavedOpenCodeAccountLogin(runtime, { label: "other@example.com" }));
+        const competingRename = await rejection(accounts.renameSavedOpenCodeAccount(runtime, "cred_existing", { label: "renamed@example.com" }));
+        const attempt = await first;
+        const singleOwner = runtime.activeAccountControls.size === 1 && runtime.openCodeAccountLogin?.id === attempt.id;
+        const poll = accounts.pollSavedOpenCodeAccountLogin(runtime, attempt.id);
+        const competingCancel = await rejection(accounts.cancelSavedOpenCodeAccountLogin(runtime, attempt.id));
+        const pending = await poll;
+        await accounts.cancelSavedOpenCodeAccountLogin(runtime, attempt.id);
+        const terminal = await accounts.pollSavedOpenCodeAccountLogin(runtime, attempt.id);
+        const released = runtime.activeAccountControls.size === 0 && runtime.openCodeAccountLogin === null &&
+          !runtime.openCodeAccountMutationActive && runtime.pendingAccountControlOperations === 0;
+        const next = await accounts.startSavedOpenCodeAccountLogin(runtime, { label: "next@example.com" });
+        const oldRefused = await rejection(accounts.pollSavedOpenCodeAccountLogin(runtime, attempt.id));
+        const nextStillOwned = runtime.openCodeAccountLogin?.id === next.id && runtime.activeAccountControls.size === 1;
+        await accounts.cancelSavedOpenCodeAccountLogin(runtime, next.id);
+        const retained = await accounts.openCodeAccountState(runtime);
+        console.log(JSON.stringify({
+          competingStart, competingRename, competingCancel, singleOwner, pending: pending.status,
+          terminal: terminal.status, terminalId: terminal.id === attempt.id, released, oldRefused,
+          nextStillOwned, distinctAttempts: attempt.id !== next.id,
+          finalControls: runtime.activeAccountControls.size,
+          labels: retained.accounts.map(account => account.label),
+        }));
+      } finally {
+        await accounts.stopSavedOpenCodeAccountControl(runtime);
+        db.close();
+      }
+    `, providerEnvironment(binary)) as Record<string, unknown>;
+
+    expect(output.competingStart).toContain("ACCOUNT_MUTATION_ACTIVE");
+    expect(output.competingRename).toContain("ACCOUNT_MUTATION_ACTIVE");
+    expect(output.competingCancel).toContain("ACCOUNT_MUTATION_ACTIVE");
+    expect(output.oldRefused).toContain("login attempt does not exist");
+    expect(output).toMatchObject({
+      singleOwner: true, pending: "PENDING", terminal: "CANCELLED", terminalId: true,
+      released: true, nextStillOwned: true, distinctAttempts: true, finalControls: 0,
+      labels: ["existing@example.com"],
+    });
+  });
+
   it("projects and mutates saved accounts only through safe integration state", () => {
     const workspace = tempDir("order-opencode-accounts-");
     const state = tempDir("order-opencode-accounts-state-");

@@ -588,7 +588,7 @@ describe("daemon control plane", () => {
       same: boolean;
     };
 
-    expect(output.mutationFailure).toContain("OpenCode account state is changing");
+    expect(output.mutationFailure).toContain("OpenCode account control is active");
     expect(output.loginFailure).toContain("OpenCode login is active");
     expect(output.same).toBe(true);
   });
