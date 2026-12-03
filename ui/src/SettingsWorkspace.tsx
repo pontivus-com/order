@@ -12,7 +12,6 @@ import {
   gitIdentityValueStatus,
   GitIdentityValueSchema,
   type OpenCodeModelRef,
-  OrderConfigStateSchema,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import {
@@ -263,8 +262,7 @@ const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?: (dirty
           .filter((value) => value.length > 0),
       });
     },
-    onSuccess: async result => {
-      const state = OrderConfigStateSchema.parse((result as {configState:unknown}).configState);
+    onSuccess: async state => {
       const text = state.config.referenceRoots.join("\n");
       setReferenceBase({sha256:state.sha256,text});
       setReferenceRootsText(text);
@@ -741,8 +739,7 @@ const ModelRuntimeSettings = ({
         model,
       });
     },
-    onSuccess: async result => {
-      const state = OrderConfigStateSchema.parse((result as {configState:unknown}).configState);
+    onSuccess: async state => {
       const key = state.config.model === null ? "" : modelKey(state.config.model);
       loadedSelection.current = key;
       setSelection(key);

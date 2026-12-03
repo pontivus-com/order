@@ -594,21 +594,28 @@ export const disconnectRepository = async (
     mutation("POST", DisconnectRepositorySchema.parse(input)),
   );
 
+const activatedConfigState = (response: unknown): OrderConfigState => {
+  if (typeof response !== "object" || response === null || !("configState" in response)) {
+    throw new TypeError("Settings activation response has no configuration state");
+  }
+  return OrderConfigStateSchema.parse(response.configState);
+};
+
 export const updateConfiguredModel = async (
   input: UpdateConfiguredModel,
-) =>
-  await json(
+): Promise<OrderConfigState> =>
+  activatedConfigState(await json(
     "/api/settings/model",
     mutation("PUT", UpdateConfiguredModelSchema.parse(input)),
-  );
+  ));
 
 export const updateReferenceRoots = async (
   input: UpdateReferenceRoots,
-) =>
-  await json(
+): Promise<OrderConfigState> =>
+  activatedConfigState(await json(
     "/api/settings/reference-roots",
     mutation("PUT", UpdateReferenceRootsSchema.parse(input)),
-  );
+  ));
 
 export const migrateWorkItemDocumentRoot = async (
   input: MigrateWorkItemDocumentRoot,
