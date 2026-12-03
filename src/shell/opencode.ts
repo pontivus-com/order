@@ -1148,7 +1148,7 @@ const requireSessionBinding = (
   session: SessionInfo,
   model: OpenCodeModelRef,
   permissions: readonly PermissionRule[],
-): void => {
+): OpenCodeModelRef => {
   if (
     session.model?.providerID !== model.providerID ||
     session.model.id !== model.id
@@ -1158,6 +1158,7 @@ const requireSessionBinding = (
   if (!samePermissions(session.permissions, permissions)) {
     throw new TypeError("OpenCode session did not retain the exact permission profile");
   }
+  return { providerID: session.model.providerID, id: session.model.id };
 };
 
 type ProductiveInvocationClassification = Extract<
@@ -1436,6 +1437,7 @@ const promptWithReconciliation = async (
   promptId: string,
   text: string,
   kind: "PRODUCTIVE" | "FORMAT_REPAIR",
+  admittedModel: OpenCodeModelRef,
   onCapture?: ProviderInvocationCapture,
   selectedModel?: SelectedInstructionModel,
   beforeSubmission?: () => void,
@@ -1445,6 +1447,7 @@ const promptWithReconciliation = async (
   if (onCapture !== undefined) {
     await onCapture({
       phase: "PREPARED", promptId, kind, providerSessionId: sessionID, text,
+      admittedModel,
       model: selectedModel?.model,
       modelOrigin: selectedModel?.modelOrigin,
     });
@@ -1563,9 +1566,9 @@ type AgentActivitySink = (
 
 /**
  * Order-owned capture at the final session.prompt transport boundary (D05.4a).
- * D06.3: the exact retained model reference and origin are carried on every
- * phase so prepared.json/submitted.json can record them; a retry reuses the
- * identical reference without re-resolution.
+ * D06.3: PREPARED carries the exact observed session model separately from
+ * retained selection. Submission phases identify the prepared request;
+ * a retry reuses that request without re-resolution.
  */
 export type ProviderInvocationCapture = (
   event:
@@ -1575,6 +1578,7 @@ export type ProviderInvocationCapture = (
         kind: "PRODUCTIVE" | "FORMAT_REPAIR";
         providerSessionId: string;
         text: string;
+        admittedModel: OpenCodeModelRef;
         model?: OpenCodeModelRef;
         modelOrigin?: InstructionModelOrigin;
       }
@@ -1744,6 +1748,8 @@ const runPromptToText = async (
   promptId: string,
   prompt: string,
   timeoutMillis: number,
+  expectedModel: OpenCodeModelRef,
+  expectedPermissions: readonly PermissionRule[],
   onActivity?: AgentActivitySink,
   kind: "PRODUCTIVE" | "FORMAT_REPAIR" = "PRODUCTIVE",
   onCapture?: ProviderInvocationCapture,
@@ -1755,6 +1761,14 @@ const runPromptToText = async (
     before = await client.session.get({ sessionID });
   } catch (error) {
     throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
+  }
+
+  let observedModel: OpenCodeModelRef;
+  try {
+    if (before.id !== sessionID) throw new TypeError("OpenCode readback belongs to another session");
+    observedModel = requireSessionBinding(before, expectedModel, expectedPermissions);
+  } catch (error) {
+    throw providerTurnFailure("FAILED", "ADMISSION", error);
   }
 
   const deadline = Date.now() + timeoutMillis;
@@ -1775,6 +1789,7 @@ const runPromptToText = async (
     promptId,
     prompt,
     kind,
+    observedModel,
     onCapture,
     selectedModel,
     beforeSubmission,
@@ -1930,6 +1945,8 @@ export const runOpenCodeTurn = async (
       promptId,
       [prompt, providerOutputContract(role)].join("\n\n"),
       productiveTurnTimeoutMillis,
+      admittedModel,
+      productivePermissions,
       onActivity,
       "PRODUCTIVE",
       onCapture,
@@ -1960,6 +1977,8 @@ export const runOpenCodeTurn = async (
         formatRepairPromptId(promptId),
         formatRepairPrompt(role),
         productiveTurnTimeoutMillis,
+        admittedModel,
+        [denyAllRule()],
         undefined,
         "FORMAT_REPAIR",
         onCapture,

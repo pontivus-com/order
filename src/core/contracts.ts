@@ -1981,6 +1981,10 @@ const ProviderPreparedRequestV2Schema = z.strictObject({
 }).refine(
   value => (value.model === undefined) === (value.modelOrigin === undefined),
   "prepared request model and origin must be present together",
+).refine(
+  value => value.model === undefined ||
+    (value.model.providerID === value.admittedModel.providerID && value.model.id === value.admittedModel.id),
+  "admitted model must match retained selection",
 );
 
 export const ProviderPreparedRequestSchema = z.union([

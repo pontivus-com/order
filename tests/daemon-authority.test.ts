@@ -77,6 +77,98 @@ const forceFreshRunCompletion = (binary: string): string => {
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
+  it("retains actual v2 prepared and submission custody without duplicating model selection", () => {
+    const repository = createRepository();
+    const state = tempDir("order-retained-provider-custody-");
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/daemon/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const runs = await import("./src/daemon/run.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const shell = await import("./src/shell/runtime.ts");
+      const contracts = await import("./src/core/contracts.ts");
+      const root = ${JSON.stringify(repository)};
+      const stateRoot = ${JSON.stringify(state)};
+      const model = { providerID: "opencode", id: "glm-5.3-flash-free" };
+      const database = sql.openOrderDatabase(stateRoot);
+      const runtime = rt.createCoordinatorRuntime(database,stateRoot,process.env,{
+        version:4, model, repositoryRoots:[root], referenceRoots:[],
+      });
+      try {
+        const workItem = await coord.createWorkItem(runtime,{
+          projectId:"fixture", schemaId:"change-v1", title:"Retained evidence custody", concernIds:["shell"],
+        });
+        sql.promoteIdeaToR1(database,workItem.id);
+        const run = runs.insertRun(runtime,{
+          id:shell.newRunId(), workItemId:workItem.id, executionTaskId:null, stage:"R1",
+          mode:"INTERACTIVE", role:"STAGE", triggerEventId:null, status:"RUNNING", attempt:1,
+          baselineCommit:await repo.resolveHeadCommit(root), contextHash:"sha256:"+"a".repeat(64),
+          providerSessionId:null, terminalClassification:null, startedAt:shell.nowIsoDateTime(), endedAt:null,
+        });
+        const started = runs.appendRunEvent(runtime,run.id,{
+          tag:"STAGE_STARTED", stage:"R1", mode:"INTERACTIVE", contextHash:run.contextHash,
+        });
+        const markdown = "# Fixture instruction\\n";
+        const binding = runs.recordInstructionBinding(runtime,run,{
+          workItemId:workItem.id, approvalId:null, executionTaskId:null, baselineCommit:run.baselineCommit,
+          configurationSha256:shell.sha256Text(markdown), origin:"NEW_STAGE",
+          legacyPredecessorRunId:null, legacyTriggerEventId:null,
+          methods:[{kind:"CHANGE",stage:"R1",role:"STAGE",qa:false,model,modelOrigin:"ASSIGNMENT",
+            prompt:{id:"fixture",sha256:shell.sha256Text(markdown),markdown},skills:[]}],
+        });
+        const selected = {model,origin:"ASSIGNMENT"};
+        const capture = runs.createInvocationEvidenceSink(runtime,run,started.id,{ref:binding,rootRunId:run.id},selected);
+        const event = {phase:"PREPARED",promptId:"msg_fixture",kind:"PRODUCTIVE",providerSessionId:"ses_fixture",
+          text:"Exact productive request",model,modelOrigin:"ASSIGNMENT",admittedModel:model};
+        const before = runs.listRunEvents(runtime,run.id).length;
+        let mismatchRejected = false;
+        try { await capture({...event,admittedModel:{...model,id:"wrong-model"}}); }
+        catch { mismatchRejected = true; }
+        const unchanged = runs.listRunEvents(runtime,run.id).length === before;
+        await capture(event);
+        await capture({phase:"CONFIRMED",promptId:event.promptId,model,modelOrigin:"ASSIGNMENT"});
+        const refs = runs.listRunEvents(runtime,run.id).flatMap(e=>runs.evidenceRefsInPayload(e.event));
+        const preparedRef = refs.find(ref=>ref.relativePath==="provider/msg_fixture/prepared.json");
+        const submissionRef = refs.find(ref=>ref.relativePath==="provider/msg_fixture/submitted.json");
+        const read = ref=>JSON.parse(new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,ref)));
+        const prepared = contracts.ProviderPreparedRequestSchema.parse(read(preparedRef));
+        const submission = contracts.ProviderSubmissionSchema.parse(read(submissionRef));
+        const {admittedModel,...v1Fields} = prepared;
+        const historical = contracts.ProviderPreparedRequestSchema.safeParse({...v1Fields,version:1}).success;
+        const badV2 = contracts.ProviderPreparedRequestSchema.safeParse({...prepared,admittedModel:{...model,id:"wrong-model"}}).success;
+        const duplicateSelection = contracts.ProviderSubmissionSchema.safeParse({...submission,model,modelOrigin:"ASSIGNMENT"}).success;
+        console.log(JSON.stringify({
+          mismatchRejected,unchanged,prepared,submission,
+          preparedSha:preparedRef.sha256,
+          request:new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,prepared.request)),
+          historical,badV2,duplicateSelection,
+        }));
+      } finally { database.close(); }
+    `) as {
+      mismatchRejected: boolean;
+      unchanged: boolean;
+      prepared: { version: number; model: unknown; modelOrigin: string; admittedModel: unknown };
+      submission: Record<string, unknown>;
+      preparedSha: string;
+      request: string;
+      historical: boolean;
+      badV2: boolean;
+      duplicateSelection: boolean;
+    };
+    expect(output.mismatchRejected).toBe(true);
+    expect(output.unchanged).toBe(true);
+    const model = { providerID: "opencode", id: "glm-5.3-flash-free" };
+    expect(output.prepared).toMatchObject({ version: 2, model, modelOrigin: "ASSIGNMENT", admittedModel: model });
+    expect(output.submission).toMatchObject({ version: 2, status: "CONFIRMED", preparedSha256: output.preparedSha });
+    expect(output.submission).not.toHaveProperty("model");
+    expect(output.submission).not.toHaveProperty("modelOrigin");
+    expect(output.request).toBe("Exact productive request");
+    expect(output.historical).toBe(true);
+    expect(output.badV2).toBe(false);
+    expect(output.duplicateSelection).toBe(false);
+  });
+
   it("U2-P03-INTENT-PARTIAL-STAGE", () => {
     const repository = createRepository();
     const output = bunEval(`

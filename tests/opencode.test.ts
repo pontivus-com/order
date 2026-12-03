@@ -1218,6 +1218,7 @@ describe("OpenCode shell", () => {
       const repository = await import("./src/shell/repository.ts");
       const fs = await import("node:fs");
       const boundary = ${JSON.stringify(boundary)};
+      const admittedModels = [];
       const promptRecordPath = ${JSON.stringify(promptRecordPath)};
       const admission = await o.admitProductiveOpenCode(
         ${JSON.stringify(state)}, ${JSON.stringify(workspace)},
@@ -1238,6 +1239,7 @@ describe("OpenCode shell", () => {
           "Return the canonical event array.", null, value => { diagnostic = value; }, undefined,
           async event => {
             captures.push(event.phase === "PREPARED" ? event.kind + ":" + event.phase : event.phase);
+            if (event.phase === "PREPARED") admittedModels.push(event.admittedModel);
             if (boundary === "REPAIR" && event.phase === "PREPARED" && event.kind === "FORMAT_REPAIR") {
               await Promise.resolve();
               owned = false;
@@ -1250,13 +1252,16 @@ describe("OpenCode shell", () => {
         );
       } catch (error) { failure = String(error); }
       finally { await o.stopOpenCodeServer(admission.server); }
-      console.log(JSON.stringify({ captures, diagnostic, failure }));
+      console.log(JSON.stringify({ captures, admittedModels, diagnostic, failure }));
     `, providerEnvironment(binary)) as {
       captures: string[];
+      admittedModels: { providerID: string; id: string }[];
       diagnostic: { outcome: string; failurePhase: string; formatRepairAttempted: boolean } | null;
       failure: string | null;
     };
     expect(output.failure).toContain("owner retired at " + boundary);
+    expect(output.admittedModels).toEqual(Array.from({ length: boundary === "REPAIR" ? 2 : 1 },
+      () => ({ providerID: "opencode", id: "glm-5.3-flash-free" })));
     expect(output.captures).toEqual(boundary === "RESEND"
       ? ["PRODUCTIVE:PREPARED", "UNCONFIRMED"]
       : ["PRODUCTIVE:PREPARED", "CONFIRMED", "FORMAT_REPAIR:PREPARED"]);

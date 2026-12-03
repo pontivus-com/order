@@ -692,9 +692,13 @@ export const createInvocationEvidenceSink = (
       throw new TypeError("provider evidence session is not owned by the Run");
     }
     assertCapturedModel(event, selectedModel);
+    if (event.phase === "PREPARED" && selectedModel !== null &&
+        canonicalJson(event.admittedModel) !== canonicalJson(selectedModel.model)) {
+      throw new TypeError("provider readback model does not match retained instruction binding");
+    }
   };
-  // D06.3: the exact retained model reference and origin accompany every
-  // prepared and submitted turn. Legacy chains record no model claim.
+  // D06.3: the prepared record separates the retained selection from the
+  // observed admission. Submission records link to its exact hash.
   const recordedSelection = selectedModel === null
     ? {}
     : { model: selectedModel.model, modelOrigin: selectedModel.origin };
@@ -713,7 +717,7 @@ export const createInvocationEvidenceSink = (
         "text/plain; charset=utf-8",
       );
       const prepared = ProviderPreparedRequestSchema.parse({
-        version: 1,
+        version: 2,
         runId: run.id,
         triggeringRunEventId,
         providerSessionId: event.providerSessionId,
@@ -722,6 +726,7 @@ export const createInvocationEvidenceSink = (
         rootRunId: binding.rootRunId,
         bindingSha256: binding.ref.sha256,
         ...recordedSelection,
+        admittedModel: event.admittedModel,
         request,
       });
       const preparedRef = writeRunEvidence(
@@ -746,12 +751,11 @@ export const createInvocationEvidenceSink = (
       throw new TypeError("provider request submission was recorded more than once");
     }
     const submission = ProviderSubmissionSchema.parse({
-      version: 1,
+      version: 2,
       runId: run.id,
       promptId: event.promptId,
       status: event.phase,
       preparedSha256,
-      ...recordedSelection,
     });
     const path = event.phase === "CONFIRMED"
       ? `provider/${event.promptId}/submitted.json`
