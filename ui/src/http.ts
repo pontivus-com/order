@@ -127,6 +127,11 @@ export const isCurrentStateConflict = (
   isOrderHttpRequestFailure(error) &&
   error.orderError.code === "CURRENT_STATE_CONFLICT";
 
+export const sourceSettlementDiagnostic = (error: unknown): WorkItemSourceDiagnostic | null =>
+  isOrderHttpRequestFailure(error) &&
+  error.orderError.sourceDiagnostic?.code === "SOURCE_SETTLEMENT_REQUIRED"
+    ? error.orderError.sourceDiagnostic : null;
+
 const requestFailure = (
   status: number,
   orderError: OrderHttpError,
@@ -221,6 +226,20 @@ export const reconcileRepositorySources = async (
     "/api/work-item-sources/reconcile",
     mutation("POST", ReconcileWorkItemSourcesCommandSchema.parse({repositoryRoot, expectedManifestSha256})),
   ));
+
+export const reconcileProjectSources = async (
+  projectId: string, repositoryRoot?: string,
+): Promise<WorkItemSourceReconciliation> => {
+  const matches = (await getConnectedRepositories()).filter(row => row.projectId === projectId);
+  const selected = matches.length === 1 ? matches[0]! : null;
+  if (selected === null || (repositoryRoot !== undefined && selected.repositoryRoot !== repositoryRoot) ||
+      selected.workItemsRoot === null || selected.manifestSha256 === null ||
+      (selected.status !== "READY" &&
+        !(selected.attention.length === 1 && selected.attention[0] === "WORKITEM_ROOT_INVALID"))) {
+    throw new TypeError("No unique, currently identified repository root is available for source reconciliation");
+  }
+  return reconcileRepositorySources(selected.repositoryRoot, selected.manifestSha256);
+};
 
 export const createWorkItem = async (
   input: CreateWorkItemSource,

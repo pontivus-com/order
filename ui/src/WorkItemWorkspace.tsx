@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "rea
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { TextInput } from "@astryxdesign/core/TextInput";
 
-import type { ArtifactRef, Run, RunEvent, Sha256, SignoffPackage, WorkItem, WorkItemSchemaCatalogEntry } from "../../src/core/contracts.ts";
+import type { ArtifactRef, Run, RunEvent, Sha256, SignoffPackage, WorkItem, WorkItemSchemaCatalogEntry, WorkItemSourceDiagnostic } from "../../src/core/contracts.ts";
 import {
   artifactHasCurrentStageConformance,
   deriveCurrentAttention,
@@ -25,6 +25,7 @@ import {
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import {
+  sourceDiagnosticsForWorkItem,
   bindProspectiveApprovalSelection,
   prospectiveApprovalIsSuperseded,
   resolveWorkflowMaterial,
@@ -148,6 +149,7 @@ export const WorkItemWorkspace = ({
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [independentPredecessor, setIndependentPredecessor] = useState<Run["id"] | null>(null);
   const [mutationConflict, setMutationConflict] = useState(false);
+  const [sourceSettlement, setSourceSettlement] = useState<WorkItemSourceDiagnostic | null>(null);
   const [mutationRefreshPending, setMutationRefreshPending] = useState(false);
   const [terminalDrainPending, setTerminalDrainPending] = useState(false);
   const [activityDraft, setActivityDraft] = useState<ActivityDraft | null>(null);
@@ -525,14 +527,12 @@ export const WorkItemWorkspace = ({
       ? inspectionArtifacts.find((artifact) => artifact.role === selectedStep) ?? null
       : null;
 
-  const sourceDiagnostics = (diagnosticsQuery.data ?? []).filter(
-    (item) => item.workItemId === workItem.id || item.path === workItem.sourcePath,
-  );
+  const sourceDiagnostics = sourceDiagnosticsForWorkItem(workItem, diagnosticsQuery.data ?? []);
   const sourceAuthorityChanged =
     sourceQuery.data !== undefined &&
     sourceQuery.data.sha256 !== workItem.sourceSha256;
   const sourceAuthorityRequiresReconciliation =
-    sourceDiagnostics.length > 0 || sourceAuthorityChanged;
+    sourceDiagnostics.length > 0 || sourceAuthorityChanged || sourceSettlement !== null;
   const observedPackageError = signoffPackageQuery.error ?? prospectiveArtifactsQuery.error;
   const packageStaleOwner =
     workItem.stage === "AWAITING_SIGNOFF" &&
@@ -726,7 +726,7 @@ export const WorkItemWorkspace = ({
     mutationsDisabled || currentAttention === "MUTATION_CONFLICT";
   const activeRunOwnsAuthoring = runs.some(runIsActive);
   const documentMutationsDisabled =
-    interactionMutationsDisabled || activeRunOwnsAuthoring || approvalMembershipUnresolved;
+    interactionMutationsDisabled || activeRunOwnsAuthoring || approvalMembershipUnresolved || sourceSettlement !== null;
   const authoringBlockedReason = activeRunOwnsAuthoring
     ? "Finish or cancel the active workflow attempt before editing or saving this document."
     : documentMutationsDisabled
@@ -995,6 +995,10 @@ export const WorkItemWorkspace = ({
   };
 
   const reportMutationError = (error: unknown): void => {
+    const diagnostic = api.sourceSettlementDiagnostic(error);
+    if (diagnostic !== null && diagnostic.projectId === workItem.projectId && diagnostic.workItemId === workItem.id && diagnostic.path === workItem.sourcePath) {
+      setSourceSettlement(diagnostic);
+    }
     if (!api.isCurrentStateConflict(error)) return;
     mutationConflictObservation.current = observationVersion;
     mutationConflictWorkItemUpdatedAt.current = selectedWorkItemUpdatedAt;
@@ -1019,12 +1023,12 @@ export const WorkItemWorkspace = ({
       setTitleError(null);
       await invalidate();
     },
-    onError: invalidate,
+    onError: async (error) => { reportMutationError(error); await invalidate(); },
   });
 
   const archiveMutation = useMutation({
     mutationFn: () => {
-      if (mutationsDisabled) throw new TypeError("workflow observation is converging");
+      if (mutationsDisabled || sourceSettlement !== null) throw new TypeError("workflow observation or source settlement is unresolved");
       return api.setWorkItemArchived(workItem.id, {
         expectedArchived: workItem.archived,
         archived: !workItem.archived,
@@ -1035,7 +1039,7 @@ export const WorkItemWorkspace = ({
       await invalidate();
       onBack();
     },
-    onError: invalidate,
+    onError: async (error) => { reportMutationError(error); await invalidate(); },
   });
 
   const commitSelection = (
@@ -1116,7 +1120,20 @@ export const WorkItemWorkspace = ({
         throw new TypeError("workflow observation is converging");
       }
       if (sourceAuthorityRequiresReconciliation) {
-        await api.reconcileWorkItemSources();
+        const result = await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot);
+        if (sourceSettlement !== null) {
+          const [current, source] = await Promise.all([api.getWorkItem(workItem.id), api.getWorkItemSource(workItem.id)]);
+          if (current.id !== workItem.id || current.projectId !== workItem.projectId ||
+              current.repositoryRoot !== workItem.repositoryRoot ||
+              current.sourcePath !== sourceSettlement.path || source.path !== current.sourcePath ||
+              source.metadata.id !== current.id || source.metadata.projectId !== current.projectId ||
+              source.sha256 !== current.sourceSha256 || sourceDiagnosticsForWorkItem(current, result.diagnostics).length > 0) {
+            throw new TypeError("Source settlement remains unresolved after exact reconciliation");
+          }
+          setSourceSettlement(null);
+          setTitleEditing(false);
+          setConfirmArchive(false);
+        }
         return;
       }
       if (observedStaleOwner !== null && authorityRecoveryReady) {
@@ -1292,11 +1309,13 @@ export const WorkItemWorkspace = ({
     recovery.tag === "RESUME_CURRENT_OWNER" && workItem.stage !== "EXECUTION";
   const canReconcile =
     !interactionMutationsDisabled &&
-    recovery.tag === "RECONCILE_AUTHORITY" && proposalDecision.tag === "NONE" &&
+    (recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) && proposalDecision.tag === "NONE" &&
     (sourceAuthorityRequiresReconciliation || packageStaleOwner !== null || authorityRecoveryReady) &&
     (!runs.some(runIsActive) || (stageAuthorityRequired && !sourceAuthorityRequiresReconciliation &&
       (currentStageInteraction?.tag === "OPEN" || currentStageInteraction?.tag === "REQUIRED_INPUT")));
-  const summaryBlocker = sourceDiagnostics[0]
+  const summaryBlocker = sourceSettlement !== null
+    ? { status: "error" as const, title: "Source settlement requires reconciliation", description: sourceSettlement.detail }
+    : sourceDiagnostics[0]
       ? {
           status: "error" as const,
           title: "Work request source needs attention",
@@ -1522,7 +1541,7 @@ export const WorkItemWorkspace = ({
           <WorkbenchAction
             label={workItem.archived ? "Restore" : "Archive"}
             tone="ghost"
-            disabled={mutationsDisabled || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || runs.some(runIsActive) || archiveMutation.isPending}
+            disabled={mutationsDisabled || sourceSettlement !== null || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || runs.some(runIsActive) || archiveMutation.isPending}
             onClick={() => setConfirmArchive(true)}
           />
         </>
@@ -1902,7 +1921,7 @@ export const WorkItemWorkspace = ({
         confirmLabel={workItem.archived ? "Restore work item" : "Archive work item"}
         pending={archiveMutation.isPending}
         onConfirm={() => {
-          if (!mutationsDisabled) archiveMutation.mutate();
+          if (!mutationsDisabled && sourceSettlement === null) archiveMutation.mutate();
         }}
       />
 

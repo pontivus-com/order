@@ -23,6 +23,7 @@ import {
   type RunEventId,
   type RunRole,
   type WorkItem,
+  type WorkItemSourceDiagnostic,
   type WorkStage,
 } from "../../src/core/contracts.ts";
 import {
@@ -44,6 +45,15 @@ type ReadinessOutcome = Extract<
   StageCompletionEvent["completion"],
   { readonly stage: "R3" }
 >["outcome"];
+
+export const sourceDiagnosticsForWorkItem = (
+  item: Pick<WorkItem, "id" | "projectId" | "sourcePath">,
+  diagnostics: readonly WorkItemSourceDiagnostic[],
+): readonly WorkItemSourceDiagnostic[] =>
+  diagnostics.filter(diagnostic =>
+    (diagnostic.projectId === item.projectId &&
+      (diagnostic.workItemId === item.id || diagnostic.path === item.sourcePath)) ||
+    (diagnostic.code === "DUPLICATE_WORK_ITEM_ID" && diagnostic.workItemId === item.id));
 
 export const workOutcomeProductLabel = (
   outcome: WorkItem["outcome"],

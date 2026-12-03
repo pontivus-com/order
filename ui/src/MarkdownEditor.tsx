@@ -16,6 +16,7 @@ import {
   MarkdownSourceEditor,
   type MarkdownSourceEditorHandle,
 } from "./MarkdownSourceEditor.tsx";
+import { sourceSettlementDiagnostic } from "./http.ts";
 import type { MarkdownFormatCommand } from "./markdown-source-formatting.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import {
@@ -98,6 +99,7 @@ export const MarkdownEditor = ({
   const [loadedMarkdown, setLoadedMarkdown] = useState(markdown);
   const [buffer, setBuffer] = useState(markdown);
   const [conflicted, setConflicted] = useState(false);
+  const [settlementRequired, setSettlementRequired] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -107,7 +109,7 @@ export const MarkdownEditor = ({
 
   const textDirty = buffer !== loadedMarkdown;
   const dirty = textDirty || externalDirty;
-  const hasConflict = conflicted || externalConflict;
+  const hasConflict = conflicted || externalConflict || settlementRequired;
   const sourceVisible = editing && presentationMode !== "PREVIEW";
   const formattingDisabled = hasConflict || saving || !sourceVisible;
 
@@ -140,17 +142,15 @@ export const MarkdownEditor = ({
     setLoadedMarkdown(markdown);
     setBuffer(markdown);
     setConflicted(false);
+    setSettlementRequired(false);
     setSaveError(null);
     onDirtyChangeRef.current?.(false);
     onDiscardExternal?.();
   };
 
   const cancel = (): void => {
-    setBuffer(loadedMarkdown);
-    setSaveError(null);
+    reloadCurrent();
     setEditing(false);
-    onDirtyChangeRef.current?.(false);
-    onDiscardExternal?.();
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -168,6 +168,7 @@ export const MarkdownEditor = ({
       setLoadedMarkdown(buffer);
       onDirtyChangeRef.current?.(false);
     } catch (error) {
+      if (sourceSettlementDiagnostic(error) !== null) setSettlementRequired(true);
       setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
@@ -312,8 +313,8 @@ export const MarkdownEditor = ({
         {hasConflict ? (
           <WorkbenchNotice
             tone="danger"
-            title="Canonical document changed"
-            description="The canonical file changed while this buffer was open. The local buffer was not rebased or overwritten."
+            title={settlementRequired ? "Source settlement required" : "Canonical document changed"}
+            description={settlementRequired ? "The submitted buffer is retained. Reconcile the source before retrying, or explicitly discard the buffer and reload." : "The canonical file changed while this buffer was open. The local buffer was not rebased or overwritten."}
             action={<WorkbenchAction label="Reload current" onClick={reloadCurrent} />}
           />
         ) : null}

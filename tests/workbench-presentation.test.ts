@@ -19,6 +19,7 @@ import {
   type WorkItem,
 } from "../src/core/contracts.ts";
 import {
+  sourceDiagnosticsForWorkItem,
   activityDraftCanRebind,
   activityDraftMatches,
   agentActivityRunEvents,
@@ -282,6 +283,19 @@ describe("IA32 execution feedback", () => {
 });
 
 describe("workflow presentation policy", () => {
+  it("scopes source diagnostics by project with only the exact duplicate ID exception", () => {
+    const id = WorkItemSchema.shape.id.parse("work_" + uuidA);
+    const selected = { id, projectId: "alpha", sourcePath: "docs/work-items/item.md" };
+    const base = { projectId: "alpha", path: selected.sourcePath, workItemId: null, code: "INVALID_SOURCE" as const, detail: "diagnostic" };
+    const diagnostics = [
+      base,
+      { ...base, projectId: "beta" },
+      { ...base, projectId: "beta", workItemId: id },
+      { ...base, projectId: "beta", workItemId: id, code: "DUPLICATE_WORK_ITEM_ID" as const },
+    ];
+    expect(sourceDiagnosticsForWorkItem(selected, diagnostics)).toEqual([diagnostics[0], diagnostics[3]]);
+  });
+
   it("U2-C10.02 unsent activity input retains exact identity and only explicitly linked attempts can rebind", () => {
     const original = stageRun("R1", "CANCELLED", 1, uuidB);
     const linked = stageRun("R1", "CANCELLED", 2, uuidC);

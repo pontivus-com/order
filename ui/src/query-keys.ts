@@ -97,6 +97,9 @@ export const workbenchMutationInvalidationKeys = (
 ) => [
   workbenchQueryKeys.workItem(workItemId),
   workbenchQueryKeys.workItems,
+  workbenchQueryKeys.projects,
+  workbenchQueryKeys.settingsRepositories,
+  workbenchQueryKeys.settingsReadiness,
   workbenchQueryKeys.runs(workItemId),
   workbenchQueryKeys.runEventsRoot,
   workbenchQueryKeys.tasks(workItemId),
