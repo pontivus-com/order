@@ -79,7 +79,7 @@ describe("daemon control plane", () => {
     expect(output.currentSha256).toBe(output.created.sha256);
   });
 
-  it("U2-C02.02 exact root recovery retains snapshots and excludes mixed paths and unrelated effects", () => {
+  it("U2-C02.02", () => {
     const selected = createRepository("root-recovery-selected");
     const other = createRepository("root-recovery-other");
     const state = tempDir("order-root-recovery-");

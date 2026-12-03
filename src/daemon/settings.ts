@@ -931,6 +931,11 @@ export const updateReferenceRoots = async (
 export const reconcileCoherentRepositorySources = async (
   runtime: CoordinatorRuntime, roots: readonly string[],
 ): Promise<void> => {
+  // A configured root omitted by structural preflight must not expose its
+  // persisted paths as current simply because no reconciliation was attempted.
+  for (const root of runtime.config.repositoryRoots) {
+    if (!roots.includes(root)) runtime.repositorySourceAttention.add(root);
+  }
   for (const root of roots) {
     try {
       await reconcileSources(runtime, [root]);
