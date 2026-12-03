@@ -46,6 +46,7 @@ export type CoordinatorRuntime = {
   readonly activeProviders: Map<RunId, ActiveProvider>;
   readonly activeProviderDrains: Map<RunId, Promise<void>>;
   readonly activeAccountControls: Set<OpenCodeProviderProcess>;
+  pendingAccountControlOperations: number;
   unprovedProcessSettlement: Error | null;
   readonly stageTurnTasks: Map<RunId, Promise<Run>>;
   // Transient duplicate-drive fence, capacity accounting and shutdown drain.
@@ -78,6 +79,7 @@ export const createCoordinatorRuntime = (
   activeProviders: new Map(),
   activeProviderDrains: new Map(),
   activeAccountControls: new Set(),
+  pendingAccountControlOperations: 0,
   unprovedProcessSettlement: null,
   stageTurnTasks: new Map(),
   executionDrives: new Map(),
@@ -115,7 +117,7 @@ export const retainUnprovedProcessSettlement = (runtime: CoordinatorRuntime, err
 };
 
 export const requireRuntimeProcessSettlement = (runtime: CoordinatorRuntime): void => {
-  if (runtime.unprovedProcessSettlement !== null || runtime.activeAccountControls.size !== 0) {
+  if (runtime.unprovedProcessSettlement !== null || runtime.activeAccountControls.size !== 0 || runtime.pendingAccountControlOperations !== 0) {
     throw new Error("Coordinator process settlement remains unproved", { cause: runtime.unprovedProcessSettlement });
   }
 };

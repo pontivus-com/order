@@ -295,11 +295,14 @@ export const availableOpenCodeModels = async (
 ): Promise<readonly OpenCodeModelRef[]> => {
   const runtime = owner.current;
   requireRuntimeInfrastructureSound(runtime);
+  runtime.pendingAccountControlOperations++;
   try {
     return await listAvailableOpenCodeModels(runtime.stateRoot, runtime.environment);
   } catch (error) {
     retainUnprovedProcessSettlement(runtime, error);
     throw error;
+  } finally {
+    runtime.pendingAccountControlOperations--;
   }
 };
 
@@ -634,7 +637,7 @@ const beginSettingsMutation = (
   if (runtime.openCodeAccountLogin !== null) {
     throw new TypeError("Settings configuration mutation is blocked while OpenCode login is active");
   }
-  if (runtime.openCodeAccountMutationActive || runtime.activeAccountControls.size !== 0) {
+  if (runtime.openCodeAccountMutationActive || runtime.activeAccountControls.size !== 0 || runtime.pendingAccountControlOperations !== 0) {
     throw new TypeError("Settings configuration mutation is blocked while OpenCode account control is active");
   }
   owner.settingsMutationActive = true;
@@ -955,8 +958,7 @@ export const reconcileExactRepositorySources = async (
       runtime.repositorySourceEffects.has(repositoryRoot))
     throw new TypeError("selected repository manifest or source operation changed");
   requireSelectedRepositorySourcePaths(runtime, repositoryRoot, expectedManifestSha256);
-  if (activeRunExistsForRepository(runtime, repositoryRoot) ||
-      repositoryWorkItems(runtime, repositoryRoot).some(item => runtime.operatorMutations.has(item.id)))
+  if (repositoryWorkItems(runtime, repositoryRoot).some(item => runtime.operatorMutations.has(item.id)))
     throw new TypeError("repository source reconciliation conflicts with active work");
   runtime.repositorySourceEffects.add(repositoryRoot);
   try {

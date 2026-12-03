@@ -72,6 +72,7 @@ const stateFromAccounts = (
 
 const startOwnedAccountControl = async (runtime: CoordinatorRuntime): Promise<OpenCodeProviderProcess> => {
   requireRuntimeInfrastructureSound(runtime);
+  runtime.pendingAccountControlOperations++;
   try {
     const control = await startOpenCodeAccountControl(runtime.stateRoot, runtime.environment);
     runtime.activeAccountControls.add(control);
@@ -79,6 +80,8 @@ const startOwnedAccountControl = async (runtime: CoordinatorRuntime): Promise<Op
   } catch (error) {
     retainUnprovedProcessSettlement(runtime, error);
     throw error;
+  } finally {
+    runtime.pendingAccountControlOperations--;
   }
 };
 

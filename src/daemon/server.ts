@@ -756,6 +756,7 @@ const routeApi = async (
       hasDaemonBearer(request, sessions)) {
     if (runtime.infrastructureFault !== null)
       return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
+    if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
     return jsonResponse(await installationReadiness(owner));
   }
 
@@ -778,6 +779,7 @@ const routeApi = async (
     return jsonResponse({ ...state, modelReadiness: agentInstructionsModelReadiness(owner) });
   }
   if (request.method === "GET" && url.pathname === "/api/settings/readiness") {
+    if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
     return jsonResponse(await installationReadiness(owner));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/repositories") {
@@ -786,6 +788,7 @@ const routeApi = async (
     return jsonResponse(await connectedRepositoryStates(runtime.config, runtime));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/models") {
+    if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
     return jsonResponse(await availableOpenCodeModels(owner));
   }
   if (request.method === "POST" && url.pathname === "/api/settings/repositories/connect") {
@@ -836,6 +839,7 @@ const routeApi = async (
   }
 
   if (request.method === "GET" && url.pathname === "/api/opencode/accounts") {
+    if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
     return jsonResponse(await openCodeAccountState(runtime));
   }
 
