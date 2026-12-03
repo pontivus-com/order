@@ -69,7 +69,7 @@ import {
   updateStoredRun,
   withTransaction,
 } from "../shell/sqlite.ts";
-import { type CoordinatorRuntime } from "./runtime.ts";
+import { latchRuntimeInfrastructureFault, type CoordinatorRuntime } from "./runtime.ts";
 
 export const activeRunStatuses = new Set(["RUNNING", "WAITING_FOR_INPUT"]);
 
@@ -952,6 +952,8 @@ export const stopActiveProvider = async (
   runtime.activeProviderDrains.set(runId, drain);
   try {
     await drain;
+  } catch (error) {
+    throw latchRuntimeInfrastructureFault(runtime, error);
   } finally {
     // Failed drain retains the active provider and its ownership.
     runtime.activeProviderDrains.delete(runId);

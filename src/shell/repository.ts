@@ -204,11 +204,11 @@ const parseLsTree = (bytes: Uint8Array, expectedPath: RepositoryPath): string =>
   return entry.objectId;
 };
 
-export const readCommittedFile = async (
+export const readCommittedFileIfPresent = async (
   repositoryRoot: string,
   commit: GitCommit,
   path: RepositoryPath,
-): Promise<Uint8Array> => {
+): Promise<Uint8Array | null> => {
   const canonicalCommit = GitCommitSchema.parse(commit);
   const canonicalPath = RepositoryPathSchema.parse(path);
   await verifyCommit(repositoryRoot, canonicalCommit);
@@ -220,8 +220,17 @@ export const readCommittedFile = async (
     "--",
     canonicalPath,
   ]);
+  if (entry.byteLength === 0) return null;
   const objectId = parseLsTree(entry, canonicalPath);
   return runGit(repositoryRoot, ["cat-file", "blob", objectId]);
+};
+
+export const readCommittedFile = async (
+  repositoryRoot: string, commit: GitCommit, path: RepositoryPath,
+): Promise<Uint8Array> => {
+  const bytes = await readCommittedFileIfPresent(repositoryRoot, commit, path);
+  if (bytes === null) throw new TypeError("committed path must resolve to exactly one Git tree entry");
+  return bytes;
 };
 
 /**
@@ -286,6 +295,21 @@ export const readWorkingTreeFile = (
   return new Uint8Array(readFileSync(target));
 };
 
+export const readWorkingTreeFileIfPresent = (
+  repositoryRoot: string, path: RepositoryPath,
+): Uint8Array | null => {
+  try { return readWorkingTreeFile(repositoryRoot, path); }
+  catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
+      // Absence of the repository itself is not absence of a draft.
+      const root = realpathSync(repositoryRoot);
+      if (!lstatSync(root).isDirectory()) throw error;
+      return null;
+    }
+    throw error;
+  }
+};
+
 const ensureInsideRoot = (
   repositoryRoot: string,
   path: RepositoryPath,
@@ -304,7 +328,7 @@ const ensureInsideRoot = (
     const stat = lstatSync(current, { throwIfNoEntry: false });
     if (stat === undefined) {
       if (isLeaf && allowMissingLeaf) break;
-      throw new TypeError(`repository path component does not exist: ${segments[index]}`);
+      throw Object.assign(new TypeError(`repository path component does not exist: ${segments[index]}`), { code: "ENOENT" as const });
     }
     if (stat.isSymbolicLink()) throw new TypeError("repository target may not traverse a symlink");
     if (!isLeaf && !stat.isDirectory()) {

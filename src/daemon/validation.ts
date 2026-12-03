@@ -27,7 +27,7 @@ import {
   processSettlementUnproved,
 } from "../shell/process.ts";
 import { withTransaction } from "../shell/sqlite.ts";
-import { type CoordinatorRuntime } from "./runtime.ts";
+import { rethrowUnprovedInfrastructureFailure, type CoordinatorRuntime } from "./runtime.ts";
 import { appendRunEvent, runAcceptsFinalization, writeRunEvidence } from "./run.ts";
 import {
   canonicalTasksForApproval,
@@ -89,6 +89,7 @@ export const preflightExecutionRun = async (
       return dependency !== undefined && dependencyIsSatisfied(dependency.state);
     })) throw new TypeError("ExecutionTask dependencies are not complete");
   } catch (error) {
+    rethrowUnprovedInfrastructureFailure(runtime, error);
     if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
     // Unavailable or corrupt proof does not establish an invalid signed
     // specification. Preserve the actual prerequisite diagnostic.
@@ -105,6 +106,7 @@ export const preflightExecutionRun = async (
     if (!fresh) return [events, validationFailure("V1", "APPROVAL_STALE",
       "current material authority no longer matches the signed Approval closure")];
   } catch (error) {
+    rethrowUnprovedInfrastructureFailure(runtime, error);
     if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
     return [events, validationFailure("V1", "PRECONDITION_FAILED",
       error instanceof Error ? error.message : String(error))];
@@ -194,6 +196,7 @@ const runOwnedGate = async (
     return result;
   } catch (error) {
     if (!processSettlementUnproved(error)) runtime.executionGateAborts.delete(run.id);
+    rethrowUnprovedInfrastructureFailure(runtime, error);
     throw error;
   }
 };

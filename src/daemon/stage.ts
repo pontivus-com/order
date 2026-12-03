@@ -97,6 +97,8 @@ import {
 } from "../shell/sqlite.ts";
 import {
   type CoordinatorRuntime,
+  latchRuntimeInfrastructureFault,
+  rethrowUnprovedInfrastructureFailure,
   withWorkItemOperatorMutation,
   withWorkItemOperatorMutationSync,
 } from "./runtime.ts";
@@ -1198,6 +1200,7 @@ export const runStageTurn = async (
     return reacted;
   } catch (error) {
     await stopActiveProvider(runtime, run.id);
+    rethrowUnprovedInfrastructureFailure(runtime, error);
     const classification = productiveInvocationFailureClassification(error);
     return classification === null
       ? failRunForProvider(runtime, run.id, error, diagnosticEvidence)
@@ -1231,13 +1234,17 @@ const scheduleStageTurn = (
       runtime.stageTurnTasks.delete(run.id);
     },
     (error: unknown) => {
-      runtime.stageTurnTasks.delete(run.id);
       try {
+        rethrowUnprovedInfrastructureFailure(runtime, error);
+        if (runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id))
+          throw latchRuntimeInfrastructureFault(runtime, error);
         const current = getRun(runtime, run.id);
         if (activeRunStatuses.has(current.status)) {
           failRunForProvider(runtime, run.id, error);
         }
+        runtime.stageTurnTasks.delete(run.id);
       } catch (cleanupError) {
+        latchRuntimeInfrastructureFault(runtime, cleanupError);
         console.error("Order could not finalize an unhandled stage turn failure", cleanupError);
       }
     },
@@ -1555,7 +1562,10 @@ const startStageRunUnlocked = async (
 
   if (linked && predecessor !== null) {
     try { await stopActiveProvider(runtime,predecessor.id); }
-    catch (error) { return failRunForProductiveInvocation(runtime,run.value.id,"PRECONDITION_FAILED",error); }
+    catch (error) {
+      rethrowUnprovedInfrastructureFailure(runtime, error);
+      return failRunForProductiveInvocation(runtime,run.value.id,"PRECONDITION_FAILED",error);
+    }
   }
   scheduleStageTurn(runtime, run.value, run.started.id, context);
   return run.value;

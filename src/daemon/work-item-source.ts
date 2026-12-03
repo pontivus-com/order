@@ -55,7 +55,7 @@ import {
   setWorkItemArchivedFile,
   type ParsedWorkItemSource,
 } from "../shell/work-item-source.ts";
-import { readCommittedFile, readWorkingTreeFile, resolveHeadCommit } from "../shell/repository.ts";
+import { readCommittedFileIfPresent, readWorkingTreeFile, readWorkingTreeFileIfPresent, resolveHeadCommit } from "../shell/repository.ts";
 import { newArtifactRefId, newWorkItemId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
 import {
   blockExecutionTasksForApproval,
@@ -279,26 +279,22 @@ const materializeLifecycleDrafts = async (
   project: ConfiguredProject,
 ): Promise<void> => {
   const head = await resolveHeadCommit(project.repositoryRoot);
+  const observedDrafts = new Map<ReturnType<typeof workItemDocumentPath>, ReturnType<typeof sha256> | null>();
   for (const [role, authorityLayer] of lifecycleDrafts) {
     const repositoryPath = workItemDocumentPath(
       project.manifest.workItems.root,
       workItem.id,
       role,
     );
-    let bytes: Uint8Array;
-    try {
-      bytes = readWorkingTreeFile(project.repositoryRoot, repositoryPath);
-    } catch {
-      continue;
-    }
-    const digest = sha256(bytes);
-    let gitCommit: typeof head | null = null;
-    try {
-      const committed = await readCommittedFile(project.repositoryRoot, head, repositoryPath);
-      if (sha256(committed) === digest) gitCommit = head;
-    } catch {
-      gitCommit = null;
-    }
+    const bytes = readWorkingTreeFileIfPresent(project.repositoryRoot, repositoryPath);
+    const digest = bytes === null ? null : sha256(bytes);
+    observedDrafts.set(repositoryPath, digest);
+    if (digest === null) continue;
+    const committed = await readCommittedFileIfPresent(project.repositoryRoot, head, repositoryPath);
+    const gitCommit = committed !== null && sha256(committed) === digest ? head : null;
+    const observed = readWorkingTreeFileIfPresent(project.repositoryRoot, repositoryPath);
+    if (observed === null || sha256(observed) !== digest)
+      throw new TypeError("lifecycle draft changed during snapshot observation");
     const candidate = {
       workItemId: workItem.id,
       repositoryPath,
@@ -307,11 +303,21 @@ const materializeLifecycleDrafts = async (
       sha256: digest,
       gitCommit,
     } as const;
-    if (findArtifactSnapshot(runtime.database, candidate) !== null) continue;
-    storeArtifact(runtime.database, ArtifactRefSchema.parse({
-      id: newArtifactRefId(),
-      ...candidate,
-    }));
+    if (findArtifactSnapshot(runtime.database, candidate) === null) {
+      storeArtifact(runtime.database, ArtifactRefSchema.parse({
+        id: newArtifactRefId(),
+        ...candidate,
+      }));
+    }
+    if (findArtifactSnapshot(runtime.database, candidate) === null)
+      throw new TypeError("lifecycle draft snapshot was not retained");
+  }
+  if (await resolveHeadCommit(project.repositoryRoot) !== head)
+    throw new TypeError("repository HEAD changed during lifecycle draft materialization");
+  for (const [path, digest] of observedDrafts) {
+    const bytes = readWorkingTreeFileIfPresent(project.repositoryRoot, path);
+    if ((bytes === null ? null : sha256(bytes)) !== digest)
+      throw new TypeError("lifecycle draft set changed before reconciliation settled");
   }
 };
 
