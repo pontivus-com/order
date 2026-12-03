@@ -973,7 +973,7 @@ describe("functional lifecycle and execution policy", () => {
       },
     });
     const adoptedHistory = [started, request, answer, proposalEvent, adoption, adopted, continuation];
-    expect(durableDecisionCompletionIsAdmitted(run, adoptedHistory)).toBe(true);
+    expect(durableDecisionCompletionIsAdmitted(run, adoptedHistory)).toBe(false);
     expect(() => validateStageProviderTurn(run, adoptedHistory, [completion])).toThrow();
     expect(() => validateStageProviderTurn(run, adoptedHistory, [message, completion])).not.toThrow();
 
@@ -1241,7 +1241,7 @@ describe("functional lifecycle and execution policy", () => {
     }, sources)).toThrow("unresolved AuthorityRef");
   });
 
-  it("requires adopted authority after answered durable decision input before completion", () => {
+  it("requires a later nonblank rationale after answered durable decision input", () => {
     const run = RunSchema.parse({
       ...baseRun(),
       id: `run_${uuidB}`,
@@ -1351,7 +1351,84 @@ describe("functional lifecycle and execution policy", () => {
       adopted,
       continuation,
     ];
-    expect(durableDecisionCompletionIsAdmitted(run, adoptedHistory)).toBe(true);
+    expect(durableDecisionCompletionIsAdmitted(run, adoptedHistory)).toBe(false);
+    const rationale = RunEventSchema.parse({
+      ...continuation,
+      id: "event_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      sequence: 8,
+      event: {
+        tag: "AGENT_MESSAGE_FINAL",
+        text: "The adopted decision is complete.",
+        evidence: [],
+      },
+    });
+    expect(durableDecisionCompletionIsAdmitted(
+      run,
+      [...adoptedHistory, rationale],
+    )).toBe(true);
+
+    const predecessor = RunSchema.parse({
+      ...run,
+      id: `run_${uuidA}`,
+      status: "FAILED",
+      attempt: 1,
+      terminalClassification: "PROVIDER_FAILURE",
+      endedAt: "2026-11-11T03:31:00.000Z",
+    });
+    const successor = RunSchema.parse({
+      ...run,
+      id: `run_${uuidD}`,
+      attempt: 2,
+    });
+    const predecessorStarted = RunEventSchema.parse({
+      ...started,
+      id: "event_12121212-1212-4121-8121-121212121212",
+      runId: predecessor.id,
+    });
+    const predecessorRequest = RunEventSchema.parse({
+      ...request,
+      id: "event_13131313-1313-4131-8131-131313131313",
+      runId: predecessor.id,
+    });
+    const predecessorAnswer = RunEventSchema.parse({
+      ...answer,
+      id: "event_14141414-1414-4141-8141-141414141414",
+      runId: predecessor.id,
+      event: {
+        tag: "HUMAN_INPUT_RECEIVED",
+        requestEventId: predecessorRequest.id,
+        text: "Use the canonical P2 owner.",
+      },
+    });
+    const successorStarted = RunEventSchema.parse({
+      ...started,
+      id: "event_15151515-1515-4151-8151-151515151515",
+      runId: successor.id,
+      event: {
+        tag: "STAGE_STARTED",
+        stage: "R2",
+        mode: "INTERACTIVE",
+        contextHash: hashA,
+        continuedFromRunId: predecessor.id,
+      },
+    });
+    const successorRationale = RunEventSchema.parse({
+      ...rationale,
+      id: "event_16161616-1616-4161-8161-161616161616",
+      runId: successor.id,
+      sequence: 2,
+    });
+    const predecessorEvidence = [predecessorStarted, predecessorRequest, predecessorAnswer];
+    expect(durableDecisionCompletionIsAdmitted(
+      successor,
+      [successorStarted],
+      predecessorEvidence,
+    )).toBe(false);
+    expect(durableDecisionCompletionIsAdmitted(
+      successor,
+      [successorStarted, successorRationale],
+      predecessorEvidence,
+    )).toBe(true);
     expect(() =>
       validateStageProviderTurn(
         run,
@@ -1640,6 +1717,16 @@ describe("functional lifecycle and execution policy", () => {
 
   it("admits provider events only for the current Run role", () => {
     expect(providerEventIsAdmitted("STAGE", { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "" })).toBe(true);
+    const observation = {
+      tag: "OBSERVATION_RECORDED" as const,
+      title: "Observed",
+      detail: "Coordinator observation",
+      evidence: [],
+    };
+    expect(providerEventIsAdmitted("STAGE", observation)).toBe(true);
+    expect(providerEventIsAdmitted("BUILDER", observation)).toBe(true);
+    expect(providerEventIsAdmitted("REMEDIATOR", observation)).toBe(true);
+    expect(providerEventIsAdmitted("REVIEWER", observation)).toBe(true);
     expect(providerEventIsAdmitted("BUILDER", { tag: "REVIEW_PASSED", evidence: [] })).toBe(false);
     expect(providerEventIsAdmitted("BUILDER", { tag: "STAGE_BLOCKED", reason: "", owningStage: "EXECUTION" })).toBe(true);
     expect(providerEventIsAdmitted("BUILDER", { tag: "STAGE_BLOCKED", reason: "", owningStage: "PLAN" })).toBe(false);
@@ -2640,6 +2727,33 @@ describe("closed Workbench workflow-state kernel", () => {
       occurredAt: "2026-11-11T03:30:01.000Z",
       event: { tag: "AGENT_MESSAGE_FINAL", text: "Ready", evidence: [] },
     });
+    const mismatchedModeStarted = RunEventSchema.parse({
+      ...started,
+      id: "event_12121212-1212-4121-8121-121212121212",
+      event: {
+        tag: "STAGE_STARTED",
+        stage: running.stage,
+        mode: "UNATTENDED",
+        contextHash: hashA,
+      },
+    });
+    expect(() => stageRunInteraction(running, [mismatchedModeStarted]))
+      .toThrow(/exactly one linked STAGE_STARTED/);
+    const selfLinkedStarted = RunEventSchema.parse({
+      ...started,
+      id: "event_13131313-1313-4131-8131-131313131313",
+      event: {
+        tag: "STAGE_STARTED",
+        stage: running.stage,
+        mode: running.mode,
+        contextHash: hashA,
+        continuedFromRunId: running.id,
+      },
+    });
+    expect(() => stageRunInteraction(running, [selfLinkedStarted]))
+      .toThrow(/exactly one linked STAGE_STARTED/);
+    expect(() => stageRunInteraction(running, [message, started]))
+      .toThrow(/strictly ordered/);
     expect(stageRunInteraction(running, [started, message])).toEqual({ tag: "OPEN" });
     expect(stageInputIsAdmitted({ tag: "OPEN" }, null)).toBe(true);
     expect(stageInputIsAdmitted({ tag: "OPEN" }, `event_${uuidC}` as RunEventId)).toBe(false);
@@ -3684,6 +3798,9 @@ describe("closed Workbench workflow-state kernel", () => {
     });
     expect(deriveRecoveryDisposition(active, [stageRun("BLOCKED")], current)).toEqual({
       tag: "RETRY_CURRENT_STAGE",
+    });
+    expect(deriveRecoveryDisposition(active, [stageRun("CANCELLED")], current)).toEqual({
+      tag: "START_NEW_STAGE_ATTEMPT",
     });
   });
 

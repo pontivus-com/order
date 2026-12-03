@@ -251,7 +251,7 @@ export const enumerateCommittedTree = async (
     if (paths.has(entry.repositoryPath)) throw new TypeError("committed tree contains a duplicate path");
     paths.add(entry.repositoryPath);
   }
-  entries.sort((left, right) => left.repositoryPath.localeCompare(right.repositoryPath));
+  entries.sort((left, right) => left.repositoryPath < right.repositoryPath ? -1 : left.repositoryPath > right.repositoryPath ? 1 : 0);
   return Object.freeze(entries);
 };
 

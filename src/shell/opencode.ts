@@ -570,7 +570,7 @@ const awaitPluginReadiness = async (
   client: OpenCodeClient,
   workspace: string,
   deadline: number,
-  windowMillis = 20_000,
+  windowMillis = 10_000,
 ): Promise<void> => {
   const until = Math.min(deadline, Date.now() + windowMillis);
   for (;;) {

@@ -102,6 +102,23 @@ export const listRunEvents = (
   afterSequence = 0,
 ): readonly RunEvent[] => loadRunEvents(runtime.database, runId, afterSequence);
 
+export const latestProviderDiagnosticEvidence = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+): readonly EvidenceRef[] | null => {
+  const diagnostic = listRunEvents(runtime, runId).find(
+    (event): event is RunEvent & {
+      event: Extract<RunEventPayload, { tag: "PROVIDER_DIAGNOSTICS_RECORDED" }>;
+    } => {
+      if (event.event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED") return false;
+      return event.event.evidence.length > 0;
+    },
+  );
+  if (diagnostic === undefined) return null;
+  if (diagnostic.event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED") return null;
+  return diagnostic.event.evidence;
+};
+
 export const getRunEvent = (
   runtime: CoordinatorRuntime,
   eventId: RunEventId,
@@ -907,11 +924,18 @@ export const persistRunFailure = (
 ): Run => {
   const current = getRun(runtime, runId);
   if (!activeRunStatuses.has(current.status)) return current;
-  validatePayloadEvidence(runtime, runId, payload);
-  appendRunEvent(runtime, runId, payload);
+  const diagnosticEvidence = payload.tag === "PROVIDER_FAILED"
+    ? latestProviderDiagnosticEvidence(runtime, runId)
+    : null;
+  const persistedPayload = diagnosticEvidence !== null
+    ? { ...payload, evidence: diagnosticEvidence }
+    : payload;
+  validatePayloadEvidence(runtime, runId, persistedPayload);
+  appendRunEvent(runtime, runId, persistedPayload);
   return updateRun(runtime, runId, {
     status: "FAILED",
-    terminalClassification: payload.tag === "PROVIDER_FAILED" ? "PROVIDER_FAILURE" : payload.classification,
+    terminalClassification: persistedPayload.tag === "PROVIDER_FAILED"
+      ? "PROVIDER_FAILURE" : persistedPayload.classification,
     endedAt: nowIsoDateTime(),
   });
 };

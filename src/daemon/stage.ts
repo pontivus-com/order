@@ -1,4 +1,5 @@
 import {
+  type ArtifactRefId,
   type ArtifactRef,
   ArtifactRefSchema,
   type EvidenceRef,
@@ -9,6 +10,7 @@ import {
   type RunEventPayload,
   type RunId,
   type RunMode,
+  type StartWorkItemRun,
   RunSchema,
   type Sha256,
   SignedTaskBlockJsonSchemaText,
@@ -115,6 +117,7 @@ import {
   nextAttempt,
   persistProviderEvents,
   recordInstructionBinding,
+  readInstructionBindingRoot,
   recordProviderDiagnostics,
   recordStageProviderBatchAdmissionDiagnostic,
   resolveBoundInstructionMethod,
@@ -1162,11 +1165,215 @@ const scheduleStageTurn = (
   );
 };
 
+type StageStartPredecessorContext = Readonly<{
+  runtime: CoordinatorRuntime;
+  workItemId: WorkItemId;
+  targetStage: PreSignoffStage;
+  linked: boolean;
+  expectedAdoptedArtifactRefId: ArtifactRefId | null;
+}>;
+
+const assertLatestStagePredecessor = (
+  context: StageStartPredecessorContext,
+  candidate: Run,
+): void => {
+  const latestStageRun = listRuns(context.runtime, context.workItemId)
+    .filter((run) => run.role === "STAGE" && run.stage === context.targetStage)
+    .sort((left, right) => left.attempt - right.attempt || left.id.localeCompare(right.id))
+    .at(-1);
+  if (
+    candidate.workItemId !== context.workItemId ||
+    candidate.role !== "STAGE" ||
+    candidate.stage !== context.targetStage ||
+    latestStageRun?.id !== candidate.id
+  ) {
+    throw new TypeError("stage Start predecessor is not the latest exact Run");
+  }
+};
+
+const assertPredecessorIsSettled = (
+  context: StageStartPredecessorContext,
+  candidate: Run,
+): void => {
+  if (
+    context.runtime.stageTurnTasks.has(candidate.id) ||
+    context.runtime.activeProviders.has(candidate.id) ||
+    context.runtime.activeProviderDrains.has(candidate.id)
+  ) {
+    throw new TypeError("stage Start predecessor still owns active or draining work");
+  }
+};
+
+const assertPredecessorInteraction = (
+  context: StageStartPredecessorContext,
+  candidate: Run,
+  events: readonly RunEvent[],
+): void => {
+  const interaction = stageRunInteraction(candidate, events);
+  if (context.linked) {
+    if (interaction.tag !== "OPEN" && interaction.tag !== "REQUIRED_INPUT") {
+      throw new TypeError("stage Continue requires a settled OPEN or REQUIRED_INPUT predecessor");
+    }
+    if (candidate.status !== "RUNNING" && candidate.status !== "WAITING_FOR_INPUT") {
+      throw new TypeError("stage Continue predecessor interaction is not current");
+    }
+    return;
+  }
+  if (
+    interaction.tag !== "CLOSED" ||
+    !["FAILED", "BLOCKED", "CANCELLED"].includes(candidate.status)
+  ) {
+    throw new TypeError("terminal stage Start requires a settled terminal predecessor");
+  }
+};
+
+const assertPredecessorHasNoProposalAttention = (events: readonly RunEvent[]): void => {
+  if (deriveProposalDecision(events).tag !== "NONE") {
+    throw new TypeError("stage Start predecessor retains unresolved proposal attention");
+  }
+};
+
+const assertExpectedAdoptedArtifact = (
+  context: StageStartPredecessorContext,
+  events: readonly RunEvent[],
+): void => {
+  const adopted = [...events].reverse().find((event) =>
+    event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+    event.event.disposition === "ADOPTED"
+  );
+  const adoptedArtifactRefId = adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+    ? adopted.event.adoptedArtifactRefId
+    : null;
+  if (adoptedArtifactRefId !== context.expectedAdoptedArtifactRefId) {
+    throw new TypeError("stage Continue adopted artifact predecessor is stale");
+  }
+};
+
+const assertPredecessor = (
+  context: StageStartPredecessorContext,
+  candidate: Run,
+): void => {
+  assertLatestStagePredecessor(context, candidate);
+  assertPredecessorIsSettled(context, candidate);
+  const events = listRunEvents(context.runtime, candidate.id);
+  assertPredecessorInteraction(context, candidate, events);
+  assertPredecessorHasNoProposalAttention(events);
+  if (context.linked) assertExpectedAdoptedArtifact(context, events);
+};
+
+const assertNoConflictingActiveRun = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  predecessorId: RunId | null,
+): void => {
+  const active = listRuns(runtime, workItemId).find((run) => activeRunStatuses.has(run.status));
+  if (active !== undefined && active.id !== predecessorId) {
+    throw new TypeError("WorkItem already has a conflicting active Run");
+  }
+};
+
+type CreateStageRunInput = Readonly<{
+  runtime: CoordinatorRuntime;
+  storedWorkItem: WorkItem;
+  workItem: WorkItem;
+  targetStage: PreSignoffStage;
+  mode: RunMode;
+  context: ResolvedContext;
+  baselineCommit: Sha256;
+  instructions: ReturnType<typeof readAgentInstructionsState>;
+  boundMethod: InstructionMethod;
+  predecessor: Run | null;
+  linked: boolean;
+  expectedAdoptedArtifactRefId: ArtifactRefId | null;
+  retainedBinding: ReturnType<typeof readInstructionBindingRoot> | null;
+}>;
+
+const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunEvent } => {
+  const {
+    runtime,
+    storedWorkItem,
+    workItem,
+    targetStage,
+    mode,
+    context,
+    baselineCommit,
+    instructions,
+    boundMethod,
+    predecessor,
+    linked,
+    expectedAdoptedArtifactRefId,
+    retainedBinding,
+  } = input;
+  const predecessorContext: StageStartPredecessorContext = {
+    runtime,
+    workItemId: workItem.id,
+    targetStage,
+    linked,
+    expectedAdoptedArtifactRefId,
+  };
+  return withTransaction(runtime.database, () => {
+    const recheckedWorkItem = getWorkItem(runtime, workItem.id);
+    assertNoConflictingActiveRun(runtime, workItem.id, predecessor?.id ?? null);
+    if (predecessor !== null) {
+      assertPredecessor(predecessorContext, getRun(runtime, predecessor.id));
+    }
+    if (storedWorkItem.stage === "IDEA") {
+      const transition = transitionWorkItem(recheckedWorkItem, {
+        tag: "START_RESEARCH",
+      });
+      updateWorkItemLifecycle(runtime.database, workItem.id, transition);
+    } else if (
+      recheckedWorkItem.stage !== workItem.stage ||
+      recheckedWorkItem.status !== "ACTIVE"
+    ) {
+      throw new TypeError("WorkItem lifecycle changed before Run creation");
+    }
+    const value = insertRun(runtime, RunSchema.parse({
+      id: newRunId(),
+      workItemId: workItem.id,
+      executionTaskId: null,
+      stage: workItem.stage,
+      mode,
+      role: "STAGE",
+      triggerEventId: null,
+      status: "RUNNING",
+      attempt: nextAttempt(runtime, workItem.id, workItem.stage, null),
+      baselineCommit,
+      contextHash: context.contextHash,
+      providerSessionId: null,
+      terminalClassification: null,
+      startedAt: nowIsoDateTime(),
+      endedAt: null,
+    }));
+    const started = appendRunEvent(runtime, value.id, {
+      tag: "STAGE_STARTED",
+      stage: workItem.stage,
+      mode,
+      contextHash: context.contextHash,
+      ...(linked && predecessor !== null ? { continuedFromRunId: predecessor.id } : {}),
+    });
+    recordInstructionBinding(runtime, value, {
+      workItemId: workItem.id,
+      approvalId: null,
+      executionTaskId: null,
+      baselineCommit,
+      configurationSha256: retainedBinding?.configurationSha256 ?? instructions.sha256,
+      origin: "NEW_STAGE",
+      legacyPredecessorRunId: linked ? predecessor?.id ?? null : null,
+      legacyTriggerEventId: null,
+      methods: retainedBinding?.methods ?? [boundMethod],
+    });
+    return { value, started };
+  });
+};
+
 const startStageRunUnlocked = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
-  mode: RunMode,
+  command: RunMode | StartWorkItemRun,
 ): Promise<Run> => {
+  const start = typeof command === "string" ? { mode: command } : command;
+  const mode: RunMode = start.mode;
   const storedWorkItem = getWorkItem(runtime, workItemId);
   const targetStage = storedWorkItem.stage === "IDEA" ? "R1" : storedWorkItem.stage;
   const workItem = storedWorkItem.stage === "IDEA"
@@ -1175,8 +1382,25 @@ const startStageRunUnlocked = async (
   if (!isPreSignoffStage(targetStage) || workItem.status !== "ACTIVE") {
     throw new TypeError("WorkItem cannot start a lifecycle Run in its current state");
   }
-  const active = listRuns(runtime, workItem.id).find((run) => activeRunStatuses.has(run.status));
-  if (active !== undefined) throw new TypeError("WorkItem already has an active Run");
+  const predecessorId = "continueFromRunId" in start
+    ? start.continueFromRunId
+    : "expectedTerminalRunId" in start
+      ? start.expectedTerminalRunId
+      : null;
+  const linked = "continueFromRunId" in start;
+  const predecessor = predecessorId === null ? null : getRun(runtime, predecessorId);
+  const predecessorContext: StageStartPredecessorContext = {
+    runtime,
+    workItemId: workItem.id,
+    targetStage,
+    linked,
+    expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
+  };
+  assertNoConflictingActiveRun(runtime, workItem.id, predecessorId);
+  if (predecessor !== null) assertPredecessor(predecessorContext, predecessor);
+  const retainedBinding = linked && predecessor !== null
+    ? readInstructionBindingRoot(runtime, predecessor, null)
+    : null;
 
   const contextState = await resolveStageContextState(runtime, workItem, targetStage);
   if (contextState.staleStage !== null) {
@@ -1214,59 +1438,20 @@ const startStageRunUnlocked = async (
     model: selected.model,
     modelOrigin: selected.origin,
   };
-  const run = withTransaction(runtime.database, () => {
-    const recheckedWorkItem = getWorkItem(runtime, workItem.id);
-    const activeRun = listRuns(runtime, workItem.id)
-      .find((candidate) => activeRunStatuses.has(candidate.status));
-    if (activeRun !== undefined) {
-      throw new TypeError("WorkItem already has an active Run");
-    }
-    if (storedWorkItem.stage === "IDEA") {
-      const transition = transitionWorkItem(recheckedWorkItem, {
-        tag: "START_RESEARCH",
-      });
-      updateWorkItemLifecycle(runtime.database, workItem.id, transition);
-    } else if (
-      recheckedWorkItem.stage !== workItem.stage ||
-      recheckedWorkItem.status !== "ACTIVE"
-    ) {
-      throw new TypeError("WorkItem lifecycle changed before Run creation");
-    }
-    const value = insertRun(runtime, RunSchema.parse({
-      id: newRunId(),
-      workItemId: workItem.id,
-      executionTaskId: null,
-      stage: workItem.stage,
-      mode,
-      role: "STAGE",
-      triggerEventId: null,
-      status: "RUNNING",
-      attempt: nextAttempt(runtime, workItem.id, workItem.stage, null),
-      baselineCommit,
-      contextHash: context.contextHash,
-      providerSessionId: null,
-      terminalClassification: null,
-      startedAt: nowIsoDateTime(),
-      endedAt: null,
-    }));
-    const started = appendRunEvent(runtime, value.id, {
-      tag: "STAGE_STARTED",
-      stage: workItem.stage,
-      mode,
-      contextHash: context.contextHash,
-    });
-    recordInstructionBinding(runtime, value, {
-      workItemId: workItem.id,
-      approvalId: null,
-      executionTaskId: null,
-      baselineCommit,
-      configurationSha256: instructions.sha256,
-      origin: "NEW_STAGE",
-      legacyPredecessorRunId: null,
-      legacyTriggerEventId: null,
-      methods: [boundMethod],
-    });
-    return { value, started };
+  const run = createStageRun({
+    runtime,
+    storedWorkItem,
+    workItem,
+    targetStage,
+    mode,
+    context,
+    baselineCommit,
+    instructions,
+    boundMethod,
+    predecessor,
+    linked,
+    expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
+    retainedBinding,
   });
 
   scheduleStageTurn(runtime, run.value, run.started.id, context);
@@ -1276,12 +1461,12 @@ const startStageRunUnlocked = async (
 export const startStageRun = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
-  mode: RunMode,
+  command: RunMode | StartWorkItemRun,
 ): Promise<Run> =>
   withWorkItemOperatorMutation(
     runtime,
     workItemId,
-    () => startStageRunUnlocked(runtime, workItemId, mode),
+    () => startStageRunUnlocked(runtime, workItemId, command),
   );
 
 const submitRunInputUnlocked = async (

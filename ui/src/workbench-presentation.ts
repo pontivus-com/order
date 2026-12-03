@@ -777,10 +777,7 @@ const selectedMaterialIsAvailable = (
       return input.selectedStep === "AWAITING_SIGNOFF";
     case "EXECUTION_TASK":
       return input.selectedStep === "EXECUTION" &&
-        (selection.approvalId !== undefined ||
-          ((input.tasks ?? []).some(task => task.id === selection.taskId) &&
-            (selection.runId === null || input.runs.some(run =>
-              run.id === selection.runId && run.executionTaskId === selection.taskId))));
+        executionTaskSelectionIsAvailable(input.tasks ?? [], input.runs, selection);
     case "EVIDENCE":
       return true;
     case "ACCEPTANCE_REVIEW": return input.selectedStep === "AWAITING_ACCEPTANCE";
@@ -792,6 +789,29 @@ const selectedMaterialIsAvailable = (
     case "UNREACHED":
       return false;
   }
+};
+
+const executionTaskSelectionIsAvailable = (
+  tasks: readonly ExecutionTask[],
+  runs: readonly Run[],
+  selection: Extract<WorkflowMaterial, { kind: "EXECUTION_TASK" }>,
+): boolean => {
+  const task = tasks.find((candidate) =>
+    candidate.id === selection.taskId &&
+    (selection.approvalId === undefined || candidate.approvalId === selection.approvalId));
+  if (task === undefined && tasks.length === 0) {
+    return selection.approvalId !== undefined &&
+      selection.taskId !== null &&
+      selection.runId === null;
+  }
+  return (selection.taskId === null &&
+    selection.approvalId !== undefined &&
+    selection.runId === null) ||
+    (task !== undefined &&
+      (selection.runId === null || runs.some((run) =>
+        run.id === selection.runId &&
+        run.stage === "EXECUTION" &&
+        run.executionTaskId === task.id)));
 };
 
 const latestStageRun = (

@@ -23,6 +23,102 @@ import {
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
+  it("U2-C07.01 exact Approval task membership preserves current and historical boundaries", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-approval-task-membership-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const original = await coord.listExecutionTasks(runtime, work);
+      const historic = {
+        ...approval,
+        id: rt.newApprovalId(),
+        packageHash: rt.sha256Text("historic-package"),
+        approvedAt: "2020-01-01T00:00:00.000Z",
+      };
+      sql.storeApproval(database, historic);
+      const empty = await coord.listExecutionTasks(runtime, work, historic.id);
+      sql.storeExecutionTask(database, {
+        ...original[0],
+        id: rt.newExecutionTaskId(),
+        approvalId: historic.id,
+        state: "BLOCKED",
+      });
+      const historical = await coord.listExecutionTasks(runtime, work, historic.id);
+      const unavailable = {
+        ...historic,
+        id: rt.newApprovalId(),
+        packageHash: rt.sha256Text("unavailable-package"),
+        baselineCommit: "0".repeat(40),
+      };
+      sql.storeApproval(database, unavailable);
+      sql.storeExecutionTask(database, {
+        ...original[0],
+        id: rt.newExecutionTaskId(),
+        approvalId: unavailable.id,
+      });
+      const beforeRejectedObservations = JSON.stringify(coord.getWorkItem(runtime, work));
+      let unavailableRejected = false;
+      try {
+        await coord.listExecutionTasks(runtime, work, unavailable.id);
+      } catch {
+        unavailableRejected = true;
+      }
+      const other = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "foreign approval owner",
+        concernIds: ["shell"],
+      });
+      const foreign = {
+        ...historic,
+        id: rt.newApprovalId(),
+        packageHash: rt.sha256Text("foreign-package"),
+        workItemId: other.id,
+      };
+      sql.storeApproval(database, foreign);
+      let foreignRejected = false;
+      try {
+        await coord.listExecutionTasks(runtime, work, foreign.id);
+      } catch {
+        foreignRejected = true;
+      }
+      const rejectedWorkItemUnchanged = beforeRejectedObservations === JSON.stringify(coord.getWorkItem(runtime, work));
+      const current = await coord.listExecutionTasks(runtime, work);
+      const explicitCurrent = await coord.listExecutionTasks(runtime, work, approval.id);
+      sql.updateWorkItemLifecycle(database, work, { stage: "PLAN", status: "ACTIVE", outcome: null });
+      const upstream = await coord.listExecutionTasks(runtime, work);
+      const retained = await coord.listExecutionTasks(runtime, work, approval.id);
+      const unavailableTaskCount = database
+        .query("SELECT COUNT(*) AS count FROM executionTasks WHERE approvalId = ?1")
+        .get(unavailable.id) as { count: number };
+      console.log(JSON.stringify({
+        empty: empty.length,
+        historical: historical.map(task => task.state),
+        unavailableRejected,
+        unavailableTaskCount: unavailableTaskCount.count,
+        foreignRejected,
+        currentOnly: JSON.stringify(current) === JSON.stringify(original),
+        explicitCurrent: JSON.stringify(explicitCurrent) === JSON.stringify(original),
+        upstream: upstream.length,
+        retained: JSON.stringify(retained) === JSON.stringify(original),
+        workItemUnchanged: rejectedWorkItemUnchanged,
+      }));
+      database.close();
+    `);
+    expect(output).toEqual({
+      empty: 0,
+      historical: ["BLOCKED"],
+      unavailableRejected: true,
+      unavailableTaskCount: 1,
+      foreignRejected: true,
+      currentOnly: true,
+      explicitCurrent: true,
+      upstream: 0,
+      retained: true,
+      workItemUnchanged: true,
+    });
+  });
+
   it("requires explicit semantic classification for zero-diff builder success", () => {
     const acceptedRepository = createRepository();
     const acceptedState = tempDir("order-daemon-explicit-noop-");

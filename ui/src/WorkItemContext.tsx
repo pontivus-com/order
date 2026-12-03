@@ -239,20 +239,23 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
     const submissionRef=submittedRef??unconfirmedRef;
     const preparedBytes=preparedRef===null?undefined:turnBytes.get(preparedRef.relativePath);
     const submissionBytes=submissionRef===null?undefined:turnBytes.get(submissionRef.relativePath);
-    const prepared=preparedBytes===undefined?null:parsePreparedRequestEvidence(preparedBytes);
-    const submission=submissionBytes===undefined?null:parseProviderSubmissionEvidence(submissionBytes);
-    const linkedRequest=prepared?.request!==undefined&&
-      instructionEvidence.requests.some(ref=>ref.relativePath===prepared.request.relativePath)
-      ?prepared.request
-      :instructionEvidence.requests.find(ref=>instructionPromptId(ref.relativePath)===promptId)??null;
-    const turnModelBytes=preparedBytes??submissionBytes;
+    const parsedPrepared=preparedBytes===undefined?null:parsePreparedRequestEvidence(preparedBytes);
+    const parsedSubmission=submissionBytes===undefined?null:parseProviderSubmissionEvidence(submissionBytes);
+    const validated=validateTurnEvidence({
+      promptId,runId:instructionRunId,rootRunId,rootExpectedSha,preparedRef,prepared:parsedPrepared,
+      submissionRef,submission:parsedSubmission,
+      requests:instructionEvidence.requests,
+    });
+    const {prepared,submission}=validated;
+    const linkedRequest=validated.requestRef;
+    const turnModelBytes=prepared===null?undefined:preparedBytes;
     return {
       promptId,runId:instructionRunId,preparedRef,prepared,submission,requestRef:linkedRequest,
       modelSelection:turnModelBytes===undefined?null:readTurnModelSelection(turnModelBytes),
       requestSelection:linkedRequest!==null
         ?{kind:"EVIDENCE" as const,runId:instructionRunId,relativePath:linkedRequest.relativePath}:null,
       stateLabel:submission?.status!==undefined?providerSubmissionLabel(submission.status)
-        :prepared!==null?"Prepared · submission unrecorded":"Unrecorded",
+        :prepared!==null?"Prepared · submission unrecorded":"Evidence identity unavailable",
       status:submission?.status??null,
     };
   });
@@ -562,4 +565,39 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
   ];
 
   return <WorkbenchContextPanel title="Technical context" onClose={onClose} sections={sections}/>;
+};
+
+const validateTurnEvidence = <
+  TRef extends Readonly<{relativePath:string;sha256:string}>,
+  TPrepared extends Readonly<{
+    runId:string;promptId:string;rootRunId:string;bindingSha256:string;request?:TRef;
+  }>,
+  TSubmission extends Readonly<{runId:string;promptId:string;preparedSha256:string}>,
+>({
+  promptId,runId,rootRunId,rootExpectedSha,preparedRef,prepared,submissionRef,submission,requests,
+}:Readonly<{
+  promptId:string;runId:string;rootRunId:string|null;rootExpectedSha:string|null;
+  preparedRef:TRef|null;prepared:TPrepared|null;submissionRef:TRef|null;submission:TSubmission|null;
+  requests:readonly TRef[];
+}>):Readonly<{prepared:TPrepared|null;submission:TSubmission|null;requestRef:TRef|null}>=>{
+  const preparedPathIsValid=preparedRef!==null&&instructionPromptId(preparedRef.relativePath)===promptId;
+  const preparedIsValid=preparedPathIsValid&&
+    prepared?.runId===runId&&prepared?.promptId===promptId&&
+    prepared?.rootRunId===rootRunId&&prepared?.bindingSha256===rootExpectedSha;
+  const validPrepared=preparedIsValid?prepared:null;
+  const preparedRequest=validPrepared?.request;
+  const requestRef=preparedRequest!==undefined
+    ?requests.find(ref=>ref.relativePath===preparedRequest.relativePath&&
+      ref.sha256===preparedRequest.sha256)??null
+    :null;
+  const submissionPathIsValid=submissionRef!==null&&
+    instructionPromptId(submissionRef.relativePath)===promptId;
+  const submissionIsValid=preparedIsValid&&submissionPathIsValid&&
+    submission?.runId===runId&&submission?.promptId===promptId&&
+    submission?.preparedSha256===preparedRef?.sha256;
+  return {
+    prepared:validPrepared,
+    submission:submissionIsValid?submission:null,
+    requestRef,
+  };
 };

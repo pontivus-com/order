@@ -236,6 +236,7 @@ export type ValidationBoundary =
 export type RecoveryDisposition =
   | Readonly<{ tag: "NONE" }>
   | Readonly<{ tag: "RETRY_CURRENT_STAGE" }>
+  | Readonly<{ tag: "START_NEW_STAGE_ATTEMPT" }>
   | Readonly<{ tag: "RESUME_CURRENT_OWNER" }>
   | Readonly<{ tag: "RECONCILE_AUTHORITY" }>;
 
@@ -372,12 +373,9 @@ const orderedEvents = (
   run: Pick<Run, "id">,
   events: readonly RunEvent[],
 ): readonly RunEvent[] => {
-  const sorted = [...events].sort(
-    (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
-  );
   let prior = 0;
   const ids = new Set<RunEventId>();
-  for (const event of sorted) {
+  for (const event of events) {
     if (event.runId !== run.id) {
       throw new TypeError("RunEvent belongs to another Run");
     }
@@ -387,7 +385,7 @@ const orderedEvents = (
     prior = event.sequence;
     ids.add(event.id);
   }
-  return sorted;
+  return events;
 };
 
 const unresolvedInputRequests = (
@@ -446,9 +444,11 @@ export const stageRunInteraction = (
   if (
     started.length !== 1 ||
     started[0]?.event.tag !== "STAGE_STARTED" ||
-    started[0].event.stage !== run.stage
+    started[0].event.stage !== run.stage ||
+    started[0].event.mode !== run.mode ||
+    started[0].event.continuedFromRunId === run.id
   ) {
-    throw new TypeError("active STAGE Run requires exactly one matching STAGE_STARTED");
+    throw new TypeError("active STAGE Run requires exactly one linked STAGE_STARTED");
   }
 
   const unresolved = unresolvedInputRequests(history);
@@ -744,65 +744,85 @@ export const isDurableDecisionRequest = (
     event.category === "AUTHORITY_DECISION" ||
     event.category === "AUTHORITY_CONFLICT");
 
+const linkedStageRunIds = (
+  events: readonly RunEvent[],
+): ReadonlySet<RunId> => new Set(
+  events.flatMap((event) =>
+    event.event.tag === "STAGE_STARTED" && event.event.continuedFromRunId !== undefined
+      ? [event.event.continuedFromRunId]
+      : [],
+  ),
+);
+
+const durableDecisionRequestsForRuns = (
+  events: readonly RunEvent[],
+  runIds: ReadonlySet<RunId>,
+): ReadonlyMap<RunEventId, RunEvent> => {
+  const requests = new Map<RunEventId, RunEvent>();
+  for (const event of events) {
+    if (isDurableDecisionRequest(event.event) && runIds.has(event.runId)) {
+      requests.set(event.id, event);
+    }
+  }
+  return requests;
+};
+
+const latestDurableDecisionAnswer = (
+  events: readonly RunEvent[],
+  requests: ReadonlyMap<RunEventId, RunEvent>,
+  currentRunId: RunId,
+  linkedRunIds: ReadonlySet<RunId>,
+): RunEvent | undefined => events.findLast((event) => {
+  if (event.event.tag !== "HUMAN_INPUT_RECEIVED" || event.event.requestEventId === null) {
+    return false;
+  }
+  const request = requests.get(event.event.requestEventId);
+  return request !== undefined &&
+    (request.runId === event.runId ||
+      (event.runId === currentRunId && linkedRunIds.has(request.runId)));
+});
+
 export const durableDecisionCompletionIsAdmitted = (
   run: Run,
   events: readonly RunEvent[],
   historicalDecisionEvidence: readonly RunEvent[] = [],
 ): boolean => {
-  const history = [
-    ...historicalDecisionEvidence,
-    ...orderedEvents(run, events),
-  ].map((event, index) => ({ event, index }));
-  const durableRequests = new Set<RunEventId>();
-  let latestAnsweredDurable: Readonly<{
-    index: number;
-    runId: RunId;
-    sequence: number;
-  }> | null = null;
-  for (const { event, index } of history) {
-    if (isDurableDecisionRequest(event.event)) {
-      durableRequests.add(event.id);
-      continue;
-    }
-    if (
-      event.event.tag === "HUMAN_INPUT_RECEIVED" &&
-      event.event.requestEventId !== null &&
-      durableRequests.has(event.event.requestEventId)
-    ) {
-      latestAnsweredDurable = {
-        index,
-        runId: event.runId,
-        sequence: event.sequence,
-      };
-    }
-  }
-  if (latestAnsweredDurable === null) return true;
+  const currentHistory = orderedEvents(run, events);
+  const linkedRunIds = linkedStageRunIds(currentHistory);
+  const relevantRunIds = new Set<RunId>([run.id, ...linkedRunIds]);
+  const history = [...historicalDecisionEvidence, ...currentHistory];
+  const durableRequests = durableDecisionRequestsForRuns(history, relevantRunIds);
+  if (durableRequests.size === 0) return true;
 
-  const proposals = history.filter(
-    ({ event, index }) =>
-      index > latestAnsweredDurable!.index &&
-      event.runId === latestAnsweredDurable!.runId &&
-      event.sequence > latestAnsweredDurable!.sequence &&
-      event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
+  const currentAnswer = latestDurableDecisionAnswer(
+    currentHistory,
+    durableRequests,
+    run.id,
+    linkedRunIds,
   );
-  return proposals.some(({ event: proposal, index: proposalIndex }) => {
-    const adoption = history.find(
-      ({ event, index }) =>
-        index > proposalIndex &&
-        event.runId === proposal.runId &&
-        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
-        event.event.proposalEventId === proposal.id,
-    );
-    if (adoption === undefined) return false;
-    return history.some(
-      ({ event, index }) =>
-        index > adoption.index &&
-        event.runId === proposal.runId &&
-        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-        event.event.proposalEventId === proposal.id &&
-        event.event.disposition === "ADOPTED",
-    );
-  });
+  const historicalAnswer = latestDurableDecisionAnswer(
+    historicalDecisionEvidence,
+    durableRequests,
+    run.id,
+    linkedRunIds,
+  );
+  const latestAnsweredDurable = currentAnswer ?? historicalAnswer;
+  if (latestAnsweredDurable === undefined) return false;
+
+  const rationaleAfter = (startSequence: number): boolean => currentHistory.some((event) =>
+    event.sequence > startSequence &&
+    event.event.tag === "AGENT_MESSAGE_FINAL" &&
+    event.event.text.trim().length > 0,
+  );
+  if (latestAnsweredDurable.runId === run.id) {
+    return rationaleAfter(latestAnsweredDurable.sequence);
+  }
+
+  const linkedStart = currentHistory.find((event) =>
+    event.event.tag === "STAGE_STARTED" &&
+    event.event.continuedFromRunId === latestAnsweredDurable.runId,
+  );
+  return linkedStart !== undefined && rationaleAfter(linkedStart.sequence);
 };
 
 export const validateStageProviderTurn = (
@@ -1343,9 +1363,12 @@ export const deriveRecoveryDisposition = (
   if (
     latest !== null &&
     workItem.status === "ACTIVE" &&
-    (latest.status === "FAILED" || latest.status === "CANCELLED" || latest.status === "BLOCKED")
+    (latest.status === "FAILED" || latest.status === "BLOCKED")
   ) {
     return { tag: "RETRY_CURRENT_STAGE" };
+  }
+  if (latest !== null && workItem.status === "ACTIVE" && latest.status === "CANCELLED") {
+    return { tag: "START_NEW_STAGE_ATTEMPT" };
   }
   return { tag: "NONE" };
 };

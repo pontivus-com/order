@@ -110,6 +110,7 @@ import {
   hasInstructionBinding,
   insertRun,
   instructionBindingEvidenceForRun,
+  latestProviderDiagnosticEvidence,
   listRunEvents,
   listRuns,
   nextAttempt,
@@ -825,9 +826,10 @@ export const executeMutatingRun = async (
     return;
   }
   if (run.role === "BUILDER" && capture.changedPaths.length === 0) {
+    const failureEvidence = latestProviderDiagnosticEvidence(runtime, run.id) ?? diagnosticEvidence;
     await settleExecutionRunFailure(runtime, run, approval, task, null,
       new TypeError("zero-diff BUILDER Run did not explicitly classify the task as already satisfied"),
-      diagnosticEvidence);
+      failureEvidence);
     return;
   }
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;

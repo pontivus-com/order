@@ -298,9 +298,7 @@ export const entitledExecutionContinuation = (input: Readonly<{
       latestRun.status !== "COMPLETED")
   ) return null;
 
-  const events = [...input.runEvents]
-    .filter((event) => event.runId === latestRun.id)
-    .sort((left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id));
+  const events = input.runEvents.filter((event) => event.runId === latestRun.id);
   const eventIds = new Set<RunEventId>();
   let priorSequence = 0;
   for (const event of events) {

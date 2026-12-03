@@ -46,9 +46,11 @@ import {
   UpdateWorkItemTitleSchema,
   RunEventIdSchema,
   RunIdSchema,
-  RunModeSchema,
+  ResumeWorkItemSchema,
+  StartWorkItemRunSchema,
   Sha256Schema,
   WorkItemIdSchema,
+  type WorkItemId,
   WorkItemSourceDiagnosticsSchema,
 } from "../core/contracts.ts";
 import { readOrderConfig } from "../shell/config.ts";
@@ -110,7 +112,9 @@ import {
   startStageRun,
   stopCoordinatorScheduler,
   submitRunInput,
+  observeExecutionTaskActionEligibility,
   updateTitle,
+  type ExecutionTaskAction,
   type CoordinatorRuntime,
 } from "./coordinator.ts";
 import {
@@ -580,6 +584,123 @@ const resumeSchedulerAfterOpenCodeAccountMutation = async (
   }
 };
 
+const parseActionEligibilityQuery = async (
+  url: URL,
+): Promise<Readonly<{
+  action: ExecutionTaskAction;
+  executionTaskId: string;
+  expectedApprovalId: string;
+  expectedRunId: string;
+  expectedRunEventSequence: number;
+}>> => {
+  const entries = [...url.searchParams.entries()];
+  const expected = [
+    "view",
+    "action",
+    "expectedApprovalId",
+    "executionTaskId",
+    "expectedRunId",
+    "expectedRunEventSequence",
+  ];
+  const actual = entries.map(([key]) => key);
+  if (entries.length !== expected.length ||
+      new Set(actual).size !== expected.length ||
+      actual.some((key) => !expected.includes(key))) {
+    throw badRequest("action eligibility requires exactly the canonical query parameters");
+  }
+  const value = (key: string): string => {
+    const values = url.searchParams.getAll(key);
+    if (values.length !== 1) throw badRequest(`action eligibility requires one ${key}`);
+    return values[0]!;
+  };
+  const action = value("action");
+  const actions: readonly ExecutionTaskAction[] = [
+    "CONTINUE",
+    "RESUME",
+    "START",
+    "CANCEL",
+    "RETURN_EXHAUSTED",
+  ];
+  if (!actions.includes(action as ExecutionTaskAction)) {
+    throw badRequest("action eligibility action is invalid");
+  }
+  const rawSequence = value("expectedRunEventSequence");
+  if (!/^\d+$/.test(rawSequence)) throw badRequest("expectedRunEventSequence must be nonnegative");
+  const expectedRunEventSequence = Number(rawSequence);
+  if (!Number.isSafeInteger(expectedRunEventSequence)) {
+    throw badRequest("expectedRunEventSequence must be a safe integer");
+  }
+  return {
+    action: action as ExecutionTaskAction,
+    executionTaskId: value("executionTaskId"),
+    expectedApprovalId: value("expectedApprovalId"),
+    expectedRunId: value("expectedRunId"),
+    expectedRunEventSequence,
+  };
+};
+
+const actionEligibilityResponse = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  url: URL,
+): Promise<Response> => {
+  const query = await parseActionEligibilityQuery(url);
+  return jsonResponse(await observeExecutionTaskActionEligibility(
+    runtime,
+    workItemId,
+    await parseRequest(() => ExecutionTaskIdSchema.parse(query.executionTaskId)),
+    query.action,
+    await parseRequest(() => ApprovalIdSchema.parse(query.expectedApprovalId)),
+    query.expectedRunId === "none"
+      ? null
+      : await parseRequest(() => RunIdSchema.parse(query.expectedRunId)),
+    query.expectedRunEventSequence,
+  ));
+};
+
+const startStageRunResponse = async (
+  owner: CoordinatorRuntimeOwner,
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  request: Request,
+): Promise<Response> => {
+  const command = await parseRequest(async () =>
+    StartWorkItemRunSchema.parse(await readJsonBody(request))
+  );
+  requireOpenCodeAccountStableForRunStart(owner);
+  await requireStageRunReadiness(owner, workItemId);
+  requireOpenCodeAccountStableForRunStart(owner);
+  if (owner.current !== runtime) throw new TypeError("Order configuration changed before Run start");
+  return jsonResponse(await startStageRun(runtime, workItemId, command), 201);
+};
+
+const resumeWorkItemResponse = async (
+  owner: CoordinatorRuntimeOwner,
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  request: Request,
+): Promise<Response> => {
+  const command = await parseRequest(async () =>
+    ResumeWorkItemSchema.parse(await readJsonBody(request))
+  );
+  if (!('executionTaskId' in command)) {
+    // Pre-signoff stage Resume keeps the exact empty-body command.
+    return jsonResponse(await resumeWorkItem(runtime, workItemId));
+  }
+  const executionTaskId = await parseRequest(() =>
+    ExecutionTaskIdSchema.parse(command.executionTaskId));
+  const selected = getWorkItem(runtime, workItemId);
+  if (selected.stage === "EXECUTION") {
+    requireOpenCodeAccountStableForRunStart(owner);
+    await requireExecutionReadiness(owner);
+    if (owner.current !== runtime) throw new TypeError("Order configuration changed before Resume");
+  }
+  return jsonResponse(await resumeWorkItem(runtime, workItemId, executionTaskId, {
+    approvalId: command.expectedApprovalId,
+    runId: command.expectedRunId,
+  }));
+};
+
 const routeApi = async (
   owner: CoordinatorRuntimeOwner,
   sessions: LocalSessions,
@@ -982,6 +1103,9 @@ const routeApi = async (
     if (parts[3] === "tasks" && parts.length === 4 && request.method === "GET") {
       const entries = [...url.searchParams.entries()];
       if (entries.length === 0) return jsonResponse(await listExecutionTasks(runtime, workItemId));
+      if (url.searchParams.get("view") === "action-eligibility") {
+        return actionEligibilityResponse(runtime, workItemId, url);
+      }
       const entry = entries[0]!;
       if (entries.length !== 1 || entry[0] !== "approvalId") {
         throw badRequest("expected exactly one canonical approvalId");
@@ -1026,32 +1150,11 @@ const routeApi = async (
         return jsonResponse(listRuns(runtime, workItemId));
       }
       if (request.method === "POST") {
-        const body = await readJsonBody(request);
-        requireKeys(body, ["mode"]);
-        const mode = await parseRequest(() => RunModeSchema.parse(body.mode));
-        requireOpenCodeAccountStableForRunStart(owner);
-        await requireStageRunReadiness(owner, workItemId);
-        requireOpenCodeAccountStableForRunStart(owner);
-        if (owner.current !== runtime) throw new TypeError("Order configuration changed before Run start");
-        return jsonResponse(await startStageRun(runtime, workItemId, mode), 201);
+        return startStageRunResponse(owner, runtime, workItemId, request);
       }
     }
     if (parts[3] === "resume" && parts.length === 4 && request.method === "POST") {
-      const body = await readJsonBody(request);
-      if (Object.keys(body).length === 0) {
-        // Pre-signoff stage Resume keeps the exact empty-body command.
-        return jsonResponse(await resumeWorkItem(runtime, workItemId));
-      }
-      requireKeys(body, ["executionTaskId"]);
-      const executionTaskId = await parseRequest(() =>
-        ExecutionTaskIdSchema.parse(body.executionTaskId));
-      const selected = getWorkItem(runtime, workItemId);
-      if (selected.stage === "EXECUTION") {
-        requireOpenCodeAccountStableForRunStart(owner);
-        await requireExecutionReadiness(owner);
-        if (owner.current !== runtime) throw new TypeError("Order configuration changed before Resume");
-      }
-      return jsonResponse(await resumeWorkItem(runtime, workItemId, executionTaskId));
+      return resumeWorkItemResponse(owner, runtime, workItemId, request);
     }
     if (
       parts[3] === "reconcile-authority" &&
