@@ -1,4 +1,5 @@
-import { resolve, sep } from "node:path";
+import { lstatSync, readFileSync, readdirSync, realpathSync, statfsSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 
 import {
   GateIdSchema,
@@ -194,6 +195,159 @@ export const acquireDescriptorLock = (descriptor: number): void => {
   if (result.exitCode !== 0) {
     throw new TypeError("descriptor lock acquisition failed: exit " + result.exitCode);
   }
+};
+
+type OrderServiceUnit = "pontivus-order.service" | "gateweft.service";
+
+export type InstalledServiceContainment = Readonly<{
+  unit: OrderServiceUnit;
+  group: string;
+  invocationId: string;
+  mainPid: number;
+  activity: "active" | "activating" | "inactive";
+}>;
+
+export type ServiceContainmentEffects = Readonly<{
+  property: (unit: string, property: string, cwd: string, environment: NodeJS.ProcessEnv) => string;
+  processGroup: (pid: number) => string;
+  groupMembers: (group: string) => readonly number[];
+}>;
+
+const canonicalControlGroup = (group: string): string => {
+  if (!group.startsWith("/") || group === "/" || resolve(group) !== group ||
+      group.includes("\\") || /[\x00-\x1f\x7f]/.test(group)) {
+    throw new TypeError("unsupported systemd control-group identity");
+  }
+  return group;
+};
+
+const processControlGroup = (pid: number): string => {
+  if (!Number.isSafeInteger(pid) || pid < 1) throw new TypeError("invalid main process identity");
+  const unified = readFileSync("/proc/" + pid + "/cgroup", "utf8").split("\n")
+    .filter(line => line.startsWith("0::"));
+  if (unified.length !== 1) throw new TypeError("unified process control-group membership is unavailable");
+  const group = unified[0]!.slice(3);
+  return group === "/" ? group : canonicalControlGroup(group);
+};
+
+const controlGroupMembers = (group: string): readonly number[] => {
+  const mount = "/sys/fs/cgroup";
+  if (realpathSync(mount) !== mount || statfsSync(mount).type !== 0x63677270) {
+    throw new TypeError("unified Linux cgroup filesystem is unavailable");
+  }
+  const path = join(mount, canonicalControlGroup(group).slice(1));
+  const members = new Set<number>();
+  const visit = (directory: string): void => {
+    const stat = lstatSync(directory, { throwIfNoEntry: false });
+    if (stat === undefined) return;
+    if (!stat.isDirectory() || realpathSync(directory) !== directory ||
+        statfsSync(directory).type !== 0x63677270) throw new TypeError("control-group directory identity changed");
+    for (const line of readFileSync(join(directory, "cgroup.procs"), "utf8").trim().split(/\s+/).filter(Boolean)) {
+      const pid = Number(line);
+      if (!/^[1-9][0-9]*$/.test(line) || !Number.isSafeInteger(pid)) throw new TypeError("invalid control-group member");
+      members.add(pid);
+    }
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) throw new TypeError("unexpected control-group alias");
+      if (entry.isDirectory()) visit(join(directory, entry.name));
+    }
+  };
+  visit(path);
+  return [...members];
+};
+
+const serviceContainmentEffects: ServiceContainmentEffects = {
+  property: (unit, property, cwd, environment) => {
+    const result = Bun.spawnSync(["systemctl", "--user", "show", "--property=" + property, "--value", unit], {
+      cwd, env: { ...environment }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    });
+    if (result.exitCode !== 0) throw new TypeError("cannot observe systemd " + unit + " " + property);
+    return new TextDecoder("utf-8", { fatal: true }).decode(result.stdout).trim();
+  },
+  processGroup: processControlGroup,
+  groupMembers: controlGroupMembers,
+};
+
+// A stopped unit can have no ControlGroup property. Resolve its exact path
+// from the user manager root slice and the unit's effective slice hierarchy.
+const inactiveUnitGroup = (unit: OrderServiceUnit, slice: string, root: string): string => {
+  canonicalControlGroup(root);
+  if (slice === "-.slice") return canonicalControlGroup(root + "/" + unit);
+  if (!/^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*\.slice$/.test(slice)) {
+    throw new TypeError("unsupported effective systemd slice: " + slice);
+  }
+  const parts = slice.slice(0, -6).split("-");
+  return canonicalControlGroup(root + "/" + parts.map((_, i) => parts.slice(0, i + 1).join("-") + ".slice").join("/") + "/" + unit);
+};
+
+export const observeInstalledServiceContainment = (
+  unit: OrderServiceUnit, fragment: string, launcher: string | null, cwd: string,
+  environment: NodeJS.ProcessEnv, effects: ServiceContainmentEffects = serviceContainmentEffects,
+): InstalledServiceContainment => {
+  const property = (name: string) => effects.property(unit, name, cwd, environment);
+  if (property("Id") !== unit || property("FragmentPath") !== fragment) {
+    throw new TypeError("installed service identity does not match the selected unit: " + unit);
+  }
+  const execStart = property("ExecStart");
+  const effectiveLauncher = /^\{ path=(.*?) ; argv\[\]=(.*?) ;/.exec(execStart);
+  if (effectiveLauncher === null || !effectiveLauncher[1]!.startsWith("/") ||
+      (launcher !== null && effectiveLauncher[1] !== launcher) ||
+      effectiveLauncher[2] !== effectiveLauncher[1] + " daemon" ||
+      execStart.split("{ path=").length !== 2) throw new TypeError("installed service launcher identity mismatch: " + unit);
+  const finalSignal = property("FinalKillSignal");
+  if (property("KillMode") !== "control-group" || property("SendSIGKILL") !== "yes" ||
+      !["", "9", "SIGKILL", "KILL"].includes(finalSignal)) {
+    throw new TypeError("installed service does not prove effective control-group containment: " + unit);
+  }
+  const activity = property("ActiveState");
+  if (activity !== "active" && activity !== "activating" && activity !== "inactive") {
+    throw new TypeError("unsupported service activity: " + unit + ": " + activity);
+  }
+  const mainPidText = property("MainPID");
+  const mainPid = Number(mainPidText);
+  if (!/^(0|[1-9][0-9]*)$/.test(mainPidText) || !Number.isSafeInteger(mainPid)) throw new TypeError("invalid service MainPID");
+  const invocationId = property("InvocationID");
+  const actualGroup = property("ControlGroup");
+  const root = effects.property("-.slice", "ControlGroup", cwd, environment);
+  const expectedGroup = inactiveUnitGroup(unit, property("Slice"), root);
+  const group = actualGroup === "" ? expectedGroup : canonicalControlGroup(actualGroup);
+  if (group !== expectedGroup) throw new TypeError("service control group does not match its effective slice");
+  if (activity === "inactive") {
+    if (mainPid !== 0 || (invocationId !== "" && !/^[0-9a-f]{32}$/.test(invocationId))) {
+      throw new TypeError("inactive service retains unexpected main-process identity");
+    }
+  } else if (actualGroup === "" || mainPid < 1 || !/^[0-9a-f]{32}$/.test(invocationId) ||
+      /^0+$/.test(invocationId) || effects.processGroup(mainPid) !== group) {
+    throw new TypeError("active installed service main-process containment cannot be proved");
+  }
+  return { unit, group, invocationId, mainPid, activity };
+};
+
+export const requireEmptyServiceControlGroup = (
+  service: InstalledServiceContainment,
+  exceptPid = 0,
+  effects: ServiceContainmentEffects = serviceContainmentEffects,
+): void => {
+  const members = effects.groupMembers(service.group);
+  if (members.some(pid => pid !== exceptPid) || (exceptPid !== 0 && !members.includes(exceptPid))) {
+    throw new TypeError("installed service control group retains unproved processes: " + service.group);
+  }
+};
+
+export const observeCurrentInstalledService = (
+  environment: NodeJS.ProcessEnv,
+): InstalledServiceContainment | null => {
+  const group = processControlGroup(process.pid);
+  if (!group.endsWith("/pontivus-order.service")) return null;
+  const home = environment.HOME;
+  if (home === undefined || !home.startsWith("/")) throw new TypeError("installed daemon HOME is unavailable");
+  const fragment = join(environment.XDG_CONFIG_HOME ?? join(home, ".config"), "systemd/user/pontivus-order.service");
+  const service = observeInstalledServiceContainment("pontivus-order.service", fragment, null, home, environment);
+  if (service.group !== group || service.mainPid !== process.pid || service.activity === "inactive" ||
+      environment.INVOCATION_ID !== service.invocationId) {
+    throw new TypeError("current daemon is not the verified installed service invocation");
+  }
+  return service;
 };
 
 const readBounded = async (

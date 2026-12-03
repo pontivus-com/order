@@ -41,7 +41,12 @@ import {
   type Sha256,
   type WorkItemId,
 } from "../core/contracts.ts";
-import { acquireDescriptorLock } from "./process.ts";
+import {
+  acquireDescriptorLock,
+  observeCurrentInstalledService,
+  requireEmptyServiceControlGroup,
+  type InstalledServiceContainment,
+} from "./process.ts";
 
 const supportedFilesystemTypes = new Set<number>([
   0x0000ef53,
@@ -183,18 +188,23 @@ export const statePaths = (stateRoot: string): Readonly<{
   custody: join(stateRoot, "invocation-custody.json"),
 });
 
+type InvocationIdentity =
+  | Readonly<{ mode: "FOREGROUND"; pid: number }>
+  | Readonly<{ mode: "SYSTEMD"; pid: number; unit: "pontivus-order.service"; group: string; invocationId: string }>;
+
 type InvocationCustodyRecord = Readonly<{
   version: 1;
   state: "DRAINED" | "OWNED";
   stateRoot: string;
   bootId: string;
-  mode: "FOREGROUND";
-  pid: number;
-}>;
+}> & InvocationIdentity;
 
 type StateRootCustody = Readonly<{
   stateRoot: string;
   descriptor: number;
+  device: bigint;
+  inode: bigint;
+  identity: InvocationIdentity;
 }>;
 
 const stateRootCustody = new Map<string, StateRootCustody>();
@@ -218,19 +228,15 @@ const currentBootId = (): string => {
   return bootId;
 };
 
-const custodyRecord = (stateRoot: string, state: "DRAINED" | "OWNED"): InvocationCustodyRecord => ({
-  version: 1,
-  state,
-  stateRoot,
-  bootId: currentBootId(),
-  mode: "FOREGROUND",
-  pid: process.pid,
-});
+const custodyRecord = (
+  stateRoot: string, state: "DRAINED" | "OWNED", identity: InvocationIdentity,
+): InvocationCustodyRecord => ({ version: 1, state, stateRoot, bootId: currentBootId(), ...identity });
 
 const readCustodyRecord = (path: string, stateRoot: string): InvocationCustodyRecord | null => {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat === undefined) return null;
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new TypeError("invocation custody is not a regular file");
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600)
+    throw new TypeError("invocation custody is not a private regular file");
   let value: unknown;
   try { value = JSON.parse(readFileSync(path, "utf8")); } catch (error) {
     throw new TypeError("invocation custody is malformed", { cause: error });
@@ -239,24 +245,35 @@ const readCustodyRecord = (path: string, stateRoot: string): InvocationCustodyRe
     throw new TypeError("invocation custody is malformed");
   }
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).sort().join(",") !== "bootId,mode,pid,state,stateRoot,version" ||
-      record.version !== 1 || record.stateRoot !== stateRoot ||
+  const keys = Object.keys(record).sort().join(",");
+  if (record.version !== 1 || record.stateRoot !== stateRoot ||
       typeof record.bootId !== "string" || !/^[0-9a-f-]{36}$/.test(record.bootId) ||
-      record.mode !== "FOREGROUND" || !Number.isInteger(record.pid) || (record.pid as number) <= 0 ||
-      (record.state !== "DRAINED" && record.state !== "OWNED")) {
-    throw new TypeError("invocation custody is malformed");
+      typeof record.pid !== "number" || !Number.isSafeInteger(record.pid) || record.pid <= 0 ||
+      (record.state !== "DRAINED" && record.state !== "OWNED")) throw new TypeError("invocation custody is malformed");
+  const common = { version: 1 as const, stateRoot, bootId: record.bootId, pid: record.pid, state: record.state as "DRAINED" | "OWNED" };
+  if (record.mode === "FOREGROUND" && keys === "bootId,mode,pid,state,stateRoot,version") {
+    return { ...common, mode: "FOREGROUND" };
   }
-  return { ...record, pid: record.pid as number } as InvocationCustodyRecord;
+  if (record.mode === "SYSTEMD" && keys === "bootId,group,invocationId,mode,pid,state,stateRoot,unit,version" &&
+      record.unit === "pontivus-order.service" && typeof record.group === "string" &&
+      record.group.startsWith("/") && resolve(record.group) === record.group &&
+      record.group.endsWith("/pontivus-order.service") && !/[\\\x00-\x1f\x7f]/.test(record.group) &&
+      typeof record.invocationId === "string" && /^[0-9a-f]{32}$/.test(record.invocationId) && !/^0+$/.test(record.invocationId)) {
+    return { ...common, mode: "SYSTEMD", unit: record.unit, group: record.group, invocationId: record.invocationId };
+  }
+  throw new TypeError("invocation custody is malformed");
 };
 
-const writeCustodyRecord = (stateRoot: string, state: "DRAINED" | "OWNED"): void => {
+const writeCustodyRecord = (
+  stateRoot: string, state: "DRAINED" | "OWNED", identity: InvocationIdentity,
+): void => {
   const path = statePaths(stateRoot).custody;
   const existing = lstatSync(path, { throwIfNoEntry: false });
   if (existing !== undefined && (!existing.isFile() || existing.isSymbolicLink())) {
     throw new TypeError("invocation custody target is not a regular file");
   }
   const temporary = `${path}.tmp-${process.pid}-${crypto.randomUUID()}`;
-  const bytes = utf8.encode(JSON.stringify(custodyRecord(stateRoot, state)) + "\n");
+  const bytes = utf8.encode(JSON.stringify(custodyRecord(stateRoot, state, identity)) + "\n");
   const fd = openSync(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
   try {
     writeFileSync(fd, bytes);
@@ -281,39 +298,57 @@ const requireNamedLock = (stateRoot: string, descriptor: number): void => {
   }
 };
 
-const acquireLock = (stateRoot: string): StateRootCustody => {
+const acquireLock = (stateRoot: string, identity: InvocationIdentity): StateRootCustody => {
   const lockPath = statePaths(stateRoot).lock;
   const fd = openSync(lockPath, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
   try {
     requireNamedLock(stateRoot, fd);
     acquireDescriptorLock(fd);
     requireNamedLock(stateRoot, fd);
-    return { stateRoot, descriptor: fd };
+    const root = lstatSync(stateRoot, { bigint: true });
+    return { stateRoot, descriptor: fd, device: root.dev, inode: root.ino, identity };
   } catch (error) {
     try { closeSync(fd); } catch { /* already closed */ }
     throw error;
   }
 };
 
-export const claimStateRootCustody = (stateRoot: string): void => {
+const claimInvocation = (
+  stateRoot: string, identity: InvocationIdentity,
+  stoppedPredecessor?: InstalledServiceContainment,
+): boolean => {
+  if (stoppedPredecessor !== undefined && stoppedPredecessor.activity !== "inactive") {
+    throw new TypeError("installer predecessor settlement has not been established");
+  }
   if (resolve(stateRoot) !== stateRoot) throw new TypeError("state-root must be canonical");
   ensureSupportedStateRoot(stateRoot);
   if (realpathSync(stateRoot) !== stateRoot) throw new TypeError("state-root must not be aliased");
   if (stateRootCustody.has(stateRoot)) throw new TypeError("state-root custody is already owned");
   const paths = statePaths(stateRoot);
-  const custody = acquireLock(stateRoot);
+  const custody = acquireLock(stateRoot, identity);
   try {
     const prior = readCustodyRecord(paths.custody, stateRoot);
     if (prior?.state === "OWNED" && prior.bootId === currentBootId()) {
-      throw new TypeError("state-root custody retains an unproved same-boot owner");
+      const installedRestart = prior.mode === "SYSTEMD" && identity.mode === "SYSTEMD" &&
+        prior.unit === identity.unit && prior.group === identity.group && prior.invocationId !== identity.invocationId;
+      const stopped = prior.mode === "SYSTEMD" && stoppedPredecessor !== undefined &&
+        stoppedPredecessor.unit === prior.unit && stoppedPredecessor.group === prior.group &&
+        (stoppedPredecessor.invocationId === "" || /^0+$/.test(stoppedPredecessor.invocationId) ||
+          stoppedPredecessor.invocationId === prior.invocationId);
+      if (!installedRestart && !stopped) throw new TypeError("state-root custody retains an unproved same-boot owner");
+      if (installedRestart && identity.mode === "SYSTEMD") {
+        requireEmptyServiceControlGroup({ unit: identity.unit, group: identity.group, invocationId: identity.invocationId,
+          mainPid: identity.pid, activity: "active" }, identity.pid);
+      }
     }
-    if (prior === null) {
+    if (prior === null && stoppedPredecessor === undefined) {
       const entries = readdirSync(stateRoot).filter((entry) => entry !== "order.lock");
       if (entries.length > 0) throw new TypeError("existing unmarked state-root footprint requires settlement proof");
     }
     installCustodyExitHook();
-    writeCustodyRecord(stateRoot, "OWNED");
+    writeCustodyRecord(stateRoot, "OWNED", identity);
     stateRootCustody.set(stateRoot, custody);
+    return prior === null;
   } catch (error) {
     try { closeSync(custody.descriptor); } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], "state-root custody admission and cleanup failed");
@@ -322,20 +357,54 @@ export const claimStateRootCustody = (stateRoot: string): void => {
   }
 };
 
+export const claimStateRootCustody = (stateRoot: string): void => {
+  claimInvocation(stateRoot, { mode: "FOREGROUND", pid: process.pid });
+};
+
+export const claimDaemonStateRootCustody = (stateRoot: string, environment: NodeJS.ProcessEnv): void => {
+  const service = observeCurrentInstalledService(environment);
+  if (service === null) claimStateRootCustody(stateRoot);
+  else claimInvocation(stateRoot, { mode: "SYSTEMD", pid: process.pid, unit: "pontivus-order.service",
+    group: service.group, invocationId: service.invocationId });
+};
+
+// The installer calls this only after its exact predecessor host proof.
+export const claimInstallerStateRootCustody = (
+  stateRoot: string, stoppedPredecessor?: InstalledServiceContainment,
+): boolean => claimInvocation(stateRoot, { mode: "FOREGROUND", pid: process.pid }, stoppedPredecessor);
+
+const requireInvocationOwner = (custody: StateRootCustody, recordRoot = custody.stateRoot): void => {
+  requireNamedLock(custody.stateRoot, custody.descriptor);
+  const root = lstatSync(custody.stateRoot, { bigint: true });
+  if (root.dev !== custody.device || root.ino !== custody.inode) throw new TypeError("state-root directory identity changed");
+  const prior = readCustodyRecord(statePaths(custody.stateRoot).custody, recordRoot);
+  const expected = custodyRecord(recordRoot, "OWNED", custody.identity);
+  if (prior === null || Object.entries(expected).some(([key, value]) => prior[key as keyof typeof prior] !== value)) {
+    throw new TypeError("state-root settlement ownership changed");
+  }
+};
+
+// A legacy rename moves the locked inode, not a copied or recreated lock.
+export const rebindInstallerStateRootCustody = (from: string, to: string): void => {
+  const previous = stateRootCustody.get(from);
+  if (previous === undefined || stateRootCustody.has(to)) throw new TypeError("installer root move lacks exclusive custody");
+  const moved = { ...previous, stateRoot: to };
+  requireInvocationOwner(moved, from);
+  writeCustodyRecord(to, "OWNED", moved.identity);
+  stateRootCustody.delete(from);
+  stateRootCustody.set(to, moved);
+};
+
 export const settleStateRootCustody = async (stateRoot: string): Promise<void> => {
   const custody = stateRootCustody.get(stateRoot);
   if (custody === undefined) return;
-  requireNamedLock(stateRoot, custody.descriptor);
-  const prior = readCustodyRecord(statePaths(stateRoot).custody, stateRoot);
-  if (prior?.state !== "OWNED" || prior.bootId !== currentBootId() || prior.pid !== process.pid) {
-    throw new TypeError("state-root settlement ownership changed");
-  }
-  writeCustodyRecord(stateRoot, "DRAINED");
+  requireInvocationOwner(custody);
+  writeCustodyRecord(stateRoot, "DRAINED", custody.identity);
   try {
     closeSync(custody.descriptor);
     stateRootCustody.delete(stateRoot);
   } catch (error) {
-    try { writeCustodyRecord(stateRoot, "OWNED"); }
+    try { writeCustodyRecord(stateRoot, "OWNED", custody.identity); }
     catch (recoveryError) {
       throw new AggregateError([error, recoveryError], "state-root custody release and recovery failed");
     }

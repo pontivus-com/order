@@ -58,7 +58,7 @@ import {
 } from "../core/contracts.ts";
 import { readOrderConfig } from "../shell/config.ts";
 import {
-  claimStateRootCustody,
+  claimDaemonStateRootCustody,
   isoDateTimeFromEpochMillis,
   loadOrCreateDaemonToken,
   resolveStateRoot,
@@ -1450,7 +1450,7 @@ export const startOrderDaemon = async (
     throw new TypeError(`Order requires Bun 1.4.4; found ${Bun.version}`);
   }
   const stateRoot = resolveStateRoot(environment);
-  claimStateRootCustody(stateRoot);
+  claimDaemonStateRootCustody(stateRoot, environment);
   let database: Database | undefined;
   let owner: CoordinatorRuntimeOwner | undefined;
   let http: DaemonServer | undefined;
