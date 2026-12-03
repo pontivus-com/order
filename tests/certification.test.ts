@@ -2859,7 +2859,9 @@ describe("0.6.0 Wave 4 Workbench and product-language certification", () => {
     expect(terminal).toContain("<WorkbenchResult");
     expect(terminal).not.toContain('className="order-terminal-result"');
     expect(read("ui/src/primitives/WorkbenchResult.tsx")).toContain('data-testid="final-governed-outcome"');
-    expect(terminal).toContain('data-testid="candidate-result-material"');
+    expect(terminal).toContain('data-testid={candidateDone ? "candidate-result-material" : "no-op-result-material"}');
+    expect(terminal).toContain("verifiedCandidateProofEvents");
+    expect(terminal).toContain('event.event.tag !== "TASK_ALREADY_SATISFIED"');
     expect(terminal).not.toContain("WorkbenchAttention");
     expect(terminal).not.toContain("Final governed outcome");
     expect(terminal).not.toContain("Governed result material");

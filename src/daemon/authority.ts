@@ -3,6 +3,7 @@ import {
   type CandidateReviewEvent,
   type CandidateReviewEventId,
   type Run,
+  type RunEvent,
   type RunEventId,
   ApprovalSchema,
   type AuthorityRef,
@@ -45,6 +46,7 @@ import {
   candidateSubmissionEvents,
   linkedSubmission,
   reconstructCandidateRounds,
+  terminalExecutionMembers,
   artifactReturnOwner,
   routeApprovalStale,
   transitionWorkItem,
@@ -226,23 +228,53 @@ export const observeCurrentApproval = async (
   const approval = currentApprovalForWorkItem(runtime, workItemId);
   if (approval === null) throw new TypeError("required current or final Approval is missing");
   if (workItem.stage === "COMPLETE") {
-    const bytes = await signedPlanBytes(runtime, approval);
-    const plan = getArtifact(runtime, approval.planArtifactRefId);
-    if (plan.workItemId !== workItemId || plan.role !== "PLAN" ||
-        plan.gitCommit !== approval.baselineCommit || sha256(bytes) !== plan.sha256) {
-      throw new TypeError("final Approval PLAN identity is inconsistent");
-    }
-    const block = admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(bytes));
+    const before = terminalApprovalObservation(runtime, workItem, approval);
+    await verifyApprovalClosureBytes(runtime, approval);
     const tasks = await canonicalTasksForApproval(runtime, approval);
-    const ids = new Set(tasks.map((task) => task.planTaskId));
-    const aggregate = aggregateTaskCompletion(tasks);
+    const bytes = await signedPlanBytes(runtime, approval);
+    const block = admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(bytes));
+    const ids = new Set(tasks.map(task => task.planTaskId));
     if (tasks.length !== block.tasks.length || ids.size !== tasks.length ||
-        !block.tasks.every((task) => ids.has(task.id)) ||
-        !aggregate.complete || aggregate.outcome !== workItem.outcome) {
+        !block.tasks.every(task => ids.has(task.id))) {
+      throw new TypeError("final Approval lacks complete signed task membership");
+    }
+    const aggregate = aggregateTaskCompletion(tasks);
+    if (!aggregate.complete || aggregate.outcome !== workItem.outcome) {
       throw new TypeError("final Approval lacks exact successful signed task completion evidence");
+    }
+    const members = terminalExecutionMembers(approval, tasks, before.runs, before.events, before.history);
+    const rounds = before.history.length === 0
+      ? [members]
+      : (() => {
+        const reconstructed = reconstructCandidateRounds(approval, tasks, before.runs, before.events, before.history);
+        verifyCandidateRoundHashes(before.history, new Map([...reconstructed].map(([id, round]) =>
+          [id, sha256Text(candidateMembershipCanonicalJson(approval.id, round))])));
+        return [...reconstructed.values()];
+      })();
+    verifyRetainedCandidateEvidence(runtime, rounds, before.events, before.history);
+    if (canonicalJson(terminalApprovalObservation(runtime, getWorkItem(runtime, workItemId),
+        currentApprovalForWorkItem(runtime, workItemId))) !== canonicalJson(before)) {
+      throw new TypeError("final Approval observation changed");
     }
   }
   return approval;
+};
+
+const terminalApprovalObservation = (
+  runtime: CoordinatorRuntime, workItem: WorkItem, approval: Approval | null,
+) => {
+  if (workItem.stage !== "COMPLETE" || approval === null || approval.workItemId !== workItem.id) {
+    throw new TypeError("final Approval identity unavailable");
+  }
+  const rows = taskRowsForApproval(runtime, approval.id);
+  const taskIds = new Set(rows.map(row => row.id));
+  const runs = listRuns(runtime, workItem.id).filter(run =>
+    run.executionTaskId !== null && taskIds.has(run.executionTaskId));
+  if (runs.some(run => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")) {
+    throw new TypeError("terminal execution still has active Runs");
+  }
+  return { workItem, approval, rows, runs, events: runs.flatMap(run => listRunEvents(runtime, run.id)),
+    history: observeCandidateReviewHistory(runtime, workItem.id, approval.id) };
 };
 
 export const observeApprovalHistory = (
@@ -604,6 +636,37 @@ export const requireCurrentAcceptanceIdentity = (
   return { workItem, approval, history, runs, rows };
 };
 
+const verifyRetainedCandidateEvidence = (
+  runtime: CoordinatorRuntime,
+  rounds: Iterable<ReturnType<typeof terminalExecutionMembers>>,
+  events: readonly RunEvent[],
+  history: readonly CandidateReviewEvent[],
+): void => {
+  const required = new Set<RunEventId>();
+  for (const members of rounds) {
+    for (const [, id] of members) {
+      required.add(id);
+      const member = events.find(value => value.id === id);
+      if (member?.event.tag === "CANDIDATE_RECORDED") {
+        required.add(member.event.candidateStateEventId);
+        for (const validation of member.event.validationEventIds) required.add(validation);
+        for (const event of events.filter(value => value.runId === member.runId && value.event.tag === "REVIEW_PASSED")) required.add(event.id);
+      }
+    }
+  }
+  for (const entry of history) {
+    if (entry.event.tag === "REPORT" || entry.event.tag === "RETEST_FAILED") {
+      for (const id of entry.event.evidence) required.add(id);
+    }
+  }
+  for (const id of required) {
+    const matches = events.filter(value => value.id === id);
+    if (matches.length !== 1) throw new TypeError("required candidate evidence event missing or ambiguous");
+    const event = matches[0]!;
+    validatePayloadEvidence(runtime, event.runId, event.event);
+  }
+};
+
 // A proof read never materializes a draft, a Run, a checkout or an event.
 // Source/material diagnostics must precede candidate evidence diagnostics.
 export const observeCurrentCandidateReview = async (
@@ -645,29 +708,8 @@ export const observeCurrentCandidateReview = async (
     }
     // Malformed stream semantics are a state conflict, not missing candidate proof.
     candidateFindingDispositions(history, rounds, tasks, runs, events);
-    const required = new Set<RunEventId>();
-    for (const members of rounds.values()) {
-      for (const [, id] of members) {
-        required.add(id);
-        const member = events.find(value => value.id === id);
-        if (member?.event.tag === "CANDIDATE_RECORDED") {
-          required.add(member.event.candidateStateEventId);
-          for (const validation of member.event.validationEventIds) required.add(validation);
-          for (const event of events.filter(value => value.runId === member.runId && value.event.tag === "REVIEW_PASSED")) required.add(event.id);
-        }
-      }
-    }
-    for (const entry of history) {
-      if (entry.event.tag === "REPORT" || entry.event.tag === "RETEST_FAILED") {
-        for (const id of entry.event.evidence) required.add(id);
-      }
-    }
     try {
-      for (const id of required) {
-        const event = events.find(value => value.id === id);
-        if (event === undefined) throw new TypeError("required candidate evidence event missing");
-        validatePayloadEvidence(runtime, event.runId, event.event);
-      }
+      verifyRetainedCandidateEvidence(runtime, rounds.values(), events, history);
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
       throw acceptanceObservationFailure("CANDIDATE_PROOF_UNAVAILABLE", error.message);

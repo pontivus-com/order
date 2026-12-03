@@ -92,13 +92,15 @@ export const TerminalResult = ({
     enabled: workItem.stage === "COMPLETE",
   });
   const finalApprovalId = finalApprovalQuery.data?.id ?? null;
+  const signedExecution = finalApprovalQuery.isSuccess && finalApprovalId !== null &&
+    (candidateDone || workItem.outcome === "ALREADY_SATISFIED");
   const qaHistoryQuery = useQuery({
     queryKey: workbenchQueryKeys.qaHistory(workItem.id, finalApprovalId),
     queryFn: () => {
       if (finalApprovalId === null) throw new TypeError("Final Approval identity unavailable");
       return api.listCandidateReviewEvents(workItem.id, finalApprovalId);
     },
-    enabled: candidateDone && finalApprovalId !== null,
+    enabled: signedExecution && finalApprovalId !== null,
     retry: false,
   });
   const terminalR1 = !candidateDone && finalApprovalQuery.isSuccess && finalApprovalQuery.data === null;
@@ -110,15 +112,18 @@ export const TerminalResult = ({
   const runsQuery = useQuery({
     queryKey: workbenchQueryKeys.runs(workItem.id),
     queryFn: () => api.listRuns(workItem.id),
-    enabled: candidateDone || terminalR1,
+    enabled: signedExecution || terminalR1,
   });
   const tasksQuery = useQuery({
     queryKey: workbenchQueryKeys.tasks(workItem.id),
     queryFn: () => api.listExecutionTasks(workItem.id),
-    enabled: candidateDone,
+    enabled: signedExecution,
   });
   const relevantRuns = (runsQuery.data ?? []).filter(run =>
-    candidateDone ? run.executionTaskId !== null : run.stage === "R1" && run.role === "STAGE");
+    signedExecution
+      ? run.executionTaskId !== null && tasksQuery.data?.some(task =>
+        task.approvalId === finalApprovalId && task.id === run.executionTaskId) === true
+      : run.stage === "R1" && run.role === "STAGE");
   const eventQueries = useQueries({
     queries: relevantRuns.map(run => ({
       queryKey: workbenchQueryKeys.runEvents(run.id),
@@ -145,10 +150,10 @@ export const TerminalResult = ({
     },
     enabled: selectedArtifact !== null,
   });
-  const proofPending = finalApprovalQuery.isPending || eventsPending || tasksQuery.isPending ||
-    (finalApprovalId !== null && qaHistoryQuery.isPending);
+  const proofPending = finalApprovalQuery.isPending ||
+    (signedExecution && (eventsPending || tasksQuery.isPending || qaHistoryQuery.isPending));
   const proofFailed = finalApprovalQuery.isError || eventsFailed || tasksQuery.isError || qaHistoryQuery.isError;
-  const exactProofEvents = !proofPending && !proofFailed && finalApprovalQuery.data != null &&
+  const exactProofEvents = signedExecution && !proofPending && !proofFailed && finalApprovalQuery.data != null &&
     qaHistoryQuery.isSuccess && tasksQuery.isSuccess
     ? verifiedCandidateProofEvents(finalApprovalQuery.data, tasksQuery.data, relevantRuns, allEvents, qaHistoryQuery.data)
     : null;
@@ -160,6 +165,13 @@ export const TerminalResult = ({
       : exactProofEvents !== null && qaHistoryQuery.data?.length === 0
         ? "Legacy completion: no human acceptance recorded."
         : "Acceptance provenance unavailable.";
+  const noOpConclusions = (exactProofEvents ?? []).flatMap(event => {
+    if (event.event.tag !== "TASK_ALREADY_SATISFIED") return [];
+    const run = relevantRuns.find(candidate => candidate.id === event.runId);
+    const task = tasksQuery.data?.find(candidate =>
+      candidate.approvalId === finalApprovalId && candidate.id === run?.executionTaskId);
+    return task === undefined ? [] : [{ id: event.id, objective: task.objective, summary: event.event.summary }];
+  });
   const candidateEvidence = (exactProofEvents ?? []).flatMap((event: RunEvent) => {
     const run = relevantRuns.find((candidate) => candidate.id === event.runId);
     return run === undefined ? [] : eventEvidence(event).map((proof) => ({
@@ -190,27 +202,31 @@ export const TerminalResult = ({
         <WorkbenchAction label="Create linked remediation" tone="primary"
           onClick={() => onCreateRemediation(workItem)} />
       ) : undefined}
-      resources={candidateDone ? {
-        title: "Verified candidate resources",
-        content: <div data-testid="candidate-result-material">
-          <p>{acceptanceProvenance}</p>
+      resources={candidateDone || signedExecution ? {
+        title: candidateDone ? "Verified candidate resources" : "No change required",
+        content: <div data-testid={candidateDone ? "candidate-result-material" : "no-op-result-material"}>
+          {candidateDone ? <p>{acceptanceProvenance}</p> : null}
+          {noOpConclusions.length === 0 ? null : <WorkbenchResourceList
+            items={noOpConclusions.map(conclusion => ({
+              id: conclusion.id, label: conclusion.objective, detail: conclusion.summary,
+            }))} />}
           {proofPending ? (
             <WorkbenchState
               kind="loading"
-              title="Loading candidate resources…"
+              title="Loading execution proof…"
             />
           ) : proofFailed || exactProofEvents === null ? (
             <WorkbenchState
               kind="error"
-              title="Candidate resources unavailable"
-              description="The candidate is complete, but its persisted evidence could not be loaded."
+              title={candidateDone ? "Candidate resources unavailable" : "No-op proof unavailable"}
+              description="The exact terminal execution evidence could not be established."
             />
           ) : uniqueCandidateEvidence.length === 0 ? (
-            <WorkbenchState
+            candidateDone ? <WorkbenchState
               kind="empty"
               title="No exact verified candidate resource is available"
               description="The verified task and attempt history remains available under Implementation."
-            />
+            /> : null
           ) : (
             <WorkbenchResourceList
               items={uniqueCandidateEvidence.map((candidate, index) => {
@@ -240,7 +256,7 @@ export const TerminalResult = ({
           )}
         </div>,
       } : undefined}
-      sections={!candidateDone && (terminalR1 || finalApprovalQuery.isPending || finalApprovalQuery.isError) ? [{
+      sections={!candidateDone && !signedExecution && (terminalR1 || finalApprovalQuery.isPending || finalApprovalQuery.isError) ? [{
         content: <div data-testid="result-material">
           {finalApprovalQuery.isPending || (terminalR1 && (eventsPending || artifactsQuery.isPending)) ? (
             <WorkbenchState kind="loading" title="Loading result…" />

@@ -1117,7 +1117,13 @@ describe("verified candidate evidence projection", () => {
     const noOp=ExecutionTaskSchema.parse({...second,state:"ALREADY_SATISFIED"});
     const noOpRun=RunSchema.parse({...executionRun(noOp,"COMPLETED",uuidI),terminalClassification:"ALREADY_SATISFIED"});
     const noOpProof=event(noOpRun,1,13,{tag:"TASK_ALREADY_SATISFIED",summary:"exact no-op"});
-    expect(verifiedCandidateProofEvents(approval,[current,noOp],[builder,reviewer,noOpRun],[...all,noOpProof],[])).toEqual([state,...validations]);
+    expect(verifiedCandidateProofEvents(approval,[current,noOp],[builder,reviewer,noOpRun],[...all,noOpProof],[])).toEqual([state,...validations,noOpProof]);
+    expect(verifiedCandidateProofEvents(approval,[noOp],[noOpRun],[noOpProof],[])).toEqual([noOpProof]);
+    expect(verifiedCandidateProofEvents(approval,[noOp],[noOpRun],[],[])).toBeNull();
+    expect(verifiedCandidateProofEvents(approval,[noOp],[noOpRun],[noOpProof,noOpProof],[])).toBeNull();
+    expect(verifiedCandidateProofEvents(approval,[noOp],[noOpRun],[noOpProof],[CandidateReviewEventSchema.parse({
+      id:"review_"+uuidA,approvalId:approval.id,sequence:1,occurredAt:stamp,actor:null,event:{tag:"OPENED",candidateHash:hash},
+    })])).toBeNull();
     expect(verifiedCandidateProofEvents(approval,[current,noOp],[builder,reviewer,noOpRun],all,[])).toBeNull();
   });
 });

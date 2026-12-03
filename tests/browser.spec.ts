@@ -5652,6 +5652,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       await openWorkItem(page,"Already satisfied implementation");
       await expect(page.getByTestId("result-workspace")).toContainText("Already satisfied");
       await expect(page.getByTestId("candidate-result-material")).toHaveCount(0);
+      await expect(page.getByTestId("no-op-result-material")).toContainText("The approved task already matches the repository state.");
       await captureDependent("SURF-STEP-COMPLETE-001","all-no-op","Complete","Signed all-no-op execution");
       await backToQueue(page);
     }

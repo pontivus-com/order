@@ -29,9 +29,7 @@ import {
   reachStateForStage,
   linkedSubmission,
   candidateSubmissionEvents,
-  initialCandidateMembers,
-  reconstructCandidateRounds,
-  candidateFindingDispositions,
+  terminalExecutionMembers,
   type CurrentAttentionTag,
   type ExecutionOwner,
   type ExecutionTaskStateTag,
@@ -1275,23 +1273,16 @@ export const verifiedCandidateProofEvents = (
   events: readonly RunEvent[],
   history: readonly CandidateReviewEvent[],
 ): readonly RunEvent[] | null => {
-  const signedTasks = tasks.filter(task => task.approvalId === approval.id);
-  if (signedTasks.some(task => task.state !== "CANDIDATE_DONE" && task.state !== "ALREADY_SATISFIED")) return null;
   try {
-    const members = (() => {
-      if (history.length === 0) return initialCandidateMembers(approval, signedTasks, runs, events, history);
-      const rounds = reconstructCandidateRounds(approval, signedTasks, runs, events, history);
-      candidateFindingDispositions(history, rounds, signedTasks, runs, events);
-      const accepted = history.at(-1);
-      if (accepted?.event.tag !== "ACCEPT") throw new TypeError("final human acceptance missing");
-      return accepted.event.candidateMembers;
-    })();
+    const members = terminalExecutionMembers(approval, tasks, runs, events, history);
     const result: RunEvent[] = [];
-    for (const [taskId, id] of members) {
-      const task = signedTasks.find(value => value.id === taskId);
+    for (const [, id] of members) {
       const member = events.find(value => value.id === id);
-      if (member?.event.tag === "TASK_ALREADY_SATISFIED" && task?.state === "ALREADY_SATISFIED") continue;
-      if (member?.event.tag !== "CANDIDATE_RECORDED" || task?.state !== "CANDIDATE_DONE") return null;
+      if (member?.event.tag === "TASK_ALREADY_SATISFIED") {
+        result.push(member);
+        continue;
+      }
+      if (member?.event.tag !== "CANDIDATE_RECORDED") return null;
       const ids = [member.event.candidateStateEventId, ...member.event.validationEventIds];
       for (const proofId of ids) {
         const matches = events.filter(value => value.id === proofId);

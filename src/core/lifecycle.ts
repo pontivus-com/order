@@ -1672,7 +1672,7 @@ export const linkedSubmission = (
   }
 };
 
-export const initialCandidateMembers = (
+const originalExecutionMembers = (
   approval: Approval, signedTasks: readonly ExecutionTask[], runs: readonly Run[], events: readonly RunEvent[],
   history: readonly CandidateReviewEvent[],
 ): CandidateMembers => {
@@ -1686,10 +1686,18 @@ export const initialCandidateMembers = (
     }), "original signed candidate member missing or ambiguous");
     return admittedCandidateMember(approval, signedTasks, runs, events, original.id);
   });
+  return orderedCandidateMembers(originals);
+};
+
+export const initialCandidateMembers = (
+  approval: Approval, signedTasks: readonly ExecutionTask[], runs: readonly Run[], events: readonly RunEvent[],
+  history: readonly CandidateReviewEvent[],
+): CandidateMembers => {
+  const originals = originalExecutionMembers(approval, signedTasks, runs, events, history);
   if (originals.every(([, eventId]) => events.find(event => event.id === eventId)?.event.tag === "TASK_ALREADY_SATISFIED")) {
     throw new TypeError("all-no-op execution cannot open Acceptance");
   }
-  return orderedCandidateMembers(originals);
+  return originals;
 };
 
 // The caller hashes the canonical JSON with the existing shell adapter,
@@ -1906,6 +1914,41 @@ const foldCandidateReview = (
     }
   }
   return { findings, members, submission, terminal, withdrawalIsAdmitted };
+};
+
+// Terminal proof uses the same member admission and review fold as Acceptance,
+// but admits the all-no-op outcome without inventing an Acceptance round.
+export const terminalExecutionMembers = (
+  approval: Approval, tasks: readonly ExecutionTask[], runs: readonly Run[], events: readonly RunEvent[],
+  history: readonly CandidateReviewEvent[],
+): CandidateMembers => {
+  const signedTasks = tasks.filter(task => task.approvalId === approval.id);
+  if (signedTasks.length === 0 || signedTasks.some(task =>
+      task.state !== "CANDIDATE_DONE" && task.state !== "ALREADY_SATISFIED")) {
+    throw new TypeError("terminal execution requires successful signed tasks");
+  }
+  const allNoOp = signedTasks.every(task => task.state === "ALREADY_SATISFIED");
+  let members: CandidateMembers;
+  if (history.length === 0) {
+    members = originalExecutionMembers(approval, signedTasks, runs, events, history);
+  } else {
+    if (allNoOp) throw new TypeError("all-no-op execution cannot have Acceptance history");
+    const rounds = reconstructCandidateRounds(approval, signedTasks, runs, events, history);
+    const review = foldCandidateReview(history, rounds, signedTasks, runs, events);
+    const accepted = history.at(-1);
+    if (accepted?.event.tag !== "ACCEPT" || accepted.actor === null || !review.terminal ||
+        review.submission !== null) throw new TypeError("final human acceptance missing");
+    members = accepted.event.candidateMembers;
+  }
+  for (const [taskId, id] of members) {
+    const task = requireUnique(signedTasks.filter(value => value.id === taskId), "terminal signed task missing");
+    const member = requireUnique(events.filter(value => value.id === id), "terminal member missing");
+    if ((task.state === "ALREADY_SATISFIED" && member.event.tag !== "TASK_ALREADY_SATISFIED") ||
+        (task.state === "CANDIDATE_DONE" && member.event.tag !== "CANDIDATE_RECORDED")) {
+      throw new TypeError("terminal member contradicts persisted task state");
+    }
+  }
+  return members;
 };
 
 export const candidateFindingDispositions = (
