@@ -7,6 +7,7 @@ import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import {
   WorkItemIdSchema,
   type ProjectManifest,
+  type CreateWorkItemSource,
   type ArtifactRef,
   type Sha256,
   type WorkItem,
@@ -17,12 +18,13 @@ import * as api from "./http.ts";
 import { useOpenCodeAccountControl } from "./OpenCodeAccountControl.tsx";
 import type { SettingsSection } from "./SettingsWorkspace.tsx";
 import {
+  sourceDiagnosticsForWorkItem,
   installationReadinessBlockerText,
   settingsDestinationForReadinessBlocker,
   type WorkflowMaterial,
   type ContextDocumentIdentity,
 } from "./workbench-presentation.ts";
-import { workbenchQueryKeys } from "./query-keys.ts";
+import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchAppShell } from "./primitives/WorkbenchAppShell.tsx";
@@ -184,7 +186,7 @@ export const App = () => {
   });
   const refresh = useMutation({
     mutationFn: api.reconcileWorkItemSources,
-    onSuccess: async () => {
+    onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItems }),
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.projects }),
@@ -366,27 +368,60 @@ export const App = () => {
     setDerivedFromWorkItemId(null);
   };
 
+  const refreshCreationObservations = async (id?: WorkItemId): Promise<void> => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItems }),
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemSourceDiagnostics }),
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.projects }),
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsRepositories }),
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsReadiness }),
+      ...(id === undefined ? [] : [invalidateWorkbenchMutation(queryClient, id)]),
+    ]);
+  };
+  const [creationRecoveryFeedback, setCreationRecoveryFeedback] = useState<string | null>(null);
   const create = useMutation({
-    mutationFn: () => {
-      if (schemaId === "") throw new TypeError("WorkItem schema selection required");
-      return api.createWorkItem({
-        projectId,
-        schemaId,
-        title: title.trim(),
-        concernIds,
-        ...(derivedFromWorkItemId === null ? {} : { derivedFromWorkItemId }),
-      });
-    },
+    mutationFn: api.createWorkItem,
     onSuccess: async (created) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItems }),
-        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemsIncludingArchived }),
-        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemSourceDiagnostics }),
-      ]);
+      await refreshCreationObservations(created.id);
       resetCreate();
       setCreateOpen(false);
       commitDestination({ workItemId: created.id, settingsSection: null, projectId: created.projectId });
     },
+    onError: async (error) => {
+      await refreshCreationObservations(api.sourceSettlementDiagnostic(error)?.workItemId ?? undefined);
+    },
+  });
+  const creationNeedsRecovery = create.error !== null &&
+    (api.sourceSettlementDiagnostic(create.error) !== null ||
+      !api.isOrderHttpRequestFailure(create.error) || create.error.status >= 500);
+  const recoverCreation = useMutation({
+    mutationFn: async (submitted: CreateWorkItemSource): Promise<WorkItem | null> => {
+      const diagnostic = api.sourceSettlementDiagnostic(create.error);
+      if (diagnostic !== null && diagnostic.projectId !== submitted.projectId) throw new TypeError("Submitted project identity changed");
+      const result = await api.reconcileProjectSources(submitted.projectId);
+      if (diagnostic?.workItemId == null || diagnostic.path === null) {
+        if (result.diagnostics.some(item => item.projectId === submitted.projectId)) {
+          throw new TypeError("Submitted project reconciliation remains unresolved");
+        }
+        return null;
+      }
+      if (sourceDiagnosticsForWorkItem({id: diagnostic.workItemId, projectId: diagnostic.projectId, sourcePath: diagnostic.path}, result.diagnostics).length > 0) {
+        throw new TypeError("Submitted WorkItem reconciliation remains unresolved");
+      }
+      return api.readReconciledWorkItem(diagnostic.projectId, diagnostic.workItemId, diagnostic.path);
+    },
+    onSuccess: (item) => {
+      create.reset();
+      if (item === null) {
+        setCreationRecoveryFeedback("Reconciliation completed. Original creation success is not established. Inspect the queue before deliberately creating another WorkItem.");
+        return;
+      }
+      setCreationRecoveryFeedback(null);
+      resetCreate();
+      setCreateOpen(false);
+      commitDestination({ workItemId: item.id, settingsSection: null, projectId: item.projectId });
+    },
+    onSettled: async (item) => { await refreshCreationObservations(item?.id ?? undefined); },
   });
 
   const startRemediation = (workItem: WorkItem): void => {
@@ -619,8 +654,9 @@ export const App = () => {
       <WorkbenchTaskPanel
         open={createOpen}
         onOpenChange={(open) => {
+          if (!open && (creationNeedsRecovery || create.isPending || recoverCreation.isPending)) return;
           setCreateOpen(open);
-          if (!open) resetCreate();
+          if (!open) { resetCreate(); create.reset(); setCreationRecoveryFeedback(null); }
         }}
         title={derivedFromWorkItemId === null ? "Create work item" : "Create linked remediation"}
         onSubmit={(event) => {
@@ -629,9 +665,10 @@ export const App = () => {
             projectId.length > 0 &&
             schemaId !== "" &&
             title.trim().length > 0 &&
-            !create.isPending
+            !create.isPending && !creationNeedsRecovery && !recoverCreation.isPending
           ) {
-            create.mutate();
+            setCreationRecoveryFeedback(null);
+            create.mutate({ projectId, schemaId, title: title.trim(), concernIds, ...(derivedFromWorkItemId === null ? {} : { derivedFromWorkItemId }) });
           }
         }}
         body={
@@ -656,19 +693,22 @@ export const App = () => {
           create.error ? (
             <WorkbenchNotice
               tone="danger"
-              title="Work item could not be created"
-              description={errorText(create.error)}
+              title={creationNeedsRecovery ? "Creation settlement is unresolved" : "Work item could not be created"}
+              description={errorText(recoverCreation.error ?? create.error)}
+              action={creationNeedsRecovery ? <WorkbenchAction label="Reconcile submitted project" loading={recoverCreation.isPending} disabled={recoverCreation.isPending || create.variables === undefined} onClick={() => { if (create.variables !== undefined) recoverCreation.mutate(create.variables); }} /> : undefined}
             />
-          ) : undefined
+          ) : creationRecoveryFeedback !== null ? <WorkbenchNotice tone="warning" title="Creation reconciliation" description={creationRecoveryFeedback} /> : undefined
         }
         footer={
           <>
             <WorkbenchAction
               label="Cancel"
-              disabled={create.isPending}
+              disabled={create.isPending || creationNeedsRecovery || recoverCreation.isPending}
               onClick={() => {
                 setCreateOpen(false);
                 resetCreate();
+                create.reset();
+                setCreationRecoveryFeedback(null);
               }}
             />
             <WorkbenchAction
@@ -680,7 +720,7 @@ export const App = () => {
                 projectId.length === 0 ||
                 schemaId === "" ||
                 title.trim().length === 0 ||
-                create.isPending
+                create.isPending || creationNeedsRecovery || recoverCreation.isPending
               }
             />
           </>

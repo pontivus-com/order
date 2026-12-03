@@ -241,6 +241,28 @@ export const reconcileProjectSources = async (
   return reconcileRepositorySources(selected.repositoryRoot, selected.manifestSha256);
 };
 
+export const readReconciledWorkItem = async (
+  projectId: string, workItemId: WorkItemId, sourcePath: string, repositoryRoot?: string,
+): Promise<WorkItem | null> => {
+  const repositories = (await getConnectedRepositories()).filter(row => row.projectId === projectId);
+  if (repositories.length !== 1 || repositories[0]!.status !== "READY" ||
+      (repositoryRoot !== undefined && repositories[0]!.repositoryRoot !== repositoryRoot)) {
+    throw new TypeError("Current repository identity is not proved");
+  }
+  const root = repositories[0]!.repositoryRoot;
+  const rows = (await listWorkItemsIncludingArchived()).filter(item => item.id === workItemId);
+  if (rows.length === 0) return null;
+  if (rows.length !== 1) throw new TypeError("WorkItem identity is ambiguous");
+  const [item, source] = await Promise.all([getWorkItem(workItemId), getWorkItemSource(workItemId)]);
+  if (item.id !== workItemId || item.projectId !== projectId || item.repositoryRoot !== root ||
+      item.sourcePath !== sourcePath || source.path !== sourcePath ||
+      source.metadata.id !== workItemId || source.metadata.projectId !== projectId ||
+      source.sha256 !== item.sourceSha256) {
+    throw new TypeError("Current WorkItem source identity is not proved");
+  }
+  return item;
+};
+
 export const createWorkItem = async (
   input: CreateWorkItemSource,
 ): Promise<WorkItem> =>

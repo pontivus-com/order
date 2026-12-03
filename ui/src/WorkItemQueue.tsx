@@ -16,6 +16,7 @@ import {
   workbenchQueryKeys,
 } from "./query-keys.ts";
 import {
+  sourceDiagnosticsForWorkItem,
   workOutcomeProductLabel,
   workflowPresentation,
 } from "./workbench-presentation.ts";
@@ -96,6 +97,22 @@ export const WorkItemQueue = ({
         }),
       ]);
     },
+  });
+
+  const restoreNeedsRecovery = api.sourceSettlementDiagnostic(restore.error) !== null;
+  const recoverRestore = useMutation({
+    mutationFn: async (target: WorkItem): Promise<WorkItem> => {
+      const diagnostic = api.sourceSettlementDiagnostic(restore.error);
+      if (diagnostic?.workItemId !== target.id || diagnostic.projectId !== target.projectId || diagnostic.path !== target.sourcePath)
+        throw new TypeError("Submitted restore identity is not proved");
+      const result = await api.reconcileProjectSources(target.projectId, target.repositoryRoot);
+      if (sourceDiagnosticsForWorkItem(target, result.diagnostics).length > 0) throw new TypeError("Restore settlement remains unresolved");
+      const current = await api.readReconciledWorkItem(target.projectId, target.id, target.sourcePath, target.repositoryRoot);
+      if (current === null) throw new TypeError("Submitted WorkItem is absent after reconciliation");
+      return current;
+    },
+    onSuccess: () => { restore.reset(); },
+    onSettled: async (_item, _error, target) => { await invalidateWorkbenchMutation(queryClient, target.id); },
   });
 
   // Resolve the current Approval before observing its exact task membership.
@@ -251,6 +268,7 @@ export const WorkItemQueue = ({
             label={"Restore " + item.title}
             tone="ghost"
             loading={restore.isPending}
+            disabled={restore.isPending || restoreNeedsRecovery || recoverRestore.isPending}
             onClick={(event) => {
               event.stopPropagation();
               restore.mutate(item);
@@ -336,12 +354,13 @@ export const WorkItemQueue = ({
             {restore.error ? (
               <WorkbenchNotice
                 tone="danger"
-                title="Restore failed"
+                title={restoreNeedsRecovery ? "Restore settlement is unresolved" : "Restore failed"}
                 description={
-                  restore.error instanceof Error
-                    ? restore.error.message
-                    : String(restore.error)
+                  (recoverRestore.error ?? restore.error) instanceof Error
+                    ? (recoverRestore.error ?? restore.error).message
+                    : String(recoverRestore.error ?? restore.error)
                 }
+                action={restoreNeedsRecovery ? <WorkbenchAction label="Reconcile submitted restore" loading={recoverRestore.isPending} disabled={recoverRestore.isPending || restore.variables === undefined} onClick={() => { if (restore.variables !== undefined) recoverRestore.mutate(restore.variables); }} /> : undefined}
               />
             ) : null}
             {loading ? (
