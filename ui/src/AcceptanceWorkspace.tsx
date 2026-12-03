@@ -331,6 +331,8 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
     if(historyPending)return {label:"Loading current review",tone:"info",description:"Please wait."};
     if(historyError!=null||feedback!==null&&form===null)return {label:"Review could not be updated",tone:"danger",description:"Reinspect current evidence."};
     if(!current)return {label:visibleHistory.some(entry=>entry.event.tag==="ACCEPT")?"Accepted candidate":round?.id===latest?.id&&approval?.id===input.approval?.id&&workItem.stage==="EXECUTION"?"Correction in progress":"Historical review",tone:"neutral",currentness:"Read-only"};
+    if (decision.tag === "NONE" && input.diagnostic !== null)
+      return {label:"Review admission blocked",tone:"danger",description:input.diagnostic.message};
     switch(decision.tag){
       case "ACCEPT":return {label:"Verified candidate",tone:"success",description:"Awaiting human review."};
       case "SUBMIT_FINDINGS":return {label:"Findings open",tone:"warning",description:"Action required."};

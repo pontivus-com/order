@@ -39,6 +39,7 @@ import {
   admittedStageCompletion,
   admittedTerminalR1Artifact,
   candidateFindingDispositions,
+  deriveAcceptanceDecision,
   candidateMembershipCanonicalJson,
   verifyCandidateRoundHashes,
   orderedCandidateReviewEvents,
@@ -721,11 +722,56 @@ export const observeCurrentCandidateReview = async (
   }
 };
 
+// Select the same exact queued member for the observer and the scheduler.
+// Retained history alone does not authorize this selection.
+export const queuedCandidateReviewMember = (
+  proof: Awaited<ReturnType<typeof observeCurrentCandidateReview>>,
+) => {
+  const decision = deriveAcceptanceDecision({
+    ...proof, current: true, coherent: true, mutationConflict: false,
+    currentProof: proof.history, diagnostic: null,
+  });
+  if (decision.tag !== "QUEUED") return null;
+  const input = candidateSubmissionEvents(proof.approval.id, proof.history, decision.submissionId);
+  const report = input.find(value => value.event.tag === "REPORT");
+  if (report?.event.tag !== "REPORT") throw new TypeError("queued QA report missing");
+  const taskId = report.event.taskId;
+  const task = proof.tasks.find(value => value.id === taskId);
+  const member = Array.from(proof.rounds.values()).at(-1)?.find(value => value[0] === taskId);
+  if (task === undefined || task.state !== "CANDIDATE_DONE" || member === undefined)
+    throw new TypeError("queued QA member is not eligible");
+  return { task, member, submissionId: decision.submissionId };
+};
+
+export const prepareQueuedCandidateReviewContext = async (
+  runtime: CoordinatorRuntime,
+  proof: Awaited<ReturnType<typeof observeCurrentCandidateReview>>,
+  queued: NonNullable<ReturnType<typeof queuedCandidateReviewMember>>,
+): Promise<ResolvedContext> => {
+  try {
+    return await approvalContext(runtime, proof.approval, queued.task, "REVIEWER", {
+      submissionId: queued.submissionId, triggerEventId: queued.member[1],
+    });
+  } finally {
+    const rechecked = await observeCurrentCandidateReview(
+      runtime, proof.approval.workItemId, proof.approval.id, proof.history.length,
+    );
+    if (canonicalJson(rechecked.history) !== canonicalJson(proof.history) ||
+        canonicalJson(rechecked.tasks) !== canonicalJson(proof.tasks) ||
+        canonicalJson(rechecked.approval) !== canonicalJson(proof.approval))
+      throw new TypeError("queued QA admission changed");
+  }
+};
+
 export const observeCandidateReviewEvents = async (
   runtime: CoordinatorRuntime, workItemId: WorkItemId, approvalId: Approval["id"], sequence?: number,
-): Promise<readonly CandidateReviewEvent[]> => sequence === undefined
-  ? observeCandidateReviewHistory(runtime, workItemId, approvalId)
-  : (await observeCurrentCandidateReview(runtime, workItemId, approvalId, sequence)).history;
+): Promise<readonly CandidateReviewEvent[]> => {
+  if (sequence === undefined) return observeCandidateReviewHistory(runtime, workItemId, approvalId);
+  const proof = await observeCurrentCandidateReview(runtime, workItemId, approvalId, sequence);
+  const queued = queuedCandidateReviewMember(proof);
+  if (queued !== null) await prepareQueuedCandidateReviewContext(runtime, proof, queued);
+  return proof.history;
+};
 
 export const taskRowsForApproval = (
   runtime: CoordinatorRuntime,

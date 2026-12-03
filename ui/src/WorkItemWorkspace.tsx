@@ -1340,6 +1340,8 @@ export const WorkItemWorkspace = ({
                   ? reconcileAuthority.error.message
                   : String(reconcileAuthority.error),
               }
+            : workItem.stage === "AWAITING_ACCEPTANCE" && acceptanceDiagnostic !== null && acceptanceDecision.tag === "NONE"
+              ? { status: "error" as const, title: "Review admission blocked", description: acceptanceDiagnostic.message }
             : currentAttention === "BLOCKER"
             ? {
                 status: "error" as const,

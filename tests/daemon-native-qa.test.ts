@@ -151,6 +151,12 @@ describe("native QA immutable execution context", () => {
       const report=append(2,"human",{tag:"REPORT",candidateHash:hash,taskId:task.id,candidateEventId:member.id,acceptanceRefs:[],expected:"expected",observed:"observed",reproduction:"steps",impact:"impact",evidence:[candidateState.id]});
       const submit=append(3,"human",{tag:"SUBMIT",candidateHash:hash,findingIds:[report.id]});
       const qa={submissionId:submit.id,triggerEventId:member.id};
+      sql.updateWorkItemLifecycle(database,work,{stage:"AWAITING_ACCEPTANCE",status:"ACTIVE",outcome:null});
+      const beforeQueued=changes();
+      const queued=await coord.observeCandidateReviewEvents(runtime,work,approval.id,3);
+      const queuedReadOnly=changes()===beforeQueued && queued.at(-1).id===submit.id &&
+        sql.loadTaskStatesForApproval(database,approval.id)[0][1]==="CANDIDATE_DONE";
+      sql.updateWorkItemLifecycle(database,work,{stage:"EXECUTION",status:"ACTIVE",outcome:null});
       const done=await authority.approvalContext(runtime,approval,{...task,state:"CANDIDATE_DONE"},"REVIEWER",qa);
       const active=await authority.approvalContext(runtime,approval,running,"REVIEWER",qa);
       const replay=execution.createExecutionRun(runtime,workItem,running,approval,"REVIEWER",member.id,active.contextHash);
@@ -171,14 +177,14 @@ describe("native QA immutable execution context", () => {
         replacementExact:replacement.id!==replay.id&&replacement.triggerEventId===replay.triggerEventId&&
           replacementContext.contextHash===replay.contextHash&&replacementHistory.at(-1).event.runId===replacement.id&&
           replacementHistory.at(-1).event.submissionId===submit.id,
-        observational,proofMissing,staleBeforeProof,missing,noEvidenceReadEffects,sequenceConflict,
+        observational,queuedReadOnly,proofMissing,staleBeforeProof,missing,noEvidenceReadEffects,sequenceConflict,
         ordinaryDifferent:ordinaryReview.contextHash!==active.contextHash,
         events:reloaded.qa.events.map(value=>value.id),expected:[submit.id,report.id],
         promptContains:prompt.includes(JSON.stringify(report.id))&&prompt.includes(member.id)&&!prompt.includes('"state":"RUNNING"'),
         wrongTrigger,wrongHash}));
       database.close();
     `) as {stable:boolean;ordinaryDifferent:boolean;events:string[];expected:string[];promptContains:boolean;wrongTrigger:boolean;wrongHash:boolean;replayExact:boolean;replacementExact:boolean};
-    expect(output).toMatchObject({stable:true,ordinaryDifferent:true,promptContains:true,wrongTrigger:true,wrongHash:true,replayExact:true,replacementExact:true,observational:true,proofMissing:"CANDIDATE_PROOF_UNAVAILABLE",staleBeforeProof:"SOURCE_AUTHORITY_STALE",missing:"CANDIDATE_PROOF_UNAVAILABLE",noEvidenceReadEffects:true,sequenceConflict:"CURRENT_STATE_CONFLICT"});
+    expect(output).toMatchObject({stable:true,ordinaryDifferent:true,promptContains:true,wrongTrigger:true,wrongHash:true,replayExact:true,replacementExact:true,observational:true,queuedReadOnly:true,proofMissing:"CANDIDATE_PROOF_UNAVAILABLE",staleBeforeProof:"SOURCE_AUTHORITY_STALE",missing:"CANDIDATE_PROOF_UNAVAILABLE",noEvidenceReadEffects:true,sequenceConflict:"CURRENT_STATE_CONFLICT"});
     expect(output.events).toEqual(output.expected);
   });
 });

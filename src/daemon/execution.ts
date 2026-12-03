@@ -53,7 +53,6 @@ import {
   reconstructCandidateRounds,
   verifyCandidateRoundHashes,
   candidateFindingDispositions,
-  deriveAcceptanceDecision,
   linkedSubmission,
   routeApprovalStale,
   routeValidationFailure,
@@ -140,6 +139,8 @@ import {
   approvalContextForRun,
   signedContextUsesV4,
   observeCurrentCandidateReview,
+  queuedCandidateReviewMember,
+  prepareQueuedCandidateReviewContext,
   requireCurrentAcceptanceIdentity,
   candidateReviewObservationBlocksAdmission,
   canonicalTasksForApproval,
@@ -1677,27 +1678,19 @@ export const startEligibleTask = async (
         let proof: Awaited<ReturnType<typeof observeCurrentCandidateReview>>;
         try { proof=await observeCurrentCandidateReview(runtime,workItem.id,approval.id,history.length); }
         catch(error) { if(candidateReviewObservationBlocksAdmission(error)) return null; throw error; }
-        const decision=deriveAcceptanceDecision({...proof,current:true,coherent:true,mutationConflict:false,currentProof:proof.history,diagnostic:null});
-        if(decision.tag!=="QUEUED"||decision.submissionId!==submission.id) throw new TypeError("queued QA submission changed");
-        const input=candidateSubmissionEvents(approval.id,proof.history,submission.id);
-        const report=input.find(value=>value.event.tag==="REPORT");
-        if(report?.event.tag!=="REPORT") throw new TypeError("queued QA report missing");
-        const taskId=report.event.taskId;
-        const task=proof.tasks.find(value=>value.id===taskId);
-        const member=Array.from(proof.rounds.values()).at(-1)?.find(value=>value[0]===taskId);
-        if(task===undefined||task.state!=="CANDIDATE_DONE"||member===undefined) throw new TypeError("queued QA member is not eligible");
+        const queued = queuedCandidateReviewMember(proof);
+        if (queued === null || queued.submissionId !== submission.id) throw new TypeError("queued QA submission changed");
+        const { task, member } = queued;
         if (refusedTaskIds.has(task.id)) return null;
         let context: ResolvedContext;
         try {
-          context=await approvalContext(runtime,approval,task,"REVIEWER",{submissionId:submission.id,triggerEventId:member[1]});
+          context = await prepareQueuedCandidateReviewContext(runtime, proof, queued);
         } catch (error) {
           rethrowUnprovedInfrastructureFailure(runtime, error);
           refusedTaskIds.add(task.id);
           console.error("Order deferred queued QA preparation", task.id, error);
           return null;
         }
-        const rechecked=await observeCurrentCandidateReview(runtime,workItem.id,approval.id,history.length);
-        if(canonicalJson(rechecked.history)!==canonicalJson(proof.history)||canonicalJson(rechecked.tasks)!==canonicalJson(proof.tasks)) throw new TypeError("queued QA admission changed");
         return withTransaction(runtime.database,()=>{
           const current=requireCurrentAcceptanceIdentity(runtime,workItem.id,approval.id,history.length);
           if(
