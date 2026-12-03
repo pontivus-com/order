@@ -52,6 +52,49 @@ const addStageCompletionRationale = (binary: string): string => {
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
+  it("U2-P06-STARTUP-CUSTODY rejects corrupt durable authority before recovery effects", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-durable-startup-");
+    const output = bunEval(`
+      const custody = await import("./src/shell/runtime.ts");
+      custody.claimStateRootCustody(${JSON.stringify(state)});
+      ${seedSignoffScript(repository, state)}
+      const cfg = await import("./src/shell/config.ts");
+      const srv = await import("./src/daemon/server.ts");
+      const fs = await import("node:fs");
+      cfg.writeOrderConfig(runtime.stateRoot, runtime.config);
+      authority.requireDurableCoordinatorOwnership(runtime);
+      // Shared durable validation must not consume unavailable local material.
+      const movedRoot = repositoryRoot + ".unavailable";
+      fs.renameSync(repositoryRoot, movedRoot);
+      try { authority.requireDurableCoordinatorOwnership(runtime); }
+      finally { fs.renameSync(movedRoot, repositoryRoot); }
+      const before = JSON.stringify(coord.getWorkItem(runtime, work));
+      const beforeRuns = JSON.stringify(coord.listRuns(runtime, work));
+      database.query("UPDATE approvals SET packageHash=?2 WHERE id=?1").run(approval.id, rt.sha256Text("corrupt durable package"));
+      await sql.closeOrderDatabase(runtime.stateRoot, database);
+      let refusal = "";
+      try {
+        const daemon = await srv.startOrderDaemon({
+          ...process.env, PONTIVUS_ORDER_STATE_ROOT: runtime.stateRoot,
+          PONTIVUS_ORDER_BIND: "127.0.0.1:" + (20000 + (process.pid % 20000)),
+        });
+        await daemon.stop();
+      } catch (error) { refusal = error instanceof Error ? error.message : String(error); }
+      const tokenCreated = fs.existsSync(rt.statePaths(runtime.stateRoot).daemonToken);
+      const finalCustody = JSON.parse(fs.readFileSync(rt.statePaths(runtime.stateRoot).custody, "utf8")).state;
+      const reopened = sql.openOrderDatabase(runtime.stateRoot);
+      const observed = coord.createCoordinatorRuntime(reopened, runtime.stateRoot, process.env, runtime.config);
+      try {
+        console.log(JSON.stringify({ refusal, tokenCreated, finalCustody,
+          itemUnchanged: JSON.stringify(coord.getWorkItem(observed, work)) === before,
+          runsUnchanged: JSON.stringify(coord.listRuns(observed, work)) === beforeRuns }));
+      } finally { reopened.close(); }
+    `) as { refusal: string; tokenCreated: boolean; finalCustody: string; itemUnchanged: boolean; runsUnchanged: boolean };
+    expect(output.refusal).toContain("approval closure does not match the signed package hash");
+    expect(output).toMatchObject({ tokenCreated: false, finalCustody: "DRAINED", itemUnchanged: true, runsUnchanged: true });
+  });
+
   it("blocks a stage completion that has no lifecycle output artifact", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-empty-stage-output-");

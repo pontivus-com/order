@@ -158,7 +158,7 @@ import {
   type CoordinatorRuntimeOwner,
 } from "./settings.ts";
 import { readRunModelSelection } from "./run.ts";
-import { currentApprovalForWorkItem } from "./authority.ts";
+import { currentApprovalForWorkItem, requireDurableCoordinatorOwnership } from "./authority.ts";
 
 const connectTokenLifetimeMillis = 60_000;
 const tokenPattern = /^[0-9a-f]{64}$/;
@@ -1437,8 +1437,9 @@ export const startOrderDaemon = async (
   try {
     const config = readOrderConfig(stateRoot);
     database = openOrderDatabase(stateRoot);
-    const daemonToken = loadOrCreateDaemonToken(stateRoot);
     const initial = createCoordinatorRuntime(database, stateRoot, environment, config);
+    requireDurableCoordinatorOwnership(initial);
+    const daemonToken = loadOrCreateDaemonToken(stateRoot);
     owner = createCoordinatorRuntimeOwner(initial);
 
     const git = await gitVersion();

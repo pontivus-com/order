@@ -129,6 +129,8 @@ import {
   loadCurrentApprovalForWorkItem,
   loadTaskStatesForApproval,
   loadWorkItem,
+  loadWorkItems,
+  requireOrderDatabaseIntegrity,
   reconstructExecutionTasksForApproval,
   storeApproval,
   storeArtifact,
@@ -1570,14 +1572,10 @@ export const approvalClosure = (
   return { plan, r3, material };
 };
 
-export const verifyApprovalClosureBytes = async (
+const verifyDurableApprovalClosure = (
   runtime: CoordinatorRuntime,
   approval: Approval,
-): Promise<Readonly<{
-  plan: ArtifactRef;
-  r3: ArtifactRef;
-  material: readonly ArtifactRef[];
-}>> => {
+): ReturnType<typeof approvalClosure> => {
   const workItem = getWorkItem(runtime, approval.workItemId);
   const closure = approvalClosure(runtime, approval);
   // Individual valid blobs do not establish complete signed membership.
@@ -1601,7 +1599,77 @@ export const verifyApprovalClosureBytes = async (
     ) {
       throw new TypeError("approval closure contains artifact outside its baseline");
     }
-    await readArtifactBytes(runtime.stateRoot,workItem.repositoryRoot,artifact);
+  }
+  return closure;
+};
+
+// Cold invocation admission proves shared durable identity without reading
+// a repository, signed PLAN bytes, retained artifact bytes or provider state.
+export const requireDurableCoordinatorOwnership = (runtime: CoordinatorRuntime): void => {
+  const database = runtime.database;
+  requireOrderDatabaseIntegrity(database);
+  const workItems = loadWorkItems(database);
+  const artifactOwners = new Map<ArtifactRefId, WorkItemId>();
+  for (const workItem of workItems) {
+    for (const artifact of listArtifacts(runtime, workItem.id)) {
+      artifactOwners.set(artifact.id, workItem.id);
+    }
+    const approvals = loadApprovalsForWorkItem(database, workItem.id);
+    if ((workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE") &&
+        approvals.length === 0) {
+      throw new TypeError("current execution owner has no durable Approval: " + workItem.id);
+    }
+    const taskOwners = new Map<ExecutionTaskId, Approval>();
+    for (const approval of approvals) {
+      verifyDurableApprovalClosure(runtime, approval);
+      for (const [taskId] of loadTaskStatesForApproval(database, approval.id)) {
+        if (taskOwners.has(taskId)) throw new TypeError("duplicate durable execution task owner");
+        taskOwners.set(taskId, approval);
+      }
+      orderedCandidateReviewEvents(approval.id, loadCandidateReviewEvents(database, approval.id));
+    }
+    const runs = listRuns(runtime, workItem.id);
+    const eventOwners = new Map<RunEventId, Run>();
+    for (const run of runs) {
+      if (run.workItemId !== workItem.id) throw new TypeError("durable Run owner mismatch");
+      if (run.executionTaskId !== null) {
+        const approval = taskOwners.get(run.executionTaskId);
+        if (approval === undefined || run.baselineCommit !== approval.baselineCommit) {
+          throw new TypeError("durable execution Run does not match its task Approval: " + run.id);
+        }
+      }
+      for (const [index, event] of listRunEvents(runtime, run.id).entries()) {
+        if (event.runId !== run.id || event.sequence !== index + 1 || eventOwners.has(event.id)) {
+          throw new TypeError("durable RunEvent identity or sequence mismatch: " + run.id);
+        }
+        eventOwners.set(event.id, run);
+      }
+    }
+    for (const run of runs) {
+      if (run.triggerEventId === null) continue;
+      const predecessor = eventOwners.get(run.triggerEventId);
+      if (predecessor === undefined || predecessor.executionTaskId !== run.executionTaskId ||
+          predecessor.attempt >= run.attempt) {
+        throw new TypeError("durable execution Run trigger owner mismatch: " + run.id);
+      }
+    }
+  }
+  for (const [owner, dependency] of loadArtifactDependencyEdges(database)) {
+    const workItemId = artifactOwners.get(owner);
+    if (workItemId === undefined || artifactOwners.get(dependency) !== workItemId || owner === dependency) {
+      throw new TypeError("durable artifact dependency owner mismatch: " + owner);
+    }
+  }
+};
+
+export const verifyApprovalClosureBytes = async (
+  runtime: CoordinatorRuntime,
+  approval: Approval,
+): Promise<ReturnType<typeof approvalClosure>> => {
+  const closure = verifyDurableApprovalClosure(runtime, approval);
+  const workItem = getWorkItem(runtime, approval.workItemId);
+  for (const artifact of [closure.plan, closure.r3, ...closure.material]) {
+    await readArtifactBytes(runtime.stateRoot, workItem.repositoryRoot, artifact);
   }
   return closure;
 };

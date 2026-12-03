@@ -892,6 +892,18 @@ export const openOrderDatabase = (stateRoot: string): Database => {
   }
 };
 
+export const requireOrderDatabaseIntegrity = (database: Database): void => {
+  if (database.query("PRAGMA foreign_key_check;").all().length !== 0 ||
+      queryTextScalar(database, "PRAGMA integrity_check;", "integrity_check") !== "ok") {
+    throw new TypeError("Order database integrity verification failed");
+  }
+  if (database.query(
+    "SELECT w.id FROM workItems w LEFT JOIN workItemSources s ON s.workItemId=w.id WHERE s.workItemId IS NULL;",
+  ).all().length !== 0) {
+    throw new TypeError("persisted WorkItem has no canonical source owner");
+  }
+};
+
 export const closeOrderDatabase = async (
   stateRoot: string,
   database: Database,
