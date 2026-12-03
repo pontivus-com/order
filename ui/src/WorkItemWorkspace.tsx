@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "rea
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { TextInput } from "@astryxdesign/core/TextInput";
 
-import type { ArtifactRef, Run, RunEvent, Sha256, SignoffPackage, WorkItem, WorkItemSchemaCatalogEntry, WorkItemSourceDiagnostic } from "../../src/core/contracts.ts";
+import type { ArtifactRef, Run, RunEvent, Sha256, SignoffPackage, WorkItem, WorkItemSchemaCatalogEntry, WorkItemSourceDiagnostic, UpdateWorkItemTitle, SetWorkItemArchived } from "../../src/core/contracts.ts";
 import {
   artifactHasCurrentStageConformance,
   deriveCurrentAttention,
@@ -145,8 +145,9 @@ export const WorkItemWorkspace = ({
   const returnFocusCleanup = useRef<(() => void) | null>(null);
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState(workItem.title);
+  const [titleBaseSha256, setTitleBaseSha256] = useState(workItem.sourceSha256);
   const [titleError, setTitleError] = useState<string | null>(null);
-  const [confirmArchive, setConfirmArchive] = useState(false);
+  const [confirmArchive, setConfirmArchive] = useState<SetWorkItemArchived | null>(null);
   const [independentPredecessor, setIndependentPredecessor] = useState<Run["id"] | null>(null);
   const [mutationConflict, setMutationConflict] = useState(false);
   const [sourceSettlement, setSourceSettlement] = useState<WorkItemSourceDiagnostic | null>(null);
@@ -1006,12 +1007,10 @@ export const WorkItemWorkspace = ({
   };
 
   const titleMutation = useMutation({
-    mutationFn: () => {
-      if (documentMutationsDisabled) throw new TypeError("work item title authoring is not currently admitted");
-      return api.updateWorkItemTitle(workItem.id, {
-      expectedSourceSha256: workItem.sourceSha256,
-      title: titleDraft.trim(),
-      });
+    mutationFn: (command: UpdateWorkItemTitle) => {
+      if (documentMutationsDisabled || command.expectedSourceSha256 !== workItem.sourceSha256)
+        throw new TypeError("work item title authoring is not currently admitted against the loaded source");
+      return api.updateWorkItemTitle(workItem.id, command);
     },
     onSuccess: async (result) => {
       if (result.tag === "STALE") {
@@ -1027,19 +1026,21 @@ export const WorkItemWorkspace = ({
   });
 
   const archiveMutation = useMutation({
-    mutationFn: () => {
-      if (mutationsDisabled || sourceSettlement !== null) throw new TypeError("workflow observation or source settlement is unresolved");
-      return api.setWorkItemArchived(workItem.id, {
-        expectedArchived: workItem.archived,
-        archived: !workItem.archived,
-      });
+    mutationFn: (command: SetWorkItemArchived) => {
+      if (mutationsDisabled || sourceSettlement !== null || command.expectedArchived !== workItem.archived)
+        throw new TypeError("workflow observation, archive identity or source settlement is unresolved");
+      return api.setWorkItemArchived(workItem.id, command);
     },
     onSuccess: async () => {
-      setConfirmArchive(false);
+      setConfirmArchive(null);
       await invalidate();
       onBack();
     },
-    onError: async (error) => { reportMutationError(error); await invalidate(); },
+    onError: async (error) => {
+      reportMutationError(error);
+      if (api.sourceSettlementDiagnostic(error) !== null) setConfirmArchive(null);
+      await invalidate();
+    },
   });
 
   const commitSelection = (
@@ -1122,17 +1123,24 @@ export const WorkItemWorkspace = ({
       if (sourceAuthorityRequiresReconciliation) {
         const result = await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot);
         if (sourceSettlement !== null) {
-          const [current, source] = await Promise.all([api.getWorkItem(workItem.id), api.getWorkItemSource(workItem.id)]);
-          if (current.id !== workItem.id || current.projectId !== workItem.projectId ||
-              current.repositoryRoot !== workItem.repositoryRoot ||
-              current.sourcePath !== sourceSettlement.path || source.path !== current.sourcePath ||
-              source.metadata.id !== current.id || source.metadata.projectId !== current.projectId ||
-              source.sha256 !== current.sourceSha256 || sourceDiagnosticsForWorkItem(current, result.diagnostics).length > 0) {
+          const current = await api.readReconciledWorkItem(workItem.projectId, workItem.id, workItem.sourcePath, workItem.repositoryRoot);
+          if (current === null || current.sourcePath !== sourceSettlement.path ||
+              sourceDiagnosticsForWorkItem(current, result.diagnostics).length > 0) {
             throw new TypeError("Source settlement remains unresolved after exact reconciliation");
           }
           setSourceSettlement(null);
-          setTitleEditing(false);
-          setConfirmArchive(false);
+          if (api.sourceSettlementDiagnostic(titleMutation.error) !== null && titleMutation.variables !== undefined) {
+            if (current.title === titleMutation.variables.title) {
+              setTitleEditing(false);
+              setTitleError(null);
+              titleMutation.reset();
+            } else {
+              setTitleError("Source reconciled, but the submitted title is not the current title. Discard the retained edit before editing again.");
+            }
+          }
+          if (api.sourceSettlementDiagnostic(archiveMutation.error) !== null && archiveMutation.variables !== undefined &&
+              current.archived === archiveMutation.variables.archived) archiveMutation.reset();
+          setConfirmArchive(null);
         }
         return;
       }
@@ -1452,7 +1460,7 @@ export const WorkItemWorkspace = ({
     ) : null;
 
   const currentMaterialAction =
-    titleEditing ? undefined : inspectedHistorical ? (
+    titleEditing && !sourceAuthorityRequiresReconciliation ? undefined : inspectedHistorical ? (
       <WorkbenchAction
         label={"Return to " + workflow.label}
         tone="primary"
@@ -1513,23 +1521,23 @@ export const WorkItemWorkspace = ({
       editing={
         titleEditing ? (
           <div className="order-workitem-title-edit">
-            <TextInput label="Work item title" isLabelHidden size="sm" width="100%" value={titleDraft} hasAutoFocus onChange={setTitleDraft} />
-            <WorkbenchAction label="Save title" tone="primary" loading={titleMutation.isPending} disabled={documentMutationsDisabled || titleDraft.trim().length === 0 || titleMutation.isPending} onClick={() => titleMutation.mutate()} />
-            <WorkbenchAction label="Cancel title edit" disabled={titleMutation.isPending} onClick={() => { setTitleDraft(workItem.title); setTitleError(null); setTitleEditing(false); }} />
+            <TextInput label="Work item title" isLabelHidden size="sm" width="100%" value={titleDraft} hasAutoFocus isDisabled={titleMutation.isPending || sourceSettlement !== null} onChange={setTitleDraft} />
+            <WorkbenchAction label="Save title" tone="primary" loading={titleMutation.isPending} disabled={documentMutationsDisabled || titleBaseSha256 !== workItem.sourceSha256 || titleError !== null || titleDraft.trim().length === 0 || titleMutation.isPending} onClick={() => titleMutation.mutate({ expectedSourceSha256: titleBaseSha256, title: titleDraft.trim() })} />
+            <WorkbenchAction label="Cancel title edit" disabled={titleMutation.isPending} onClick={() => { setTitleDraft(workItem.title); setTitleError(null); setTitleEditing(false); if (sourceSettlement === null) titleMutation.reset(); }} />
           </div>
         ) : undefined
       }
       detail={
-        titleError || titleMutation.error ? (
+        titleError || titleMutation.error || (titleEditing && titleBaseSha256 !== workItem.sourceSha256) ? (
           <span role="alert">
-            {titleError ?? (titleMutation.error instanceof Error ? titleMutation.error.message : String(titleMutation.error))}
+            {titleError ?? (titleMutation.error !== null ? (titleMutation.error instanceof Error ? titleMutation.error.message : String(titleMutation.error)) : "The loaded title source changed. Discard the retained edit before editing again.")}
           </span>
         ) : undefined
       }
       utilities={
         <>
           {!titleEditing && workItem.stage !== "EXECUTION" && workItem.stage !== "AWAITING_ACCEPTANCE" && workItem.stage !== "COMPLETE" ? (
-            <WorkbenchAction label="Edit title" tone="ghost" disabled={documentMutationsDisabled} onClick={() => { setTitleDraft(workItem.title); setTitleError(null); setTitleEditing(true); }} />
+            <WorkbenchAction label="Edit title" tone="ghost" disabled={documentMutationsDisabled} onClick={() => { setTitleDraft(workItem.title); setTitleBaseSha256(workItem.sourceSha256); setTitleError(null); titleMutation.reset(); setTitleEditing(true); }} />
           ) : null}
           <WorkbenchAction
             label="Context"
@@ -1542,7 +1550,7 @@ export const WorkItemWorkspace = ({
             label={workItem.archived ? "Restore" : "Archive"}
             tone="ghost"
             disabled={mutationsDisabled || sourceSettlement !== null || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || runs.some(runIsActive) || archiveMutation.isPending}
-            onClick={() => setConfirmArchive(true)}
+            onClick={() => setConfirmArchive({ expectedArchived: workItem.archived, archived: !workItem.archived })}
           />
         </>
       }
@@ -1909,19 +1917,19 @@ export const WorkItemWorkspace = ({
       />
       <WorkbenchConfirmation
         kind="safety"
-        open={confirmArchive}
-        onOpenChange={setConfirmArchive}
-        title={workItem.archived ? "Restore work item?" : "Archive work item?"}
+        open={confirmArchive !== null}
+        onOpenChange={(open) => { if (!open) setConfirmArchive(null); }}
+        title={confirmArchive?.archived === false ? "Restore work item?" : "Archive work item?"}
         description={<>
           <strong>{workItem.title}</strong>
-          <p>{workItem.archived
+          <p>{confirmArchive?.archived === false
             ? "Restore this WorkItem to the active queue. Its lifecycle and history are unchanged."
             : "Archive this WorkItem from the active queue. Its source, lifecycle documents, Runs, evidence, approvals and history remain intact."}</p>
         </>}
-        confirmLabel={workItem.archived ? "Restore work item" : "Archive work item"}
+        confirmLabel={confirmArchive?.archived === false ? "Restore work item" : "Archive work item"}
         pending={archiveMutation.isPending}
         onConfirm={() => {
-          if (!mutationsDisabled && sourceSettlement === null) archiveMutation.mutate();
+          if (!mutationsDisabled && sourceSettlement === null && confirmArchive !== null) archiveMutation.mutate(confirmArchive);
         }}
       />
 

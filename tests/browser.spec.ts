@@ -6457,6 +6457,26 @@ test("repository-native WorkItem management keeps project, Git, title, and archi
   await renamedGitDialog.getByRole("button", { name: "Save documentation to Git" }).click();
   await expect(documentState).toContainText("Saved to Git");
 
+  // An open title edit owns its original source hash, not the refreshed hash
+  // returned by a different source mutation.
+  const renamed = await workItemForTitle(page, "Repository-native management renamed");
+  const titleSource = WorkItemSourceSnapshotSchema.parse(await (await page.context().request.get("/api/work-items/" + renamed.id + "/source")).json());
+  const titleSourcePath = join(repositoryRoot, titleSource.path);
+  await page.getByRole("button", { name: "Edit title" }).click();
+  await page.getByLabel("Work item title").fill("Retained stale title");
+  const foreignSource = readFileSync(titleSourcePath, "utf8") + "\nExternal source body change.\n";
+  writeFileSync(titleSourcePath, foreignSource);
+  await page.getByRole("button", { name: "Save title", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Reconcile source authority", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Work item title")).toHaveValue("Retained stale title");
+  await page.getByRole("button", { name: "Reconcile source authority", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Reconcile source authority", exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Work item title")).toHaveValue("Retained stale title");
+  await expect(page.getByRole("button", { name: "Save title", exact: true })).toBeDisabled();
+  expect(readFileSync(titleSourcePath, "utf8")).toBe(foreignSource);
+  await page.getByRole("button", { name: "Cancel title edit" }).click();
+  await expect(page.getByTestId("work-item-heading")).toHaveText("Repository-native management renamed");
+
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await page.getByRole("dialog", { name: "Archive work item?" })
     .getByRole("button", { name: "Archive work item" }).click();
