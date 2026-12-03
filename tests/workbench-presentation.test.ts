@@ -642,6 +642,16 @@ describe("workflow presentation policy", () => {
     })).toEqual({ kind: "TERMINAL_RESULT" });
   });
 
+  it("retains an explicit historical execution selection while its signed task bytes are unavailable", () => {
+    const selected = {kind:"EXECUTION_TASK",approvalId:"approval_"+uuidB,
+      taskId:"task_"+uuidC,runId:null} as const;
+    expect(resolveFixtureMaterial({
+      reachedStages: reachedAll, workItem:workItem("EXECUTION"), selectedStep:"EXECUTION",
+      runs:[],artifacts:[],tasks:[],explicitSelection:selected,
+    })).toEqual(selected);
+    expect(workflowMaterialIdentity(selected)).not.toBe(workflowMaterialIdentity({...selected,approvalId:"approval_"+uuidD}));
+  });
+
   it("treats a missing execution-owner task as transport convergence only", () => {
     const executionTask = task(uuidC, "RUNNING");
     const run = executionRun(executionTask, "RUNNING", uuidD);

@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type {
+  Approval,
   ArtifactRef,
   CandidateReviewEvent,
   ExecutionTask,
@@ -234,6 +235,7 @@ export const ExecutionWorkspace = ({
   workItem,
   material,
   tasks,
+  approvals, selectedApprovalId, currentApprovalId,
   runs,
   runEvents,
   artifacts,
@@ -253,6 +255,9 @@ export const ExecutionWorkspace = ({
   workItem: WorkItem;
   material: WorkflowMaterial;
   tasks: readonly ExecutionTask[];
+  approvals: readonly Approval[];
+  selectedApprovalId: Approval["id"] | null;
+  currentApprovalId: Approval["id"] | null;
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
   artifacts: readonly ArtifactRef[];
@@ -286,7 +291,8 @@ export const ExecutionWorkspace = ({
     material.kind === "EXECUTION_TASK"
       ? tasks.find((task) => task.id === material.taskId) ?? null
       : null;
-  const selectedTask = materialTask ?? currentOwnerTask ?? tasks[0] ?? null;
+  const selectedTask = material.kind === "EXECUTION_TASK" && material.taskId !== null
+    ? materialTask : materialTask ?? currentOwnerTask ?? tasks[0] ?? null;
   const selectedState =
     selectedTask === null ? null : stateByTaskId.get(selectedTask.id) ?? null;
   const taskRuns =
@@ -300,11 +306,8 @@ export const ExecutionWorkspace = ({
     material.kind === "EXECUTION_TASK"
       ? taskRuns.find((run) => run.id === material.runId) ?? null
       : null;
-  const selectedRun =
-    materialRun ??
-    activeTaskRun ??
-    latestSelectedTaskRun ??
-    null;
+  const selectedRun = material.kind === "EXECUTION_TASK" && material.runId !== null
+    ? materialRun : materialRun ?? activeTaskRun ?? latestSelectedTaskRun ?? null;
 
   const selectedTaskIdRef = useRef<ExecutionTaskId | null>(selectedTask?.id ?? null);
   const selectedRunIdRef = useRef<RunId | null>(selectedRun?.id ?? null);
@@ -312,20 +315,22 @@ export const ExecutionWorkspace = ({
   selectedRunIdRef.current = selectedRun?.id ?? null;
 
   useEffect(() => {
-    if (selectedTask === null || material.kind === "EVIDENCE") return;
+    if (statePending || stateError !== null || selectedTask === null || material.kind === "EVIDENCE" ||
+        (material.kind === "EXECUTION_TASK" && material.runId !== null && selectedRun === null)) return;
     const next: WorkflowMaterial = {
       kind: "EXECUTION_TASK",
+      approvalId: selectedTask.approvalId,
       taskId: selectedTask.id,
       runId: selectedRun?.id ?? null,
     };
     if (
       material.kind !== "EXECUTION_TASK" ||
-      material.taskId !== next.taskId ||
+      material.approvalId !== next.approvalId || material.taskId !== next.taskId ||
       material.runId !== next.runId
     ) {
       onSelectMaterial(next);
     }
-  }, [material, onSelectMaterial, selectedRun, selectedTask]);
+  }, [material, onSelectMaterial, selectedRun, selectedTask, statePending, stateError]);
 
   const eventKey = workbenchQueryKeys.runEvents(selectedRun?.id ?? null);
   const eventsQuery = useQuery({
@@ -383,7 +388,8 @@ export const ExecutionWorkspace = ({
   });
 
   const observationReady =
-    workItem.stage === "EXECUTION" && !statePending && stateError === null;
+    workItem.stage === "EXECUTION" && currentApprovalId !== null && selectedApprovalId === currentApprovalId &&
+    selectedTask?.approvalId === currentApprovalId && !statePending && stateError === null;
   const canStart =
     observationReady &&
     workItem.status === "ACTIVE" &&
@@ -488,6 +494,7 @@ export const ExecutionWorkspace = ({
         containsSelection: selected,
         onSelect: () => onSelectMaterial({
           kind: "EXECUTION_TASK",
+          approvalId: task.approvalId,
           taskId: task.id,
           runId: executionTaskRuns(task.id, runs).at(-1)?.id ?? null,
         }),
@@ -503,6 +510,7 @@ export const ExecutionWorkspace = ({
           selected: run.id === selectedRun?.id,
           onSelect: () => onSelectMaterial({
             kind: "EXECUTION_TASK",
+            approvalId: task.approvalId,
             taskId: task.id,
             runId: run.id,
           }),
@@ -533,7 +541,11 @@ export const ExecutionWorkspace = ({
     ) : statePending ? (
       <WorkbenchState kind="loading" title="Loading implementation state…" />
     ) : selectedTask === null ? (
-      <WorkbenchState kind="empty" title="No implementation tasks materialized" />
+      material.kind === "EXECUTION_TASK" && material.taskId !== null
+        ? <WorkbenchState kind="error" title="Exact selected task unavailable" />
+        : <WorkbenchState kind="empty" title="No implementation tasks materialized" />
+    ) : material.kind === "EXECUTION_TASK" && material.runId !== null && selectedRun === null ? (
+      <WorkbenchState kind="error" title="Exact selected attempt unavailable" />
     ) : (
       <section className="order-implementation-detail" data-testid="execution-task-detail">
         <WorkbenchSectionHeader title="Implementation" description="Approved implementation task"
@@ -683,6 +695,14 @@ export const ExecutionWorkspace = ({
   return (
     <div data-testid="execution-workspace">
       {onReturnToAcceptance===undefined?null:<WorkbenchAction label="Back to Acceptance" onClick={onReturnToAcceptance}/> }
+      {approvals.length > 1 ? <WorkbenchResourceList label="Approval history"
+        items={approvals.map(approval => ({
+          id: approval.id,
+          label: approval.id === currentApprovalId ? "Current Approval" : "Approved " + new Date(approval.approvedAt).toLocaleString(),
+          detail: approval.id === selectedApprovalId ? "Selected Approval" : undefined,
+          action: approval.id === selectedApprovalId ? undefined : <WorkbenchAction label="View implementation"
+            onClick={() => onSelectMaterial({kind:"EXECUTION_TASK",approvalId:approval.id,taskId:null,runId:null})}/>,
+        }))} /> : null}
       <WorkbenchMasterDetail
         master={master}
         detail={primary}

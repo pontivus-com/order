@@ -115,8 +115,11 @@ export const TerminalResult = ({
     enabled: signedExecution || terminalR1,
   });
   const tasksQuery = useQuery({
-    queryKey: workbenchQueryKeys.tasks(workItem.id),
-    queryFn: () => api.listExecutionTasks(workItem.id),
+    queryKey: workbenchQueryKeys.approvalTasks(workItem.id, finalApprovalId),
+    queryFn: () => {
+      if (finalApprovalId === null) throw new TypeError("Final Approval identity unavailable");
+      return api.listExecutionTasks(workItem.id, finalApprovalId);
+    },
     enabled: signedExecution,
   });
   const relevantRuns = (runsQuery.data ?? []).filter(run =>
@@ -163,7 +166,7 @@ export const TerminalResult = ({
     : accepted !== undefined && accepted.actor !== null
       ? "Accepted by " + accepted.actor + " · " + new Date(accepted.occurredAt).toLocaleString()
       : exactProofEvents !== null && qaHistoryQuery.data?.length === 0
-        ? "Legacy completion: no human acceptance recorded."
+        ? "Human acceptance not recorded."
         : "Acceptance provenance unavailable.";
   const noOpConclusions = (exactProofEvents ?? []).flatMap(event => {
     if (event.event.tag !== "TASK_ALREADY_SATISFIED") return [];

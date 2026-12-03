@@ -1474,7 +1474,7 @@ describe("Order cross-boundary certification", () => {
     expect(workspace).toContain("deriveCurrentAttention");
     expect(workspace).toContain("deriveValidationBoundary");
     expect(workspace).toContain("api.getCurrentApproval(workItem.id)");
-    expect(workspace).toContain("tasks.filter((task) => task.approvalId === currentApproval.id)");
+    expect(workspace).toContain("tasksQuery.data.filter((task) => task.approvalId === currentApproval.id)");
     expect(workspace).not.toContain("latestApprovalTasks(tasks)");
     expect(workspace).toContain('workItem.stage === "EXECUTION" ? coherenceTasks : []');
     expect(workspace).toContain("deriveObservationCoherence(\n    workItem,\n    runs,\n    allRunEvents,\n    coherenceTasks");
@@ -1485,7 +1485,7 @@ describe("Order cross-boundary certification", () => {
     expect(workspace).toContain("currentExecutionTasks");
     expect(workspace).toContain('workItem.stage === "EXECUTION" &&');
     expect(workspace).toContain("executionEventsPending");
-    expect(workspace).toContain("validationBoundary={validationBoundary}");
+    expect(workspace).toContain("validationBoundary={executionApprovalId === currentApproval?.id ? validationBoundary : null}");
     expect(workspace).toContain("mutationConflict,");
     expect(workspace).not.toContain("mutationConflict: false");
     expect(workspace).toContain("api.isCurrentStateConflict(error)");
@@ -1520,14 +1520,15 @@ describe("Order cross-boundary certification", () => {
     expect(workspace).not.toContain('if (selectedStepState === "HISTORICAL") return "Approved"');
     expect(workspace).not.toMatch(/message\.(?:match|includes)|parse.*message/i);
     expect(workspace).toContain("signoffPackageQuery.isFetching");
-    expect(workspace).toContain("api.listExecutionTasks(workItem.id)");
+    expect(workspace).toContain("api.listExecutionTasks(workItem.id, currentApproval.id)");
+    expect(workspace).toContain("api.listExecutionTasks(workItem.id, inspectionApprovalId)");
     expect(workspace).toContain("api.listArtifacts(workItem.id)");
     expect(workspace).toContain("packageValue={supersededProspective ? supersededPackage : selectedApproval === null && workItem.stage === \"AWAITING_SIGNOFF\" ? signoffPackageQuery.data ?? null : null}");
     expect(workspace).toContain("packageSuperseded={supersededProspective}");
     expect(workspace).toContain("workbenchQueryKeys.observedSignoffPackage(workItem.id, supersededHash)");
     expect(workspace).toContain("workbenchQueryKeys.signoffPackageArtifacts(workItem.id, supersededHash)");
     expect(workspace).toContain("artifacts={supersededProspective ? supersededArtifacts : selectedApproval !== null ? selectedApprovalArtifactsQuery.data ?? [] : prospectiveArtifactsQuery.data ?? []}");
-    expect(workspace).toContain("tasks={selectedApproval === null ? [] : tasks.filter(task => task.approvalId === selectedApproval.id)}");
+    expect(workspace).toContain("tasks={selectedApproval === null ? [] : inspectionTasks}");
     expect(workspace).toContain("runs={runs}");
     expect(workspace).toContain("artifacts={allArtifacts}");
 

@@ -5646,7 +5646,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     await backToQueue(page);
     if(integratedAcceptance){
       await openWorkItem(page,"Verified candidate");
-      await expect(page.getByTestId("candidate-result-material")).toContainText("Legacy completion");
+      await expect(page.getByTestId("candidate-result-material")).toContainText("Human acceptance not recorded.");
       await captureDependent("SURF-STEP-COMPLETE-001","verified-candidate","Complete","Historical verified candidate without human Acceptance");
       await backToQueue(page);
       await openWorkItem(page,"Already satisfied implementation");
@@ -7249,6 +7249,16 @@ test("P5 keeps current execution ownership independent from historical selection
   );
   expect(tasksResponse.status()).toBe(200);
   const tasks = ExecutionTaskSchema.array().parse(await tasksResponse.json());
+  const approval = ApprovalSchema.parse(await (await page.context().request.get(
+    "/api/work-items/" + workItem.id + "/current-approval")).json());
+  const tasksPath = "/api/work-items/" + workItem.id + "/tasks";
+  const explicit = await page.context().request.get(tasksPath + "?approvalId=" + approval.id);
+  expect(explicit.status()).toBe(200);
+  expect(ExecutionTaskSchema.array().parse(await explicit.json())).toEqual(tasks);
+  for (const query of ["?approvalId=bad","?approvalId="+approval.id+"&approvalId="+approval.id,
+    "?approvalId="+approval.id+"&unexpected=1"]) {
+    expect((await page.context().request.get(tasksPath+query)).status()).toBe(400);
+  }
   const historicalTask = tasks.find((task) => task.objective === "Completed prerequisite");
   const currentTask = tasks.find((task) => task.objective === "Current implementation task");
   expect(historicalTask).toBeDefined();
@@ -9144,7 +9154,7 @@ test("queue task activity observes only visible execution rows through the exist
     if (candidate.method() !== "GET") return;
     const url = new URL(candidate.url());
     if (url.pathname.endsWith("/tasks") || url.pathname.endsWith("/current-approval")) {
-      observationPaths.push(url.pathname);
+      observationPaths.push(url.pathname + url.search);
     }
     if (/\/api\/runs\/[^/]+\/events/.test(url.pathname)) eventPaths.push(url.pathname);
   });
@@ -9161,15 +9171,16 @@ test("queue task activity observes only visible execution rows through the exist
   for (const item of execution) {
     const activity = page.getByTestId("work-item-tasks-" + item.id);
     await expect(activity).toBeVisible();
-    await expect(activity).toContainText(/Tasks: \d+ active · \d+ blocked|Task activity unavailable/);
+    await expect(activity).toContainText(/Tasks: \d+ started · \d+ blocked|Task activity unavailable/);
   }
   for (const item of other) {
     await expect(page.getByTestId("work-item-tasks-" + item.id)).toHaveCount(0);
   }
   await expect.poll(() => observationPaths.length).toBe(execution.length * 2);
   for (const item of execution) {
-    expect(observationPaths.filter((path) => path === "/api/work-items/" + item.id + "/tasks"))
-      .toHaveLength(1);
+    const selected = observationPaths.filter(path => path.startsWith("/api/work-items/" + item.id + "/tasks?approvalId="));
+    expect(selected).toHaveLength(1);
+    expect(observationPaths).not.toContain("/api/work-items/" + item.id + "/tasks");
     expect(observationPaths.filter((path) => path === "/api/work-items/" + item.id + "/current-approval"))
       .toHaveLength(1);
   }

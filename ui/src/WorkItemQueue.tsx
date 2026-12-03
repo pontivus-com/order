@@ -98,28 +98,31 @@ export const WorkItemQueue = ({
     },
   });
 
-  // Observe the existing task/current-Approval keys only for rendered current
-  // EXECUTION rows: one read of each key per visible row per refresh, no per-row
-  // Run/event/authority fetch and no new key or timer. The queue unmounts on
-  // selection and a project/search change replaces the key set, so the
-  // observers stop with them. Absent or pending data stays explicitly
-  // unavailable instead of being fabricated.
+  // Resolve the current Approval before observing its exact task membership.
+  // No per-row Run/event reads or additional polling; counts are durable task
+  // states, not proof of a live execution drive.
   const executionItems = workItems.filter((item) =>
     item.stage === "EXECUTION" && !item.archived);
   const observationsEnabled = !loading && workItems.length > 0;
-  const taskObservations = useQueries({
-    queries: executionItems.map((item) => ({
-      queryKey: workbenchQueryKeys.tasks(item.id),
-      queryFn: () => api.listExecutionTasks(item.id),
-      enabled: observationsEnabled,
-    })),
-  });
   const approvalObservations = useQueries({
     queries: executionItems.map((item) => ({
       queryKey: workbenchQueryKeys.currentApproval(item.id),
       queryFn: () => api.getCurrentApproval(item.id),
       enabled: observationsEnabled,
     })),
+  });
+  const taskObservations = useQueries({
+    queries: executionItems.map((item, index) => {
+      const approvalId = approvalObservations[index]?.data?.id ?? null;
+      return {
+        queryKey: workbenchQueryKeys.approvalTasks(item.id, approvalId),
+        queryFn: () => {
+          if (approvalId === null) throw new TypeError("current Approval identity required");
+          return api.listExecutionTasks(item.id, approvalId);
+        },
+        enabled: observationsEnabled && approvalId !== null && approvalObservations[index]?.isSuccess === true,
+      };
+    }),
   });
   const observationByItem = new Map(
     executionItems.map((item, index) => [item.id, {
@@ -157,7 +160,7 @@ export const WorkItemQueue = ({
     const blocked = states.filter((state) => state.tag === "BLOCKED").length;
     return {
       testId,
-      label: `Tasks: ${active} active · ${blocked} blocked`,
+      label: `Tasks: ${active} started · ${blocked} blocked`,
       tone: blocked > 0 ? "danger" : active > 0 ? "info" : "neutral",
     };
   };
@@ -173,10 +176,10 @@ export const WorkItemQueue = ({
       return { testId, label: "Task activity unavailable", tone: "danger" };
     }
     if (
-      tasksObservation?.data !== undefined &&
-      approvalObservation?.data !== undefined
+      tasksObservation?.isSuccess === true &&
+      approvalObservation?.isSuccess === true && !approvalObservation.isFetching
     ) {
-      // Cached observations remain authoritative even while a refresh is idle.
+      // Only the task response belonging to the observed Approval is used.
       return taskCounts(testId, tasksObservation.data, approvalObservation.data);
     }
     if (

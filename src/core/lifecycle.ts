@@ -940,7 +940,7 @@ export const deriveReachedStages = (
   runs: readonly Run[],
   events: readonly RunEvent[],
   _artifacts: readonly ArtifactRef[],
-  tasks: readonly ExecutionTask[],
+  approvals: readonly Approval[],
   reviewEvents: readonly CandidateReviewEvent[] = [],
 ): ReadonlySet<WorkStage> => {
   const reached = new Set<WorkStage>(["IDEA", workItem.stage]);
@@ -956,11 +956,13 @@ export const deriveReachedStages = (
     const completion = admittedStageCompletion(workItem.id, run, events);
     if (completion !== null) reached.add(completionDestination(completion.completion));
   }
-  if (tasks.length > 0) {
+  const admittedApprovals = approvals.filter(approval => approval.workItemId === workItem.id);
+  if (admittedApprovals.length > 0) {
     reached.add("AWAITING_SIGNOFF");
     reached.add("EXECUTION");
   }
-  if (reviewEvents.some(entry => entry.event.tag === "OPENED" && tasks.some(task => task.approvalId === entry.approvalId))) reached.add("AWAITING_ACCEPTANCE");
+  if (reviewEvents.some(entry => entry.event.tag === "OPENED" &&
+      admittedApprovals.some(approval => approval.id === entry.approvalId))) reached.add("AWAITING_ACCEPTANCE");
   if (workItem.stage === "COMPLETE") reached.add("COMPLETE");
   return reached;
 };

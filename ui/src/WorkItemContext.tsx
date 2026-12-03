@@ -73,11 +73,6 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
     enabled:material.kind==="APPROVAL_PACKAGE"&&workItem.stage==="AWAITING_SIGNOFF",
     retry:false,
   });
-  const tasksQuery=useQuery({
-    queryKey:workbenchQueryKeys.tasks(workItem.id),
-    queryFn:()=>api.listExecutionTasks(workItem.id),
-    enabled:acceptanceSelected||material.kind==="EXECUTION_TASK"||(material.kind==="APPROVAL_PACKAGE"&&material.approvalId!==undefined&&material.taskId!==undefined),
-  });
   const diagnosticsQuery=useQuery({queryKey:workbenchQueryKeys.workItemSourceDiagnostics,queryFn:api.listWorkItemSourceDiagnostics});
   const diagnostics=(diagnosticsQuery.data??[]).filter((item)=>(
     item.projectId===workItem.projectId &&
@@ -100,46 +95,55 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
   const selectedProposalDisposition=material.kind==="PROPOSAL"
     ?(proposalEventsQuery.data??[]).find(event=>event.runId===material.runId&&event.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED"&&event.event.proposalEventId===material.eventId)??null
     :null;
-  const selectedTask=material.kind==="EXECUTION_TASK"
-    ?(tasksQuery.data??[]).find((task)=>task.id===material.taskId)??null
-    :material.kind==="APPROVAL_PACKAGE"&&material.approvalId!==undefined
-      ?(tasksQuery.data??[]).find(task=>task.id===material.taskId&&task.approvalId===material.approvalId)??null:null;
   const selectedPackage=material.kind==="APPROVAL_PACKAGE"&&material.approvalId===undefined&&workItem.stage==="AWAITING_SIGNOFF"
     ?signoffPackageQuery.data?.packageHash===material.packageHash ? signoffPackageQuery.data??null : null
     :null;
   const approvalsQuery=useQuery({
     queryKey:workbenchQueryKeys.approvals(workItem.id),
     queryFn:()=>api.listApprovals(workItem.id),
-    enabled:acceptanceSelected||selectedTask!==null||(material.kind==="APPROVAL_PACKAGE"&&material.approvalId!==undefined),
+    enabled:acceptanceSelected||material.kind==="EXECUTION_TASK"||material.kind==="APPROVAL_PACKAGE",
   });
   const finalApprovalQuery=useQuery({
     queryKey:workbenchQueryKeys.currentApproval(workItem.id),
     queryFn:()=>api.getCurrentApproval(workItem.id),
-    enabled:(acceptanceSelected||material.kind==="APPROVAL_PACKAGE")&&(workItem.stage==="EXECUTION"||workItem.stage==="AWAITING_ACCEPTANCE"||workItem.stage==="COMPLETE"),
+    enabled:(acceptanceSelected||material.kind==="APPROVAL_PACKAGE"||material.kind==="EXECUTION_TASK")&&
+      (workItem.stage==="EXECUTION"||workItem.stage==="AWAITING_ACCEPTANCE"||workItem.stage==="COMPLETE"),
     retry:false,
   });
-  const selectedApproval=selectedTask!==null
-    ?(approvalsQuery.data??[]).find(approval=>approval.id===selectedTask.approvalId&&approval.workItemId===workItem.id)??null
-    :material.kind==="APPROVAL_PACKAGE"&&material.approvalId!==undefined
-      ?(approvalsQuery.data??[]).find(approval=>approval.id===material.approvalId&&approval.workItemId===workItem.id)??null
-      :material.kind==="APPROVAL_PACKAGE"&&material.packageHash===undefined&&
-      (workItem.stage==="EXECUTION"||workItem.stage==="AWAITING_ACCEPTANCE"||workItem.stage==="COMPLETE")?finalApprovalQuery.data??null:null;
   const selectedDocumentIsRelevant=sourceSelected||artifactId!==null;
   const reviewApprovals=acceptanceSelected?(approvalsQuery.data??[]):[];
   const histories=useQueries({queries:reviewApprovals.map(approval=>({
     queryKey:workbenchQueryKeys.qaHistory(workItem.id,approval.id),
     queryFn:()=>api.listCandidateReviewEvents(workItem.id,approval.id),retry:false,
   }))});
-  const reviewRuns=acceptanceSelected?(runsQuery.data??[]).filter(run=>run.executionTaskId!==null):[];
-  const reviewEvents=useQueries({queries:reviewRuns.map(run=>({
-    queryKey:workbenchQueryKeys.runEvents(run.id),queryFn:()=>api.listRunEvents(run.id,0),
-  }))});
   const reviewSelection=material.kind==="ACCEPTANCE_REVIEW"
     ?resolveAcceptanceSelection(material,reviewApprovals,histories.flatMap(query=>query.data??[]),
       finalApprovalQuery.data??null,workItem.stage==="AWAITING_ACCEPTANCE"):null;
+  const explicitApprovalId=material.kind==="EXECUTION_TASK"||material.kind==="APPROVAL_PACKAGE"
+    ?material.approvalId:undefined;
+  const selectedApprovalId=reviewSelection?.approval?.id??explicitApprovalId??
+    (material.kind==="EXECUTION_TASK"||material.kind==="APPROVAL_PACKAGE"&&material.packageHash===undefined
+      ?finalApprovalQuery.data?.id:undefined)??null;
+  const selectedApproval=(approvalsQuery.data??[]).find(approval=>approval.id===selectedApprovalId&&approval.workItemId===workItem.id)??null;
+  const tasksQuery=useQuery({
+    queryKey:workbenchQueryKeys.approvalTasks(workItem.id,selectedApprovalId),
+    queryFn:()=>{
+      if(selectedApprovalId===null)throw new TypeError("selected Approval identity required");
+      return api.listExecutionTasks(workItem.id,selectedApprovalId);
+    },
+    enabled:selectedApprovalId!==null&&(acceptanceSelected||material.kind==="EXECUTION_TASK"||
+      material.kind==="APPROVAL_PACKAGE"&&material.taskId!==undefined),
+  });
+  const selectedTask=material.kind==="EXECUTION_TASK"||material.kind==="APPROVAL_PACKAGE"&&material.taskId!==undefined
+    ?(tasksQuery.data??[]).find(task=>task.id===material.taskId&&task.approvalId===selectedApprovalId)??null:null;
+  const reviewRuns=acceptanceSelected?(runsQuery.data??[]).filter(run=>
+    tasksQuery.data?.some(task=>task.id===run.executionTaskId)===true):[];
+  const reviewEvents=useQueries({queries:reviewRuns.map(run=>({
+    queryKey:workbenchQueryKeys.runEvents(run.id),queryFn:()=>api.listRunEvents(run.id,0),
+  }))});
   const selectedHistory=histories[reviewApprovals.findIndex(approval=>approval.id===reviewSelection?.approval?.id)];
   const unresolvedReview=acceptanceSelected&&reviewSelection?.approval==null;
-  const reviewPending=acceptanceSelected&&(approvalsQuery.isPending||runsQuery.isPending||tasksQuery.isPending||
+  const reviewPending=acceptanceSelected&&(approvalsQuery.isPending||runsQuery.isPending||(selectedApprovalId!==null&&tasksQuery.isPending)||
     selectedHistory?.isPending===true||(unresolvedReview&&(workItem.stage==="AWAITING_ACCEPTANCE"?finalApprovalQuery.isPending:histories.some(query=>query.isPending)))||reviewEvents.some(query=>query.isPending));
   const reviewError=acceptanceSelected&&(approvalsQuery.isError||runsQuery.isError||tasksQuery.isError||
     selectedHistory?.isError===true||(unresolvedReview&&(workItem.stage==="AWAITING_ACCEPTANCE"?finalApprovalQuery.isError:histories.some(query=>query.isError)))||reviewEvents.some(query=>query.isError));
@@ -316,7 +320,7 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
               ]}
             />
           ):null}
-          {material.kind==="EXECUTION_TASK"&&selectedTask===null?(
+          {material.kind==="EXECUTION_TASK"&&material.taskId!==null&&selectedTask===null?(
             <WorkbenchNotice tone={tasksQuery.isPending?"info":"warning"} title={tasksQuery.isPending?"Resolving selected task":"Selected task identity unavailable"}/>
           ):null}
           {((selectedTask!==null&&selectedApproval===null)||

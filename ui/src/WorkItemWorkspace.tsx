@@ -196,7 +196,7 @@ export const WorkItemWorkspace = ({
     queryFn: () => api.getCurrentApproval(workItem.id),
     enabled: currentApprovalRequired,
   });
-  const currentApproval = currentApprovalRequired ? currentApprovalQuery.data : undefined;
+  const currentApproval = currentApprovalRequired && currentApprovalQuery.isSuccess ? currentApprovalQuery.data : undefined;
   const signedArtifactsQuery = useQuery({
     queryKey: workbenchQueryKeys.approvalArtifacts(workItem.id, currentApproval?.id ?? null),
     queryFn: () => {
@@ -208,15 +208,13 @@ export const WorkItemWorkspace = ({
   const approvalMembershipUnresolved = currentApprovalRequired &&
     (currentApprovalQuery.isPending || currentApprovalQuery.isError ||
       (currentApproval != null && (!signedArtifactsQuery.isSuccess || signedArtifactsQuery.isFetching)));
-  const tasksRequired =
-    selectedStep === "AWAITING_SIGNOFF" ||
-    selectedStep === "EXECUTION" || selectedStep === "AWAITING_ACCEPTANCE" ||
-    workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" ||
-    workItem.stage === "COMPLETE";
   const tasksQuery = useQuery({
-    queryKey: workbenchQueryKeys.tasks(workItem.id),
-    queryFn: () => api.listExecutionTasks(workItem.id),
-    enabled: tasksRequired,
+    queryKey: workbenchQueryKeys.approvalTasks(workItem.id, currentApproval?.id ?? null),
+    queryFn: () => {
+      if (currentApproval == null) throw new TypeError("current Approval identity required");
+      return api.listExecutionTasks(workItem.id, currentApproval.id);
+    },
+    enabled: currentApproval != null,
   });
   const sourceQuery = useQuery({
     queryKey: workbenchQueryKeys.workItemSource(workItem.id),
@@ -254,10 +252,10 @@ export const WorkItemWorkspace = ({
   const approvalsQuery = useQuery({
     queryKey: workbenchQueryKeys.approvals(workItem.id),
     queryFn: () => api.listApprovals(workItem.id),
-    enabled: selectedStep === "AWAITING_SIGNOFF" || tasksRequired,
+    enabled: true,
   });
   const qaApprovals = approvalsQuery.data ?? [];
-  const qaHistories = useQueries({queries: qaApprovals.map(approval => ({queryKey: workbenchQueryKeys.qaHistory(workItem.id,approval.id), queryFn: () => api.listCandidateReviewEvents(workItem.id,approval.id), retry:false, refetchInterval: workItem.stage === "AWAITING_ACCEPTANCE" ? 2000 : false}))});
+  const qaHistories = useQueries({queries: qaApprovals.map(approval => ({queryKey: workbenchQueryKeys.qaHistory(workItem.id,approval.id), queryFn: () => api.listCandidateReviewEvents(workItem.id,approval.id), retry:false, refetchInterval: workItem.stage === "AWAITING_ACCEPTANCE" && approval.id === currentApproval?.id ? 2000 : false}))});
   const allReviewEvents = qaHistories.flatMap(query => query.data ?? []);
   const explicitApproval = explicitMaterial?.kind === "APPROVAL_PACKAGE" ? explicitMaterial : null;
   const selectedApproval = explicitApproval?.approvalId === undefined
@@ -276,6 +274,35 @@ export const WorkItemWorkspace = ({
   });
 
   const runs = runsQuery.data ?? [];
+  // A transient inspection retains its original material identity. Only the
+  // selected historical Approval is reconstructed; current ownership is separate.
+  const originMaterial = explicitMaterial?.kind === "EVIDENCE" || explicitMaterial?.kind === "SUPPORTING_DOCUMENT"
+    ? returnSelection?.material ?? explicitMaterial : explicitMaterial;
+  const executionApprovalId = selectedStep === "EXECUTION"
+    ? (originMaterial?.kind === "EXECUTION_TASK" ? originMaterial.approvalId : undefined) ??
+      (currentApprovalRequired && currentApproval != null ? currentApproval.id :
+        !currentApprovalRequired || currentApprovalQuery.isSuccess ? qaApprovals.at(-1)?.id : undefined) ?? null
+    : null;
+  const acceptanceApprovalId = selectedStep === "AWAITING_ACCEPTANCE"
+    ? resolveAcceptanceSelection(originMaterial?.kind === "ACCEPTANCE_REVIEW"
+        ? originMaterial : {kind:"ACCEPTANCE_REVIEW"},
+      qaApprovals, allReviewEvents, currentApproval ?? null, workItem.stage === "AWAITING_ACCEPTANCE").approval?.id ?? null
+    : null;
+  const inspectionApprovalId = selectedStep === "AWAITING_SIGNOFF" ? selectedApproval?.id ?? null :
+    selectedStep === "EXECUTION" ? executionApprovalId : acceptanceApprovalId;
+  const inspectionTasksQuery = useQuery({
+    queryKey: workbenchQueryKeys.approvalTasks(workItem.id, inspectionApprovalId),
+    queryFn: () => {
+      if (inspectionApprovalId === null) throw new TypeError("selected Approval identity required");
+      return api.listExecutionTasks(workItem.id, inspectionApprovalId);
+    },
+    enabled: inspectionApprovalId !== null && inspectionApprovalId !== currentApproval?.id,
+    retry: false,
+  });
+  const inspectionTasksObservation = inspectionApprovalId !== null && inspectionApprovalId === currentApproval?.id
+    ? tasksQuery : inspectionTasksQuery;
+  const inspectionTasks = inspectionApprovalId === null || !inspectionTasksObservation.isSuccess
+    ? [] : inspectionTasksObservation.data;
 
   useEffect(() => {
     if (!runs.some(runIsActive)) return;
@@ -370,10 +397,10 @@ export const WorkItemWorkspace = ({
     ? [...new Map([...signedArtifacts, ...artifacts, ...allArtifacts]
         .map(artifact => [artifact.id, artifact] as const)).values()]
     : artifacts;
-  const tasks = tasksQuery.data ?? [];
-  const coherenceTasks = currentApproval == null
+  const coherenceTasks = currentApproval == null || !tasksQuery.isSuccess
     ? []
-    : tasks.filter((task) => task.approvalId === currentApproval.id);
+    : tasksQuery.data.filter((task) => task.approvalId === currentApproval.id);
+  const tasks = [...new Map([...coherenceTasks, ...inspectionTasks].map(task => [task.id, task] as const)).values()];
   const currentExecutionTasks = workItem.stage === "EXECUTION" ? coherenceTasks : [];
   const runEventQueries = useQueries({
     queries: runs.map((run) => ({
@@ -418,7 +445,7 @@ export const WorkItemWorkspace = ({
   const executionEventsPending =
     workItem.stage === "EXECUTION" &&
     runs.some((run, index) =>
-      run.executionTaskId !== null &&
+      currentExecutionTasks.some(task => task.id === run.executionTaskId) &&
       runEventQueries[index]?.data === undefined
     );
   const currentStageObservationPending =
@@ -456,7 +483,7 @@ export const WorkItemWorkspace = ({
     runs,
     allRunEvents,
     artifacts,
-    tasks,
+    qaApprovals,
     allReviewEvents,
   );
 
@@ -510,7 +537,6 @@ export const WorkItemWorkspace = ({
       runsQuery.data === undefined ||
       tasksQuery.data === undefined ||
       currentApprovalQuery.data === undefined ||
-      approvalsQuery.isPending ||
       (currentApproval != null && executionHistoryQuery?.isPending === true) ||
       executionEventsPending
     );
@@ -544,10 +570,10 @@ export const WorkItemWorkspace = ({
   const currentExecutionEventsError =
     workItem.stage !== "EXECUTION"
       ? null
-      : (approvalsQuery.error??executionHistoryQuery?.error??runs.reduce<unknown>((error, run, index) =>
+      : (executionHistoryQuery?.error??runs.reduce<unknown>((error, run, index) =>
           error ??
           (
-            run.executionTaskId !== null
+            currentExecutionTasks.some(task => task.id === run.executionTaskId)
               ? runEventQueries[index]?.error ?? null
               : null
           ), null));
@@ -615,7 +641,7 @@ export const WorkItemWorkspace = ({
   let currentRounds: ReturnType<typeof reconstructCandidateRounds> = new Map();
   let acceptanceCoherent = executionHistoryQuery?.isSuccess === true && !transportConverging && semanticCoherence === "COHERENT" && !mutationConflict && !qaProofQuery.isFetching;
   if (currentApproval != null && currentReviewHistory.length > 0) {
-    try { currentRounds = reconstructCandidateRounds(currentApproval,tasks,runs,allRunEvents,currentReviewHistory); }
+    try { currentRounds = reconstructCandidateRounds(currentApproval,coherenceTasks,runs,allRunEvents,currentReviewHistory); }
     catch { if (acceptanceDiagnostic === null) acceptanceCoherent = false; }
   }
   const acceptanceInput = {
@@ -624,7 +650,7 @@ export const WorkItemWorkspace = ({
     // Keep the last successful exact-key observation for inspection; coherent
     // remains false during fetching, so the core still rejects every mutation.
     currentProof:qaProofQuery.isSuccess ? qaProofQuery.data : null,
-    diagnostic:acceptanceDiagnostic, rounds:currentRounds,tasks,runs,runEvents:allRunEvents,
+    diagnostic:acceptanceDiagnostic, rounds:currentRounds,tasks:coherenceTasks,runs,runEvents:allRunEvents,
   };
   let acceptanceDecision: ReturnType<typeof deriveAcceptanceDecision> = {tag:"NONE"};
   try { acceptanceDecision = deriveAcceptanceDecision(acceptanceInput); } catch { /* incoherent proof cannot admit action */ }
@@ -678,16 +704,18 @@ export const WorkItemWorkspace = ({
     currentStageRunActive: currentStageRun !== null && runIsActive(currentStageRun),
     currentAttention,
     stageInteraction: currentStageInteraction,
-    executionOwner,
+    executionOwner: selectedStep === "EXECUTION" && executionApprovalId !== currentApproval?.id ? {tag:"NONE"} : executionOwner,
     pendingProposal,
     approvalPackageAvailable: signoffPackageQuery.data != null,
-    tasks,
+    tasks: selectedStep === "EXECUTION" ? inspectionTasks : tasks,
     selectedTaskId,
     selectedRunId,
     explicitSelection: explicitMaterial,
     dirtyDocument: dirty,
   });
-  const material: WorkflowMaterial = resolvedMaterial.kind !== "APPROVAL_PACKAGE" ? resolvedMaterial :
+  const material: WorkflowMaterial = resolvedMaterial.kind === "EXECUTION_TASK" && executionApprovalId !== null
+    ? {...resolvedMaterial, approvalId: executionApprovalId}
+    : resolvedMaterial.kind !== "APPROVAL_PACKAGE" ? resolvedMaterial :
     selectedApprovalUnresolved ? resolvedMaterial :
     selectedApproval !== null ? {
       kind: "APPROVAL_PACKAGE", approvalId: selectedApproval.id,
@@ -726,7 +754,7 @@ export const WorkItemWorkspace = ({
     executionOwner,
     pendingProposal,
     approvalPackageAvailable: signoffPackageQuery.data != null,
-    tasks,
+    tasks: coherenceTasks,
     selectedTaskId: null,
     selectedRunId: null,
     explicitSelection: null,
@@ -734,7 +762,9 @@ export const WorkItemWorkspace = ({
   });
   const canonicalCurrentMaterial: WorkflowMaterial =
     resolvedCurrentMaterial.kind === "APPROVAL_PACKAGE" && packageHash !== null
-      ? {kind:"APPROVAL_PACKAGE",packageHash} : resolvedCurrentMaterial;
+      ? {kind:"APPROVAL_PACKAGE",packageHash}
+      : resolvedCurrentMaterial.kind === "EXECUTION_TASK" && currentApproval != null
+        ? {...resolvedCurrentMaterial, approvalId:currentApproval.id} : resolvedCurrentMaterial;
   const evidence =
     material.kind === "EVIDENCE" ? material.selection : null;
   const materialIdentity = workflowMaterialIdentity(material);
@@ -1448,9 +1478,15 @@ export const WorkItemWorkspace = ({
     acceptanceMaterial,qaApprovals,allReviewEvents,currentApproval??null,workItem.stage==="AWAITING_ACCEPTANCE");
   const selectedHistoryQuery=qaHistories[qaApprovals.findIndex(approval=>approval.id===acceptanceSelection?.approval?.id)];
   const unresolvedAcceptanceSelection=acceptanceMaterial!==null&&acceptanceSelection?.approval==null;
+  const inspectionEventQueries = runEventQueries.filter((_, index) =>
+    inspectionTasks.some(task => task.id === runs[index]?.executionTaskId));
+  const inspectionEventsPending = inspectionEventQueries.some(query => query.isPending);
+  const inspectionEventsError = inspectionEventQueries.find(query => query.isError)?.error ?? null;
   const selectedHistoryPending=approvalsQuery.isPending||selectedHistoryQuery?.isPending===true||
+    inspectionEventsPending || (acceptanceApprovalId !== null && inspectionTasksObservation.isPending) ||
     (unresolvedAcceptanceSelection&&(workItem.stage==="AWAITING_ACCEPTANCE"?currentApprovalQuery.isPending:qaHistories.some(query=>query.isPending)));
   const selectedHistoryError=approvalsQuery.error??selectedHistoryQuery?.error??
+    inspectionEventsError ?? (acceptanceApprovalId !== null ? inspectionTasksObservation.error : null) ??
     (unresolvedAcceptanceSelection?(workItem.stage==="AWAITING_ACCEPTANCE"?currentApprovalQuery.error:qaHistories.find(query=>query.isError)?.error):null)??null;
   const acceptanceInspection=(nextMaterial:WorkflowMaterial,focusId?:string):void=>{
     if(material.kind!=="ACCEPTANCE_REVIEW")return;
@@ -1473,7 +1509,7 @@ export const WorkItemWorkspace = ({
             active={material.kind==="ACCEPTANCE_REVIEW"} onDirtyChange={setDirtyState} approvals={qaApprovals}
             histories={allReviewEvents} historyPending={selectedHistoryPending}
             historyError={selectedHistoryError}
-            input={acceptanceInput} decision={acceptanceDecision} signedArtifacts={signedArtifacts}
+            input={{...acceptanceInput,tasks:acceptanceApprovalId === currentApproval?.id ? coherenceTasks : inspectionTasks}} decision={acceptanceDecision} signedArtifacts={signedArtifacts}
             onSelectMaterial={(next,focusId)=>{
               requestSelection({step:"AWAITING_ACCEPTANCE",material:next});
               if(!dirty&&focusId!==undefined)focusReturnedControl(focusId);
@@ -1484,7 +1520,8 @@ export const WorkItemWorkspace = ({
             onOpenDocument={(artifactId,focusId)=>acceptanceInspection({kind:"SUPPORTING_DOCUMENT",artifactId},focusId)}
             onOpenAttempt={(taskId,runId,focusId)=>{
               setReturnFocusName(focusId??null);
-              requestSelection({step:"EXECUTION",material:{kind:"EXECUTION_TASK",taskId,runId}},{step:selectedStep,material});
+              if (acceptanceSelection?.approval == null) return;
+              requestSelection({step:"EXECUTION",material:{kind:"EXECUTION_TASK",approvalId:acceptanceSelection.approval.id,taskId,runId}},{step:selectedStep,material});
             }}
             onMutationError={reportMutationError} />
         </Suspense>:null}
@@ -1609,9 +1646,9 @@ export const WorkItemWorkspace = ({
             artifactsError={approvalsQuery.error ?? (currentApprovalRequired ? currentApprovalQuery.error : null) ?? (selectedApprovalUnresolved
               ? new TypeError("Selected Approval is unavailable")
               : selectedApproval !== null ? selectedApprovalArtifactsQuery.error : packageStaleOwner !== null ? null : prospectiveArtifactsQuery.error)}
-            tasks={selectedApproval === null ? [] : tasks.filter(task => task.approvalId === selectedApproval.id)}
-            tasksPending={tasksQuery.isPending}
-            tasksError={tasksQuery.error}
+            tasks={selectedApproval === null ? [] : inspectionTasks}
+            tasksPending={selectedApproval !== null && inspectionTasksObservation.isPending}
+            tasksError={selectedApproval === null ? null : inspectionTasksObservation.error}
             mutationsDisabled={workflowMutationsDisabled}
             onOpenArtifactEvidence={openArtifactEvidence}
             onContextDocumentChange={onContextDocumentChange}
@@ -1623,37 +1660,39 @@ export const WorkItemWorkspace = ({
           <ExecutionWorkspace
             workItem={workItem}
             material={material}
-            tasks={workItem.stage === "EXECUTION" ?
-              returnSelection?.step==="AWAITING_ACCEPTANCE"&&material.kind==="EXECUTION_TASK"&&
-                !currentExecutionTasks.some(task=>task.id===material.taskId)
-                  ? tasks.filter(task=>task.approvalId===tasks.find(value=>value.id===material.taskId)?.approvalId)
-                  : currentExecutionTasks
-              : tasks}
+            tasks={inspectionTasks}
+            approvals={qaApprovals}
+            selectedApprovalId={executionApprovalId}
+            currentApprovalId={currentApproval?.id ?? null}
             runs={runs}
             runEvents={allRunEvents}
             artifacts={allArtifacts}
             statePending={
               runsQuery.isPending ||
-              tasksQuery.isPending ||
-              (currentApprovalRequired && currentApprovalQuery.isPending) ||
-              allArtifactsQuery.isPending || executionObservationPending
+              approvalsQuery.isPending ||
+              (executionApprovalId !== null && inspectionTasksObservation.isPending) ||
+              (executionApprovalId === null && currentApprovalRequired && currentApprovalQuery.isPending) ||
+              allArtifactsQuery.isPending || inspectionEventsPending ||
+              (executionApprovalId === currentApproval?.id && executionObservationPending)
             }
             stateError={
               runsQuery.error ??
-              tasksQuery.error ??
-              (currentApprovalRequired ? currentApprovalQuery.error : null) ??
-              allArtifactsQuery.error ??
-              currentExecutionEventsError ??
-              validationObservationError
+              approvalsQuery.error ??
+              (currentApprovalRequired && (executionApprovalId === null || executionApprovalId === currentApproval?.id) ? currentApprovalQuery.error : null) ??
+              (executionApprovalId === null ? null : inspectionTasksObservation.error) ??
+              (executionApprovalId !== null && !qaApprovals.some(approval => approval.id === executionApprovalId) && approvalsQuery.isSuccess
+                ? new TypeError("Selected Approval unavailable") : null) ??
+              allArtifactsQuery.error ?? inspectionEventsError ??
+              (executionApprovalId === currentApproval?.id ? currentExecutionEventsError ?? validationObservationError : null)
             }
-            executionOwner={executionOwner}
-            validationBoundary={validationBoundary}
+            executionOwner={executionApprovalId === currentApproval?.id ? executionOwner : {tag:"NONE"}}
+            validationBoundary={executionApprovalId === currentApproval?.id ? validationBoundary : null}
             mutationsDisabled={workflowMutationsDisabled}
             onSelectMaterial={(nextMaterial) =>
               requestSelection({
                 step: "EXECUTION",
                 material: nextMaterial,
-              })}
+              }, returnSelection?.step === "AWAITING_ACCEPTANCE" ? returnSelection : null)}
             onOpenEvidence={openEvidence}
             onReturnFromEvidence={returnFromTransient}
             onReturnToAcceptance={returnSelection?.step==="AWAITING_ACCEPTANCE"?returnFromTransient:undefined}

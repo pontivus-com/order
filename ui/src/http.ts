@@ -373,10 +373,17 @@ export const reconcileAcceptanceSource = async (
 
 export const listExecutionTasks = async (
   workItemId: WorkItemId,
-): Promise<readonly ExecutionTask[]> =>
-  ExecutionTaskSchema.array().parse(await json(
-    `/api/work-items/${encodeURIComponent(workItemId)}/tasks`,
+  approvalId?: Approval["id"],
+): Promise<readonly ExecutionTask[]> => {
+  const query = approvalId === undefined ? "" : `?approvalId=${encodeURIComponent(approvalId)}`;
+  const tasks = ExecutionTaskSchema.array().parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/tasks${query}`,
   ));
+  if (approvalId !== undefined && tasks.some(task => task.approvalId !== approvalId)) {
+    throw new TypeError("task response does not match selected Approval");
+  }
+  return tasks;
+};
 
 export const listSignoffPackageArtifacts = async (
   workItemId: WorkItemId,

@@ -3103,6 +3103,19 @@ describe("closed Workbench workflow-state kernel", () => {
     expect([...withoutHistory]).toEqual(["IDEA", "PLAN"]);
     expect(withoutHistory.has("R1")).toBe(false);
     expect(withoutHistory.has("R3")).toBe(false);
+    const approval = ApprovalSchema.parse({
+      id:"approval_"+uuidA,workItemId:plan.id,baselineCommit:"a".repeat(40),
+      packageHash:hashA,planArtifactRefId:"artifact_"+uuidA,r3ArtifactRefId:"artifact_"+uuidB,
+      sourceSha256:plan.sourceSha256,approvedBy:"operator",approvedAt:"2026-11-11T03:00:00.000Z",
+    });
+    const opened=CandidateReviewEventSchema.parse({
+      id:"review_"+uuidA,approvalId:approval.id,sequence:1,occurredAt:approval.approvedAt,
+      actor:null,event:{tag:"OPENED",candidateHash:hashA},
+    });
+    const admitted=deriveReachedStages(plan,[],[],[],[approval],[opened]);
+    expect(admitted.has("EXECUTION")).toBe(true);
+    expect(admitted.has("AWAITING_ACCEPTANCE")).toBe(true);
+    expect(deriveReachedStages(plan,[],[],[],[],[opened]).has("AWAITING_ACCEPTANCE")).toBe(false);
 
     const repositoryDraft = artifact(uuidA, "docs/r2.md", "R2", "P3", hashA);
     const withDraftOnly = deriveReachedStages(plan, [], [], [repositoryDraft], []);

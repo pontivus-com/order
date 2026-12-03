@@ -221,7 +221,8 @@ export type WorkflowMaterial =
   | Readonly<{ kind: "APPROVAL_PACKAGE"; approvalId?: Approval["id"]; packageHash?: Sha256; artifactId?: ArtifactRef["id"]; taskId?: string }>
   | Readonly<{
       kind: "EXECUTION_TASK";
-      taskId: ExecutionTask["id"];
+      approvalId?: Approval["id"];
+      taskId: ExecutionTask["id"] | null;
       runId: Run["id"] | null;
     }>
   | Readonly<{ kind: "EVIDENCE"; selection: EvidenceSelection }>
@@ -384,7 +385,7 @@ export const workflowMaterialIdentity = (
     case "PROPOSAL":
       return material.kind + ":" + material.runId + ":" + material.eventId;
     case "EXECUTION_TASK":
-      return material.kind + ":" + material.taskId + ":" + (material.runId ?? "none");
+      return material.kind + ":" + (material.approvalId === undefined ? "" : material.approvalId + ":") + (material.taskId ?? "none") + ":" + (material.runId ?? "none");
     case "EVIDENCE":
       return material.selection.kind === "ARTIFACT"
         ? material.kind + ":ARTIFACT:" + material.selection.artifactId
@@ -776,15 +777,10 @@ const selectedMaterialIsAvailable = (
       return input.selectedStep === "AWAITING_SIGNOFF";
     case "EXECUTION_TASK":
       return input.selectedStep === "EXECUTION" &&
-        (input.tasks ?? []).some((task) => task.id === selection.taskId) &&
-        (
-          selection.runId === null ||
-          input.runs.some(
-            (run) =>
-              run.id === selection.runId &&
-              run.executionTaskId === selection.taskId,
-          )
-        );
+        (selection.approvalId !== undefined ||
+          ((input.tasks ?? []).some(task => task.id === selection.taskId) &&
+            (selection.runId === null || input.runs.some(run =>
+              run.id === selection.runId && run.executionTaskId === selection.taskId))));
     case "EVIDENCE":
       return true;
     case "ACCEPTANCE_REVIEW": return input.selectedStep === "AWAITING_ACCEPTANCE";
@@ -834,9 +830,7 @@ const selectedExecutionTask = (
   if (executionOwner.tag !== "NONE") {
     const owned = tasks.find((task) => task.id === executionOwner.taskId);
     if (owned === undefined) {
-      if (input.currentAttention === "CONVERGING") {
-        return tasks.at(0) ?? null;
-      }
+      if (input.currentAttention === "CONVERGING") return tasks.at(0) ?? null;
       throw new TypeError("execution owner must identify a loaded ExecutionTask");
     }
     return owned;
@@ -996,7 +990,7 @@ export const resolveWorkflowMaterial = (
   if (input.selectedStep === "EXECUTION") {
     if (
       explicitIsAvailable &&
-      explicit?.kind === "EVIDENCE"
+      (explicit?.kind === "EVIDENCE" || (explicit?.kind === "EXECUTION_TASK" && explicit.approvalId !== undefined))
     ) {
       return explicit;
     }

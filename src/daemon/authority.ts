@@ -129,7 +129,7 @@ import {
   loadCurrentApprovalForWorkItem,
   loadTaskStatesForApproval,
   loadWorkItem,
-  reconstructExecutionTask,
+  reconstructExecutionTasksForApproval,
   storeApproval,
   storeArtifact,
   storeArtifactDependency,
@@ -231,13 +231,6 @@ export const observeCurrentApproval = async (
     const before = terminalApprovalObservation(runtime, workItem, approval);
     await verifyApprovalClosureBytes(runtime, approval);
     const tasks = await canonicalTasksForApproval(runtime, approval);
-    const bytes = await signedPlanBytes(runtime, approval);
-    const block = admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(bytes));
-    const ids = new Set(tasks.map(task => task.planTaskId));
-    if (tasks.length !== block.tasks.length || ids.size !== tasks.length ||
-        !block.tasks.every(task => ids.has(task.id))) {
-      throw new TypeError("final Approval lacks complete signed task membership");
-    }
     const aggregate = aggregateTaskCompletion(tasks);
     if (!aggregate.complete || aggregate.outcome !== workItem.outcome) {
       throw new TypeError("final Approval lacks exact successful signed task completion evidence");
@@ -754,21 +747,47 @@ export const canonicalTasksForApproval = async (
   approval: Approval,
 ): Promise<readonly ExecutionTask[]> => {
   const planBytes = await signedPlanBytes(runtime, approval);
-  return taskRowsForApproval(runtime, approval.id).map((row) =>
-    reconstructExecutionTask(runtime.database, row.id, planBytes),
-  );
+  return reconstructExecutionTasksForApproval(runtime.database, approval.id, planBytes);
 };
 
 export const listExecutionTasks = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
+  selectedApprovalId?: Approval["id"],
 ): Promise<readonly ExecutionTask[]> => {
-  const approvals = loadApprovalsForWorkItem(runtime.database, workItemId);
-  const result: ExecutionTask[] = [];
-  for (const approval of approvals) {
-    result.push(...await canonicalTasksForApproval(runtime, approval));
+  const workItem = getWorkItem(runtime, workItemId);
+  const approval = selectedApprovalId === undefined
+    ? await observeCurrentApproval(runtime, workItemId)
+    : getApproval(runtime, selectedApprovalId);
+  if (approval === null) {
+    if (canonicalJson(getWorkItem(runtime, workItemId)) !== canonicalJson(workItem)) {
+      throw new TypeError("Approval task observation changed");
+    }
+    return [];
   }
-  return result;
+  if (approval.workItemId !== workItemId) throw new TypeError("Approval does not exist for WorkItem");
+  const before = taskRowsForApproval(runtime, approval.id);
+  const owner = currentApprovalForWorkItem(runtime, workItemId);
+  const historical = selectedApprovalId !== undefined &&
+    (owner?.id !== approval.id || (workItem.stage !== "EXECUTION" &&
+      workItem.stage !== "AWAITING_ACCEPTANCE" && workItem.stage !== "COMPLETE") ||
+      (workItem.stage === "COMPLETE" && (() => {
+        const runs = listRuns(runtime, workItemId);
+        return admittedTerminalR1Artifact(workItem, runs, runs.flatMap(run => listRunEvents(runtime, run.id)),
+          listArtifacts(runtime, workItemId), allowedR1CompletionsForSchema(workItem.schemaId)) !== null;
+      })()));
+  // Zero rows are a lawful historical observation, not a missing-byte fallback.
+  if (historical && before.length === 0) return [];
+  const tasks = await canonicalTasksForApproval(runtime, approval);
+  if (tasks.length === 0) throw new TypeError("required signed task membership is missing");
+  if (canonicalJson(getApproval(runtime, approval.id)) !== canonicalJson(approval) ||
+      canonicalJson(taskRowsForApproval(runtime, approval.id)) !== canonicalJson(before) ||
+      (selectedApprovalId === undefined &&
+        (canonicalJson(getWorkItem(runtime, workItemId)) !== canonicalJson(workItem) ||
+          currentApprovalForWorkItem(runtime, workItemId)?.id !== approval.id))) {
+    throw new TypeError("Approval task observation changed");
+  }
+  return tasks;
 };
 
 export const inspectCurrentFileArtifact = async (

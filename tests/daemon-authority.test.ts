@@ -1288,6 +1288,37 @@ describe("daemon control plane", () => {
     expect(output).toEqual({ fresh: true, changedOwners: [] });
   });
 
+  it("U2-C07.01 exact Approval tasks isolate current membership from unreadable history", () => {
+    const repository = createRepository();
+    const state = tempDir("order-exact-approval-tasks-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const original = await coord.listExecutionTasks(runtime, work);
+      const historic = {...approval,id:rt.newApprovalId(),approvedAt:"2020-01-01T00:00:00.000Z"};
+      sql.storeApproval(database,historic);
+      const empty = await coord.listExecutionTasks(runtime,work,historic.id);
+      sql.storeExecutionTask(database,{...original[0],id:rt.newExecutionTaskId(),approvalId:historic.id,state:"BLOCKED"});
+      const historical = await coord.listExecutionTasks(runtime,work,historic.id);
+      const unavailable = {...historic,id:rt.newApprovalId(),baselineCommit:"0".repeat(40)};
+      sql.storeApproval(database,unavailable);
+      sql.storeExecutionTask(database,{...original[0],id:rt.newExecutionTaskId(),approvalId:unavailable.id});
+      let unavailableRejected=false;
+      try { await coord.listExecutionTasks(runtime,work,unavailable.id); } catch { unavailableRejected=true; }
+      const current = await coord.listExecutionTasks(runtime,work);
+      const explicitCurrent = await coord.listExecutionTasks(runtime,work,approval.id);
+      sql.updateWorkItemLifecycle(database,work,{stage:"PLAN",status:"ACTIVE",outcome:null});
+      const upstream = await coord.listExecutionTasks(runtime,work);
+      const retained = await coord.listExecutionTasks(runtime,work,approval.id);
+      console.log(JSON.stringify({empty:empty.length,historical:historical.map(t=>t.state),
+        unavailableRejected,currentOnly:JSON.stringify(current)===JSON.stringify(original),
+        explicitCurrent:JSON.stringify(explicitCurrent)===JSON.stringify(original),
+        upstream:upstream.length,retained:JSON.stringify(retained)===JSON.stringify(original)}));
+      database.close();
+    `);
+    expect(output).toEqual({empty:0,historical:["BLOCKED"],unavailableRejected:true,
+      currentOnly:true,explicitCurrent:true,upstream:0,retained:true});
+  });
+
   it("stales an Approval when material P1 authority changes post-signoff", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-material-authority-stale-");
@@ -1340,7 +1371,7 @@ describe("daemon control plane", () => {
       const tick = await tickPromise;
       await coord.waitForExecutionDrains(runtime);
 
-      const tasks = await coord.listExecutionTasks(runtime, work);
+      const tasks = await coord.listExecutionTasks(runtime, work, approval.id);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
       const latest = runs.at(-1);
       const events = latest ? coord.listRunEvents(runtime, latest.id) : [];

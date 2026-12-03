@@ -980,7 +980,14 @@ const routeApi = async (
       }
     }
     if (parts[3] === "tasks" && parts.length === 4 && request.method === "GET") {
-      return jsonResponse(await listExecutionTasks(runtime, workItemId));
+      const entries = [...url.searchParams.entries()];
+      if (entries.length === 0) return jsonResponse(await listExecutionTasks(runtime, workItemId));
+      const entry = entries[0]!;
+      if (entries.length !== 1 || entry[0] !== "approvalId") {
+        throw badRequest("expected exactly one canonical approvalId");
+      }
+      const approvalId = await parseRequest(() => ApprovalIdSchema.parse(entry[1]));
+      return jsonResponse(await listExecutionTasks(runtime, workItemId, approvalId));
     }
     if (
       parts[3] === "tasks" &&

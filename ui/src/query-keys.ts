@@ -68,6 +68,8 @@ export const workbenchQueryKeys = {
     ["qaProof", workItemId, approvalId, sequence] as const,
   tasks: (workItemId: WorkItemId) =>
     ["tasks", workItemId] as const,
+  approvalTasks: (workItemId: WorkItemId, approvalId: ApprovalId | null) =>
+    ["tasks", workItemId, approvalId] as const,
   runs: (workItemId: WorkItemId) =>
     ["runs", workItemId] as const,
   artifacts: (workItemId: WorkItemId) =>

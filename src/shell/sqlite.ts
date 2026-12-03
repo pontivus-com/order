@@ -41,7 +41,7 @@ import {
   type WorkStage,
 } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import { parseSignedTaskBlockFromPlan } from "../core/execution.ts";
+import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { workItemSourcePathForId } from "../core/work-item-source.ts";
 import {
   ensureSupportedStateRoot,
@@ -1900,21 +1900,22 @@ export const reconstructExecutionTask = (
   executionTaskId: ExecutionTaskId,
   signedPlanBytes: Uint8Array,
 ): ExecutionTask => {
-  const taskValue = database
-    .query(
-      "SELECT id, approvalId, planTaskId, state FROM executionTasks WHERE id = ?1;",
-    )
+  const row = database.query("SELECT approvalId FROM executionTasks WHERE id = ?1;")
     .get(ExecutionTaskIdSchema.parse(executionTaskId));
-  if (taskValue === null) throw new TypeError("execution task does not exist");
-  const taskRow = recordRow(taskValue);
-  const taskId = ExecutionTaskIdSchema.parse(taskRow.id);
-  const approvalId = ApprovalIdSchema.parse(taskRow.approvalId);
-  if (typeof taskRow.planTaskId !== "string") {
-    throw new TypeError("persisted execution task planTaskId must be text");
-  }
-  const planTaskId = taskRow.planTaskId;
-  const state = ExecutionTaskStateSchema.parse(taskRow.state);
+  if (row === null) throw new TypeError("execution task does not exist");
+  const approvalId = ApprovalIdSchema.parse(recordRow(row).approvalId);
+  const task = reconstructExecutionTasksForApproval(database, approvalId, signedPlanBytes)
+    .find(value => value.id === executionTaskId);
+  if (task === undefined) throw new TypeError("execution task does not exist");
+  return task;
+};
 
+// One exact signed PLAN and one persisted membership observation per Approval.
+export const reconstructExecutionTasksForApproval = (
+  database: Database,
+  approvalId: ApprovalId,
+  signedPlanBytes: Uint8Array,
+): readonly ExecutionTask[] => {
   const approval = loadApproval(database, approvalId);
   const planArtifact = loadArtifact(database, approval.planArtifactRefId);
 
@@ -1929,17 +1930,13 @@ export const reconstructExecutionTask = (
     throw new TypeError("signed PLAN bytes do not match Approval.planArtifactRefId");
   }
 
-  const block = parseSignedTaskBlockFromPlan(signedPlanBytes);
-  const definition = block.tasks.find((task) => task.id === planTaskId);
-  if (!definition) {
-    throw new TypeError("execution task planTaskId is absent from the signed PLAN");
-  }
-
+  const block = admitSignedTaskBlockForSchema(loadWorkItem(database, approval.workItemId).schemaId,
+    parseSignedTaskBlockFromPlan(signedPlanBytes));
+  const rows = database
+    .query("SELECT id, planTaskId, state FROM executionTasks WHERE approvalId = ?1 ORDER BY planTaskId, id;")
+    .all(approval.id).map(recordRow);
   const idByPlanTaskId = new Map<string, ExecutionTaskId>();
-  for (const value of database
-    .query("SELECT id, planTaskId FROM executionTasks WHERE approvalId = ?1;")
-    .all(approval.id)) {
-    const row = recordRow(value);
+  for (const row of rows) {
     if (typeof row.planTaskId !== "string") {
       throw new TypeError("persisted execution task planTaskId must be text");
     }
@@ -1957,23 +1954,28 @@ export const reconstructExecutionTask = (
     throw new TypeError("materialized execution tasks do not match signed PLAN membership");
   }
 
-  return ExecutionTaskSchema.parse({
-    id: taskId,
-    approvalId,
-    planTaskId,
-    objective: definition.objective,
-    dependsOn: definition.dependsOn.map((dependency) => {
-      const id = idByPlanTaskId.get(dependency);
-      if (!id) throw new TypeError(`missing materialized dependency task ${dependency}`);
-      return id;
-    }),
-    scope: definition.scope,
-    exclusions: definition.exclusions,
-    acceptanceRefs: definition.acceptanceRefs,
-    changeSurface: definition.changeSurface,
-    gateIds: definition.gateIds,
-    authorityRefs: definition.authorityRefs,
-    concernIds: definition.concernIds,
-    state,
+  return rows.map(row => {
+    const planTaskId = row.planTaskId;
+    const definition = block.tasks.find(task => task.id === planTaskId);
+    if (definition === undefined) throw new TypeError("execution task planTaskId is absent from the signed PLAN");
+    return ExecutionTaskSchema.parse({
+      id: ExecutionTaskIdSchema.parse(row.id),
+      approvalId,
+      planTaskId,
+      objective: definition.objective,
+      dependsOn: definition.dependsOn.map((dependency) => {
+        const id = idByPlanTaskId.get(dependency);
+        if (!id) throw new TypeError(`missing materialized dependency task ${dependency}`);
+        return id;
+      }),
+      scope: definition.scope,
+      exclusions: definition.exclusions,
+      acceptanceRefs: definition.acceptanceRefs,
+      changeSurface: definition.changeSurface,
+      gateIds: definition.gateIds,
+      authorityRefs: definition.authorityRefs,
+      concernIds: definition.concernIds,
+      state: ExecutionTaskStateSchema.parse(row.state),
+    });
   });
 };
