@@ -6,7 +6,6 @@ import {
   readdirSync,
   realpathSync,
   statSync,
-  unlinkSync,
 } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
@@ -30,7 +29,8 @@ import {
   workItemArchiveMarkerPath,
   workItemSourcePathForId,
 } from "../core/work-item-source.ts";
-import { createRegularFileExclusive, replaceRegularFileExpectedHash } from "./file-write.ts";
+import { createRegularFileExclusive, fsyncParent, removeRegularFileExpectedHash, replaceRegularFileExpectedHash } from "./file-write.ts";
+export { isFilePublicationUncertain } from "./file-write.ts";
 import { sha256 } from "./runtime.ts";
 
 const decodeUtf8 = new TextDecoder("utf-8", { fatal: true });
@@ -139,6 +139,7 @@ const workItemsDirectory = (
     if (stat === undefined) {
       if (!create) return target;
       mkdirSync(current, {mode:0o755});
+      fsyncParent(current);
     } else if (stat.isSymbolicLink() || !stat.isDirectory()) {
       throw new TypeError("project WorkItem root must be a regular directory without symlink ancestors");
     }
@@ -263,7 +264,10 @@ export const createWorkItemSourceFile = (
   const path = workItemSourcePathForId(workItemsRoot, workItemId);
   const root = workItemsDirectory(repositoryRoot, workItemsRoot, true);
   const directory = join(root, workItemId);
-  if (!existsSync(directory)) mkdirSync(directory, { mode: 0o755 });
+  if (!existsSync(directory)) {
+    mkdirSync(directory, { mode: 0o755 });
+    fsyncParent(directory);
+  }
   const stat = lstatSync(directory);
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
     throw new TypeError("WorkItem directory must be a regular directory");
@@ -346,10 +350,8 @@ export const setWorkItemArchivedFile = (
     return;
   }
   if (!current) throw new TypeError("WorkItem is not archived");
-  unlinkSync(target);
-  if (existsSync(target)) {
-    throw new TypeError("WorkItem archive marker removal did not persist");
-  }
+  const removal = removeRegularFileExpectedHash(target, sha256(archiveMarkerBytes));
+  if (removal.tag !== "REMOVED") throw new TypeError("WorkItem archive marker changed before removal");
 };
 
 export const replaceWorkItemSourceFile = (

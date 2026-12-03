@@ -38,7 +38,7 @@ const removeIfPresent = (path: string): void => {
   }
 };
 
-const fsyncParent = (target: string): void => {
+export const fsyncParent = (target: string): void => {
   const descriptor = openSync(dirname(target), constants.O_RDONLY | constants.O_DIRECTORY);
   try {
     fsyncSync(descriptor);
@@ -46,6 +46,15 @@ const fsyncParent = (target: string): void => {
     closeSync(descriptor);
   }
 };
+
+const uncertainFilePublication = (error: unknown): Error =>
+  Object.assign(new Error("File publication readback or synchronization failed", { cause: error }), {
+    orderCode: "FILE_PUBLICATION_UNCERTAIN" as const,
+  });
+
+export const isFilePublicationUncertain = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && "orderCode" in error &&
+  error.orderCode === "FILE_PUBLICATION_UNCERTAIN";
 
 const verifyParentDirectory = (target: string): void => {
   const stat = lstatSync(dirname(target));
@@ -114,12 +123,14 @@ const replaceFromTemporary = (
     removeIfPresent(temporary);
     throw error;
   }
-  fsyncParent(target);
-  const afterHash = sha256(verifyRegularTarget(target).bytes);
-  if (afterHash !== expectedSha256) {
-    throw new TypeError("guarded file write read-back hash mismatch");
+  try {
+    fsyncParent(target);
+    const afterHash = sha256(verifyRegularTarget(target).bytes);
+    if (afterHash !== expectedSha256) throw new TypeError("guarded file write read-back hash mismatch");
+    return afterHash;
+  } catch (error) {
+    throw uncertainFilePublication(error);
   }
-  return afterHash;
 };
 
 export const createRegularFileExclusive = (
@@ -130,27 +141,26 @@ export const createRegularFileExclusive = (
   verifyParentDirectory(target);
   const temporary = writeTemporary(target, bytes, mode);
   try {
-    // A hard-link publication is atomic and no-overwrite: the final path is
-    // absent until the complete, fsynced temporary inode is ready.
+    // The final path is absent until the complete fsynced inode is linked.
     linkSync(temporary, target);
-    fsyncParent(target);
-    unlinkSync(temporary);
-    fsyncParent(target);
   } catch (error) {
     removeIfPresent(temporary);
     throw error;
   }
-
-  const expected = sha256(bytes);
-  const observed = verifyRegularTarget(target);
-  const actual = sha256(observed.bytes);
-  if (actual !== expected) {
-    throw new TypeError("exclusive file create read-back hash mismatch");
+  try {
+    fsyncParent(target);
+    unlinkSync(temporary);
+    fsyncParent(target);
+    const expected = sha256(bytes);
+    const observed = verifyRegularTarget(target);
+    const actual = sha256(observed.bytes);
+    if (actual !== expected || observed.mode !== (mode & 0o777)) {
+      throw new TypeError("exclusive file create read-back hash or mode mismatch");
+    }
+    return actual;
+  } catch (error) {
+    throw uncertainFilePublication(error);
   }
-  if (observed.mode !== (mode & 0o777)) {
-    throw new TypeError("exclusive file create read-back mode mismatch");
-  }
-  return actual;
 };
 
 export const replaceRegularFileExpectedHash = (
@@ -335,9 +345,13 @@ export const removeRegularFileExpectedHash = (
   if (currentHash !== expected) return { tag: "STALE", currentSha256: currentHash };
 
   unlinkSync(target);
-  fsyncParent(target);
-  if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) {
-    throw new TypeError("guarded file removal read-back found a target");
+  try {
+    fsyncParent(target);
+    if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) {
+      throw new TypeError("guarded file removal read-back found a target");
+    }
+    return { tag: "REMOVED" };
+  } catch (error) {
+    throw uncertainFilePublication(error);
   }
-  return { tag: "REMOVED" };
 };

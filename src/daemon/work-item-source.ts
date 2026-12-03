@@ -40,11 +40,13 @@ import {
 import { admitCurrentAcceptanceIdentity, transitionWorkItem } from "../core/lifecycle.ts";
 import {
   loadConfiguredProjects,
+  readProjectManifestSnapshot,
   resolveConfiguredProject,
   type ConfiguredProject,
 } from "../shell/project.ts";
 import {
   createWorkItemSourceFile,
+  isFilePublicationUncertain,
   isWorkItemRootAccessFailure,
   readWorkItemArchived,
   readWorkItemSource,
@@ -71,6 +73,7 @@ import {
   withTransaction,
 } from "../shell/sqlite.ts";
 import {
+  requireRuntimeInfrastructureSound,
   type CoordinatorRuntime,
   withWorkItemOperatorMutation,
   workItemOperatorMutationIsActive,
@@ -173,7 +176,7 @@ const sourceSettlementFailure = (
   path,
   workItemId,
   code: "SOURCE_SETTLEMENT_REQUIRED",
-  detail: `${effect} publication succeeded but durable WorkItem settlement is uncertain: ` +
+  detail: `${effect} publication or durable WorkItem settlement remains unproved: ` +
     (error instanceof Error ? error.message : String(error)),
 }));
 
@@ -717,8 +720,13 @@ export const createWorkItemFromSource = async (
   input: CreateWorkItemSource,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
 ): Promise<WorkItem> => {
+  requireRuntimeInfrastructureSound(runtime);
   const command = CreateWorkItemSourceSchema.parse(input);
   const project = await resolveConfiguredProject(repositoryRoots, command.projectId);
+  const admittedManifest = readProjectManifestSnapshot(project.repositoryRoot);
+  if (JSON.stringify(admittedManifest.manifest) !== JSON.stringify(project.manifest)) {
+    throw new TypeError("project manifest changed during WorkItem creation admission");
+  }
   requireResolvedConcerns(project, command.concernIds);
 
   const parentId = command.derivedFromWorkItemId ?? null;
@@ -741,17 +749,37 @@ export const createWorkItemFromSource = async (
     ...(parentId === null ? {} : { derivedFromWorkItemId: parentId }),
   };
   const markdown = renderWorkItemSourceMarkdown(metadata, command.title);
-  const created = createWorkItemSourceFile(
-    project.repositoryRoot,
-    project.manifest.workItems.root,
-    id,
-    markdown,
-  );
+  const currentProject = await resolveConfiguredProject(repositoryRoots, command.projectId);
+  requireRuntimeInfrastructureSound(runtime);
+  const currentManifest = readProjectManifestSnapshot(project.repositoryRoot);
+  if (currentProject.repositoryRoot !== project.repositoryRoot ||
+      !runtime.config.repositoryRoots.includes(project.repositoryRoot) ||
+      currentManifest.sha256 !== admittedManifest.sha256 ||
+      JSON.stringify(currentProject.manifest) !== JSON.stringify(currentManifest.manifest)) {
+    throw new TypeError("WorkItem creation project or manifest changed before publication");
+  }
+  requireResolvedConcerns(currentProject, command.concernIds);
+  if (parentId !== null && !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId)) {
+    throw new TypeError("derived remediation parent changed before publication");
+  }
+  if (loadWorkItems(runtime.database).some(value => value.id === id)) throw new TypeError("WorkItem identity already exists");
+  const sourcePath = workItemDocumentPath(project.manifest.workItems.root, id, "SOURCE");
+  let created: ReturnType<typeof createWorkItemSourceFile>;
+  try {
+    created = createWorkItemSourceFile(project.repositoryRoot, project.manifest.workItems.root, id, markdown);
+  } catch (error) {
+    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(command.projectId, sourcePath, id, error);
+    throw error;
+  }
   let source: ParsedWorkItemSource;
   try {
     source = readWorkItemSource(project.repositoryRoot, created.path);
   } catch (error) {
     throw sourceSettlementFailure(project.manifest.projectId, created.path, id, error);
+  }
+  if (source.path !== sourcePath || source.metadata.id !== id || source.sha256 !== created.sha256 ||
+      source.markdown !== markdown) {
+    throw sourceSettlementFailure(command.projectId, sourcePath, id, new TypeError("created source readback identity differs"));
   }
   const plan = planNewSource(source, project, "CREATED", false);
   try {
@@ -769,6 +797,16 @@ const activeRunExists = (
   loadRunsForWorkItem(runtime.database, workItemId)
     .some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT");
 
+const requirePersistedSourceMutationOwner = (runtime: CoordinatorRuntime, expected: WorkItem): void => {
+  requireRuntimeInfrastructureSound(runtime);
+  const current = loadWorkItem(runtime.database, expected.id);
+  if (JSON.stringify(current) !== JSON.stringify(expected)) throw new TypeError("WorkItem source mutation owner changed");
+  if (activeRunExists(runtime, current.id)) throw new TypeError("WorkItem source cannot change while a Run is active");
+  if (current.stage === "EXECUTION" || current.stage === "AWAITING_ACCEPTANCE" || current.stage === "COMPLETE") {
+    throw new TypeError("WorkItem source is read-only in EXECUTION/COMPLETE");
+  }
+};
+
 const applyObservedSourceChange = (
   runtime: CoordinatorRuntime,
   plan: QueuePlan,
@@ -785,10 +823,8 @@ const saveWorkItemSourceUnlocked = async (
   const command = ExpectedHashMarkdownWriteSchema.parse(input);
   const inspected = await inspectWorkItemSource(runtime, workItemId);
 
+  requirePersistedSourceMutationOwner(runtime, inspected.workItem);
   if (command.expectedSha256 !== inspected.source.sha256) {
-    if (activeRunExists(runtime, inspected.workItem.id)) {
-      throw new TypeError("WorkItem source cannot change while a Run is active");
-    }
     applyObservedSourceChange(runtime, inspected.plan);
     return ExpectedHashWriteResultSchema.parse({
       tag: "STALE",
@@ -796,13 +832,7 @@ const saveWorkItemSourceUnlocked = async (
     });
   }
 
-  const existing = inspected.plan.workItem;
-  if (activeRunExists(runtime, existing.id)) {
-    throw new TypeError("WorkItem source cannot change while a Run is active");
-  }
-  if (existing.stage === "EXECUTION" || existing.stage === "AWAITING_ACCEPTANCE" || existing.stage === "COMPLETE") {
-    throw new TypeError("WorkItem source is read-only in EXECUTION/COMPLETE");
-  }
+  const existing = inspected.workItem;
 
   const proposedHash = sha256(new TextEncoder().encode(command.markdown));
   const proposed = parseWorkItemSourceMarkdown(
@@ -822,17 +852,21 @@ const saveWorkItemSourceUnlocked = async (
     throw new TypeError(classification.detail);
   }
 
-  if (activeRunExists(runtime, existing.id)) {
-    throw new TypeError("a Run became active before WorkItem source write");
+  requirePersistedSourceMutationOwner(runtime, existing);
+  const sourceRepositoryRoot = existing.repositoryRoot;
+  const sourcePath = existing.sourcePath;
+  if (project.repositoryRoot !== sourceRepositoryRoot ||
+      workItemDocumentPath(project.manifest.workItems.root, existing.id, "SOURCE") !== sourcePath ||
+      JSON.stringify(readProjectManifestSnapshot(sourceRepositoryRoot).manifest) !== JSON.stringify(project.manifest)) {
+    throw new TypeError("WorkItem source manifest or target changed before write");
   }
-  const sourceRepositoryRoot = inspected.workItem.repositoryRoot;
-  const sourcePath = inspected.workItem.sourcePath;
-  const result = replaceWorkItemSourceFile(
-    sourceRepositoryRoot,
-    sourcePath,
-    command.expectedSha256,
-    command.markdown,
-  );
+  let result: ExpectedHashWriteResult;
+  try {
+    result = replaceWorkItemSourceFile(sourceRepositoryRoot, sourcePath, command.expectedSha256, command.markdown);
+  } catch (error) {
+    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(existing.projectId, sourcePath, existing.id, error);
+    throw error;
+  }
   if (result.tag === "STALE") return result;
 
   let source: ParsedWorkItemSource;
@@ -840,6 +874,9 @@ const saveWorkItemSourceUnlocked = async (
     source = readWorkItemSource(sourceRepositoryRoot, sourcePath);
   } catch (error) {
     throw sourceSettlementFailure(existing.projectId, sourcePath, existing.id, error);
+  }
+  if (source.sha256 !== result.sha256 || source.metadata.id !== existing.id || source.markdown !== command.markdown) {
+    throw sourceSettlementFailure(existing.projectId, sourcePath, existing.id, new TypeError("source publication readback differs"));
   }
   const lifecycle = classification.disposition === "UPDATED"
     ? transitionWorkItem(existing, { tag: "SOURCE_AUTHORITY_CHANGED" })
@@ -861,9 +898,7 @@ const saveWorkItemSourceUnlocked = async (
   });
   try {
     withTransaction(runtime.database, () => {
-      if (activeRunExists(runtime, existing.id)) {
-        throw new TypeError("a Run became active before WorkItem source commit");
-      }
+      requirePersistedSourceMutationOwner(runtime, existing);
       updateWorkItemSourceProjection(runtime.database, next);
       if (classification.disposition === "UPDATED") {
         const approval = loadCurrentApprovalForWorkItem(runtime.database, existing.id);
@@ -897,10 +932,8 @@ const saveWorkItemSourceBodyUnlocked = async (
   const command = ExpectedHashWorkItemBodyWriteSchema.parse(input);
   const inspected = await inspectWorkItemSource(runtime, workItemId);
 
+  requirePersistedSourceMutationOwner(runtime, inspected.workItem);
   if (command.expectedSha256 !== inspected.source.sha256) {
-    if (activeRunExists(runtime, inspected.workItem.id)) {
-      throw new TypeError("WorkItem source cannot change while a Run is active");
-    }
     applyObservedSourceChange(runtime, inspected.plan);
     return ExpectedHashWriteResultSchema.parse({
       tag: "STALE",
@@ -908,10 +941,6 @@ const saveWorkItemSourceBodyUnlocked = async (
     });
   }
 
-  const existing = inspected.plan.workItem;
-  if (existing.stage === "EXECUTION" || existing.stage === "AWAITING_ACCEPTANCE" || existing.stage === "COMPLETE") {
-    throw new TypeError("WorkItem source is read-only in EXECUTION/COMPLETE");
-  }
   const markdown = recomposeWorkItemSourceBody(
     inspected.source.markdown,
     command.bodyMarkdown,
@@ -1005,20 +1034,28 @@ const setWorkItemArchivedUnlocked = async (
     project.manifest.workItems.root,
     workItem.id,
   );
+  requireRuntimeInfrastructureSound(runtime);
+  if (JSON.stringify(loadWorkItem(runtime.database, workItem.id)) !== JSON.stringify(workItem) ||
+      activeRunExists(runtime, workItem.id) ||
+      workItemDocumentPath(project.manifest.workItems.root, workItem.id, "SOURCE") !== workItem.sourcePath ||
+      JSON.stringify(readProjectManifestSnapshot(project.repositoryRoot).manifest) !== JSON.stringify(project.manifest) ||
+      markerState !== command.expectedArchived) {
+    throw new TypeError("WorkItem archive owner, source root or marker changed before publication");
+  }
   try {
-    if (markerState !== command.archived) {
-      setWorkItemArchivedFile(
-        project.repositoryRoot,
-        project.manifest.workItems.root,
-        workItem.id,
-        command.archived,
-      );
-    }
-    return updateWorkItemArchivedProjection(
-      runtime.database,
-      workItem.id,
-      command.archived,
-    );
+    setWorkItemArchivedFile(project.repositoryRoot, project.manifest.workItems.root, workItem.id, command.archived);
+  } catch (error) {
+    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(workItem.projectId, markerPath, workItem.id, error, "archive marker");
+    throw error;
+  }
+  try {
+    return withTransaction(runtime.database, () => {
+      if (JSON.stringify(loadWorkItem(runtime.database, workItem.id)) !== JSON.stringify(workItem) ||
+          readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, workItem.id) !== command.archived) {
+        throw new TypeError("WorkItem archive settlement identity changed");
+      }
+      return updateWorkItemArchivedProjection(runtime.database, workItem.id, command.archived);
+    });
   } catch (error) {
     throw sourceSettlementFailure(workItem.projectId, markerPath, workItem.id, error, "archive marker");
   }
