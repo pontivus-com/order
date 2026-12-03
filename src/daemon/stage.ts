@@ -1211,6 +1211,7 @@ const assertPredecessorInteraction = (
 ): void => {
   const interaction = stageRunInteraction(candidate, events);
   if (context.linked) {
+    if (interaction.tag === "CLOSED" && (candidate.status === "FAILED" || candidate.status === "BLOCKED")) return;
     if (interaction.tag !== "OPEN" && interaction.tag !== "REQUIRED_INPUT") {
       throw new TypeError("stage Continue requires a settled OPEN or REQUIRED_INPUT predecessor");
     }
@@ -1266,10 +1267,18 @@ const assertNoConflictingActiveRun = (
   workItemId: WorkItemId,
   predecessorId: RunId | null,
 ): void => {
-  const active = listRuns(runtime, workItemId).find((run) => activeRunStatuses.has(run.status));
-  if (active !== undefined && active.id !== predecessorId) {
+  const competing = listRuns(runtime, workItemId).some(run =>
+    activeRunStatuses.has(run.status) && run.id !== predecessorId);
+  if (competing) {
     throw new TypeError("WorkItem already has a conflicting active Run");
   }
+};
+
+const assertPlainStageStart = (runtime: CoordinatorRuntime, workItemId: WorkItemId, stage: PreSignoffStage): void => {
+  const latest = listRuns(runtime, workItemId).filter(run => run.role === "STAGE" && run.stage === stage)
+    .sort((left,right) => right.attempt-left.attempt)[0];
+  if (latest !== undefined && ["FAILED","BLOCKED","CANCELLED"].includes(latest.status))
+    throw new TypeError("terminal stage recovery requires an explicit predecessor");
 };
 
 type CreateStageRunInput = Readonly<{
@@ -1280,12 +1289,11 @@ type CreateStageRunInput = Readonly<{
   mode: RunMode;
   context: ResolvedContext;
   baselineCommit: Sha256;
-  instructions: ReturnType<typeof readAgentInstructionsState>;
+  configurationSha256: Sha256;
   boundMethod: InstructionMethod;
   predecessor: Run | null;
   linked: boolean;
   expectedAdoptedArtifactRefId: ArtifactRefId | null;
-  retainedBinding: ReturnType<typeof readInstructionBindingRoot> | null;
 }>;
 
 const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunEvent } => {
@@ -1297,12 +1305,11 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     mode,
     context,
     baselineCommit,
-    instructions,
+    configurationSha256,
     boundMethod,
     predecessor,
     linked,
     expectedAdoptedArtifactRefId,
-    retainedBinding,
   } = input;
   const predecessorContext: StageStartPredecessorContext = {
     runtime,
@@ -1315,7 +1322,16 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     const recheckedWorkItem = getWorkItem(runtime, workItem.id);
     assertNoConflictingActiveRun(runtime, workItem.id, predecessor?.id ?? null);
     if (predecessor !== null) {
-      assertPredecessor(predecessorContext, getRun(runtime, predecessor.id));
+      const currentPredecessor = getRun(runtime, predecessor.id);
+      assertPredecessor(predecessorContext, currentPredecessor);
+      if (linked && activeRunStatuses.has(currentPredecessor.status)) {
+        updateRun(runtime, currentPredecessor.id, {
+          status: "CANCELLED", terminalClassification: null,
+          endedAt: nowIsoDateTime(), providerSessionId: null,
+        });
+      }
+    } else {
+      assertPlainStageStart(runtime, workItem.id, targetStage);
     }
     if (storedWorkItem.stage === "IDEA") {
       const transition = transitionWorkItem(recheckedWorkItem, {
@@ -1357,11 +1373,11 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
       approvalId: null,
       executionTaskId: null,
       baselineCommit,
-      configurationSha256: retainedBinding?.configurationSha256 ?? instructions.sha256,
+      configurationSha256,
       origin: "NEW_STAGE",
       legacyPredecessorRunId: linked ? predecessor?.id ?? null : null,
       legacyTriggerEventId: null,
-      methods: retainedBinding?.methods ?? [boundMethod],
+      methods: [boundMethod],
     });
     return { value, started };
   });
@@ -1398,6 +1414,7 @@ const startStageRunUnlocked = async (
   };
   assertNoConflictingActiveRun(runtime, workItem.id, predecessorId);
   if (predecessor !== null) assertPredecessor(predecessorContext, predecessor);
+  else assertPlainStageStart(runtime, workItem.id, targetStage);
   const retainedBinding = linked && predecessor !== null
     ? readInstructionBindingRoot(runtime, predecessor, null)
     : null;
@@ -1411,7 +1428,6 @@ const startStageRunUnlocked = async (
   const context = contextState.context;
   const currentWorkItem = getWorkItem(runtime, workItem.id);
   const baselineCommit = await resolveHeadCommit(currentWorkItem.repositoryRoot);
-  const instructions = readAgentInstructionsState(runtime.stateRoot);
   const stageKey = {
     kind: workItemKindForSchema(workItem.schemaId),
     stage: targetStage,
@@ -1421,23 +1437,27 @@ const startStageRunUnlocked = async (
   // D06.2: resolve the effective model exactly once at the D05.3 binding
   // point and retain it with the method evidence. resolveEffectiveInstructionModel
   // fails closed on missing/ambiguous selection before any Run is created.
-  const selected = resolveEffectiveInstructionModel(
-    instructions.configuration,
-    stageKey,
-    runtime.config.model,
-  );
-  const boundMethod = {
-    ...resolveInstructionMethod({
-      config: instructions.configuration,
-      ...stageKey,
-      projectId: workItem.projectId,
-      concernIds: workItem.concernIds,
-      sha256Text,
-      configuredDefault: runtime.config.model,
-    }),
-    model: selected.model,
-    modelOrigin: selected.origin,
-  };
+  const binding = retainedBinding !== null && predecessor !== null
+    ? (() => {
+        const method = resolveBoundInstructionMethod(runtime, predecessor, null, stageKey);
+        const model = resolveRetainedModelForRun(runtime, predecessor, null, stageKey);
+        if (model === null) throw new TypeError("linked stage predecessor has no proved retained model");
+        return {configurationSha256:retainedBinding.configurationSha256, boundMethod:method};
+      })()
+    : (() => {
+        const instructions = readAgentInstructionsState(runtime.stateRoot);
+        const selected = resolveEffectiveInstructionModel(instructions.configuration,stageKey,runtime.config.model);
+        return {configurationSha256:instructions.sha256, boundMethod:{
+          ...resolveInstructionMethod({
+            config:instructions.configuration, ...stageKey, projectId:workItem.projectId,
+            concernIds:workItem.concernIds, sha256Text, configuredDefault:runtime.config.model,
+          }),
+          model:selected.model, modelOrigin:selected.origin,
+        }};
+      })();
+  if (linked && predecessor !== null && activeRunStatuses.has(predecessor.status) &&
+      predecessor.contextHash === context.contextHash && predecessor.providerSessionId !== null)
+    throw new TypeError("linked Continue requires invalid or unavailable session/material");
   const run = createStageRun({
     runtime,
     storedWorkItem,
@@ -1446,12 +1466,10 @@ const startStageRunUnlocked = async (
     mode,
     context,
     baselineCommit,
-    instructions,
-    boundMethod,
+    ...binding,
     predecessor,
     linked,
     expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
-    retainedBinding,
   });
 
   scheduleStageTurn(runtime, run.value, run.started.id, context);

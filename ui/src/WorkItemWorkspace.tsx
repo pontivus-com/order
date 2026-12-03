@@ -145,6 +145,7 @@ export const WorkItemWorkspace = ({
   const [titleDraft, setTitleDraft] = useState(workItem.title);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [independentPredecessor, setIndependentPredecessor] = useState<Run["id"] | null>(null);
   const [mutationConflict, setMutationConflict] = useState(false);
   const [mutationRefreshPending, setMutationRefreshPending] = useState(false);
   const [terminalDrainPending, setTerminalDrainPending] = useState(false);
@@ -1017,11 +1018,22 @@ export const WorkItemWorkspace = ({
   };
 
   const start = useMutation({
-    mutationFn: () => {
+    mutationFn: (independent: Run["id"] | null = null) => {
       if (mutationsDisabled) throw new TypeError("workflow observation is converging");
+      if (currentStageRun !== null) {
+        if (independent !== null && independent !== currentStageRun.id) throw new TypeError("stage predecessor changed");
+        if (independent !== null || currentStageRun.status === "CANCELLED")
+          return api.startInteractiveRun(workItem.id,{mode:"INTERACTIVE",expectedTerminalRunId:currentStageRun.id});
+        if (recovery.tag === "RETRY_CURRENT_STAGE" || runIsActive(currentStageRun)) {
+          const adopted = currentStageEvents.findLast(event => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED");
+          return api.startInteractiveRun(workItem.id,{mode:"INTERACTIVE",continueFromRunId:currentStageRun.id,
+            expectedAdoptedArtifactRefId:adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? adopted.event.adoptedArtifactRefId : null});
+        }
+      }
       return api.startInteractiveRun(workItem.id);
     },
     onSuccess: async (run) => {
+      setIndependentPredecessor(null);
       commitSelection({
         step: run.stage,
         material: { kind: "STAGE_RUN", runId: run.id },
@@ -1218,11 +1230,11 @@ export const WorkItemWorkspace = ({
     preSignoff.has(workItem.stage) &&
     currentAttention === "ACTIONABLE";
   const canRetry =
-    currentAttention !== "MUTATION_CONFLICT" &&
-    recovery.tag === "RETRY_CURRENT_STAGE";
+    !interactionMutationsDisabled &&
+    (recovery.tag === "RETRY_CURRENT_STAGE" || recovery.tag === "START_NEW_STAGE_ATTEMPT");
   const canResume =
     currentAttention !== "MUTATION_CONFLICT" &&
-    recovery.tag === "RESUME_CURRENT_OWNER";
+    recovery.tag === "RESUME_CURRENT_OWNER" && workItem.stage !== "EXECUTION";
   const canReconcile =
     currentAttention !== "MUTATION_CONFLICT" &&
     recovery.tag === "RECONCILE_AUTHORITY" &&
@@ -1315,13 +1327,20 @@ export const WorkItemWorkspace = ({
 
   const currentOwnerAction =
     canRetry ? (
-      <WorkbenchAction
-        label={"Retry " + workflow.label}
-        tone="primary"
-        loading={start.isPending}
-        disabled={mutationsDisabled || dirty || start.isPending}
-        onClick={() => start.mutate()}
-      />
+      <>
+        <WorkbenchAction
+          label={(recovery.tag === "START_NEW_STAGE_ATTEMPT" ? "Start new " : "Retry ") + workflow.label}
+          tone="primary"
+          loading={start.isPending}
+          disabled={mutationsDisabled || dirty || start.isPending}
+          onClick={() => start.mutate(null)}
+        />
+        {recovery.tag === "RETRY_CURRENT_STAGE" && currentStageRun !== null ? (
+          <WorkbenchAction label="Start independent attempt"
+            disabled={mutationsDisabled || dirty || start.isPending}
+            onClick={() => setIndependentPredecessor(currentStageRun.id)} />
+        ) : null}
+      </>
     ) : canResume ? (
       <WorkbenchAction
         label="Resume resolved blocker"
@@ -1350,7 +1369,7 @@ export const WorkItemWorkspace = ({
         tone="primary"
         loading={start.isPending}
         disabled={mutationsDisabled || dirty || start.isPending}
-        onClick={() => start.mutate()}
+        onClick={() => start.mutate(null)}
       />
     ) : null;
 
@@ -1799,6 +1818,16 @@ export const WorkItemWorkspace = ({
         }}
       />
 
+      <WorkbenchConfirmation
+        kind="safety"
+        open={independentPredecessor !== null}
+        title="Start an independent attempt?"
+        description="The previous attempt remains in history. The new attempt uses current instruction and model selection rather than the previous attempt’s binding."
+        confirmLabel="Start independent attempt"
+        pending={start.isPending}
+        onOpenChange={open => { if (!open) setIndependentPredecessor(null); }}
+        onConfirm={() => { if (independentPredecessor !== null) start.mutate(independentPredecessor); }}
+      />
       <WorkbenchConfirmation
         kind="safety"
         open={confirmArchive}
