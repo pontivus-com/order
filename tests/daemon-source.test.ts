@@ -79,6 +79,83 @@ describe("daemon control plane", () => {
     expect(output.currentSha256).toBe(output.created.sha256);
   });
 
+  it("U2-C02.02 exact root recovery retains snapshots and excludes mixed paths and unrelated effects", () => {
+    const selected = createRepository("root-recovery-selected");
+    const other = createRepository("root-recovery-other");
+    const state = tempDir("order-root-recovery-");
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/daemon/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const settings = await import("./src/daemon/settings.ts");
+      const project = await import("./src/shell/project.ts");
+      const core = await import("./src/core/work-item-source.ts");
+      const contracts = await import("./src/core/contracts.ts");
+      const selected = ${JSON.stringify(selected)};
+      const other = ${JSON.stringify(other)};
+      const state = ${JSON.stringify(state)};
+      const db = sql.openOrderDatabase(state);
+      const config = {version:4,model:null,repositoryRoots:[selected,other],referenceRoots:[]};
+      const newRuntime = () => rt.createCoordinatorRuntime(db,state,process.env,config);
+      const runtime = newRuntime();
+      const one = await coord.createWorkItem(runtime,{projectId:"root-recovery-selected",schemaId:"change-v1",title:"Selected root",concernIds:["shell"]});
+      const two = await coord.createWorkItem(runtime,{projectId:"root-recovery-other",schemaId:"change-v1",title:"Unrelated root",concernIds:["shell"]});
+      const manifest = project.readProjectManifestSnapshot(selected);
+      const oldRoot = manifest.manifest.workItems.root;
+      const draft = path.join(selected,core.workItemDocumentPath(oldRoot,one.id,"R1"));
+      fs.writeFileSync(draft,"# Retained draft\\n");
+      await coord.reconcileSources(runtime,[selected]);
+      const retained = coord.listArtifacts(runtime,one.id);
+      const unrelatedBefore = coord.getWorkItem(runtime,two.id);
+      const unrelatedPath = path.join(other,two.sourcePath);
+      fs.writeFileSync(unrelatedPath,fs.readFileSync(unrelatedPath,"utf8").replace("# Unrelated root","# Changed outside selected root"));
+      const draftConflict = path.join(selected,core.workItemDocumentPath(oldRoot,one.id,"R2"));
+      fs.mkdirSync(draftConflict);
+      const restarted = newRuntime();
+      await settings.reconcileCoherentRepositorySources(restarted,[selected]);
+      const isolated = restarted.repositorySourceAttention.has(selected);
+      const owner = settings.createCoordinatorRuntimeOwner(restarted);
+      const states = await settings.connectedRepositoryStates(config,restarted);
+      const attempt = async (root,hash) => {
+        try { await settings.reconcileExactRepositorySources(owner,root,hash); return null; }
+        catch(error) { return String(error); }
+      };
+      const stale = await attempt(selected,"sha256:"+"0".repeat(64));
+      const foreign = await attempt(state,manifest.sha256);
+      const surplus = contracts.ReconcileWorkItemSourcesCommandSchema.safeParse({repositoryRoot:selected,expectedManifestSha256:manifest.sha256,extra:true}).success;
+      sql.migrateWorkItemSourcePathsForRepository(db,selected,oldRoot,"docs/order/unselected");
+      const mixed = await attempt(selected,manifest.sha256);
+      sql.migrateWorkItemSourcePathsForRepository(db,selected,"docs/order/unselected",oldRoot);
+      fs.rmdirSync(draftConflict);
+      const beforeRecovery = coord.listArtifacts(restarted,one.id);
+      const recovered = await attempt(selected,manifest.sha256);
+      const repeated = await attempt(selected,manifest.sha256);
+      console.log(JSON.stringify({
+        isolated, attention:states.find(x=>x.repositoryRoot===selected).attention,
+        stale, foreign, surplus, mixed, recovered, repeated,
+        cleared:!restarted.repositorySourceAttention.has(selected),
+        unchangedSnapshot:JSON.stringify(retained)===JSON.stringify(beforeRecovery)&&JSON.stringify(retained)===JSON.stringify(coord.listArtifacts(restarted,one.id)),
+        unchangedOther:JSON.stringify(unrelatedBefore)===JSON.stringify(coord.getWorkItem(restarted,two.id)),
+        unrelatedBytesRetained:fs.readFileSync(unrelatedPath,"utf8").includes("# Changed outside selected root"),
+      }));
+      db.close();
+    `) as Record<string,unknown>;
+    expect(output.isolated).toBe(true);
+    expect(output.attention).toEqual(["WORKITEM_ROOT_INVALID"]);
+    expect(String(output.stale)).toContain("manifest");
+    expect(output.foreign).not.toBeNull();
+    expect(output.surplus).toBe(false);
+    expect(String(output.mixed)).toContain("persisted WorkItem source paths disagree");
+    expect(output.recovered).toBeNull();
+    expect(output.repeated).toBeNull();
+    expect(output.cleared).toBe(true);
+    expect(output.unchangedSnapshot).toBe(true);
+    expect(output.unchangedOther).toBe(true);
+    expect(output.unrelatedBytesRetained).toBe(true);
+  });
+
   it("rejects cross-project IDEA source reclassification outside the owning repository", () => {
     const originalRepository = createRepository("original");
     const reclassifiedRepository = createRepository("reclassified");
