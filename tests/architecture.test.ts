@@ -1777,6 +1777,18 @@ describe("architecture fitness", () => {
     const activeDocumentationFiles = ["AGENTS.md", ...documentationFiles].sort();
 
     for (const path of activeDocumentationFiles) {
+      // T00 retains the direct operator report as immutable evidence, not a
+      // canonical specification. Its dated identity and exact bytes are owned
+      // by the December 1 baseline, so never reinterpret its filename.
+      if (path === "docs/uat/2026-12-01-report.md") {
+        const bytes = readFileSync(join(repositoryRoot, path));
+        const blob = createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex");
+        if (blob !== "ee8b9df11f07e86cc256e7034b754222872acf94" ||
+            /^\*\*(?:Canonical|Versioned) concern ID:\*\*/m.test(bytes.toString("utf8"))) {
+          violations.push(`${path}: immutable operator report identity changed`);
+        }
+        continue;
+      }
       if (path !== "AGENTS.md" && path !== "docs/README.md" && /(?:^|\/)\d+-[^/]+\.md$/.test(path)) {
         violations.push(`${path}: canonical documentation filenames must be semantic, not ordinal-prefixed`);
       }
@@ -4009,11 +4021,37 @@ describe("architecture fitness", () => {
             .update(bytes)
             .digest("hex");
         };
+        // T02/SD01/SD02 retain the pre-iteration visual comparison and T06.1
+        // explicitly forbids an atlas rewrite. Its provenance is the exact
+        // T00 baseline, not a claim that old rendered evidence proves today's
+        // corrected Workbench authority. All reference bytes remain pinned.
+        const iterationPath = workItemRoot + "/uat-2026-12-01/implementation-plan.md";
+        const retainedVisualBaseline = "e1042ec3c61cf91725a83403af1beba5a0cc69a1";
+        const retainsBaseline = existsSync(join(repositoryRoot, iterationPath));
+        const referenceAuthorityBlob = (path: string): string => {
+          if (!retainsBaseline) return blobSha(path);
+          const historical = execFileSync("git", ["rev-parse", retainedVisualBaseline + ":" + path], {
+            cwd: repositoryRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+          }).trim();
+          if (!/^[0-9a-f]{40}$/.test(historical)) throw new Error("unresolved retained visual authority " + path);
+          return historical;
+        };
+        if (retainsBaseline) {
+          if (!sourceText(iterationPath).includes(`**Baseline:** \`release/v0.6.0\` at \`${retainedVisualBaseline}\`.`)) {
+            violations.push("December 1 visual baseline identity changed");
+          }
+          for (const path of ["README.md", "reference-atlas.html", "reference-manifest.json"]) {
+            const referencePath = "docs/references/workbench-ui/" + path;
+            if (blobSha(referencePath) !== referenceAuthorityBlob(referencePath)) {
+              violations.push("retained Workbench reference bytes changed: " + referencePath);
+            }
+          }
+        }
         const expectedReferenceAuthority = {
-          p3: blobSha("docs/requirements/workbench.md"),
-          p4: blobSha("docs/architecture/workbench.md"),
-          theme: blobSha("docs/architecture/workbench-theme.md"),
-          design: blobSha(workItemRoot + "/solution-design.md"),
+          p3: referenceAuthorityBlob("docs/requirements/workbench.md"),
+          p4: referenceAuthorityBlob("docs/architecture/workbench.md"),
+          theme: referenceAuthorityBlob("docs/architecture/workbench-theme.md"),
+          design: referenceAuthorityBlob(workItemRoot + "/solution-design.md"),
         } as const;
         for (const [key, expectedBlob] of Object.entries(expectedReferenceAuthority)) {
           const actual = referenceManifest.authority?.[key as keyof typeof expectedReferenceAuthority]?.blob;
