@@ -134,6 +134,8 @@ import {
   executionCapacityAvailable,
   executionAggregateIsBlocked,
   executionBlockerResolved,
+  entitledExecutionContinuation,
+  executionRecoveryBudgetIsExhausted,
   executionResumeIsAllowed,
   executionTaskIsEligible,
   materializeExecutionTasks,
@@ -1796,6 +1798,47 @@ describe("functional lifecycle and execution policy", () => {
       endedAt: "2026-11-11T03:32:00.000Z",
     });
     expect(decideOperationalRecovery([firstLoss, secondLoss], key)).toBe("BLOCK");
+
+    const running = baseTask(taskA, "RUNNING");
+    const select = (run: Run, history: readonly Run[], events: readonly RunEvent[], repairs: readonly string[] = []) =>
+      entitledExecutionContinuation({ task: running, latestRun: run, runHistory: history,
+        runEvents: events, priorRepairClassifications: repairs });
+    expect(select(firstLoss, [firstLoss], [])).toEqual(key);
+    expect(executionRecoveryBudgetIsExhausted(firstLoss, [firstLoss], [], [])).toBe(false);
+    expect(select(secondLoss, [firstLoss, secondLoss], [])).toBeNull();
+    expect(executionRecoveryBudgetIsExhausted(secondLoss, [firstLoss, secondLoss], [], [])).toBe(true);
+
+    const failed = baseRun({ status: "FAILED", terminalClassification: "TEST_FAILURE",
+      endedAt: "2026-11-11T03:32:00.000Z" });
+    const failure = RunEventSchema.parse({
+      id: `event_${uuidA}`, runId: failed.id, sequence: 1,
+      occurredAt: "2026-11-11T03:31:00.000Z",
+      event: { tag: "VALIDATION_FAILED", stage: "V3", classification: "TEST_FAILURE", summary: "failed", evidence: [] },
+    });
+    expect(select(failed, [failed], [failure])).toEqual({
+      executionTaskId: taskA, role: "REMEDIATOR", triggerEventId: failure.id,
+    });
+    expect(select(failed, [failed], [failure], ["TEST_FAILURE"])).toBeNull();
+    expect(executionRecoveryBudgetIsExhausted(failed, [failed], [failure], ["TEST_FAILURE"])).toBe(true);
+    const unrelatedBlock = baseRun({ status: "BLOCKED", terminalClassification: "PRECONDITION_FAILED",
+      endedAt: failed.endedAt });
+    expect(select(unrelatedBlock, [unrelatedBlock], [failure])).toBeNull();
+    expect(executionRecoveryBudgetIsExhausted(unrelatedBlock, [unrelatedBlock], [failure], ["TEST_FAILURE"])).toBe(false);
+    const mismatched = baseRun({ status: "FAILED", terminalClassification: "REVIEW_FAILURE", endedAt: failed.endedAt });
+    expect(select(mismatched, [mismatched], [failure])).toBeNull();
+    const completed = baseRun({ status: "COMPLETED", endedAt: failed.endedAt });
+    const candidate = RunEventSchema.parse({
+      id: `event_${uuidB}`, runId: completed.id, sequence: 1,
+      occurredAt: "2026-11-11T03:31:00.000Z",
+      event: { tag: "CANDIDATE_STATE_RECORDED",
+        patch: { relativePath: "candidate/patch.diff", sha256: hashA, mediaType: "text/x-diff" },
+        changedPaths: ["src/example.ts"] },
+    });
+    expect(select(completed, [completed], [candidate])).toEqual({
+      executionTaskId: taskA, role: "REVIEWER", triggerEventId: candidate.id,
+    });
+    expect(select(failed, [failed], [candidate])).toBeNull();
+    expect(select(completed, [completed], [failure])).toBeNull();
 
     const blocked = baseTask(taskA, "BLOCKED");
     const independent = baseTask(taskB, "TODO");

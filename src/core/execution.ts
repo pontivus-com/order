@@ -294,8 +294,7 @@ export const entitledExecutionContinuation = (input: Readonly<{
     task.state !== "RUNNING" ||
     latestRun.executionTaskId !== task.id ||
     !isPostSignoffRole(latestRun.role) ||
-    (latestRun.status !== "FAILED" && latestRun.status !== "BLOCKED" &&
-      latestRun.status !== "COMPLETED")
+    (latestRun.status !== "FAILED" && latestRun.status !== "COMPLETED")
   ) return null;
 
   const events = input.runEvents.filter((event) => event.runId === latestRun.id);
@@ -313,6 +312,7 @@ export const entitledExecutionContinuation = (input: Readonly<{
     latestRun.terminalClassification === "PROVIDER_FAILURE" ||
     latestRun.terminalClassification === "COORDINATOR_INTERRUPTED"
   ) {
+    if (latestRun.status !== "FAILED") return null;
     const decision = decideOperationalRecovery(input.runHistory, {
       executionTaskId: task.id,
       role: latestRun.role,
@@ -331,6 +331,9 @@ export const entitledExecutionContinuation = (input: Readonly<{
     (event) => event.event.tag === "CANDIDATE_STATE_RECORDED",
   );
   if (candidate !== undefined) {
+    if (latestRun.status !== "COMPLETED" || latestRun.terminalClassification !== null ||
+        (latestRun.role !== "BUILDER" && latestRun.role !== "REMEDIATOR") ||
+        events.filter(event => event.event.tag === "CANDIDATE_STATE_RECORDED").length !== 1) return null;
     return {
       executionTaskId: task.id,
       role: "REVIEWER",
@@ -342,7 +345,9 @@ export const entitledExecutionContinuation = (input: Readonly<{
     (event) => event.event.tag === "VALIDATION_FAILED",
   );
   if (
+    latestRun.status === "FAILED" &&
     failure?.event.tag === "VALIDATION_FAILED" &&
+    latestRun.terminalClassification === failure.event.classification &&
     (failure.event.classification === "TEST_FAILURE" ||
       failure.event.classification === "REVIEW_FAILURE" ||
       failure.event.classification === "CHANGE_BLOAT") &&

@@ -35,6 +35,7 @@ import { readAgentInstructionsState } from "../shell/agent-instructions-config.t
 import {
   aggregateTaskCompletion,
   entitledExecutionContinuation,
+  executionRecoveryBudgetIsExhausted,
   executionAggregateIsBlocked,
   builderCheckpointRequestForTurn,
   decideOperationalRecovery,
@@ -1378,9 +1379,26 @@ export const continuationForRunningTask = async (
   if (!isPostSignoffRole(last.role)) {
     throw new TypeError("ExecutionTask Run history contains STAGE role");
   }
+  const latestEvents = listRunEvents(runtime, last.id);
+  if (latestEvents.some(event => event.event.tag === "EXECUTION_CONTINUATION_FAILED")) {
+    throw new TypeError("execution continuation failure requires explicit Resume");
+  }
+  const priorRepairs = priorSemanticRepairClassifications(runtime, task.id);
   const qaHistory = loadCandidateReviewEvents(runtime.database, approval.id);
   const submissionId = qaHistory.length === 0 ? null : linkedSubmission(last, history,
     history.flatMap(value => listRunEvents(runtime, value.id)), qaHistory);
+  const continuationOwnerIsCurrent = (): boolean => {
+    const current = getWorkItem(runtime, workItem.id);
+    return !runtime.schedulerStopped && current.stage === "EXECUTION" && current.status === "ACTIVE" &&
+      canonicalJson(currentApprovalForWorkItem(runtime, current.id)) === canonicalJson(approval) &&
+      loadTaskStatesForApproval(runtime.database, approval.id)
+        .some(([id, state]) => id === task.id && state === "RUNNING") &&
+      activeExecutionRun(runtime, task.id) === null &&
+      canonicalJson(runHistoryForTask(runtime, task.id)) === canonicalJson(history) &&
+      canonicalJson(listRunEvents(runtime, last.id)) === canonicalJson(latestEvents) &&
+      canonicalJson(priorSemanticRepairClassifications(runtime, task.id)) === canonicalJson(priorRepairs) &&
+      canonicalJson(loadCandidateReviewEvents(runtime.database, approval.id)) === canonicalJson(qaHistory);
+  };
   const createContinuation = async (
     role: Exclude<RunRole, "STAGE">, triggerEventId: RunEventId | null, operationalReplacement = false,
   ): Promise<Run | null> => {
@@ -1393,14 +1411,7 @@ export const continuationForRunningTask = async (
       const returnTo = staleAuthorityOwnerForFailure(error);
       const plan = returnTo === null ? await signedPlanBytes(runtime, approval) : null;
       const returned = withTransaction(runtime.database, () => {
-        const current = getWorkItem(runtime, workItem.id);
-        if (current.stage !== "EXECUTION" || current.status !== "ACTIVE" ||
-            currentApprovalForWorkItem(runtime, current.id)?.id !== approval.id ||
-            latestRunForTask(runtime, task.id)?.id !== last.id ||
-            activeExecutionRun(runtime, task.id) !== null ||
-            !loadTaskStatesForApproval(runtime.database, approval.id)
-              .some(([id, state]) => id === task.id && state === "RUNNING") ||
-            canonicalJson(loadCandidateReviewEvents(runtime.database, approval.id)) !== canonicalJson(qaHistory)) return null;
+        if (!continuationOwnerIsCurrent()) return null;
         if (listRunEvents(runtime, last.id).some((event) =>
             event.event.tag === "EXECUTION_CONTINUATION_FAILED" &&
             event.event.nextRole === role && event.event.triggerEventId === triggerEventId)) {
@@ -1432,12 +1443,10 @@ export const continuationForRunningTask = async (
       value.event.tag === "REVIEW_STARTED" && value.event.runId === last.id && value.event.submissionId === submissionId);
     return withTransaction(runtime.database, () => {
       const current = getWorkItem(runtime, workItem.id);
-      if (runtime.schedulerStopped || current.stage !== "EXECUTION" || current.status !== "ACTIVE" || currentApprovalForWorkItem(runtime, workItem.id)?.id !== approval.id ||
-          latestRunForTask(runtime, task.id)?.id !== last.id || activeExecutionRun(runtime, task.id) !== null) {
+      if (!continuationOwnerIsCurrent()) {
         throw new TypeError("execution continuation identity changed");
       }
-      const currentReview = loadCandidateReviewEvents(runtime.database, approval.id);
-      if (canonicalJson(currentReview) !== canonicalJson(qaHistory)) throw new TypeError("QA continuation review sequence changed");
+      const currentReview = qaHistory;
       const next = createExecutionRun(runtime, current, task, approval, role, triggerEventId, context.contextHash, submissionId !== null);
       if (replacesDirect && submissionId !== null) {
         storeCandidateReviewEvent(runtime.database, {
@@ -1454,8 +1463,8 @@ export const continuationForRunningTask = async (
     task,
     latestRun: last,
     runHistory: history,
-    runEvents: listRunEvents(runtime, last.id),
-    priorRepairClassifications: priorSemanticRepairClassifications(runtime, task.id),
+    runEvents: latestEvents,
+    priorRepairClassifications: priorRepairs,
   });
   if (continuation !== null) {
     const operationalReplacement = last.terminalClassification === "PROVIDER_FAILURE" ||
@@ -1463,60 +1472,14 @@ export const continuationForRunningTask = async (
     return createContinuation(continuation.role, continuation.triggerEventId, operationalReplacement);
   }
 
-  if (
-    last.terminalClassification === "PROVIDER_FAILURE" ||
-    last.terminalClassification === "COORDINATOR_INTERRUPTED"
-  ) {
-    const decision = decideOperationalRecovery(history, {
-      executionTaskId: task.id,
-      role: last.role,
-      triggerEventId: last.triggerEventId,
+  if (executionRecoveryBudgetIsExhausted(last, history, latestEvents, priorRepairs)) {
+    const plan = await signedPlanBytes(runtime, approval);
+    withTransaction(runtime.database, () => {
+      if (!continuationOwnerIsCurrent()) return;
+      markTaskState(runtime, task.id, "BLOCKED");
+      applyExecutionBlockDecision(runtime, approval, plan);
     });
-    if (decision === "BLOCK") {
-      const plan = await signedPlanBytes(runtime, approval);
-      withTransaction(runtime.database, () => {
-        if (currentApprovalForWorkItem(runtime, workItem.id)?.id !== approval.id ||
-            getWorkItem(runtime, workItem.id).stage !== "EXECUTION" ||
-            getWorkItem(runtime, workItem.id).status !== "ACTIVE" ||
-            latestRunForTask(runtime, task.id)?.id !== last.id ||
-            !loadTaskStatesForApproval(runtime.database, approval.id)
-              .some(([id, state]) => id === task.id && state === "RUNNING")) return;
-        markTaskState(runtime, task.id, "BLOCKED");
-        applyExecutionBlockDecision(runtime, approval, plan);
-      });
-      return null;
-    }
-  }
-
-  const failure = listRunEvents(runtime, last.id)
-    .findLast((event) => event.event.tag === "VALIDATION_FAILED");
-  if (
-    failure !== undefined &&
-    failure.event.tag === "VALIDATION_FAILED" &&
-    (failure.event.classification === "TEST_FAILURE" ||
-      failure.event.classification === "REVIEW_FAILURE" ||
-      failure.event.classification === "CHANGE_BLOAT")
-  ) {
-    if (
-      !semanticRepairIsAllowed(
-        failure.event.classification,
-        priorSemanticRepairClassifications(runtime, task.id),
-      )
-    ) {
-      const plan = await signedPlanBytes(runtime, approval);
-      withTransaction(runtime.database, () => {
-        if (currentApprovalForWorkItem(runtime, workItem.id)?.id !== approval.id ||
-            getWorkItem(runtime, workItem.id).stage !== "EXECUTION" ||
-            getWorkItem(runtime, workItem.id).status !== "ACTIVE" ||
-            latestRunForTask(runtime, task.id)?.id !== last.id ||
-            !loadTaskStatesForApproval(runtime.database, approval.id)
-              .some(([id, state]) => id === task.id && state === "RUNNING")) return;
-        markTaskState(runtime, task.id, "BLOCKED");
-        applyExecutionBlockDecision(runtime, approval, plan);
-      });
-      return null;
-    }
-    return createContinuation("REMEDIATOR", failure.id);
+    return null;
   }
 
   if (task.state === "RUNNING") {
