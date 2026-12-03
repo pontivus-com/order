@@ -284,9 +284,11 @@ const releaseLogin = async (
   terminal: OpenCodeAccountLoginAttempt,
 ): Promise<OpenCodeAccountLoginAttempt> => {
   const control = runtime.openCodeAccountLogin;
-  if (control !== null) {
-    await stopOwnedAccountControl(runtime, control.process);
-  }
+  if (control === null || control.id !== terminal.id)
+    throw new TypeError("OpenCode login terminal ownership changed");
+  await stopOwnedAccountControl(runtime, control.process);
+  if (runtime.openCodeAccountLogin !== control)
+    throw new TypeError("OpenCode login terminal ownership changed during settlement");
   runtime.openCodeAccountLogin = null;
   runtime.openCodeAccountLoginTerminal = terminal;
   return terminal;
@@ -297,11 +299,8 @@ export const startSavedOpenCodeAccountLogin = async (
   input: StartOpenCodeAccountLogin,
 ): Promise<OpenCodeAccountLoginAttempt> => {
   const command = StartOpenCodeAccountLoginSchema.parse(input);
-  requireMutationAdmission(runtime);
-
-  const initialAccounts = await withAccountControl(runtime, listOpenCodeAccounts);
-  requireUniqueLabel(initialAccounts, command.label, null);
-
+  // Own the mutation before the first awaited account observation.
+  // The exact provider control observes and starts the same attempt.
   beginMutation(runtime);
   let control: OpenCodeProviderProcess | null = null;
   try {
@@ -345,10 +344,18 @@ const requireLogin = (
   return current;
 };
 
+const withLoginOperation = async <T>(runtime: CoordinatorRuntime, operation: () => Promise<T>): Promise<T> => {
+  requireRuntimeInfrastructureSound(runtime);
+  if (runtime.openCodeAccountMutationActive) throw new TypeError("OpenCode account mutation is blocked: ACCOUNT_MUTATION_ACTIVE");
+  runtime.openCodeAccountMutationActive = true;
+  try { return await operation(); }
+  finally { runtime.openCodeAccountMutationActive = false; }
+};
+
 export const pollSavedOpenCodeAccountLogin = async (
   runtime: CoordinatorRuntime,
   attemptId: OpenCodeAccountLoginAttemptId,
-): Promise<OpenCodeAccountLoginAttempt> => {
+): Promise<OpenCodeAccountLoginAttempt> => withLoginOperation(runtime, async () => {
   const id = OpenCodeAccountLoginAttemptIdSchema.parse(attemptId);
   if (runtime.openCodeAccountLoginTerminal?.id === id) {
     return runtime.openCodeAccountLoginTerminal;
@@ -381,12 +388,12 @@ export const pollSavedOpenCodeAccountLogin = async (
     message: status.message,
   });
   return releaseLogin(runtime, terminal);
-};
+});
 
 export const cancelSavedOpenCodeAccountLogin = async (
   runtime: CoordinatorRuntime,
   attemptId: OpenCodeAccountLoginAttemptId,
-): Promise<void> => {
+): Promise<void> => withLoginOperation(runtime, async () => {
   const id = OpenCodeAccountLoginAttemptIdSchema.parse(attemptId);
   if (runtime.openCodeAccountLoginTerminal?.id === id) return;
 
@@ -429,7 +436,7 @@ export const cancelSavedOpenCodeAccountLogin = async (
     status: "CANCELLED",
     message: null,
   }));
-};
+});
 
 
 export const stopSavedOpenCodeAccountControl = async (

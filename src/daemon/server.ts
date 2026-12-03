@@ -567,8 +567,9 @@ const requireOpenCodeAccountStableForRunStart = (
 
 const pauseSchedulerForOpenCodeAccountMutation = (
   owner: CoordinatorRuntimeOwner,
-): CoordinatorRuntime => {
-  const runtime = owner.current;
+  runtime: CoordinatorRuntime,
+): void => {
+  if (owner.current !== runtime) throw new TypeError("Order configuration changed before account mutation");
   if (owner.settingsMutationActive) {
     throw new TypeError(
       "OpenCode account mutation is blocked while Settings configuration is changing",
@@ -580,7 +581,6 @@ const pauseSchedulerForOpenCodeAccountMutation = (
     );
   }
   pauseCoordinatorScheduler(runtime);
-  return runtime;
 };
 
 const resumeSchedulerAfterOpenCodeAccountMutation = async (
@@ -847,7 +847,7 @@ const routeApi = async (
     const body = await parseRequest(async () =>
       StartOpenCodeAccountLoginSchema.parse(await readJsonBody(request))
     );
-    pauseSchedulerForOpenCodeAccountMutation(owner);
+    pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
     try {
       return jsonResponse(await startSavedOpenCodeAccountLogin(runtime, body), 201);
     } catch (error) {
@@ -867,6 +867,7 @@ const routeApi = async (
     const attemptId = await parseRequest(() =>
       OpenCodeAccountLoginAttemptIdSchema.parse(parts[4])
     );
+    if (owner.current !== runtime) throw new TypeError("Order configuration changed before login observation");
     if (request.method === "GET") {
       const attempt = await pollSavedOpenCodeAccountLogin(runtime, attemptId);
       if (attempt.status !== "PENDING") {
@@ -893,7 +894,7 @@ const routeApi = async (
       const body = await parseRequest(async () =>
         RemoveOpenCodeAccountSchema.parse(await readJsonBody(request))
       );
-      pauseSchedulerForOpenCodeAccountMutation(owner);
+      pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
       try {
         return jsonResponse(await removeSavedOpenCodeAccount(runtime, accountId, body));
       } finally {
@@ -904,7 +905,7 @@ const routeApi = async (
       const body = await parseRequest(async () =>
         RenameOpenCodeAccountSchema.parse(await readJsonBody(request))
       );
-      pauseSchedulerForOpenCodeAccountMutation(owner);
+      pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
       try {
         return jsonResponse(await renameSavedOpenCodeAccount(runtime, accountId, body));
       } finally {
@@ -919,7 +920,7 @@ const routeApi = async (
       const body = await parseRequest(async () =>
         ActivateOpenCodeAccountSchema.parse(await readJsonBody(request))
       );
-      pauseSchedulerForOpenCodeAccountMutation(owner);
+      pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
       try {
         return jsonResponse(await activateSavedOpenCodeAccount(runtime, accountId, body));
       } finally {

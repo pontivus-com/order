@@ -68,6 +68,7 @@ import {
   createCoordinatorRuntime,
   latchRuntimeInfrastructureFault,
   retainUnprovedProcessSettlement,
+  rethrowUnprovedInfrastructureFailure,
   requireRuntimeInfrastructureSound,
   requireRuntimeProcessSettlement,
   requireRepositorySourceAvailable,
@@ -942,8 +943,8 @@ export const reconcileCoherentRepositorySources = async (
       requireSelectedRepositorySourcePaths(runtime, root);
       runtime.repositorySourceAttention.delete(root);
     } catch (error) {
-      retainUnprovedProcessSettlement(runtime, error);
-      if (runtime.infrastructureFault !== null || (error instanceof Error && error.name === "SQLiteError")) throw error;
+      rethrowUnprovedInfrastructureFailure(runtime, error);
+      if (runtime.infrastructureFault !== null) throw error;
       runtime.repositorySourceAttention.add(root);
       console.error("Repository source convergence is required", root, error);
     }
@@ -971,8 +972,8 @@ export const reconcileExactRepositorySources = async (
     runtime.repositorySourceAttention.delete(repositoryRoot);
     return result;
   } catch (error) {
-    retainUnprovedProcessSettlement(runtime, error);
     runtime.repositorySourceAttention.add(repositoryRoot);
+    rethrowUnprovedInfrastructureFailure(runtime, error);
     throw error;
   } finally {
     runtime.repositorySourceEffects.delete(repositoryRoot);
