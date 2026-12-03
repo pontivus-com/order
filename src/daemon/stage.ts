@@ -1948,8 +1948,11 @@ export const adoptArtifactProposal = (
 
 export const reconcilePendingArtifactProposals = async (
   runtime: CoordinatorRuntime,
+  repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
 ): Promise<void> => {
   for (const workItem of loadWorkItems(runtime.database)) {
+    if (!repositoryRoots.includes(workItem.repositoryRoot) || runtime.repositorySourceEffects.has(workItem.repositoryRoot) ||
+        runtime.repositorySourceAttention.has(workItem.repositoryRoot)) continue;
     if (workItem.stage === "EXECUTION" || workItem.stage === "COMPLETE") continue;
     for (const run of listRuns(runtime, workItem.id)) {
       for (const event of listRunEvents(runtime, run.id)) {

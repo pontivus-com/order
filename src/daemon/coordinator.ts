@@ -480,7 +480,7 @@ export const runCoordinatorTick = async (
   if (runtime.tickActive) throw new TypeError("TICK_ALREADY_ACTIVE");
   runtime.tickActive = true;
   try {
-    await reconcilePendingArtifactProposals(runtime);
+    await reconcilePendingArtifactProposals(runtime, repositoryRoots);
     let dispatched: Readonly<{
       executionTaskId: ExecutionTaskId;
       runId: RunId;
@@ -596,6 +596,7 @@ export const recoverInterruptedRuns = async (
   const running = loadRunningRuns(runtime.database);
   for (const run of running) {
     if (run.role !== "STAGE") continue; // bounded decision pass owns post-signoff recovery
+    if (runtime.repositorySourceAttention.has(getWorkItem(runtime, run.workItemId).repositoryRoot)) continue;
     if (hasUnresolvedArtifactProposal(runtime, run.id)) continue;
     if (runtime.stageTurnTasks.has(run.id) || runtime.activeProviders.has(run.id) ||
         runtime.activeProviderDrains.has(run.id)) continue;

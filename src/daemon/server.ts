@@ -68,7 +68,7 @@ import {
 import { closeOrderDatabase, openOrderDatabase } from "../shell/sqlite.ts";
 import { gitVersion } from "../shell/repository.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
-import { retainUnprovedProcessSettlement, requireRuntimeProcessSettlement } from "./runtime.ts";
+import { retainUnprovedProcessSettlement, requireRuntimeProcessSettlement, requireRepositorySourceAvailable } from "./runtime.ts";
 import {
   adoptArtifactProposal,
   cancelRun,
@@ -151,6 +151,8 @@ import {
   migrateWorkItemDocumentRoot,
   orderConfigState,
   readyRepositoryRoots,
+  reconcileCoherentRepositorySources,
+  reconcileExactRepositorySources,
   requireExecutionReadiness,
   requireStageRunReadiness,
   resumeSchedulerForReadiness,
@@ -781,7 +783,7 @@ const routeApi = async (
   if (request.method === "GET" && url.pathname === "/api/settings/repositories") {
     const candidate = url.searchParams.get("candidateRoot");
     if (candidate !== null) return jsonResponse([await inspectRepositoryCandidate(candidate)]);
-    return jsonResponse(await connectedRepositoryStates(runtime.config));
+    return jsonResponse(await connectedRepositoryStates(runtime.config, runtime));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/models") {
     return jsonResponse(await availableOpenCodeModels(owner));
@@ -938,13 +940,13 @@ const routeApi = async (
   }
 
   if (request.method === "GET" && url.pathname === "/api/projects") {
-    return jsonResponse(await listProjects(runtime, await readyRepositoryRoots(runtime.config)));
+    return jsonResponse(await listProjects(runtime, await readyRepositoryRoots(runtime.config, runtime)));
   }
 
   if (request.method === "GET" && url.pathname === "/api/work-item-sources/diagnostics") {
     return jsonResponse(WorkItemSourceDiagnosticsSchema.parse(await getWorkItemSourceDiagnostics(
       runtime,
-      await readyRepositoryRoots(runtime.config),
+      await readyRepositoryRoots(runtime.config, runtime),
     )));
   }
 
@@ -952,7 +954,9 @@ const routeApi = async (
     const body=await parseRequest(async()=>ReconcileWorkItemSourcesCommandSchema.parse(await readJsonBody(request)));
     return jsonResponse("workItemId" in body
       ? await reconcileAcceptanceSource(runtime,body.workItemId,body.expectedApprovalId,body.expectedReviewSequence)
-      : await reconcileSources(runtime,await readyRepositoryRoots(runtime.config),true));
+      : "repositoryRoot" in body
+        ? await reconcileExactRepositorySources(owner, body.repositoryRoot, body.expectedManifestSha256)
+        : await reconcileSources(runtime,await readyRepositoryRoots(runtime.config, runtime),true));
   }
 
   if (
@@ -965,7 +969,7 @@ const routeApi = async (
     return jsonResponse(await createWorkItem(
       runtime,
       body,
-      await readyRepositoryRoots(runtime.config),
+      await readyRepositoryRoots(runtime.config, runtime),
     ), 201);
   }
 
@@ -973,7 +977,11 @@ const routeApi = async (
     const workItemId = await parseRequest(() => WorkItemIdSchema.parse(parts[2]));
 
     if (parts.length === 3 && request.method === "GET") {
-      if (url.searchParams.size === 0) return jsonResponse(getWorkItem(runtime, workItemId));
+      if (url.searchParams.size === 0) {
+        const item = getWorkItem(runtime, workItemId);
+        requireRepositorySourceAvailable(runtime, item.repositoryRoot);
+        return jsonResponse(item);
+      }
       const stage = url.searchParams.get("expectedStage");
       const identityKey = stage === "EXECUTION" ? "expectedApprovalId" : "expectedRunId";
       if (url.searchParams.size !== 3 || url.searchParams.get("view") !== "authority-currentness" ||
@@ -1473,7 +1481,7 @@ export const startOrderDaemon = async (
     }
 
     const readyRoots = await readyRepositoryRoots(config);
-    await reconcileSources(initial, readyRoots);
+    await reconcileCoherentRepositorySources(initial, readyRoots);
     await recoverInterruptedRuns(initial);
     await resumeSchedulerForReadiness(owner);
 

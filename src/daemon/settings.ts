@@ -22,6 +22,7 @@ import {
   type UpdateConfiguredModel,
   type UpdateReferenceRoots,
   type WorkItemId,
+  type WorkItemSourceReconciliation,
   type AgentInstructionsState,
   type AgentInstructionsConfig,
   type AgentInstructionsPut,
@@ -69,6 +70,7 @@ import {
   retainUnprovedProcessSettlement,
   requireRuntimeInfrastructureSound,
   requireRuntimeProcessSettlement,
+  requireRepositorySourceAvailable,
   type CoordinatorRuntime,
 } from "./runtime.ts";
 import {
@@ -76,7 +78,7 @@ import {
   type InstructionModelReadiness,
 } from "./run.ts";
 import {
-  listCurrentLifecycleArtifacts,
+  pauseCoordinatorScheduler,
   reconcileSources,
   requestCoalescedRefill,
   runCoordinatorTick,
@@ -85,6 +87,7 @@ import {
   type TickResult,
 } from "./coordinator.ts";
 import { openCodeAccountState } from "./opencode-account.ts";
+import { requireSelectedRepositorySourcePaths } from "./work-item-source.ts";
 
 export type CoordinatorRuntimeOwner = {
   current: CoordinatorRuntime;
@@ -232,8 +235,19 @@ export const inspectRepositoryCandidate = async (root: string): Promise<Connecte
 
 export const connectedRepositoryStates = async (
   config: OrderConfig,
+  runtime?: CoordinatorRuntime,
 ): Promise<readonly ConnectedRepositoryState[]> => {
-  const states = await Promise.all(config.repositoryRoots.map(root => repositoryState(root)));
+  const states = await Promise.all(config.repositoryRoots.map(async root => {
+    const state = await repositoryState(root);
+    if (runtime === undefined || state.status !== "READY") return state;
+    try {
+      requireRepositorySourceAvailable(runtime, root);
+      requireSelectedRepositorySourcePaths(runtime, root, state.manifestSha256 ?? undefined);
+      return state;
+    } catch {
+      return { ...state, status: "ATTENTION" as const, attention: ["WORKITEM_ROOT_INVALID" as const] };
+    }
+  }));
   const counts = new Map<string, number>();
   for (const state of states) {
     if (state.status === "READY" && state.projectId !== null) {
@@ -260,8 +274,9 @@ export const connectedRepositoryStates = async (
 
 export const readyRepositoryRoots = async (
   config: OrderConfig,
+  runtime?: CoordinatorRuntime,
 ): Promise<readonly string[]> =>
-  (await connectedRepositoryStates(config))
+  (await connectedRepositoryStates(config, runtime))
     .filter((state) => state.status === "READY")
     .map((state) => state.repositoryRoot);
 
@@ -333,7 +348,7 @@ export const installationReadiness = async (
   owner: CoordinatorRuntimeOwner,
 ): Promise<InstallationReadiness> => {
   const runtime = owner.current;
-  const repositories = await connectedRepositoryStates(runtime.config);
+  const repositories = await connectedRepositoryStates(runtime.config, runtime);
   const blockers: InstallationReadiness["blockers"][number][] = [];
 
   if (runtime.config.repositoryRoots.length === 0) {
@@ -372,7 +387,7 @@ const affectedProductiveBlockers = async (
   if (!runtime.config.repositoryRoots.includes(repositoryRoot)) {
     blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
   } else {
-    const state = (await connectedRepositoryStates(runtime.config))
+    const state = (await connectedRepositoryStates(runtime.config, runtime))
       .find(candidate => candidate.repositoryRoot === repositoryRoot);
     if (state?.status !== "READY") {
       blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
@@ -413,7 +428,7 @@ export const executionReadyRepositoryRoots = async (
   owner: CoordinatorRuntimeOwner,
 ): Promise<readonly string[]> => {
   if (!await orderAuthorityAvailable()) return [];
-  const readyRoots = await readyRepositoryRoots(owner.current.config);
+  const readyRoots = await readyRepositoryRoots(owner.current.config, owner.current);
   const providerBlockers = await providerReadinessBlockers(owner, false);
   return providerBlockers.length === 0 ? readyRoots : [];
 };
@@ -610,7 +625,7 @@ const beginSettingsMutation = (
   if (owner.settingsMutationActive) {
     throw new TypeError("Settings configuration mutation is already active");
   }
-  if (runtime.tickActive || runtime.operatorMutations.size !== 0) {
+  if (runtime.tickActive || runtime.operatorMutations.size !== 0 || runtime.repositorySourceEffects.size !== 0) {
     throw new TypeError("Settings configuration mutation is blocked while coordinator work is being admitted");
   }
   if (activeRunExists(runtime)) {
@@ -660,6 +675,7 @@ const proposedRuntime = (
     config,
   );
   candidate.openCodeAccountLoginTerminal = current.openCodeAccountLoginTerminal;
+  for (const root of current.repositorySourceAttention) if (config.repositoryRoots.includes(root)) candidate.repositorySourceAttention.add(root);
   return candidate;
 };
 
@@ -702,7 +718,7 @@ const activateConfigurationUnlocked = async (
     candidate = proposedRuntime(oldRuntime, canonical);
     candidate.schedulerStopped = true;
     await requireCandidate();
-    await reconcileSources(candidate, candidateRoots);
+    await reconcileCoherentRepositorySources(candidate, candidateRoots);
     await requireCandidate();
 
     const write = writeOrderConfigExpected(
@@ -751,7 +767,7 @@ const activateConfigurationUnlocked = async (
     owner.current = oldRuntime;
     try {
       const oldRoots = await readyRepositoryRoots(oldRuntime.config);
-      await reconcileSources(oldRuntime, oldRoots);
+      await reconcileCoherentRepositorySources(oldRuntime, oldRoots);
       if (oldSchedulerStopped) {
         oldRuntime.schedulerStopped = true;
       } else {
@@ -910,6 +926,52 @@ export const updateReferenceRoots = async (
   );
 };
 
+export const reconcileCoherentRepositorySources = async (
+  runtime: CoordinatorRuntime, roots: readonly string[],
+): Promise<void> => {
+  for (const root of roots) {
+    try {
+      await reconcileSources(runtime, [root]);
+      requireSelectedRepositorySourcePaths(runtime, root);
+      runtime.repositorySourceAttention.delete(root);
+    } catch (error) {
+      retainUnprovedProcessSettlement(runtime, error);
+      if (runtime.infrastructureFault !== null || (error instanceof Error && error.name === "SQLiteError")) throw error;
+      runtime.repositorySourceAttention.add(root);
+      console.error("Repository source convergence is required", root, error);
+    }
+  }
+};
+
+export const reconcileExactRepositorySources = async (
+  owner: CoordinatorRuntimeOwner, repositoryRoot: string, expectedManifestSha256: string,
+): Promise<WorkItemSourceReconciliation> => {
+  const runtime = owner.current;
+  if (owner.settingsMutationActive || runtime.tickActive || runtime.repositorySourceEffects.has(repositoryRoot))
+    throw new TypeError("repository source operation is active");
+  const state = await repositoryState(repositoryRoot);
+  if (state.status !== "READY" || state.manifestSha256 !== expectedManifestSha256 ||
+      owner.current !== runtime || owner.settingsMutationActive || runtime.tickActive ||
+      runtime.repositorySourceEffects.has(repositoryRoot))
+    throw new TypeError("selected repository manifest or source operation changed");
+  requireSelectedRepositorySourcePaths(runtime, repositoryRoot, expectedManifestSha256);
+  if (activeRunExistsForRepository(runtime, repositoryRoot) ||
+      repositoryWorkItems(runtime, repositoryRoot).some(item => runtime.operatorMutations.has(item.id)))
+    throw new TypeError("repository source reconciliation conflicts with active work");
+  runtime.repositorySourceEffects.add(repositoryRoot);
+  try {
+    const result = await reconcileSources(runtime, [repositoryRoot], true, repositoryRoot, expectedManifestSha256);
+    requireSelectedRepositorySourcePaths(runtime, repositoryRoot, expectedManifestSha256);
+    runtime.repositorySourceAttention.delete(repositoryRoot);
+    return result;
+  } catch (error) {
+    runtime.repositorySourceAttention.add(repositoryRoot);
+    throw error;
+  } finally {
+    runtime.repositorySourceEffects.delete(repositoryRoot);
+  }
+};
+
 const beginDocumentRootMigration = (
   owner: CoordinatorRuntimeOwner,
   repositoryRoot: string,
@@ -919,11 +981,12 @@ const beginDocumentRootMigration = (
   if (owner.settingsMutationActive) {
     throw new TypeError("Settings configuration mutation is already active");
   }
-  if (runtime.tickActive) {
-    throw new TypeError(
-      "WorkItem document-root migration is blocked while coordinator work is being admitted",
-    );
+  if (runtime.tickActive || runtime.repositorySourceEffects.has(repositoryRoot) ||
+      repositoryWorkItems(runtime, repositoryRoot).some(item => runtime.operatorMutations.has(item.id))) {
+    throw new TypeError("WorkItem document-root migration is blocked while repository work is being admitted");
   }
+  requireRepositorySourceAvailable(runtime, repositoryRoot);
+  requireSelectedRepositorySourcePaths(runtime, repositoryRoot);
   if (executionWorkItemExistsForRepository(runtime, repositoryRoot)) {
     throw new TypeError(
       "WorkItem document-root migration is blocked while repository signed work is active",
@@ -944,6 +1007,8 @@ const beginDocumentRootMigration = (
       "WorkItem document-root migration is blocked while OpenCode account state is changing",
     );
   }
+  pauseCoordinatorScheduler(runtime);
+  runtime.repositorySourceEffects.add(repositoryRoot);
   owner.settingsMutationActive = true;
   return runtime;
 };
@@ -978,11 +1043,13 @@ export const migrateWorkItemDocumentRoot = async (
     throw new TypeError("repository must be READY before its WorkItem document root can migrate");
   }
 
+  if (owner.current !== runtime) throw new TypeError("configuration changed during document-root admission");
   const activeRuntime = beginDocumentRootMigration(owner, command.repositoryRoot);
   const schedulerWasStopped = activeRuntime.schedulerStopped;
   let staged: StagedWorkItemsRootMigration | null = null;
   let sourcePathsMigrated = false;
   let committed = false;
+  let migrationFailure: unknown = null;
 
   try {
     const prepared = await prepareWorkItemsRootMigration(
@@ -994,11 +1061,11 @@ export const migrateWorkItemDocumentRoot = async (
       throw new TypeError("repository WorkItem root changed during migration admission");
     }
 
-    await stopCoordinatorScheduler(activeRuntime);
+    requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, command.expectedManifestSha256);
     staged = stageWorkItemsRootMigration(prepared);
     activateWorkItemsRootManifest(staged);
 
-    const affectedWorkItemIds = migrateWorkItemSourcePathsForRepository(
+    migrateWorkItemSourcePathsForRepository(
       activeRuntime.database,
       command.repositoryRoot,
       staged.oldWorkItemsRoot,
@@ -1007,6 +1074,7 @@ export const migrateWorkItemDocumentRoot = async (
     sourcePathsMigrated = true;
 
     await verifyWorkItemsRootMigration(staged);
+    requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
     finalizeWorkItemsRootMigration(staged);
     const afterRepository = await repositoryState(command.repositoryRoot);
     if (
@@ -1016,56 +1084,51 @@ export const migrateWorkItemDocumentRoot = async (
     ) {
       throw new TypeError("document-root migration did not activate one coherent repository state");
     }
+    requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
     committed = true;
-    // Ordinary source and draft effects belong exclusively to the committed
-    // root. They are not compensable namespace-migration effects.
-    await reconcileSources(activeRuntime, [command.repositoryRoot]);
-    for (const workItemId of affectedWorkItemIds) {
-      await listCurrentLifecycleArtifacts(activeRuntime, workItemId);
-    }
-
-    await resumeAfterDocumentRootMigration(
-      owner,
-      activeRuntime,
-      schedulerWasStopped,
-    );
+    // Ordinary source and draft effects belong exclusively to the committed root.
+    await reconcileSources(activeRuntime, [command.repositoryRoot], false, command.repositoryRoot, staged.afterManifestSha256);
+    requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
+    activeRuntime.repositorySourceAttention.delete(command.repositoryRoot);
     return afterRepository;
   } catch (error) {
+    migrationFailure = error;
     if (committed) {
-      throw new TypeError("WorkItem document root committed; source convergence or scheduler rearm requires recovery", { cause: error });
+      activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
+      throw new TypeError("WorkItem document root committed; source convergence requires recovery", { cause: error });
     }
     if (staged !== null) {
       // Prove restoration of the physical tree and manifest before returning
       // durable source ownership to it. No ordinary source writes occur here.
       try {
-        rollbackWorkItemsRootMigration(staged);
+        rollbackWorkItemsRootMigration(staged, () => {
+          if (sourcePathsMigrated) {
+            migrateWorkItemSourcePathsForRepository(activeRuntime.database, command.repositoryRoot,
+              staged!.targetWorkItemsRoot, staged!.oldWorkItemsRoot);
+          }
+          requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged!.beforeManifestSha256);
+        });
       } catch (rollbackError) {
-        throw new AggregateError([error, rollbackError], "failed to restore repository bytes after document-root migration failure");
-      }
-      if (sourcePathsMigrated) {
-        try {
-          migrateWorkItemSourcePathsForRepository(
-            activeRuntime.database,
-            command.repositoryRoot,
-            staged.targetWorkItemsRoot,
-            staged.oldWorkItemsRoot,
-          );
-        } catch (rollbackError) {
-          throw new TypeError(
-            "failed to restore WorkItem source paths after document-root migration failure",
-            { cause: rollbackError },
-          );
-        }
+        activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
+        throw new AggregateError([error, rollbackError], "failed to restore repository bytes and persisted paths after document-root migration failure");
       }
     }
     try {
-      await resumeAfterDocumentRootMigration(owner, activeRuntime, schedulerWasStopped);
-    } catch (rearmError) {
-      throw new AggregateError([error, rearmError], "document-root migration failed; scheduler rearm failed");
+      requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, beforeRepository.manifestSha256 ?? undefined);
+    } catch (proofError) {
+      activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
+      throw new AggregateError([error, proofError], "document-root migration compensation remains unproved");
     }
     throw error;
   } finally {
+    activeRuntime.repositorySourceEffects.delete(command.repositoryRoot);
     owner.settingsMutationActive = false;
+    try {
+      await resumeAfterDocumentRootMigration(owner, activeRuntime, schedulerWasStopped);
+    } catch (rearmError) {
+      if (migrationFailure !== null) console.error("Document-root migration scheduler rearm failed", rearmError);
+      else throw rearmError;
+    }
   }
 };
 

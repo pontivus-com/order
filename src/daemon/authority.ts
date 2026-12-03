@@ -141,11 +141,13 @@ import {
 } from "../shell/sqlite.ts";
 import {
   type CoordinatorRuntime,
+  requireRepositorySourceAvailable,
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
 import { getRun, getRunEvent, listRunEvents, listRuns, renderRequiredQaEvidence, validatePayloadEvidence } from "./run.ts";
 import {
   currentWorkItemSource,
+  requireSelectedRepositorySourcePaths,
   isSourceBoundaryFailure,
   revalidateWorkItemSource,
 } from "./work-item-source.ts";
@@ -1211,6 +1213,8 @@ export const currentLifecycleArtifacts = async (
   workItemId: WorkItemId,
 ): Promise<readonly ArtifactRef[]> => {
   const workItem = getWorkItem(runtime, workItemId);
+  requireRepositorySourceAvailable(runtime, workItem.repositoryRoot);
+  requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot);
   const current: ArtifactRef[] = [];
 
   const persisted = listArtifacts(runtime, workItemId);

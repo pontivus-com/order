@@ -392,6 +392,7 @@ export const finalizeWorkItemsRootMigration = (
 
 export const rollbackWorkItemsRootMigration = (
   migration: StagedWorkItemsRootMigration,
+  provePersistedRestoration: () => void = () => undefined,
 ): void => {
   requireExactTree(migration.targetRootAbsolute, migration.sourceTree);
   restoreMissingTreeEntries(migration.targetRootAbsolute, migration.oldRootAbsolute, migration.sourceTree);
@@ -413,6 +414,7 @@ export const rollbackWorkItemsRootMigration = (
   }
   requireExactTree(migration.oldRootAbsolute, migration.sourceTree);
   requireExactTree(migration.targetRootAbsolute, migration.sourceTree);
+  provePersistedRestoration();
   if (migration.targetCreated) {
     rmSync(migration.targetRootAbsolute, { recursive: true, force: false });
     if (lstatSync(migration.targetRootAbsolute, { throwIfNoEntry: false }) !== undefined) {

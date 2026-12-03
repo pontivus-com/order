@@ -19,6 +19,7 @@ import {
 } from "../shell/opencode.ts";
 
 import { processSettlementUnproved } from "../shell/process.ts";
+import { loadWorkItems } from "../shell/sqlite.ts";
 
 export type ActiveProvider = Readonly<{
   server: OpenCodeServer;
@@ -52,6 +53,9 @@ export type CoordinatorRuntime = {
   readonly executionDrives: Map<ExecutionTaskId, Promise<void>>;
   readonly executionGateAborts: Map<RunId, AbortController>;
   readonly operatorMutations: Set<WorkItemId>;
+  // Transient repository exclusion and unproved source convergence; the manifest remains sole root authority.
+  readonly repositorySourceEffects: Set<string>;
+  readonly repositorySourceAttention: Set<string>;
   openCodeAccountMutationActive: boolean;
   openCodeAccountLogin: OpenCodeAccountLoginControl | null;
   openCodeAccountLoginTerminal: OpenCodeAccountLoginAttempt | null;
@@ -79,6 +83,8 @@ export const createCoordinatorRuntime = (
   executionDrives: new Map(),
   executionGateAborts: new Map(),
   operatorMutations: new Set(),
+  repositorySourceEffects: new Set(),
+  repositorySourceAttention: new Set(),
   openCodeAccountMutationActive: false,
   openCodeAccountLogin: null,
   openCodeAccountLoginTerminal: null,
@@ -121,6 +127,19 @@ export const requireRuntimeInfrastructureSound = (runtime: CoordinatorRuntime): 
 };
 
 
+export const requireRepositorySourceAvailable = (runtime: CoordinatorRuntime, repositoryRoot: string): void => {
+  if (runtime.repositorySourceEffects.has(repositoryRoot) || runtime.repositorySourceAttention.has(repositoryRoot))
+    throw new TypeError("Repository source convergence is required before current work may proceed");
+};
+
+const requireWorkItemMutationRoot = (runtime: CoordinatorRuntime, workItemId: WorkItemId, ownedRoots?: ReadonlySet<string>): void => {
+  requireRuntimeInfrastructureSound(runtime);
+  if (runtime.repositorySourceEffects.size === 0 && runtime.repositorySourceAttention.size === 0) return;
+  const workItem = loadWorkItems(runtime.database).find(item => item.id === workItemId);
+  if (workItem !== undefined && !ownedRoots?.has(workItem.repositoryRoot))
+    requireRepositorySourceAvailable(runtime, workItem.repositoryRoot);
+};
+
 export const workItemOperatorMutationIsActive = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -130,8 +149,10 @@ export const withWorkItemOperatorMutation = async <T>(
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   operation: () => Promise<T> | T,
+  ownedRoots?: ReadonlySet<string>,
 ): Promise<T> => {
-  if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
+  if (runtime.schedulerStopped && ownedRoots === undefined) throw new TypeError("SCHEDULER_STOPPED");
+  requireWorkItemMutationRoot(runtime, workItemId, ownedRoots);
   if (runtime.operatorMutations.has(workItemId)) {
     throw new TypeError("WORKITEM_MUTATION_IN_PROGRESS");
   }
@@ -150,6 +171,7 @@ export const withWorkItemOperatorMutationSync = <T>(
   operation: () => T,
 ): T => {
   if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
+  requireWorkItemMutationRoot(runtime, workItemId);
   if (runtime.operatorMutations.has(workItemId)) {
     throw new TypeError("WORKITEM_MUTATION_IN_PROGRESS");
   }

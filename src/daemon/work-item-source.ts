@@ -74,6 +74,7 @@ import {
 } from "../shell/sqlite.ts";
 import {
   requireRuntimeInfrastructureSound,
+  requireRepositorySourceAvailable,
   type CoordinatorRuntime,
   withWorkItemOperatorMutation,
   workItemOperatorMutationIsActive,
@@ -314,6 +315,26 @@ const materializeLifecycleDrafts = async (
   }
 };
 
+export const requireSelectedRepositorySourcePaths = (
+  runtime: CoordinatorRuntime, repositoryRoot: string, expectedManifestSha256?: string,
+): ReturnType<typeof readProjectManifestSnapshot> => {
+  if (!runtime.config.repositoryRoots.includes(repositoryRoot)) throw new TypeError("configured repository does not exist");
+  const snapshot = readProjectManifestSnapshot(repositoryRoot);
+  if (expectedManifestSha256 !== undefined && snapshot.sha256 !== expectedManifestSha256)
+    throw new TypeError("selected repository manifest changed");
+  for (const item of loadWorkItems(runtime.database)) {
+    if (item.repositoryRoot !== repositoryRoot) continue;
+    if (item.projectId !== snapshot.manifest.projectId ||
+        item.sourcePath !== workItemDocumentPath(snapshot.manifest.workItems.root, item.id, "SOURCE")) {
+      throw sourceBoundaryFailure(WorkItemSourceDiagnosticSchema.parse({
+        projectId: item.projectId, workItemId: item.id, path: item.sourcePath,
+        code: "INVALID_SOURCE", detail: "selected manifest and persisted WorkItem source paths disagree",
+      }));
+    }
+  }
+  return snapshot;
+};
+
 const inspectQueue = async (
   runtime: CoordinatorRuntime,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
@@ -322,6 +343,7 @@ const inspectQueue = async (
   diagnostics: readonly WorkItemSourceDiagnostic[];
   projects: ReadonlyMap<ProjectId, ConfiguredProject>;
 }>> => {
+  for (const root of repositoryRoots) requireSelectedRepositorySourcePaths(runtime, root);
   const configuredProjects = await loadConfiguredProjects(repositoryRoots);
   const projects = new Map(
     configuredProjects.map((project) => [project.manifest.projectId, project] as const),
@@ -343,9 +365,15 @@ const inspectQueue = async (
   }
 
   const existing = new Map(loadWorkItems(runtime.database).map((item) => [item.id, item] as const));
-  const duplicateIds = new Set(
-    duplicateWorkItemSourceIds(scannedEntries.map((entry) => entry.source)),
-  );
+  const duplicateSources = scannedEntries.map(entry => entry.source);
+  for (const root of runtime.config.repositoryRoots) {
+    if (repositoryRoots.includes(root) || runtime.repositorySourceEffects.has(root)) continue;
+    try {
+      const [project] = await loadConfiguredProjects([root]);
+      if (project !== undefined) duplicateSources.push(...scanWorkItemSources(root, project.manifest.projectId, project.manifest.workItems.root).sources);
+    } catch { /* unrelated unavailable roots cannot own target mutation */ }
+  }
+  const duplicateIds = new Set(duplicateWorkItemSourceIds(duplicateSources));
   const seen = new Set<WorkItemId>();
   const plans: QueuePlan[] = [];
 
@@ -402,6 +430,10 @@ const inspectQueue = async (
     }
 
     const prior = existing.get(source.metadata.id);
+    if (prior !== undefined && prior.repositoryRoot !== project.repositoryRoot) {
+      diagnostics.push(diagnostic(project.manifest.projectId, source, "DUPLICATE_WORK_ITEM_ID", `WorkItem id belongs to another repository: ${source.metadata.id}`));
+      continue;
+    }
     if (prior === undefined) {
       plans.push(planNewSource(source, project, "DISCOVERED", archived));
       continue;
@@ -418,7 +450,7 @@ const inspectQueue = async (
   }
 
   for (const workItem of existing.values()) {
-    if (seen.has(workItem.id)) continue;
+    if (!repositoryRoots.includes(workItem.repositoryRoot) || seen.has(workItem.id)) continue;
     diagnostics.push(diagnostic(
       workItem.projectId,
       null,
@@ -458,6 +490,7 @@ const withSourceMutationGuards = async <T>(
   runtime: CoordinatorRuntime,
   workItemIds: readonly WorkItemId[],
   operation: () => Promise<T>,
+  ownedRoots: ReadonlySet<string>,
   index = 0,
 ): Promise<T> => {
   const workItemId = workItemIds[index];
@@ -465,7 +498,8 @@ const withSourceMutationGuards = async <T>(
   return withWorkItemOperatorMutation(
     runtime,
     workItemId,
-    () => withSourceMutationGuards(runtime, workItemIds, operation, index + 1),
+    () => withSourceMutationGuards(runtime, workItemIds, operation, ownedRoots, index + 1),
+    ownedRoots,
   );
 };
 
@@ -473,52 +507,71 @@ export const reconcileWorkItemSources = async (
   runtime: CoordinatorRuntime,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
   operator = false,
+  heldRoot?: string,
+  expectedManifestSha256?: string,
 ): Promise<WorkItemSourceReconciliation> => {
-  const inspected = await inspectQueue(runtime, repositoryRoots);
-  const acceptance = new Set(loadWorkItems(runtime.database).filter(value=>value.stage==="AWAITING_ACCEPTANCE").map(value=>value.id));
-  if(operator&&inspected.plans.some(plan=>acceptance.has(plan.workItem.id)&&plan.disposition!=="UNCHANGED")) throw new TypeError("changed Acceptance source requires exact targeted reconciliation");
-  const plans=inspected.plans.filter(plan=>!acceptance.has(plan.workItem.id));
-  const affectedIds = plans
-    .filter((plan) => plan.disposition !== "UNCHANGED")
-    .map((plan) => plan.workItem.id)
-    .sort();
-
-  for (const workItemId of affectedIds) {
-    if (workItemOperatorMutationIsActive(runtime, workItemId)) {
-      throw new TypeError("WorkItem source reconciliation conflicts with an active mutation");
-    }
-    if (
-      loadRunsForWorkItem(runtime.database, workItemId)
-        .some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
-    ) {
-      throw new TypeError("WorkItem source reconciliation is unavailable while a Run is active");
-    }
+  requireRuntimeInfrastructureSound(runtime);
+  const roots = new Set(repositoryRoots);
+  if (heldRoot !== undefined && (roots.size !== 1 || !roots.has(heldRoot) || !runtime.repositorySourceEffects.has(heldRoot)))
+    throw new TypeError("exact repository reconciliation does not own its exclusion");
+  for (const root of roots) {
+    if (root !== heldRoot && runtime.repositorySourceEffects.has(root)) throw new TypeError("repository source operation is active");
+    if (loadWorkItems(runtime.database).some(item => item.repositoryRoot === root && runtime.operatorMutations.has(item.id)))
+      throw new TypeError("repository source reconciliation conflicts with an active mutation");
   }
+  for (const root of roots) runtime.repositorySourceEffects.add(root);
+  try {
+    const manifests = new Map([...roots].map(root => [root, requireSelectedRepositorySourcePaths(runtime, root, expectedManifestSha256).sha256] as const));
+    const inspected = await inspectQueue(runtime, repositoryRoots);
+    const acceptance = new Set(loadWorkItems(runtime.database).filter(value=>value.stage==="AWAITING_ACCEPTANCE").map(value=>value.id));
+    if(operator&&inspected.plans.some(plan=>acceptance.has(plan.workItem.id)&&plan.disposition!=="UNCHANGED")) throw new TypeError("changed Acceptance source requires exact targeted reconciliation");
+    const plans=inspected.plans.filter(plan=>!acceptance.has(plan.workItem.id));
+    const affectedIds = plans
+      .filter((plan) => plan.disposition !== "UNCHANGED")
+      .map((plan) => plan.workItem.id)
+      .sort();
 
-  return withSourceMutationGuards(runtime, affectedIds, async () => {
-    withTransaction(runtime.database, () => {
-      for (const plan of plans) applyPlan(runtime, plan);
-    });
-    for (const plan of plans) {
-      const project = inspected.projects.get(plan.workItem.projectId);
-      if (project !== undefined) {
-        await materializeLifecycleDrafts(runtime, plan.workItem, project);
+    for (const workItemId of affectedIds) {
+      if (workItemOperatorMutationIsActive(runtime, workItemId)) {
+        throw new TypeError("WorkItem source reconciliation conflicts with an active mutation");
+      }
+      if (
+        loadRunsForWorkItem(runtime.database, workItemId)
+          .some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
+      ) {
+        throw new TypeError("WorkItem source reconciliation is unavailable while a Run is active");
       }
     }
-    const byDisposition = (
-      disposition: "REGISTERED" | WorkItemSourceDisposition,
-    ): readonly WorkItemId[] =>
-      plans
-        .filter((plan) => plan.disposition === disposition)
-        .map((plan) => plan.workItem.id)
-        .sort();
-    return WorkItemSourceReconciliationSchema.parse({
-      registered: byDisposition("REGISTERED"),
-      updated: byDisposition("UPDATED"),
-      unchanged: byDisposition("UNCHANGED"),
-      diagnostics: inspected.diagnostics,
-    });
-  });
+
+    return await withSourceMutationGuards(runtime, affectedIds, async () => {
+      for (const [root, hash] of manifests) requireSelectedRepositorySourcePaths(runtime, root, hash);
+      withTransaction(runtime.database, () => {
+        for (const plan of plans) applyPlan(runtime, plan);
+      });
+      for (const plan of plans) {
+        const project = inspected.projects.get(plan.workItem.projectId);
+        if (project !== undefined) {
+          await materializeLifecycleDrafts(runtime, plan.workItem, project);
+        }
+      }
+      for (const [root, hash] of manifests) requireSelectedRepositorySourcePaths(runtime, root, hash);
+      const byDisposition = (
+        disposition: "REGISTERED" | WorkItemSourceDisposition,
+      ): readonly WorkItemId[] =>
+        plans
+          .filter((plan) => plan.disposition === disposition)
+          .map((plan) => plan.workItem.id)
+          .sort();
+      return WorkItemSourceReconciliationSchema.parse({
+        registered: byDisposition("REGISTERED"),
+        updated: byDisposition("UPDATED"),
+        unchanged: byDisposition("UNCHANGED"),
+        diagnostics: inspected.diagnostics,
+      });
+    }, roots);
+  } finally {
+    for (const root of roots) if (root !== heldRoot) runtime.repositorySourceEffects.delete(root);
+  }
 };
 
 const inspectWorkItemSource = async (
@@ -530,6 +583,8 @@ const inspectWorkItemSource = async (
   plan: QueuePlan;
 }>> => {
   const before = loadWorkItem(runtime.database, workItemId);
+  requireRepositorySourceAvailable(runtime, before.repositoryRoot);
+  requireSelectedRepositorySourcePaths(runtime, before.repositoryRoot);
   const projectForPath = await resolveConfiguredProject(
     [before.repositoryRoot],
     before.projectId,
@@ -723,7 +778,8 @@ export const createWorkItemFromSource = async (
   requireRuntimeInfrastructureSound(runtime);
   const command = CreateWorkItemSourceSchema.parse(input);
   const project = await resolveConfiguredProject(repositoryRoots, command.projectId);
-  const admittedManifest = readProjectManifestSnapshot(project.repositoryRoot);
+  requireRepositorySourceAvailable(runtime, project.repositoryRoot);
+  const admittedManifest = requireSelectedRepositorySourcePaths(runtime, project.repositoryRoot);
   if (JSON.stringify(admittedManifest.manifest) !== JSON.stringify(project.manifest)) {
     throw new TypeError("project manifest changed during WorkItem creation admission");
   }
@@ -751,7 +807,8 @@ export const createWorkItemFromSource = async (
   const markdown = renderWorkItemSourceMarkdown(metadata, command.title);
   const currentProject = await resolveConfiguredProject(repositoryRoots, command.projectId);
   requireRuntimeInfrastructureSound(runtime);
-  const currentManifest = readProjectManifestSnapshot(project.repositoryRoot);
+  requireRepositorySourceAvailable(runtime, project.repositoryRoot);
+  const currentManifest = requireSelectedRepositorySourcePaths(runtime, project.repositoryRoot);
   if (currentProject.repositoryRoot !== project.repositoryRoot ||
       !runtime.config.repositoryRoots.includes(project.repositoryRoot) ||
       currentManifest.sha256 !== admittedManifest.sha256 ||
@@ -800,6 +857,8 @@ const activeRunExists = (
 const requirePersistedSourceMutationOwner = (runtime: CoordinatorRuntime, expected: WorkItem): void => {
   requireRuntimeInfrastructureSound(runtime);
   const current = loadWorkItem(runtime.database, expected.id);
+  requireRepositorySourceAvailable(runtime, current.repositoryRoot);
+  requireSelectedRepositorySourcePaths(runtime, current.repositoryRoot);
   if (JSON.stringify(current) !== JSON.stringify(expected)) throw new TypeError("WorkItem source mutation owner changed");
   if (activeRunExists(runtime, current.id)) throw new TypeError("WorkItem source cannot change while a Run is active");
   if (current.stage === "EXECUTION" || current.stage === "AWAITING_ACCEPTANCE" || current.stage === "COMPLETE") {
