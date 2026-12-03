@@ -469,10 +469,10 @@
   background: var(--color-accent-muted);
 }
 .order-workbench-dialogue-state { flex: 0 0 auto; min-width: 0; }
-.order-workbench-dialogue-activity { min-width: 0; overflow: auto; padding: var(--spacing-4); border-inline-start: 1px solid var(--color-border-emphasized); background: var(--color-background-muted); }
+.order-workbench-dialogue-activity { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--spacing-4); border-inline-start: 1px solid var(--color-border-emphasized); background: var(--color-background-muted); }
 .order-workbench-dialogue-composer { display: grid; gap: var(--spacing-3); padding: var(--spacing-3) 0; border-top: 1px solid var(--color-border-emphasized); }
 
-.order-workbench-confirmation { display: grid; gap: var(--spacing-3); padding: var(--spacing-4); background: var(--color-background-surface); color: var(--color-text-primary); }
+.order-workbench-confirmation { box-sizing: border-box; min-width: 0; max-width: 100%; display: grid; gap: var(--spacing-3); padding: var(--spacing-4); background: var(--color-background-surface); color: var(--color-text-primary); }
 .order-workbench-confirmation h2,
 .order-workbench-confirmation p { margin: 0; }
 .order-workbench-confirmation-description {
@@ -484,7 +484,7 @@
   overflow-wrap: anywhere;
 }
 .order-workbench-confirmation-description strong { color: var(--color-text-primary); }
-.order-workbench-confirmation-actions { display: flex; justify-content: flex-end; gap: var(--spacing-2); flex-wrap: wrap; }
+.order-workbench-confirmation-actions { min-width: 0; max-width: 100%; display: flex; justify-content: flex-end; gap: var(--spacing-2); flex-wrap: wrap; }
 
 .order-workbench-section-header h3,
 .order-workbench-section-header p,
@@ -671,10 +671,12 @@
 }
 .order-workbench-review-section-content > .order-workbench-facts ul { margin: 0; padding-inline-start: var(--spacing-4); }
 .order-workbench-review-section-content > p { margin: 0; max-width: var(--order-prose-max-width); }
+.order-workbench-timeline { min-width: 0; max-width: 100%; }
 .order-workbench-resource-list {
   border: 1px solid var(--color-border-emphasized);
   border-radius: var(--radius-container);
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
 }
 .order-workbench-fact dd ul {
@@ -686,6 +688,7 @@
 }
 .order-workbench-resource-label {
   display: block;
+  min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
   font-weight: 500;
@@ -836,9 +839,14 @@
   gap: var(--spacing-2);
 }
 .order-workbench-context-panel code { overflow-wrap: anywhere; }
+.order-workbench-context-panel pre,
+.order-workbench-timeline-description code,
+.order-workbench-resource-detail code { overflow-wrap: anywhere; }
 .order-workbench-context-panel h2 {
+  min-width: 0;
   margin: 0;
   font-size: var(--order-font-size-section);
+  overflow-wrap: anywhere;
 }
 .order-workbench-context-sections,
 .order-workbench-context-selected {
@@ -874,6 +882,7 @@
 
 .order-workbench-timeline-description {
   min-width: 0;
+  max-width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-1);
@@ -1026,6 +1035,7 @@
 .order-document-reviewed-paths code { overflow-wrap: anywhere; }
 .order-approval-decision {
   min-width: 0;
+  max-width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
   align-items: end;

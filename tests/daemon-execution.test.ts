@@ -1353,8 +1353,6 @@ describe("daemon control plane", () => {
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
       const exec = await import("./src/daemon/execution.ts");
-      const authority = await import("./src/daemon/authority.ts");
-      const sql = await import("./src/shell/sqlite.ts");
       const tasks = await coord.listExecutionTasks(runtime, work);
       const plan = await authority.signedPlanBytes(runtime, approval);
       sql.withTransaction(database, () => {
@@ -1486,7 +1484,6 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-orphan-candidate-");
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
-      const authority = await import("./src/daemon/authority.ts");
       const fs = await import("node:fs");
       const task = (await coord.listExecutionTasks(runtime, work))[0];
       const context = await authority.approvalContext(runtime, approval, task, "BUILDER");

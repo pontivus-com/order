@@ -1624,7 +1624,7 @@ export const approvalContext = async (
     : Object.fromEntries(projectAuthorityLayers.map(layer => [layer, baselineTree
       .filter(entry => entry.type === "blob" && (entry.mode === "100644" || entry.mode === "100755") &&
         manifest.authority[layer].some(pattern => repositoryPatternMatches(pattern, entry.repositoryPath)))
-      .map(entry => entry.repositoryPath)])) as ExpandedAuthoritySources;
+      .map(entry => entry.repositoryPath)])) as unknown as ExpandedAuthoritySources;
   const resolvedAuthority = resolveProjectAuthority(manifest, expanded,
     retainedOrder.map(artifact => artifact.orderSource!.ref));
   const authority = projectAuthorityForSources(resolvedAuthority, signedGov.map(artifact => artifact.repositoryPath));
