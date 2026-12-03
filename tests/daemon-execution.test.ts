@@ -23,6 +23,87 @@ import {
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
+  it("U2-C07.02 scheduler returns only positively proved invalid initial specification", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-initial-specification-");
+    const planPath = join(repository, "docs", "plan.md");
+    writeFileSync(planPath, fixturePlan.replace('"gateIds":["test"]', '"gateIds":["test","missing"]'));
+    runGit(repository, "add", "docs/plan.md");
+    runGit(repository, "commit", "--amend", "--no-edit");
+
+    // Materialize an exact historical signed package at the persistence boundary.
+    // Current Sign-off must reject it; this is not a successful Sign-off proof.
+    const seed = seedSignoffScript(repository, state);
+    const signoff = seed.indexOf("  const prepared = await coord.computeSignoffPackage(runtime, work);");
+    if (signoff < 0) throw new Error("fixture sign-off boundary missing");
+    const output = bunEval(seed.slice(0,signoff) + `
+      const fs = await import("node:fs");
+      const exec = await import("./src/daemon/execution.ts");
+      const core = await import("./src/core/execution.ts");
+      const canon = await import("./src/core/canonical.ts");
+      const beforeSignoff = JSON.stringify(coord.getWorkItem(runtime,work));
+      let rejectedSignoff = false;
+      try { await coord.computeSignoffPackage(runtime,work); }
+      catch(error) { rejectedSignoff = error.message.includes("unresolved gate: missing"); }
+      if (!rejectedSignoff || beforeSignoff !== JSON.stringify(coord.getWorkItem(runtime,work)))
+        throw new Error("current sign-off must reject invalid fixture specification");
+      const closure = await authority.rematerializeCommittedApprovalClosure(runtime,seedWorkItem,baseline,outputs.R3);
+      const existing = new Set(authority.listArtifacts(runtime,work).map(value=>value.id));
+      for (const artifact of [closure.plan,closure.r3,...closure.material]) {
+        if (!existing.has(artifact.id)) sql.storeArtifact(database,artifact);
+      }
+      for (const artifact of [closure.plan,...closure.material]) sql.storeArtifactDependency(database,closure.r3.id,artifact.id);
+      const approval = {
+        id:rt.newApprovalId(),workItemId:work,baselineCommit:baseline,sourceSha256:source.sha256,
+        packageHash:rt.sha256Text(canon.canonicalApprovalPackageJson({
+          workItemId:work,baselineCommit:baseline,sourceSha256:source.sha256,
+          plan:closure.plan,r3:closure.r3,materialArtifacts:closure.material
+        })),
+        planArtifactRefId:closure.plan.id,r3ArtifactRefId:closure.r3.id,approvedAt:timestamp,approvedBy:"historical fixture"
+      };
+      const taskBlock = core.parseSignedTaskBlockFromPlan(await repo.readCommittedFile(repositoryRoot,baseline,closure.plan.repositoryPath));
+      const [task] = core.materializeExecutionTasks(approval.id,taskBlock,[rt.newExecutionTaskId()]);
+      sql.withTransaction(database,()=>{
+        sql.storeApproval(database,approval);
+        sql.storeExecutionTask(database,task);
+        sql.updateWorkItemLifecycle(database,work,{stage:"EXECUTION",status:"ACTIVE",outcome:null});
+      });
+      await authority.verifyApprovalClosureBytes(runtime,approval);
+      const snapshot=()=>JSON.stringify({
+        owner:coord.getWorkItem(runtime,work),rows:sql.loadTaskStatesForApproval(database,approval.id),
+        runs:coord.listRuns(runtime,work),review:sql.loadCandidateReviewEvents(database,approval.id)
+      });
+      const before=snapshot();
+      const reject=async fn=>{try{await fn();return false;}catch(error){return authority.signedTaskSpecificationFailure(error);}};
+      const readRefused=await reject(()=>coord.observeExecutionTaskActionEligibility(runtime,work,task.id,"START",approval.id,null,0));
+      const manualRefused=await reject(()=>coord.startCurrentExecutionTask(runtime,work,task.id));
+      const manualAndReadUnchanged=snapshot()===before;
+      const sourcePath=repositoryRoot+"/"+source.path;
+      const bytes=fs.readFileSync(sourcePath);
+      fs.appendFileSync(sourcePath,"\\nExternal source drift.\\n");
+      const stale=await exec.startEligibleTask(runtime);
+      const staleUnchanged=stale===null&&snapshot()===before;
+      fs.writeFileSync(sourcePath,bytes);
+      const git=repositoryRoot+"/.git";
+      fs.renameSync(git,git+".hidden");
+      let missingUnchanged=false;
+      try { missingUnchanged=(await exec.startEligibleTask(runtime))===null&&snapshot()===before; }
+      finally { fs.renameSync(git+".hidden",git); }
+      const result=await exec.startEligibleTask(runtime);
+      const after=coord.getWorkItem(runtime,work);
+      const oldRows=sql.loadTaskStatesForApproval(database,approval.id);
+      const noRun=coord.listRuns(runtime,work).every(run=>run.executionTaskId===null);
+      const repeated=await exec.startEligibleTask(runtime);
+      console.log(JSON.stringify({rejectedSignoff,readRefused,manualRefused,manualAndReadUnchanged,staleUnchanged,missingUnchanged,
+        returned:result===null&&after.stage==="PLAN"&&after.status==="ACTIVE",
+        oldTaskBlocked:oldRows.length===1&&oldRows[0][0]===task.id&&oldRows[0][1]==="BLOCKED",
+        noRun,repeated:repeated===null&&coord.getWorkItem(runtime,work).stage==="PLAN"}));
+      database.close();
+    `);
+    expect(output).toEqual({rejectedSignoff:true,readRefused:true,manualRefused:true,manualAndReadUnchanged:true,
+      staleUnchanged:true,missingUnchanged:true,returned:true,oldTaskBlocked:true,noRun:true,repeated:true});
+  });
+
   it("U2-C07.01 exact Approval task membership preserves current and historical boundaries", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-approval-task-membership-");

@@ -1726,6 +1726,48 @@ export const verifyApprovalClosureBytes = async (
   return closure;
 };
 
+// All inputs to this check are already decoded canonical values. No repository
+// or evidence read belongs inside the specification-failure classification.
+const validateSignedTaskDefinition = (
+  task: Pick<ExecutionTask, "gateIds" | "concernIds" | "acceptanceRefs" | "authorityRefs" | "changeSurface" | "scope" | "exclusions">,
+  manifest: ProjectManifest,
+  closureArtifacts: readonly ArtifactRef[],
+): void => {
+  const materialPaths = new Set(
+    closureArtifacts.filter(artifact=>artifact.orderSource===undefined).map(artifact=>artifact.repositoryPath),
+  );
+  for (const gateId of task.gateIds) {
+    if (manifest.verification[gateId] === undefined) {
+      throw new TypeError(`signed task references unresolved gate: ${gateId}`);
+    }
+  }
+  for (const concernId of task.concernIds) {
+    if (manifest.concerns[concernId] === undefined) {
+      throw new TypeError(`signed task references unresolved concern: ${concernId}`);
+    }
+  }
+  const signedGateIds = new Set(task.gateIds);
+  for (const gateId of resolveConcernGateIds(manifest, task.concernIds)) {
+    if (!signedGateIds.has(gateId)) {
+      throw new TypeError(`signed task omits concern-required gate: ${gateId}`);
+    }
+  }
+  for (const authorityRef of [...task.acceptanceRefs, ...task.authorityRefs]) {
+    signedAuthorityMember(manifest,closureArtifacts,authorityRef);
+  }
+  for (const path of task.changeSurface) {
+    if (!task.scope.some((pattern) => repositoryPatternMatches(pattern, path))) {
+      throw new TypeError(`changeSurface path is outside signed scope: ${path}`);
+    }
+    if (task.exclusions.some((pattern) => repositoryPatternMatches(pattern, path))) {
+      throw new TypeError(`changeSurface path is excluded: ${path}`);
+    }
+    if (materialPaths.has(path)) {
+      throw new TypeError(`changeSurface mutates signed material authority: ${path}`);
+    }
+  }
+};
+
 export const validateTaskDefinitions = async (
   workItem: WorkItem,
   manifest: ProjectManifest,
@@ -1733,47 +1775,39 @@ export const validateTaskDefinitions = async (
   planBytes: Uint8Array,
 ): Promise<ReturnType<typeof parseSignedTaskBlockFromPlan>> => {
   await validateProjectManifestResolution(workItem.repositoryRoot, manifest);
-  const block = admitSignedTaskBlockForSchema(
-    workItem.schemaId,
-    parseSignedTaskBlockFromPlan(planBytes),
-  );
-  const materialPaths = new Set(
-    closureArtifacts.filter(artifact=>artifact.orderSource===undefined).map((artifact) => artifact.repositoryPath),
-  );
-
-  for (const task of block.tasks) {
-    for (const gateId of task.gateIds) {
-      if (manifest.verification[gateId] === undefined) {
-        throw new TypeError(`signed task references unresolved gate: ${gateId}`);
-      }
-    }
-    for (const concernId of task.concernIds) {
-      if (manifest.concerns[concernId] === undefined) {
-        throw new TypeError(`signed task references unresolved concern: ${concernId}`);
-      }
-    }
-    const signedGateIds = new Set(task.gateIds);
-    for (const gateId of resolveConcernGateIds(manifest, task.concernIds)) {
-      if (!signedGateIds.has(gateId)) {
-        throw new TypeError(`signed task omits concern-required gate: ${gateId}`);
-      }
-    }
-    for (const authorityRef of [...task.acceptanceRefs, ...task.authorityRefs]) {
-      signedAuthorityMember(manifest,closureArtifacts,authorityRef);
-    }
-    for (const path of task.changeSurface) {
-      if (!task.scope.some((pattern) => repositoryPatternMatches(pattern, path))) {
-        throw new TypeError(`changeSurface path is outside signed scope: ${path}`);
-      }
-      if (task.exclusions.some((pattern) => repositoryPatternMatches(pattern, path))) {
-        throw new TypeError(`changeSurface path is excluded: ${path}`);
-      }
-      if (materialPaths.has(path)) {
-        throw new TypeError(`changeSurface mutates signed material authority: ${path}`);
-      }
-    }
-  }
+  const block = admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(planBytes));
+  for (const task of block.tasks) validateSignedTaskDefinition(task, manifest, closureArtifacts);
   return block;
+};
+
+// A semantic failure is positive proof only after closure, PLAN and task
+// membership have been verified. Missing bytes or incoherent persisted state
+// escape as their actual prerequisite failures, never SPEC_INVALID.
+export const signedTaskSpecificationFailure = (error: unknown): boolean =>
+  error instanceof TypeError && "signedSpecificationInvalid" in error &&
+  error.signedSpecificationInvalid === true;
+
+const requireValidSignedTaskDefinition = (
+  task: ExecutionTask, manifest: ProjectManifest, signed: readonly ArtifactRef[],
+): void => {
+  try {
+    validateSignedTaskDefinition(task, manifest, signed);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw Object.assign(new TypeError(error.message, { cause: error }), { signedSpecificationInvalid: true });
+  }
+};
+
+export const verifyInitialSignedTaskSpecification = async (
+  runtime: CoordinatorRuntime, approval: Approval, task: ExecutionTask,
+): Promise<void> => {
+  const closure = await verifyApprovalClosureBytes(runtime, approval);
+  const tasks = await canonicalTasksForApproval(runtime, approval);
+  const member = tasks.find(value => value.id === task.id);
+  if (member === undefined || canonicalJson(member) !== canonicalJson(task))
+    throw new TypeError("initial specification task membership changed");
+  const { manifest, signed } = await signedManifestForClosure(runtime, approval, closure);
+  requireValidSignedTaskDefinition(member, manifest, signed);
 };
 
 export const approvalContext = async (
@@ -1789,7 +1823,12 @@ export const approvalContext = async (
   }
   const closure = await verifyApprovalClosureBytes(runtime, approval);
   const material = deduplicateArtifacts([closure.plan, ...closure.material]);
-  const { manifest } = await signedManifestForClosure(runtime, approval, closure);
+  const { manifest, signed } = await signedManifestForClosure(runtime, approval, closure);
+  const canonicalTasks = await canonicalTasksForApproval(runtime, approval);
+  const member = canonicalTasks.find(value => value.id === task.id);
+  if (member === undefined || canonicalJson({ ...member, state: task.state }) !== canonicalJson(task))
+    throw new TypeError("execution context task does not match signed membership");
+  requireValidSignedTaskDefinition(member, manifest, signed);
   const signedGov = material.filter((artifact) =>
     artifact.orderSource === undefined &&
     artifact.role === "GOVERNANCE" &&
@@ -1819,7 +1858,7 @@ export const approvalContext = async (
       .map(async artifact => stageArtifactAuthorityRefs(validated.workItem, manifest, resolvedAuthority, artifact,
         await readArtifactBytes(runtime.stateRoot, validated.workItem.repositoryRoot, artifact), false))),
     baselineTree,
-    tasks: await canonicalTasksForApproval(runtime, approval),
+    tasks: canonicalTasks,
   };
   const narrowedOrder = narrowRetainedOrderAuthority(
     runtime, retainedOrder, authority.inheritedDefaultRuleIds,
@@ -1851,12 +1890,11 @@ export const approvalContext = async (
         input.some(value => value.event.tag === "REPORT" && value.event.taskId !== task.id)) {
       throw new TypeError("QA context must bind the exact submitted task and trigger");
     }
-    const tasks = await canonicalTasksForApproval(runtime, approval);
     const runs = listRuns(runtime, approval.workItemId);
     const events = runs.flatMap(value => listRunEvents(runtime, value.id));
-    const rounds = reconstructCandidateRounds(approval, tasks, runs, events, history);
+    const rounds = reconstructCandidateRounds(approval, canonicalTasks, runs, events, history);
     const submission = input[0]!;
-    candidateFindingDispositions(history.filter(value => value.sequence <= submission.sequence), rounds, tasks, runs, events);
+    candidateFindingDispositions(history.filter(value => value.sequence <= submission.sequence), rounds, canonicalTasks, runs, events);
     const memberRound = history.findLast(value => value.sequence < submission.sequence &&
       (value.event.tag === "OPENED" || value.event.tag === "REVIEW_COMPLETED"));
     const member = memberRound === undefined ? undefined : rounds.get(memberRound.id)?.find(([id]) => id === task.id);
