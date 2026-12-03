@@ -400,6 +400,46 @@ describe("daemon control plane", () => {
     });
   });
 
+  it("U2-P06-RECOVERY-REFILL coalesces ready decision passes after sign-off and in-flight admission", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-refill-wake-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state, `
+        let calls = 0;
+        let releaseSecond;
+        const secondGate = new Promise(resolve => { releaseSecond = resolve; });
+        const readyTick = async () => {
+          calls += 1;
+          if (calls === 2) await secondGate;
+          return { result: "NO_WORK", executionTaskId: null, runId: null };
+        };
+        await coord.startCoordinatorScheduler(runtime, readyTick);
+      `)}
+      const waitFor = async (predicate) => {
+        for (let i = 0; i < 1000 && !predicate(); i++) await Bun.sleep(5);
+        if (!predicate()) throw new Error("coalesced scheduler pass did not converge");
+      };
+      await waitFor(() => calls === 2);
+      if (runtime.schedulerTimer !== null) throw new Error("second timer during active decision pass");
+      coord.requestCoalescedRefill(runtime);
+      coord.requestCoalescedRefill(runtime);
+      await Bun.sleep(10);
+      if (calls !== 2) throw new Error("overlapping readiness-aware decision pass");
+      releaseSecond();
+      await waitFor(() => calls === 3 && runtime.schedulerTimer !== null);
+      const admittedRuns = coord.listRuns(runtime, work).filter(run => run.executionTaskId !== null).length;
+      coord.pauseCoordinatorScheduler(runtime);
+      if (runtime.schedulerTimer !== null) throw new Error("paused scheduler retained a timer");
+      const paused = coord.requestCoalescedRefill(runtime);
+      await coord.startCoordinatorScheduler(runtime, readyTick);
+      await coord.stopCoordinatorScheduler(runtime);
+      console.log(JSON.stringify({ calls, admittedRuns, paused, stopped: runtime.schedulerStopped,
+        timerCleared: runtime.schedulerTimer === null }));
+      database.close();
+    `) as { calls: number; admittedRuns: number; paused: boolean; stopped: boolean; timerCleared: boolean };
+    expect(output).toEqual({ calls: 4, admittedRuns: 0, paused: false, stopped: true, timerCleared: true });
+  });
+
   it("refills the four-slot execution capacity on a later tick", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-capacity-refill-");

@@ -76,6 +76,7 @@ import {
 import {
   listCurrentLifecycleArtifacts,
   reconcileSources,
+  requestCoalescedRefill,
   runCoordinatorTick,
   startCoordinatorScheduler,
   stopCoordinatorScheduler,
@@ -1064,9 +1065,7 @@ export const resumeSchedulerForReadiness = async (
 ): Promise<void> => {
   const runtime = owner.current;
   const tick = () => runReadyCoordinatorTick(owner);
-  if (runtime.schedulerStopped) {
-    await startCoordinatorScheduler(runtime, tick);
-  } else if (runtime.schedulerTimer === null && !runtime.tickActive) {
+  if (!requestCoalescedRefill(runtime) && !runtime.tickActive) {
     await startCoordinatorScheduler(runtime, tick);
   }
 };

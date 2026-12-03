@@ -117,6 +117,7 @@ import {
   signOffWorkItem,
   startCurrentExecutionTask,
   startStageRun,
+  pauseCoordinatorScheduler,
   stopCoordinatorScheduler,
   submitRunInput,
   observeExecutionTaskActionEligibility,
@@ -574,10 +575,7 @@ const pauseSchedulerForOpenCodeAccountMutation = (
       "OpenCode account mutation is blocked while coordinator work is being admitted",
     );
   }
-  if (runtime.schedulerTimer !== null) {
-    clearTimeout(runtime.schedulerTimer);
-    runtime.schedulerTimer = null;
-  }
+  pauseCoordinatorScheduler(runtime);
   return runtime;
 };
 

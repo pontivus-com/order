@@ -114,7 +114,7 @@ import {
   reconcileWorkItemAuthority,
   signoffPackageForWorkItem,
   observeSignoffPackageArtifacts,
-  signOffWorkItem,
+  signOffWorkItem as commitSignOffWorkItem,
   signedPlanBytes,
   staleAuthorityOwnerForFailure,
 } from "./authority.ts";
@@ -280,6 +280,9 @@ export const recordCandidateReviewDecision = (
     renderRequiredQaEvidence(runtime,candidateSubmissionEvents(approvalId,[...proof.history,event],event.id));
   }
   return commit(event);
+}).then(event => {
+  if (event.event.tag === "SUBMIT") requestCoalescedRefill(runtime);
+  return event;
 });
 
 export const prepareAcceptanceTestCopy = (
@@ -332,33 +335,77 @@ const continuationForLiveRunningTask = async (
   }
 };
 
-const continuationWake = new WeakMap<CoordinatorRuntime, {
-  timer: ReturnType<typeof setTimeout> | null;
+type CoordinatorWake = {
+  readonly tick: CoordinatorTick;
   pending: boolean;
-}>();
+  immediateScheduled: boolean;
+  paused: boolean;
+  inFlight: Promise<TickResult> | null;
+};
 
-const requestCoalescedRefill = (runtime: CoordinatorRuntime): void => {
-  if (runtime.schedulerStopped || runtime.schedulerTimer === null) return;
-  const state = continuationWake.get(runtime) ?? { timer: null, pending: false };
-  state.pending = true;
-  continuationWake.set(runtime, state);
-  if (state.timer !== null) return;
-  const wake = () => {
-    state.timer = null;
-    if (runtime.schedulerStopped) {
-      state.pending = false;
-      return;
-    }
-    if (runtime.tickActive) {
-      state.timer = setTimeout(wake, 0);
-      return;
-    }
+const continuationWake = new WeakMap<CoordinatorRuntime, CoordinatorWake>();
+
+const clearCoordinatorTimer = (runtime: CoordinatorRuntime): void => {
+  if (runtime.schedulerTimer !== null) {
+    clearTimeout(runtime.schedulerTimer);
+    runtime.schedulerTimer = null;
+  }
+};
+
+const scheduleCoordinatorWake = (runtime: CoordinatorRuntime): void => {
+  const state = continuationWake.get(runtime);
+  if (state === undefined || state.paused || runtime.schedulerStopped ||
+      runtime.tickActive || state.inFlight !== null) return;
+  if (runtime.schedulerTimer !== null) {
+    if (!state.pending || state.immediateScheduled) return;
+    clearCoordinatorTimer(runtime);
+  }
+  const immediate = state.pending;
+  state.immediateScheduled = immediate;
+  const timer = setTimeout(() => {
+    if (runtime.schedulerTimer !== timer || continuationWake.get(runtime) !== state) return;
+    runtime.schedulerTimer = null;
+    state.immediateScheduled = false;
+    if (runtime.schedulerStopped || state.paused) return;
+    // The exact tick owner schedules after releasing its admission exclusion.
+    // Leave a pending refill intact rather than polling a competing tick.
+    if (runtime.tickActive || state.inFlight !== null) return;
     state.pending = false;
-    void runCoordinatorTick(runtime).catch((error: unknown) => {
-      console.error("Order coalesced execution refill failed", error);
+    const pass = Promise.resolve().then(() => state.tick());
+    state.inFlight = pass;
+    void pass.catch(error => {
+      console.error("Order coordinator decision pass failed", error);
+    }).finally(() => {
+      state.inFlight = null;
+      if (continuationWake.get(runtime) === state) scheduleCoordinatorWake(runtime);
     });
-  };
-  state.timer = setTimeout(wake, 0);
+  }, immediate ? 0 : schedulerIntervalMillis);
+  runtime.schedulerTimer = timer;
+};
+
+export const requestCoalescedRefill = (runtime: CoordinatorRuntime): boolean => {
+  const state = continuationWake.get(runtime);
+  if (state === undefined || runtime.schedulerStopped) return false;
+  state.pending = true;
+  if (state.paused) return false;
+  scheduleCoordinatorWake(runtime);
+  return true;
+};
+
+const releaseCoordinatorDecision = (runtime: CoordinatorRuntime): void => {
+  runtime.tickActive = false;
+  scheduleCoordinatorWake(runtime);
+};
+
+export const pauseCoordinatorScheduler = (runtime: CoordinatorRuntime): void => {
+  const state = continuationWake.get(runtime);
+  if (runtime.tickActive || state?.inFlight != null)
+    throw new TypeError("TICK_ALREADY_ACTIVE");
+  if (state !== undefined) {
+    state.paused = true;
+    state.immediateScheduled = false;
+  }
+  clearCoordinatorTimer(runtime);
 };
 
 const driveExecutionTask = async (
@@ -502,7 +549,7 @@ export const runCoordinatorTick = async (
       ? { result: "NO_WORK", executionTaskId: null, runId: null }
       : { result: "STARTED", ...dispatched };
   } finally {
-    runtime.tickActive = false;
+    releaseCoordinatorDecision(runtime);
   }
 };
 
@@ -527,7 +574,7 @@ const startCurrentExecutionTaskUnlocked = async (
     );
     return started.run;
   } finally {
-    runtime.tickActive = false;
+    releaseCoordinatorDecision(runtime);
   }
 };
 
@@ -766,7 +813,7 @@ const resumeExecutionWorkItemUnlocked = async (
     if (result.next!==null) trackExecutionDrive(runtime,task.id,[workItem.repositoryRoot],result.next);
     return result.item;
   } finally {
-    runtime.tickActive=false;
+    releaseCoordinatorDecision(runtime);
   }
 };
 
@@ -1085,15 +1132,13 @@ export const armScheduler = (
   runtime: CoordinatorRuntime,
   tick: CoordinatorTick = defaultCoordinatorTick(runtime),
 ): void => {
-  if (runtime.schedulerStopped || runtime.schedulerTimer !== null) return;
-  runtime.schedulerTimer = setTimeout(() => {
-    runtime.schedulerTimer = null;
-    if (runtime.schedulerStopped) return;
-    const run = runtime.tickActive
-      ? Promise.resolve()
-      : tick().then(() => undefined, () => undefined);
-    void run.finally(() => armScheduler(runtime, tick));
-  }, schedulerIntervalMillis);
+  if (runtime.schedulerStopped) return;
+  if (!continuationWake.has(runtime)) {
+    continuationWake.set(runtime, {
+      tick, pending: false, immediateScheduled: false, paused: false, inFlight: null,
+    });
+  }
+  scheduleCoordinatorWake(runtime);
 };
 
 export const startCoordinatorScheduler = async (
@@ -1102,21 +1147,41 @@ export const startCoordinatorScheduler = async (
   initialTick: CoordinatorTick = tick,
 ): Promise<void> => {
   requireRuntimeInfrastructureSound(runtime);
+  const previous = continuationWake.get(runtime);
+  if (runtime.tickActive || previous?.inFlight != null) throw new TypeError("TICK_ALREADY_ACTIVE");
+  clearCoordinatorTimer(runtime);
   runtime.schedulerStopped = false;
-  await initialTick();
-  armScheduler(runtime, tick);
+  const state: CoordinatorWake = {
+    tick, pending: false, immediateScheduled: false, paused: false, inFlight: null,
+  };
+  continuationWake.set(runtime, state);
+  const initial = Promise.resolve().then(initialTick);
+  state.inFlight = initial;
+  try {
+    await initial;
+  } catch (error) {
+    if (continuationWake.get(runtime) === state) continuationWake.delete(runtime);
+    throw error;
+  } finally {
+    state.inFlight = null;
+  }
+  if (continuationWake.get(runtime) === state) armScheduler(runtime, tick);
 };
 
 export const stopCoordinatorScheduler = async (
   runtime: CoordinatorRuntime,
 ): Promise<void> => {
   runtime.schedulerStopped = true;
-  if (runtime.schedulerTimer !== null) {
-    clearTimeout(runtime.schedulerTimer);
-    runtime.schedulerTimer = null;
+  const state = continuationWake.get(runtime);
+  if (state !== undefined) {
+    state.paused = true;
+    state.pending = false;
   }
+  clearCoordinatorTimer(runtime);
   try {
+    await state?.inFlight?.catch(() => undefined);
     while (runtime.tickActive) await Bun.sleep(10);
+    continuationWake.delete(runtime);
     for (const controller of runtime.executionGateAborts.values()) controller.abort();
     const stops = await Promise.allSettled(
       [...runtime.activeProviders.keys()].map(runId => stopActiveProvider(runtime, runId)),
@@ -1242,8 +1307,18 @@ export {
   reconcileWorkItemAuthority,
   signoffPackageForWorkItem,
   observeSignoffPackageArtifacts,
-  signOffWorkItem,
 } from "./authority.ts";
+
+export const signOffWorkItem = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  expectedPackageHash: Sha256,
+  approvedBy: string,
+): Promise<Approval> => {
+  const approval = await commitSignOffWorkItem(runtime, workItemId, expectedPackageHash, approvedBy);
+  requestCoalescedRefill(runtime);
+  return approval;
+};
 export {
   adoptArtifactProposal,
   readArtifactProposalTarget,
