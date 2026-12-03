@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   selected:
-    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Run exact Order U2-P06-EXECUTION-POLICY for ec60b42d1cbc6324ea64185dd466a2af8196dbb2'
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Retry exact Order U2-P06-EXECUTION-POLICY for ec60b42d1cbc6324ea64185dd466a2af8196dbb2'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node node_modules/vitest/vitest.mjs run tests/core.test.ts -t '^functional lifecycle and execution policy U2-P06-EXECUTION-POLICY$' --reporter=json --outputFile="${RUNNER_TEMP}/order-selected.json"
+          node node_modules/vitest/vitest.mjs run tests/core.test.ts -t '(?:^| )U2-P06-EXECUTION-POLICY$' --reporter=json --outputFile="${RUNNER_TEMP}/order-selected.json"
           node -e 'const r=require(process.argv[1]);const a=r.testResults.flatMap(t=>t.assertionResults);const ran=a.filter(t=>!["pending","skipped","todo","disabled"].includes(t.status));if(ran.length!==1||ran[0].status!=="passed"||ran[0].fullName!==process.argv[2])throw Error("incorrect exact case selection");console.log(ran[0].fullName+": PASS");' "${RUNNER_TEMP}/order-selected.json" 'functional lifecycle and execution policy U2-P06-EXECUTION-POLICY'
       - name: Retain exact case report
         if: always()
