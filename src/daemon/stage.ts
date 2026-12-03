@@ -1153,6 +1153,16 @@ export const runStageTurn = async (
         });
         return createInvocationEvidenceSink(runtime, run, triggeringEventId, binding, selectedModel);
       })(),
+      () => {
+        const current = getRun(runtime, run.id);
+        const owner = getWorkItem(runtime, workItem.id);
+        if (runtime.schedulerStopped || current.status !== "RUNNING" ||
+            owner.stage !== runStage || owner.status !== "ACTIVE" ||
+            current.providerSessionId !== active.sessionId ||
+            runtime.activeProviders.get(run.id) !== active || runtime.activeProviderDrains.has(run.id)) {
+          throw new TypeError("stage transport owner retired");
+        }
+      },
     );
     const [, currentAuthority] = await resolveCurrentStageAuthority(
       workItem,

@@ -1438,12 +1438,10 @@ const promptWithReconciliation = async (
   kind: "PRODUCTIVE" | "FORMAT_REPAIR",
   onCapture?: ProviderInvocationCapture,
   selectedModel?: SelectedInstructionModel,
-  beforeSubmission?: () => void | Promise<void>,
+  beforeSubmission?: () => void,
 ): Promise<void> => {
-  // This check is deliberately before PREPARED capture: an owner that has
-  // already been retired must not leave provider evidence for a request that
-  // was never lawfully offered.
-  await beforeSubmission?.();
+  // Check before evidence capture and again synchronously before transport.
+  beforeSubmission?.();
   if (onCapture !== undefined) {
     await onCapture({
       phase: "PREPARED", promptId, kind, providerSessionId: sessionID, text,
@@ -1451,20 +1449,22 @@ const promptWithReconciliation = async (
       modelOrigin: selectedModel?.modelOrigin,
     });
   }
+  beforeSubmission?.();
   try {
-    await beforeSubmission?.();
     await client.session.prompt({ sessionID, id: promptId, text });
   } catch {
     try {
-      await beforeSubmission?.();
+      beforeSubmission?.();
       await client.session.prompt({ sessionID, id: promptId, text });
     } catch (error) {
-      if (isProviderTurnFailure(error)) throw error;
+      // The first attempt was sent but its outcome is unproved. Retain that
+      // evidence even if retirement now forbids the deterministic resend.
       if (onCapture !== undefined) await onCapture({
         phase: "UNCONFIRMED", promptId,
         model: selectedModel?.model,
         modelOrigin: selectedModel?.modelOrigin,
       });
+      if (isProviderTurnFailure(error)) throw error;
       throw providerTurnFailure("TRANSPORT_ERROR", "ADMISSION", error);
     }
   }
@@ -1748,7 +1748,7 @@ const runPromptToText = async (
   kind: "PRODUCTIVE" | "FORMAT_REPAIR" = "PRODUCTIVE",
   onCapture?: ProviderInvocationCapture,
   selectedModel?: SelectedInstructionModel,
-  beforeSubmission?: () => void | Promise<void>,
+  beforeSubmission?: () => void,
 ): Promise<string> => {
   let before: SessionInfo;
   try {
@@ -1857,6 +1857,7 @@ export const runOpenCodeTurn = async (
   ) => void | Promise<void>,
   onActivity: AgentActivitySink = () => undefined,
   onCapture?: ProviderInvocationCapture,
+  assertAdmittedOwner?: () => void,
 ): Promise<readonly RunEventPayload[]> => {
   const requiredPermissions = openCodePermissionRules(role, task, referenceRoots);
   const promptId = openCodePromptId(run, triggeringRunEventId);
@@ -1868,6 +1869,14 @@ export const runOpenCodeTurn = async (
   // server-model binding; a present-but-unreadable selection fails closed.
   const retainedModel = requireSelectedInstructionModel(selectedModel);
   const admittedModel = retainedModel === null ? server.model : retainedModel.model;
+  const assertOwner = (): void => {
+    assertTransportOwner(server, sessionID, admittedModel);
+    try {
+      assertAdmittedOwner?.();
+    } catch (error) {
+      throw providerTurnFailure("FAILED", "ADMISSION", error);
+    }
+  };
 
   let events: readonly RunEventPayload[] | null = null;
   let failure: ProviderTurnFailure | null = null;
@@ -1884,7 +1893,7 @@ export const runOpenCodeTurn = async (
       throw providerTurnFailure("FAILED", "ADMISSION", new TypeError("OpenCode session has no matching admitted permissions"));
     }
     const productivePermissions = binding.permissions;
-    assertTransportOwner(server, sessionID, admittedModel);
+    assertOwner();
     try {
       const observed = await server.client.mcp.list({ location: { directory: server.workspace } },
         { signal: AbortSignal.timeout(startupTimeoutMillis) });
@@ -1903,6 +1912,7 @@ export const runOpenCodeTurn = async (
           admittedModel,
           Date.now() + startupTimeoutMillis,
         );
+        assertOwner();
         await server.client.session.switchModel(
           { sessionID, model: admittedModel },
           { signal: AbortSignal.timeout(startupTimeoutMillis) },
@@ -1924,7 +1934,7 @@ export const runOpenCodeTurn = async (
       "PRODUCTIVE",
       onCapture,
       retainedModel ?? undefined,
-      () => assertTransportOwner(server, sessionID, admittedModel),
+      assertOwner,
     );
 
     try {
@@ -1933,12 +1943,13 @@ export const runOpenCodeTurn = async (
       formatRepairAttempted = true;
       formatRepairSucceeded = false;
       try {
+        assertOwner();
         await server.client.session.update({
           sessionID,
           permissions: [denyAllRule()],
         });
         requireSessionBinding(await server.client.session.get({sessionID}), admittedModel, [denyAllRule()]);
-        assertTransportOwner(server, sessionID, admittedModel);
+        assertOwner();
       } catch (error) {
         throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
       }
@@ -1953,7 +1964,7 @@ export const runOpenCodeTurn = async (
         "FORMAT_REPAIR",
         onCapture,
         retainedModel ?? undefined,
-        () => assertTransportOwner(server, sessionID, admittedModel),
+        assertOwner,
       ).catch((error: unknown) => {
         if (isProviderTurnFailure(error)) {
           throw providerTurnFailure(
@@ -1966,7 +1977,7 @@ export const runOpenCodeTurn = async (
       });
 
       try {
-        assertTransportOwner(server, sessionID, admittedModel);
+        assertOwner();
         await server.client.session.update({
           sessionID,
           permissions: productivePermissions,
@@ -1991,6 +2002,7 @@ export const runOpenCodeTurn = async (
         new TypeError("OpenCode provider turn produced no canonical events"),
       );
     }
+    assertOwner();
     try {
       events = validateProviderAdmission(role, events);
     } catch (error) {

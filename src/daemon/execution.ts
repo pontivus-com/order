@@ -229,8 +229,7 @@ const boundMethodForExecutionRun = (
   context: ResolvedContext,
 ): InstructionMethod | null => {
   if (!hasInstructionBinding(runtime, run)) return null;
-  const approval = currentApprovalForWorkItem(runtime, workItem.id);
-  return resolveBoundInstructionMethod(runtime, run, approval?.id ?? null, {
+  return resolveBoundInstructionMethod(runtime, run, task.approvalId, {
     kind: workItemKindForSchema(workItem.schemaId),
     stage: "EXECUTION",
     role: run.role as Exclude<RunRole, "STAGE">,
@@ -612,6 +611,15 @@ export const startProviderForExecutionRun = async (
   return active;
 };
 
+const assertExecutionTransportOwner = (
+  runtime: CoordinatorRuntime, run: Run, approvalId: ApprovalId, active: ActiveProvider,
+): void => {
+  if (runtime.schedulerStopped || !runAcceptsFinalization(runtime, run.id, approvalId) ||
+      runtime.activeProviders.get(run.id) !== active || runtime.activeProviderDrains.has(run.id)) {
+    throw new TypeError("execution transport owner retired");
+  }
+};
+
 export const executeMutatingRun = async (
   runtime: CoordinatorRuntime,
   run: Run,
@@ -707,10 +715,7 @@ export const executeMutatingRun = async (
         task,
         runtime.config.referenceRoots,
         prompt,
-        resolveRetainedModelForRun(runtime, run, currentApprovalForWorkItem(runtime, workItem.id)?.id ?? null, {
-          kind: workItemKindForSchema(workItem.schemaId), stage: "EXECUTION",
-          role: run.role as Exclude<RunRole, "STAGE">, qa: context.qa !== undefined,
-        }),
+        retainedModelForExecutionTurn(runtime, run, workItem, approval.id, context),
         (record, stderr) => {
           diagnosticEvidence = recordProviderDiagnostics(
             runtime,
@@ -728,6 +733,7 @@ export const executeMutatingRun = async (
           return createInvocationEvidenceSink(
             runtime, run, triggeringEvent.id, binding, selectedModel);
         })(),
+        () => assertExecutionTransportOwner(runtime, run, approval.id, active),
       );
 
       const checkpointRequest = builderCheckpointRequestForTurn(run.role, payloads);
@@ -1043,10 +1049,7 @@ export const executeReviewerRun = async (
       task,
       runtime.config.referenceRoots,
       prompt,
-      resolveRetainedModelForRun(runtime, run, currentApprovalForWorkItem(runtime, workItem.id)?.id ?? null, {
-          kind: workItemKindForSchema(workItem.schemaId), stage: "EXECUTION",
-          role: run.role as Exclude<RunRole, "STAGE">, qa: context.qa !== undefined,
-        }),
+      retainedModelForExecutionTurn(runtime, run, workItem, approval.id, context),
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(
           runtime,
@@ -1063,6 +1066,7 @@ export const executeReviewerRun = async (
           runtime, run, workItem, approval.id, context);
         return createInvocationEvidenceSink(runtime, run, v3.id, binding, selectedModel);
       })(),
+      () => assertExecutionTransportOwner(runtime, run, approval.id, active),
     );
     const submission = context.qa?.events[0];
     const submitted = submission?.event.tag === "SUBMIT" ? submission.event.findingIds : null;

@@ -1144,6 +1144,58 @@ describe("OpenCode shell", () => {
     expect(existsSync(promptRecordPath)).toBe(false);
   });
 
+  it("U2-P06-TRANSPORT-FENCE", () => {
+    const workspace = tempDir("order-opencode-prepared-retirement-");
+    const state = tempDir("order-opencode-prepared-retirement-state-");
+    const promptRecordPath = join(workspace, "prompt-record.json");
+    writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
+    const binary = createFakeOpenCode(workspace, {
+      promptRecordPath,
+      accountConnections: [{
+        type: "credential", id: "cred_transport", label: "transport@example.com", method: "oauth",
+      }],
+    });
+    const output = bunEval(`
+      const o = await import("./src/shell/opencode.ts");
+      const runtime = await import("./src/shell/runtime.ts");
+      const repository = await import("./src/shell/repository.ts");
+      const admission = await o.admitProductiveOpenCode(
+        ${JSON.stringify(state)}, ${JSON.stringify(workspace)},
+        { providerID: "opencode", id: "glm-5.3-flash-free" }, process.env, "STAGE", null,
+        [{ authorityLayer: "P1", repositoryPath: "AGENTS.md",
+          sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
+        [],
+      );
+      let owned = true;
+      const captures = [];
+      let diagnostic = null;
+      let failure = null;
+      try {
+        await o.runOpenCodeTurn(
+          admission.server, admission.sessionId,
+          { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
+          "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
+          "Return the canonical event array.", null, value => { diagnostic = value; }, undefined,
+          async event => {
+            captures.push(event.phase);
+            if (event.phase === "PREPARED") { await Promise.resolve(); owned = false; }
+          },
+          () => { if (!owned) throw new TypeError("owner retired during PREPARED"); },
+        );
+      } catch (error) { failure = String(error); }
+      finally { await o.stopOpenCodeServer(admission.server); }
+      console.log(JSON.stringify({ captures, diagnostic, failure }));
+    `, providerEnvironment(binary)) as {
+      captures: string[];
+      diagnostic: { outcome: string; failurePhase: string; formatRepairAttempted: boolean } | null;
+      failure: string | null;
+    };
+    expect(output.captures).toEqual(["PREPARED"]);
+    expect(output.failure).toContain("owner retired during PREPARED");
+    expect(output.diagnostic).toMatchObject({ outcome: "FAILED", failurePhase: "ADMISSION", formatRepairAttempted: false });
+    expect(existsSync(promptRecordPath)).toBe(false);
+  });
+
   it("uses exactly one deny-all format repair and restores productive permissions", () => {
     const workspace = tempDir("order-opencode-repair-");
     const state = tempDir("order-opencode-repair-state-");
