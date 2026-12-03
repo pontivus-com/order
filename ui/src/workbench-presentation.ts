@@ -986,6 +986,10 @@ export const resolveWorkflowMaterial = (
     ) {
       return { kind: "STAGE_RUN", runId: ownerRun.id };
     }
+    const proposal = input.pendingProposal ?? null;
+    if (proposal !== null && ownerRun?.id === proposal.runId) {
+      return { kind: "PROPOSAL", runId: proposal.runId, eventId: proposal.eventId };
+    }
     if (
       ownerRun !== null &&
       input.stageInteraction !== null &&

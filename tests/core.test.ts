@@ -1873,6 +1873,12 @@ describe("functional lifecycle and execution policy", () => {
 
   it("requires resolved blocker and current approval before execution resume", () => {
     expect(executionResumeIsAllowed({
+      workItemStatus: "ACTIVE",
+      taskState: "BLOCKED",
+      approvalCurrent: true,
+      blockerResolved: true,
+    })).toBe(true);
+    expect(executionResumeIsAllowed({
       workItemStatus: "BLOCKED",
       taskState: "BLOCKED",
       approvalCurrent: true,

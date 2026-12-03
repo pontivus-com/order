@@ -583,6 +583,17 @@ describe("workflow presentation policy", () => {
   });
 
   it("resolves Readiness, Approval, Implementation and Complete without generic modes", () => {
+    const pending = stageRun("R3", "RUNNING", 1, uuidB);
+    const proposal = {runId:pending.id,eventId:`event_${uuidC}` as const};
+    expect(resolveFixtureMaterial({
+      reachedStages: reachedAll,
+      workItem: workItem("R3"),
+      selectedStep: "R3",
+      runs: [pending],
+      artifacts: [],
+      stageInteraction: {tag:"OPEN"},
+      pendingProposal: proposal,
+    })).toEqual({kind:"PROPOSAL",...proposal});
     const blocked = stageRun("R3", "BLOCKED", 1, uuidB);
     expect(resolveFixtureMaterial({
       reachedStages: reachedAll,

@@ -1424,27 +1424,16 @@ export const deriveObservationCoherence = (
     }
   }
 
-  for (const task of tasks) {
-    if (
-      task.state === "RUNNING" &&
-      !ownedRuns.some((run) => run.executionTaskId === task.id && active(run))
-    ) {
-      return "CONVERGING";
-    }
-    if (
-      task.state === "BLOCKED" &&
-      workItem.stage === "EXECUTION" &&
-      workItem.status === "ACTIVE"
-    ) {
-      return "CONVERGING";
-    }
+  const taskStates = deriveExecutionTaskStates(tasks, ownedRuns);
+  for (const state of taskStates) {
+    if (state.tag === "RUNNING_BETWEEN_ROLES" && state.latestRunId === null) return "CONVERGING";
   }
-  if (
-    workItem.stage === "EXECUTION" &&
-    workItem.status === "BLOCKED" &&
-    !tasks.some((task) => task.state === "BLOCKED")
-  ) {
-    return "CONVERGING";
+  if (workItem.stage === "EXECUTION") {
+    const blocked = taskStates.some(state => state.tag === "BLOCKED");
+    const progressing = taskStates.some(state => state.tag === "RUNNING_WITH_ACTIVE_RUN" ||
+      state.tag === "RUNNING_BETWEEN_ROLES" || state.tag === "ELIGIBLE_TODO");
+    if ((workItem.status === "BLOCKED" && (!blocked || progressing)) ||
+        (workItem.status === "ACTIVE" && blocked && !progressing)) return "CONVERGING";
   }
 
   return "COHERENT";

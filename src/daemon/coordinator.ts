@@ -642,9 +642,9 @@ const resumeExecutionWorkItemUnlocked = async (
   executionTaskId: ExecutionTaskId,
   expected?: Readonly<{ approvalId: Approval["id"]; runId: RunId }>,
 ): Promise<WorkItem> => {
-  // EXECUTION / BLOCKED never infers a task from ordering: identity must be
+  // Execution recovery never infers a task from ordering: identity must be
   // exact, current and actually blocked. Siblings remain independently owned.
-  if (activeRunForTask(runtime, workItem.id, executionTaskId)) {
+  if (activeRunForTask(runtime, workItem.id, executionTaskId) || runtime.executionDrives.has(executionTaskId)) {
     throw new TypeError("selected execution task has an active Run");
   }
   const approval = currentApprovalForWorkItem(runtime, workItem.id);
@@ -684,7 +684,7 @@ const resumeExecutionWorkItemUnlocked = async (
 
   return withTransaction(runtime.database, () => {
     const current = getWorkItem(runtime, workItem.id);
-    if (activeRunForTask(runtime, current.id, task.id)) {
+    if (activeRunForTask(runtime, current.id, task.id) || runtime.executionDrives.has(task.id)) {
       throw new TypeError("selected execution task became active before Resume commit");
     }
     if (currentApprovalForWorkItem(runtime, current.id)?.id !== approval.id) {
@@ -693,9 +693,13 @@ const resumeExecutionWorkItemUnlocked = async (
     if (expected !== undefined && latestRunForTask(runtime, task.id)?.id !== expected.runId) {
       throw new TypeError("execution Resume predecessor changed before commit");
     }
-    const transition = transitionWorkItem(current, {
-      tag: "RESUME_CURRENT_OWNER",
-    });
+    if (current.stage !== "EXECUTION" ||
+        !loadTaskStatesForApproval(runtime.database, approval.id).some(([id,state]) => id === task.id && state === "BLOCKED") ||
+        (current.status !== "ACTIVE" && current.status !== "BLOCKED")) {
+      throw new TypeError("selected execution task or owner changed before Resume commit");
+    }
+    const transition = current.status === "BLOCKED"
+      ? transitionWorkItem(current, { tag: "RESUME_CURRENT_OWNER" }) : null;
     const history = loadCandidateReviewEvents(runtime.database, approval.id);
     const runs = listRuns(runtime, current.id);
     const last = runs
@@ -709,7 +713,7 @@ const resumeExecutionWorkItemUnlocked = async (
         history,
       ) !== null;
     markTaskState(runtime, task.id, qa ? "RUNNING" : "TODO");
-    updateWorkItemLifecycle(runtime.database, current.id, transition);
+    if (transition !== null) updateWorkItemLifecycle(runtime.database, current.id, transition);
     return getWorkItem(runtime, current.id);
   });
 };
@@ -724,11 +728,8 @@ const resumeWorkItemUnlocked = async (
   const workItem = stored.stage === "EXECUTION"
     ? stored
     : (await revalidateWorkItemSource(runtime, workItemId)).workItem;
-  if (workItem.status !== "BLOCKED") {
-    throw new TypeError("WorkItem is not blocked");
-  }
-
   if (workItem.stage !== "EXECUTION") {
+    if (workItem.status !== "BLOCKED") throw new TypeError("WorkItem is not blocked");
     if (executionTaskId !== undefined) {
       throw new TypeError("non-execution Resume cannot select an execution task");
     }
@@ -827,7 +828,9 @@ const assertExecutionTaskActionEligibility = async (
       }
       break;
     case "RESUME":
-      if (!executionResumeIsAllowed({
+      if (latestRun === null || active || runtime.executionDrives.has(task.id) ||
+          runtime.activeProviderDrains.has(latestRun.id) || runtime.executionGateAborts.has(latestRun.id) ||
+          !executionResumeIsAllowed({
         workItemStatus: workItem.status,
         taskState: task.state,
         approvalCurrent: true,
@@ -960,7 +963,7 @@ export const observeExecutionTaskActionEligibility = async (
   const latestRun = latestRunForTask(runtime, task.id);
   const latestRunEvents = latestRun === null ? [] : listRunEvents(runtime, latestRun.id);
   const latestSequence = latestRunEvents.at(-1)?.sequence ?? 0;
-  if (latestRun?.id !== expectedRunId || latestSequence !== expectedRunEventSequence) {
+  if ((latestRun?.id ?? null) !== expectedRunId || latestSequence !== expectedRunEventSequence) {
     throw new TypeError("action eligibility Run predecessor is stale");
   }
   if (!(await currentMaterialFresh(runtime, approval))) {

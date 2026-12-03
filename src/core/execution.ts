@@ -367,7 +367,7 @@ export const executionResumeIsAllowed = (input: Readonly<{
   approvalCurrent: boolean;
   blockerResolved: boolean;
 }>): boolean =>
-  input.workItemStatus === "BLOCKED" &&
+  (input.workItemStatus === "BLOCKED" || input.workItemStatus === "ACTIVE") &&
   input.taskState === "BLOCKED" &&
   input.approvalCurrent &&
   input.blockerResolved;

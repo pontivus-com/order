@@ -23,7 +23,6 @@ import {
   ExpectedHashMarkdownWriteSchema,
   ExpectedHashWorkItemBodyWriteSchema,
   ExpectedHashWriteResultSchema,
-  ExecutionTaskIdSchema,
   ExecutionTaskSchema,
   ActivateOpenCodeAccountSchema,
   InstallationReadinessSchema,
@@ -39,6 +38,8 @@ import {
   SetWorkItemArchivedSchema,
   OrderHttpErrorSchema,
   ReconcileWorkItemAuthoritySchema,
+  ResumeWorkItemSchema,
+  StartWorkItemRunSchema,
   RunEventSchema,
   ProjectManifestSchema,
   RunSchema,
@@ -80,6 +81,7 @@ import {
   type OrderConfigState,
   type OrderHttpError,
   type ReconcileWorkItemAuthority,
+  type StartWorkItemRun,
   type RemoveOpenCodeAccount,
   type RenameOpenCodeAccount,
   type StartOpenCodeAccountLogin,
@@ -417,10 +419,11 @@ export const listRunEvents = async (
 
 export const startInteractiveRun = async (
   workItemId: WorkItemId,
+  command: StartWorkItemRun = { mode: "INTERACTIVE" },
 ): Promise<Run> =>
   RunSchema.parse(await json(
     `/api/work-items/${encodeURIComponent(workItemId)}/runs`,
-    mutation("POST", { mode: "INTERACTIVE" }),
+    mutation("POST", StartWorkItemRunSchema.parse(command)),
   ));
 
 export const submitRunInput = async (
@@ -452,12 +455,14 @@ export const resumeWorkItem = async (
 export const resumeExecutionTask = async (
   workItemId: WorkItemId,
   executionTaskId: ExecutionTaskId,
+  expectedApprovalId: Approval["id"],
+  expectedRunId: RunId,
 ): Promise<WorkItem> =>
   WorkItemSchema.parse(await json(
     `/api/work-items/${encodeURIComponent(workItemId)}/resume`,
-    mutation("POST", {
-      executionTaskId: ExecutionTaskIdSchema.parse(executionTaskId),
-    }),
+    mutation("POST", ResumeWorkItemSchema.parse({
+      executionTaskId, expectedApprovalId, expectedRunId,
+    })),
   ));
 
 export const reconcileWorkItemAuthority = async (

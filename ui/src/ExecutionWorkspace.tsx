@@ -378,8 +378,13 @@ export const ExecutionWorkspace = ({
     },
   });
   const resume = useMutation({
-    mutationFn: (taskId: ExecutionTaskId) =>
-      api.resumeExecutionTask(workItem.id, taskId),
+    mutationFn: (taskId: ExecutionTaskId) => {
+      if (currentApprovalId === null || latestSelectedTaskRun === null ||
+          latestSelectedTaskRun.executionTaskId !== taskId) {
+        throw new TypeError("exact Resume predecessor required");
+      }
+      return api.resumeExecutionTask(workItem.id, taskId, currentApprovalId, latestSelectedTaskRun.id);
+    },
     onSuccess: invalidate,
     onError: (error, taskId) => {
       if (selectedTaskIdRef.current !== taskId) return;
@@ -399,8 +404,8 @@ export const ExecutionWorkspace = ({
   const canCancel = observationReady && activeTaskRun !== null;
   const canResume =
     observationReady &&
-    workItem.status === "BLOCKED" &&
-    selectedTask !== null &&
+    (workItem.status === "BLOCKED" || workItem.status === "ACTIVE") &&
+    selectedTask !== null && latestSelectedTaskRun !== null &&
     selectedState?.tag === "BLOCKED";
 
   const selectedAction =
