@@ -472,18 +472,8 @@ const parseEvidenceJson = <T>(
   }
 };
 
-const HistoricalInstructionBindingSchema = {
-  parse(value: unknown): InstructionBinding {
-    const binding = InstructionBindingSchema.parse(value);
-    if (binding.version !== 1) throw new TypeError("unsupported retained binding version");
-    return binding;
-  },
-};
-
 export const parseInstructionBindingEvidence = (bytes: Uint8Array): InstructionBinding | null =>
-  // WorkItemContext is a historical evidence reader; newer binding versions
-  // remain unreadable until this consumer has an explicit projection for them.
-  parseEvidenceJson(bytes, HistoricalInstructionBindingSchema);
+  parseEvidenceJson(bytes, InstructionBindingSchema);
 
 export const parseInstructionBindingReferenceEvidence = (bytes: Uint8Array): InstructionBindingReference | null =>
   parseEvidenceJson(bytes, InstructionBindingReferenceSchema);
@@ -628,52 +618,20 @@ export const assignmentModelChanges = (
   })
   .filter((change): change is AssignmentModelChange => change !== null);
 
-// Tolerant reads of the Order-written model reference carried by retained
-// method-binding evidence and prepared/submitted turn evidence. Parsing stays
-// structural so a legacy record without a model selection is simply absent,
-// never silently replaced by a current default.
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const parseEvidenceObject = (bytes: Uint8Array): Record<string, unknown> | null => {
-  try {
-    const value: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    );
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
-  }
-};
-
-const modelSelectionFrom = (value: unknown): EffectiveModelSelection | null => {
-  if (!isRecord(value)) return null;
-  const record = value;
-  const nested = record.modelSelection ?? record.modelBinding;
-  const source = isRecord(nested) ? nested : record;
-  const model = source.model ?? source.selectedModel ?? source.effectiveModel ??
-    record.selectedModel ?? record.effectiveModel;
-  if (!isRecord(model)) return null;
-  const ref = model;
-  if (typeof ref.providerID !== "string" || typeof ref.id !== "string") return null;
-  const rawOrigin = source.origin ?? record.origin ?? source.modelOrigin ?? record.modelOrigin ??
-    source.selectionOrigin ?? record.selectionOrigin;
-  const origin = rawOrigin === "INHERITED" || rawOrigin === "ASSIGNMENT" ? rawOrigin : null;
-  return { model: { providerID: ref.providerID, id: ref.id }, origin };
-};
-
+// Read only the canonical versioned evidence. Historical unbound records
+// carry no selection claim; alternative keys are never treated as evidence.
 export const readBindingModelSelections = (
   bytes: Uint8Array,
-): readonly EffectiveModelSelection[] => {
-  const methods = parseEvidenceObject(bytes)?.methods;
-  return Array.isArray(methods)
-    ? methods.map((method) => modelSelectionFrom(method) ?? { model: null, origin: null })
-    : [];
-};
+): readonly EffectiveModelSelection[] =>
+  parseInstructionBindingEvidence(bytes)?.methods.map(method => ({
+    model: method.model ?? null,
+    origin: method.modelOrigin ?? null,
+  })) ?? [];
 
 export const readTurnModelSelection = (bytes: Uint8Array): EffectiveModelSelection | null => {
-  const document = parseEvidenceObject(bytes);
-  return document === null ? null : modelSelectionFrom(document);
+  const prepared = parsePreparedRequestEvidence(bytes);
+  return prepared?.model === undefined || prepared.modelOrigin === undefined
+    ? null : { model: prepared.model, origin: prepared.modelOrigin };
 };
 
 export type WorkflowMaterialResolutionInput = Readonly<{

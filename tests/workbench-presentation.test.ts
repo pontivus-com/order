@@ -49,6 +49,8 @@ import {
   parseInstructionBindingReferenceEvidence,
   parsePreparedRequestEvidence,
   parseProviderSubmissionEvidence,
+  readBindingModelSelections,
+  readTurnModelSelection,
   validInstructionBindingReference,
   validInstructionBindingRoot,
   boundInstructionMethods,
@@ -1454,7 +1456,17 @@ describe("Run instruction inspection", () => {
     expect(parsePreparedRequestEvidence(encoded(prepared))).toEqual(prepared);
     expect(parseProviderSubmissionEvidence(encoded(submission))).toEqual(submission);
     expect(parseInstructionBindingEvidence(new TextEncoder().encode("not json"))).toBeNull();
-    expect(parseInstructionBindingEvidence(encoded({ ...binding, version: 2 }))).toBeNull();
+    expect(parseInstructionBindingEvidence(encoded({ ...binding, version: 2 }))).toEqual({ ...binding, version: 2 });
+    expect(parseInstructionBindingEvidence(encoded({ ...binding, version: 3 }))).toBeNull();
+    expect(readBindingModelSelections(encoded({ ...binding, version: 2 }))).toEqual([
+      { model: binding.methods[0].model, origin: "INHERITED" },
+      { model: binding.methods[1].model, origin: "ASSIGNMENT" },
+    ]);
+    expect(readBindingModelSelections(encoded({ ...binding, methods: [{ ...binding.methods[0], effectiveModel: prepared.model }] }))).toEqual([]);
+    expect(readTurnModelSelection(encoded({ ...prepared, version: 2, admittedModel: prepared.model })))
+      .toEqual({ model: prepared.model, origin: "INHERITED" });
+    expect(readTurnModelSelection(encoded({ ...prepared, effectiveModel: prepared.model }))).toBeNull();
+    expect(readTurnModelSelection(encoded({ ...prepared, version: 2, admittedModel: { ...prepared.model, id: "different" } }))).toBeNull();
     expect(parseProviderSubmissionEvidence(encoded({ ...submission, status: "MAYBE" }))).toBeNull();
     expect(validInstructionBindingRoot(
       parseInstructionBindingEvidence(encoded(binding))!,

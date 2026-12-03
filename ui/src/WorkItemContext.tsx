@@ -425,6 +425,7 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
                 {id:"turn-binding-sha-"+turn.promptId,label:"Bound method SHA",value:<code>{turn.prepared?.bindingSha256??"—"}</code>},
                 {id:"turn-model-"+turn.promptId,label:"Selected model (turn evidence)",value:<code>{modelRefLabel(turn.modelSelection?.model??null)}</code>},
                 {id:"turn-model-origin-"+turn.promptId,label:"Selection origin (turn evidence)",value:<code>{modelOriginLabel(turn.modelSelection?.origin??null)}</code>},
+                {id:"turn-admitted-model-"+turn.promptId,label:"Observed admitted model",value:<code>{turn.prepared?.version===2?modelRefLabel(turn.prepared.admittedModel):"Unknown — no recorded readback"}</code>},
                 ...(turn.requestSelection!==null&&onOpenEvidence!==undefined?[
                   {id:"turn-request-"+turn.promptId,label:"Exact request bytes",value:<WorkbenchAction label="View prepared request" testId={"view-prepared-request-"+turn.promptId} onClick={()=>onOpenEvidence(turn.requestSelection!)}/>}
                 ]:[]),
