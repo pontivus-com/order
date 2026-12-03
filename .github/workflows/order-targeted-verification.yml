@@ -1,0 +1,91 @@
+name: Order targeted verification
+on:
+  pull_request_review:
+    types: [submitted]
+permissions:
+  contents: read
+concurrency:
+  group: order-targeted-verification-96
+  cancel-in-progress: false
+jobs:
+  selected:
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Run exact Order verification for c526f88aa68288560b91d8c58e1fc4c8dce6bb98'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout pinned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin c526f88aa68288560b91d8c58e1fc4c8dce6bb98
+          git checkout --detach c526f88aa68288560b91d8c58e1fc4c8dce6bb98
+          test "$(git rev-parse HEAD)" = "c526f88aa68288560b91d8c58e1fc4c8dce6bb98"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: dependency-lock
+        run: bun ci
+      - name: typecheck
+        run: bun run tsc --noEmit
+      - name: Selected case 1
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          node node_modules/vitest/vitest.mjs run tests/process.test.ts -t '(?:^| )U2-P06-STATE-ROOT-CLAIM$' --reporter=json --outputFile="${RUNNER_TEMP}/order-1-report.json"
+          node -e 'const r=require(process.argv[1]);const a=r.testResults.flatMap(t=>t.assertionResults).filter(t=>t.status==="passed");if(a.length!==1||a[0].title!==process.argv[2])throw Error("incorrect exact case selection");console.log(a[0].fullName+": PASS");' "${RUNNER_TEMP}/order-1-report.json" 'U2-P06-STATE-ROOT-CLAIM'
+      - name: Selected case 2
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          node node_modules/vitest/vitest.mjs run tests/process.test.ts -t '(?:^| )U2-P06-PROCESS-DRAIN$' --reporter=json --outputFile="${RUNNER_TEMP}/order-2-report.json"
+          node -e 'const r=require(process.argv[1]);const a=r.testResults.flatMap(t=>t.assertionResults).filter(t=>t.status==="passed");if(a.length!==1||a[0].title!==process.argv[2])throw Error("incorrect exact case selection");console.log(a[0].fullName+": PASS");' "${RUNNER_TEMP}/order-2-report.json" 'U2-P06-PROCESS-DRAIN'
+      - name: Selected case 3
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          node node_modules/vitest/vitest.mjs run tests/architecture.test.ts -t '(?:^| )prevents OOP/DTO/service architecture and unchecked strict-typing escape hatches$' --reporter=json --outputFile="${RUNNER_TEMP}/order-3-report.json"
+          node -e 'const r=require(process.argv[1]);const a=r.testResults.flatMap(t=>t.assertionResults).filter(t=>t.status==="passed");if(a.length!==1||a[0].title!==process.argv[2])throw Error("incorrect exact case selection");console.log(a[0].fullName+": PASS");' "${RUNNER_TEMP}/order-3-report.json" 'prevents OOP/DTO/service architecture and unchecked strict-typing escape hatches'
+      - name: Selected case 4
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          node node_modules/vitest/vitest.mjs run tests/architecture.test.ts -t '(?:^| )enforces canonical documentation concern ownership and identifier references$' --reporter=json --outputFile="${RUNNER_TEMP}/order-4-report.json"
+          node -e 'const r=require(process.argv[1]);const a=r.testResults.flatMap(t=>t.assertionResults).filter(t=>t.status==="passed");if(a.length!==1||a[0].title!==process.argv[2])throw Error("incorrect exact case selection");console.log(a[0].fullName+": PASS");' "${RUNNER_TEMP}/order-4-report.json" 'enforces canonical documentation concern ownership and identifier references'
+      - name: Selected case 5
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          node node_modules/vitest/vitest.mjs run tests/architecture.test.ts -t '(?:^| )enforces exhaustive 0\.6\.0 semantic traceability package structure$' --reporter=json --outputFile="${RUNNER_TEMP}/order-5-report.json"
+          node -e 'const r=require(process.argv[1]);const a=r.testResults.flatMap(t=>t.assertionResults).filter(t=>t.status==="passed");if(a.length!==1||a[0].title!==process.argv[2])throw Error("incorrect exact case selection");console.log(a[0].fullName+": PASS");' "${RUNNER_TEMP}/order-5-report.json" 'enforces exhaustive 0.6.0 semantic traceability package structure'
