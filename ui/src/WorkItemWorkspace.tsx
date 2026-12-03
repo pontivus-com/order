@@ -1573,6 +1573,7 @@ export const WorkItemWorkspace = ({
               })}
             onOpenArtifactEvidence={openArtifactEvidence}
             onOpenEvidence={openEvidence}
+            onOpenProposalReview={openProposalReview}
             onReturnFromTransient={returnFromTransient}
             onContextDocumentChange={onContextDocumentChange}
             onMutationRefresh={refreshWorkbenchMutation}

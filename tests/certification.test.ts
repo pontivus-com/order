@@ -2809,6 +2809,8 @@ describe("0.6.0 Wave 4 Workbench and product-language certification", () => {
     expect(preSignoff).not.toContain('aria-label="Related workflow material"');
     expect(preSignoff).not.toContain('aria-label="Supporting workflow material"');
 
+    expect(readiness).toContain("onOpenProposalReview={onOpenProposalReview}");
+    expect(workspace).toMatch(/<ReadinessWorkspace\b[\s\S]*?onOpenProposalReview=\{openProposalReview\}[\s\S]*?\/>/);
     expect(readiness).toContain("admittedStageCompletion(workItem.id, selectedRun, runEvents)");
     expect(readiness).toContain("artifact.id === completion.artifactRefIds[0]");
     expect(readiness).toContain("readinessContentQuery.isSuccess");
