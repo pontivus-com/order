@@ -1,4 +1,6 @@
 import {
+  chmodSync,
+  constants,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -43,7 +45,7 @@ export type PreparedWorkItemsRootMigration = Readonly<{
 }>;
 
 export type StagedWorkItemsRootMigration = Readonly<
-  PreparedWorkItemsRootMigration & { targetCreated: boolean }
+  PreparedWorkItemsRootMigration & { targetCreated: boolean; sourceTree: TreeSnapshot }
 >;
 
 const repositoryContainedAbsolute = (
@@ -149,19 +151,20 @@ const replaceManifestExpected = (
 };
 
 type TreeSnapshot = Readonly<{
-  directories: readonly string[];
-  files: readonly Readonly<{ path: string; sha256: Sha256 }>[];
+  rootMode: number | null;
+  directories: readonly Readonly<{ path: string; mode: number }>[];
+  files: readonly Readonly<{ path: string; mode: number; sha256: Sha256 }>[];
 }>;
 
 const treeSnapshot = (root: string): TreeSnapshot => {
-  if (!existsSync(root)) return { directories: [], files: [] };
-  const rootStat = lstatSync(root);
+  const rootStat = lstatSync(root, { throwIfNoEntry: false });
+  if (rootStat === undefined) return { rootMode: null, directories: [], files: [] };
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
     throw new TypeError("WorkItem document root must be a regular directory");
   }
 
-  const directories: string[] = [];
-  const files: Array<{ path: string; sha256: Sha256 }> = [];
+  const directories: Array<{ path: string; mode: number }> = [];
+  const files: Array<{ path: string; mode: number; sha256: Sha256 }> = [];
   const visit = (directory: string): void => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const absolute = join(directory, entry.name);
@@ -170,50 +173,76 @@ const treeSnapshot = (root: string): TreeSnapshot => {
         throw new TypeError("WorkItem document migration does not follow symlinks");
       }
       const relativePath = relative(root, absolute).replaceAll("\\", "/");
+      const mode = stat.mode & 0o777;
       if (stat.isDirectory()) {
-        directories.push(relativePath);
+        directories.push({ path: relativePath, mode });
         visit(absolute);
       } else if (stat.isFile()) {
-        files.push({ path: relativePath, sha256: sha256(readFileSync(absolute)) });
+        files.push({ path: relativePath, mode, sha256: sha256(readFileSync(absolute)) });
       } else {
         throw new TypeError("WorkItem document migration supports regular files/directories only");
       }
     }
   };
   visit(root);
-  directories.sort();
+  directories.sort((left, right) => left.path.localeCompare(right.path));
   files.sort((left, right) => left.path.localeCompare(right.path));
-  return { directories, files };
+  return { rootMode: rootStat.mode & 0o777, directories, files };
 };
 
 const treeSnapshotsEqual = (left: TreeSnapshot, right: TreeSnapshot): boolean =>
   JSON.stringify(left) === JSON.stringify(right);
 
-const copyTreeExact = (source: string, target: string): void => {
-  if (!existsSync(source)) return;
-  if (existsSync(target)) {
-    throw new TypeError("WorkItem document migration target already exists");
+const requireTreeSubset = (observed: TreeSnapshot, expected: TreeSnapshot): void => {
+  if (observed.rootMode !== null && observed.rootMode !== expected.rootMode) {
+    throw new TypeError("WorkItem document root mode changed");
   }
-  mkdirSync(target, { recursive: true, mode: 0o755 });
-  const visit = (sourceDirectory: string, targetDirectory: string): void => {
-    for (const entry of readdirSync(sourceDirectory, { withFileTypes: true })) {
-      const sourcePath = join(sourceDirectory, entry.name);
-      const targetPath = join(targetDirectory, entry.name);
-      const stat = lstatSync(sourcePath);
-      if (stat.isSymbolicLink()) {
-        throw new TypeError("WorkItem document migration does not follow symlinks");
-      }
-      if (stat.isDirectory()) {
-        mkdirSync(targetPath, { mode: stat.mode & 0o777 });
-        visit(sourcePath, targetPath);
-      } else if (stat.isFile()) {
-        copyFileSync(sourcePath, targetPath);
-      } else {
-        throw new TypeError("WorkItem document migration supports regular files/directories only");
-      }
+  for (const entry of observed.directories) {
+    if (!expected.directories.some(value => value.path === entry.path && value.mode === entry.mode)) {
+      throw new TypeError("WorkItem document directory changed: " + entry.path);
     }
-  };
-  visit(source, target);
+  }
+  for (const entry of observed.files) {
+    if (!expected.files.some(value => value.path === entry.path && value.mode === entry.mode && value.sha256 === entry.sha256)) {
+      throw new TypeError("WorkItem document file changed: " + entry.path);
+    }
+  }
+};
+
+const requireExactTree = (root: string, expected: TreeSnapshot): void => {
+  if (!treeSnapshotsEqual(treeSnapshot(root), expected)) {
+    throw new TypeError("WorkItem document tree differs from the retained migration snapshot: " + root);
+  }
+};
+
+// Copy only missing entries from a fully verified source. Surviving entries
+// must already match the retained snapshot; never overwrite a foreign change.
+const restoreMissingTreeEntries = (source: string, target: string, expected: TreeSnapshot): void => {
+  requireExactTree(source, expected);
+  requireTreeSubset(treeSnapshot(target), expected);
+  if (expected.rootMode === null) return;
+  if (lstatSync(target, { throwIfNoEntry: false }) === undefined) {
+    mkdirSync(dirname(target), { recursive: true });
+    mkdirSync(target, { mode: expected.rootMode });
+    chmodSync(target, expected.rootMode);
+  }
+  const directories = [...expected.directories].sort((left, right) => left.path.split("/").length - right.path.split("/").length);
+  for (const entry of directories) {
+    const targetPath = join(target, entry.path);
+    if (lstatSync(targetPath, { throwIfNoEntry: false }) === undefined) {
+      mkdirSync(targetPath, { mode: entry.mode });
+      chmodSync(targetPath, entry.mode);
+    }
+  }
+  for (const entry of expected.files) {
+    const targetPath = join(target, entry.path);
+    if (lstatSync(targetPath, { throwIfNoEntry: false }) === undefined) {
+      copyFileSync(join(source, entry.path), targetPath, constants.COPYFILE_EXCL);
+      chmodSync(targetPath, entry.mode);
+    }
+  }
+  requireExactTree(target, expected);
+  requireExactTree(source, expected);
 };
 
 export const prepareWorkItemsRootMigration = async (
@@ -288,25 +317,34 @@ export const stageWorkItemsRootMigration = (
   prepared: PreparedWorkItemsRootMigration,
 ): StagedWorkItemsRootMigration => {
   const sourceTree = treeSnapshot(prepared.oldRootAbsolute);
-  const targetExisted = existsSync(prepared.targetRootAbsolute);
+  const targetExisted = lstatSync(prepared.targetRootAbsolute, { throwIfNoEntry: false }) !== undefined;
   if (targetExisted) {
-    if (!treeSnapshotsEqual(sourceTree, treeSnapshot(prepared.targetRootAbsolute))) {
-      throw new TypeError("target WorkItem document root contains conflicting bytes");
-    }
-    return { ...prepared, targetCreated: false };
+    requireExactTree(prepared.targetRootAbsolute, sourceTree);
+    return { ...prepared, targetCreated: false, sourceTree };
   }
+  if (sourceTree.rootMode === null) return { ...prepared, targetCreated: false, sourceTree };
 
-  if (existsSync(prepared.oldRootAbsolute)) {
-    mkdirSync(dirname(prepared.targetRootAbsolute), { recursive: true });
-    copyTreeExact(prepared.oldRootAbsolute, prepared.targetRootAbsolute);
-    if (!treeSnapshotsEqual(sourceTree, treeSnapshot(prepared.targetRootAbsolute))) {
-      rmSync(prepared.targetRootAbsolute, { recursive: true, force: true });
-      throw new TypeError("staged WorkItem document tree failed byte verification");
+  mkdirSync(dirname(prepared.targetRootAbsolute), { recursive: true });
+  mkdirSync(prepared.targetRootAbsolute, { mode: sourceTree.rootMode });
+  const created = lstatSync(prepared.targetRootAbsolute);
+  try {
+    chmodSync(prepared.targetRootAbsolute, sourceTree.rootMode);
+    restoreMissingTreeEntries(prepared.oldRootAbsolute, prepared.targetRootAbsolute, sourceTree);
+    return { ...prepared, targetCreated: true, sourceTree };
+  } catch (error) {
+    try {
+      requireExactTree(prepared.oldRootAbsolute, sourceTree);
+      const current = lstatSync(prepared.targetRootAbsolute);
+      if (current.dev !== created.dev || current.ino !== created.ino) {
+        throw new TypeError("staged target ownership changed");
+      }
+      requireTreeSubset(treeSnapshot(prepared.targetRootAbsolute), sourceTree);
+      rmSync(prepared.targetRootAbsolute, { recursive: true, force: false });
+    } catch (compensationError) {
+      throw new AggregateError([error, compensationError], "partial WorkItem tree copy retained; compensation is unproved");
     }
-    return { ...prepared, targetCreated: true };
+    throw error;
   }
-
-  return { ...prepared, targetCreated: false };
 };
 
 export const activateWorkItemsRootManifest = (
@@ -331,36 +369,33 @@ export const verifyWorkItemsRootMigration = async (
   if (manifest.workItems.root !== migration.targetWorkItemsRoot) {
     throw new TypeError("migrated project manifest does not select the target WorkItem root");
   }
-  if (
-    !treeSnapshotsEqual(
-      treeSnapshot(migration.oldRootAbsolute),
-      treeSnapshot(migration.targetRootAbsolute),
-    )
-  ) {
-    throw new TypeError("migrated WorkItem tree does not match the old productive tree");
-  }
+  requireExactTree(migration.oldRootAbsolute, migration.sourceTree);
+  requireExactTree(migration.targetRootAbsolute, migration.sourceTree);
 };
 
 export const finalizeWorkItemsRootMigration = (
   migration: StagedWorkItemsRootMigration,
 ): void => {
-  if (existsSync(migration.oldRootAbsolute)) {
+  requireExactTree(migration.oldRootAbsolute, migration.sourceTree);
+  requireExactTree(migration.targetRootAbsolute, migration.sourceTree);
+  if (sha256Text(readFileSync(migration.manifestPath, "utf8")) !== migration.afterManifestSha256) {
+    throw new TypeError("manifest changed before WorkItem document-root finalization");
+  }
+  if (migration.sourceTree.rootMode !== null) {
     rmSync(migration.oldRootAbsolute, { recursive: true, force: false });
   }
-  if (existsSync(migration.oldRootAbsolute)) {
+  if (lstatSync(migration.oldRootAbsolute, { throwIfNoEntry: false }) !== undefined) {
     throw new TypeError("old WorkItem document root remains after migration finalization");
   }
-  treeSnapshot(migration.targetRootAbsolute);
+  requireExactTree(migration.targetRootAbsolute, migration.sourceTree);
 };
 
 export const rollbackWorkItemsRootMigration = (
   migration: StagedWorkItemsRootMigration,
 ): void => {
-  if (!existsSync(migration.oldRootAbsolute) && existsSync(migration.targetRootAbsolute)) {
-    treeSnapshot(migration.targetRootAbsolute);
-    mkdirSync(dirname(migration.oldRootAbsolute), { recursive: true });
-    copyTreeExact(migration.targetRootAbsolute, migration.oldRootAbsolute);
-  }
+  requireExactTree(migration.targetRootAbsolute, migration.sourceTree);
+  restoreMissingTreeEntries(migration.targetRootAbsolute, migration.oldRootAbsolute, migration.sourceTree);
+  requireExactTree(migration.oldRootAbsolute, migration.sourceTree);
   const currentManifestSha256 = sha256Text(readFileSync(migration.manifestPath, "utf8"));
   if (currentManifestSha256 !== migration.beforeManifestSha256 &&
       currentManifestSha256 !== migration.afterManifestSha256) {
@@ -373,10 +408,15 @@ export const rollbackWorkItemsRootMigration = (
       migration.beforeText,
     );
   }
-  if (migration.targetCreated && existsSync(migration.targetRootAbsolute)) {
-    rmSync(migration.targetRootAbsolute, { recursive: true, force: true });
+  if (sha256Text(readFileSync(migration.manifestPath, "utf8")) !== migration.beforeManifestSha256) {
+    throw new TypeError("restored WorkItem document manifest is unproved");
   }
-  if (migration.targetCreated && existsSync(migration.targetRootAbsolute)) {
-    throw new TypeError("created WorkItem document root remains after migration rollback");
+  requireExactTree(migration.oldRootAbsolute, migration.sourceTree);
+  requireExactTree(migration.targetRootAbsolute, migration.sourceTree);
+  if (migration.targetCreated) {
+    rmSync(migration.targetRootAbsolute, { recursive: true, force: false });
+    if (lstatSync(migration.targetRootAbsolute, { throwIfNoEntry: false }) !== undefined) {
+      throw new TypeError("created WorkItem document root remains after migration rollback");
+    }
   }
 };

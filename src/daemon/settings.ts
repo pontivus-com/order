@@ -972,6 +972,7 @@ export const migrateWorkItemDocumentRoot = async (
   const schedulerWasStopped = activeRuntime.schedulerStopped;
   let staged: StagedWorkItemsRootMigration | null = null;
   let sourcePathsMigrated = false;
+  let committed = false;
 
   try {
     const prepared = await prepareWorkItemsRootMigration(
@@ -996,14 +997,6 @@ export const migrateWorkItemDocumentRoot = async (
     sourcePathsMigrated = true;
 
     await verifyWorkItemsRootMigration(staged);
-    await reconcileSources(
-      activeRuntime,
-      await readyRepositoryRoots(activeRuntime.config),
-    );
-    for (const workItemId of affectedWorkItemIds) {
-      await listCurrentLifecycleArtifacts(activeRuntime, workItemId);
-    }
-
     finalizeWorkItemsRootMigration(staged);
     const afterRepository = await repositoryState(command.repositoryRoot);
     if (
@@ -1013,6 +1006,13 @@ export const migrateWorkItemDocumentRoot = async (
     ) {
       throw new TypeError("document-root migration did not activate one coherent repository state");
     }
+    committed = true;
+    // Ordinary source and draft effects belong exclusively to the committed
+    // root. They are not compensable namespace-migration effects.
+    await reconcileSources(activeRuntime, [command.repositoryRoot]);
+    for (const workItemId of affectedWorkItemIds) {
+      await listCurrentLifecycleArtifacts(activeRuntime, workItemId);
+    }
 
     await resumeAfterDocumentRootMigration(
       owner,
@@ -1021,7 +1021,17 @@ export const migrateWorkItemDocumentRoot = async (
     );
     return afterRepository;
   } catch (error) {
+    if (committed) {
+      throw new TypeError("WorkItem document root committed; source convergence or scheduler rearm requires recovery", { cause: error });
+    }
     if (staged !== null) {
+      // Prove restoration of the physical tree and manifest before returning
+      // durable source ownership to it. No ordinary source writes occur here.
+      try {
+        rollbackWorkItemsRootMigration(staged);
+      } catch (rollbackError) {
+        throw new AggregateError([error, rollbackError], "failed to restore repository bytes after document-root migration failure");
+      }
       if (sourcePathsMigrated) {
         try {
           migrateWorkItemSourcePathsForRepository(
@@ -1037,24 +1047,12 @@ export const migrateWorkItemDocumentRoot = async (
           );
         }
       }
-      try {
-        rollbackWorkItemsRootMigration(staged);
-      } catch (rollbackError) {
-        throw new TypeError(
-          "failed to restore repository bytes after document-root migration failure",
-          { cause: rollbackError },
-        );
-      }
-      await reconcileSources(
-        activeRuntime,
-        await readyRepositoryRoots(activeRuntime.config),
-      ).catch(() => undefined);
     }
-    await resumeAfterDocumentRootMigration(
-      owner,
-      activeRuntime,
-      schedulerWasStopped,
-    ).catch(() => undefined);
+    try {
+      await resumeAfterDocumentRootMigration(owner, activeRuntime, schedulerWasStopped);
+    } catch (rearmError) {
+      throw new AggregateError([error, rearmError], "document-root migration failed; scheduler rearm failed");
+    }
     throw error;
   } finally {
     owner.settingsMutationActive = false;
