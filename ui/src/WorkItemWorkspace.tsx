@@ -35,6 +35,7 @@ import {
   lifecycleArtifactLabel,
   workflowPresentation,
   workflowSteps,
+  type ActivityDraft,
   type EvidenceSelection,
   type ProposalSelection,
   type WorkflowMaterial,
@@ -147,6 +148,7 @@ export const WorkItemWorkspace = ({
   const [mutationConflict, setMutationConflict] = useState(false);
   const [mutationRefreshPending, setMutationRefreshPending] = useState(false);
   const [terminalDrainPending, setTerminalDrainPending] = useState(false);
+  const [activityDraft, setActivityDraft] = useState<ActivityDraft | null>(null);
   const [focusedRequiredInputEventId, setFocusedRequiredInputEventId] =
     useState<RunEvent["id"] | null>(null);
   const priorActiveRunIds = useRef<readonly Run["id"][]>([]);
@@ -1527,6 +1529,7 @@ export const WorkItemWorkspace = ({
             currentInteraction={currentStageInteraction}
             currentAttention={currentAttention}
             focusedRequiredInputEventId={focusedRequiredInputEventId}
+            activityDraft={activityDraft} onActivityDraftChange={setActivityDraft}
             mutationsDisabled={workflowMutationsDisabled}
             onRequiredInputFocused={setFocusedRequiredInputEventId}
             authoringMutationsDisabled={documentMutationsDisabled}
@@ -1564,6 +1567,7 @@ export const WorkItemWorkspace = ({
             currentInteraction={currentStageInteraction}
             currentAttention={currentAttention}
             focusedRequiredInputEventId={focusedRequiredInputEventId}
+            activityDraft={activityDraft} onActivityDraftChange={setActivityDraft}
             mutationsDisabled={workflowMutationsDisabled}
             onRequiredInputFocused={setFocusedRequiredInputEventId}
             onSelectMaterial={(nextMaterial) =>

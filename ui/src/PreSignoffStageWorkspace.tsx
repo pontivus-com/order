@@ -11,7 +11,7 @@ import { EvidenceViewer } from "./EvidenceViewer.tsx";
 import { ProposalReview } from "./ProposalReview.tsx";
 import {
   lifecycleArtifactLabel, materialPresentationStateLabel, runStatusLabel,
-  type EvidenceSelection, type ProposalSelection, type WorkflowMaterial,
+  type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection, type WorkflowMaterial,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
@@ -41,6 +41,7 @@ export const PreSignoffStageWorkspace = ({
   workItem, stage, runs, runEvents, artifacts, material, materialState, materialStateForArtifact,
   documentAttention, historicalReturn, stateNotice, stateAction,
   currentRunId, currentInteraction, currentAttention, focusedRequiredInputEventId,
+  activityDraft, onActivityDraftChange,
   mutationsDisabled=false, authoringMutationsDisabled=false, authoringBlockedReason, onRequiredInputFocused,
   onSelectMaterial, onDirtyChange, onOpenArtifactEvidence, onOpenEvidence,
   onOpenProposalReview, onOpenSupportingMaterial, onReturnFromTransient,
@@ -54,6 +55,7 @@ export const PreSignoffStageWorkspace = ({
   stateNotice?: ReactNode; stateAction?: ReactNode;
   currentRunId: Run["id"] | null; currentInteraction: StageRunInteraction | null;
   currentAttention: CurrentAttentionTag; focusedRequiredInputEventId: RunEvent["id"] | null;
+  activityDraft: ActivityDraft | null; onActivityDraftChange: ActivityDraftUpdate;
   mutationsDisabled?: boolean; authoringMutationsDisabled?: boolean;
   authoringBlockedReason?: string;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
@@ -169,6 +171,7 @@ export const PreSignoffStageWorkspace = ({
         currentRunId={workItem.stage===stage ? currentRunId : null}
         currentInteraction={workItem.stage===stage ? currentInteraction : null}
         currentAttention={currentAttention} focusedRequiredInputEventId={focusedRequiredInputEventId}
+        activityDraft={activityDraft} onActivityDraftChange={onActivityDraftChange}
         stateNotice={stateNotice} stateAction={stateAction}
         mutationsDisabled={mutationsDisabled} onRequiredInputFocused={onRequiredInputFocused}
         onSelectedRunChange={(runId)=>onSelectMaterial({kind:"STAGE_RUN",runId})}

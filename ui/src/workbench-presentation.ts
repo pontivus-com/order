@@ -129,6 +129,43 @@ export const installationReadinessBlockerText = (
   }
 };
 
+// Local unsent input, owned by the selected WorkItem workspace.
+export type ActivityDraft = Readonly<{
+  workItemId: Run["workItemId"];
+  stage: Run["stage"];
+  runId: Run["id"];
+  requestEventId: RunEventId | null;
+  text: string;
+  sending: boolean;
+}>;
+export type ActivityDraftUpdate = (update: (current: ActivityDraft | null) => ActivityDraft | null) => void;
+
+export const activityDraftMatches = (
+  draft: ActivityDraft, run: Run, requestEventId: RunEventId | null,
+): boolean => draft.workItemId === run.workItemId && draft.stage === run.stage &&
+  draft.runId === run.id && draft.requestEventId === requestEventId;
+
+export const activityDraftCanRebind = (
+  draft: ActivityDraft, current: Run, runs: readonly Run[], events: readonly RunEvent[],
+): boolean => {
+  if (current.role !== "STAGE" || draft.workItemId !== current.workItemId ||
+      draft.stage !== current.stage) return false;
+  let run = current;
+  while (run.id !== draft.runId) {
+    const starts = events.filter(event => event.runId === run.id && event.event.tag === "STAGE_STARTED");
+    const start = starts[0]?.event;
+    if (starts.length !== 1 || start?.tag !== "STAGE_STARTED" ||
+        start.stage !== run.stage || start.mode !== run.mode || start.contextHash !== run.contextHash ||
+        start.continuedFromRunId === undefined) return false;
+    const predecessor = runs.find(candidate => candidate.id === start.continuedFromRunId);
+    if (predecessor === undefined || predecessor.role !== "STAGE" ||
+        predecessor.workItemId !== current.workItemId || predecessor.stage !== current.stage ||
+        predecessor.attempt >= run.attempt) return false;
+    run = predecessor;
+  }
+  return true;
+};
+
 export type ProposalSelection = Readonly<{
   runId: Run["id"];
   eventId: RunEventId;

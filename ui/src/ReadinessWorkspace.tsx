@@ -29,6 +29,8 @@ import {
   readinessOutcomeLabel,
   runIsActive,
   runStatusLabel,
+  type ActivityDraft,
+  type ActivityDraftUpdate,
   type EvidenceSelection,
   type ProposalSelection,
   type WorkflowMaterial,
@@ -92,6 +94,8 @@ export const ReadinessWorkspace = ({
   currentInteraction,
   currentAttention,
   focusedRequiredInputEventId,
+  activityDraft,
+  onActivityDraftChange,
   mutationsDisabled = false,
   onRequiredInputFocused,
   onSelectMaterial,
@@ -117,6 +121,8 @@ export const ReadinessWorkspace = ({
   currentInteraction: StageRunInteraction | null;
   currentAttention: CurrentAttentionTag;
   focusedRequiredInputEventId: RunEvent["id"] | null;
+  activityDraft: ActivityDraft | null;
+  onActivityDraftChange: ActivityDraftUpdate;
   mutationsDisabled?: boolean;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
   onSelectMaterial: (material: WorkflowMaterial) => void;
@@ -324,6 +330,7 @@ export const ReadinessWorkspace = ({
             currentInteraction={workItem.stage === "R3" ? currentInteraction : null}
             currentAttention={currentAttention}
             focusedRequiredInputEventId={focusedRequiredInputEventId}
+            activityDraft={activityDraft} onActivityDraftChange={onActivityDraftChange}
             mutationsDisabled={mutationsDisabled}
             onRequiredInputFocused={onRequiredInputFocused}
             onSelectedRunChange={(runId) =>

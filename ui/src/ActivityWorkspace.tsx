@@ -9,9 +9,9 @@ import * as api from "./http.ts";
 import { ActivityComposer } from "./ActivityComposer.tsx";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
 import {
-  agentActivityRunEvents, conversationRunEvents, runEventPresentation,
+  activityDraftCanRebind, agentActivityRunEvents, conversationRunEvents, runEventPresentation,
   runIsActive, runStatusLabel, workflowPresentation, workflowRunEvents,
-  type EvidenceSelection, type ProposalSelection,
+  type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import {
@@ -70,7 +70,7 @@ const actionFailureDescription = (error: unknown): string =>
 export const StageRunMaterial = ({
   stage, runs, runEvents, companion, selectedRunId, currentRunId,
   currentInteraction, currentAttention, focusedRequiredInputEventId,
-  stateNotice, stateAction,
+  stateNotice, stateAction, activityDraft, onActivityDraftChange,
   mutationsDisabled = false, onRequiredInputFocused, onSelectedRunChange,
   onOpenEvidence, onOpenProposalReview, onMutationRefresh, onMutationError,
 }: Readonly<{
@@ -79,6 +79,7 @@ export const StageRunMaterial = ({
   currentInteraction: StageRunInteraction | null; currentAttention: CurrentAttentionTag;
   focusedRequiredInputEventId: RunEvent["id"] | null;
   stateNotice?: ReactNode; stateAction?: ReactNode; mutationsDisabled?: boolean;
+  activityDraft: ActivityDraft | null; onActivityDraftChange: ActivityDraftUpdate;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
   onSelectedRunChange: (runId: Run["id"]) => void;
   onOpenEvidence: (selection: EvidenceSelection) => void;
@@ -208,7 +209,10 @@ export const StageRunMaterial = ({
                 </div>
               )}
             </div>}
-        composer={canReply ? <ActivityComposer key={selectedRun.id} run={selectedRun} pending={pending}
+        composer={selectedIsCurrent && (canReply || activityDraft !== null)
+          ? <ActivityComposer key={selectedRun.id} run={selectedRun} pending={pending}
+          draft={activityDraft} onDraftChange={onActivityDraftChange} canReply={canReply}
+          canRebindDraft={activityDraft !== null && activityDraftCanRebind(activityDraft, selectedRun, runs, runEvents)}
           focusedRequiredInputEventId={focusedRequiredInputEventId}
           mutationsDisabled={mutationsDisabled} onRequiredInputFocused={onRequiredInputFocused}
           onSubmitted={async (event) => { setInputError(null); await onMutationRefresh(event); }}

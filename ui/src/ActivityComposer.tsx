@@ -1,51 +1,95 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import type { Run, RunEvent } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
-import { runIsActive } from "./workbench-presentation.ts";
+import { activityDraftMatches, runIsActive, type ActivityDraft, type ActivityDraftUpdate } from "./workbench-presentation.ts";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 
 export const ActivityComposer = ({
   run, pending, focusedRequiredInputEventId, mutationsDisabled = false,
+  draft, onDraftChange, canReply, canRebindDraft,
   onRequiredInputFocused, onSubmitted, onError,
 }: Readonly<{
   run: Run; pending: RunEvent | null;
   focusedRequiredInputEventId: RunEvent["id"] | null;
   mutationsDisabled?: boolean;
+  draft: ActivityDraft | null;
+  onDraftChange: ActivityDraftUpdate;
+  canReply: boolean;
+  canRebindDraft: boolean;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
   onSubmitted: (event: RunEvent) => Promise<void>;
   onError?: (error: unknown) => void | Promise<void>;
 }>) => {
   const regionRef = useRef<HTMLDivElement>(null);
-  const [message, setMessage] = useState("");
   const requestId = pending?.event.tag === "HUMAN_INPUT_REQUESTED" ? pending.id : null;
+  const matches = draft !== null && activityDraftMatches(draft, run, requestId);
+  const message = matches && draft !== null ? draft.text : "";
+  const bind = (text: string): ActivityDraft => ({
+    workItemId: run.workItemId, stage: run.stage, runId: run.id, requestEventId: requestId, text, sending: false,
+  });
 
   useEffect(() => {
-    if (requestId === null || requestId === focusedRequiredInputEventId) return;
+    if (!canReply || requestId === null || requestId === focusedRequiredInputEventId) return;
     const region = regionRef.current;
     if (region === null) return;
     region.focus({ preventScroll: true });
     onRequiredInputFocused(requestId);
-  }, [focusedRequiredInputEventId, onRequiredInputFocused, requestId]);
+  }, [canReply, focusedRequiredInputEventId, onRequiredInputFocused, requestId]);
 
   const input = useMutation({
-    mutationFn: (text: string) => {
-      if (run.role !== "STAGE" || !runIsActive(run)) {
-        throw new TypeError("selected Activity does not accept human input");
+    mutationFn: async (submitted: ActivityDraft) => {
+      if (!canReply || mutationsDisabled || run.role !== "STAGE" || !runIsActive(run) ||
+          !activityDraftMatches(submitted, run, requestId) || submitted.text.trim().length === 0) {
+        throw new TypeError("selected Activity does not accept this human input");
       }
-      return api.submitRunInput(run.id, text.trim(), pending?.id ?? null);
+      const text = submitted.text.trim();
+      const event = await api.submitRunInput(run.id, text, requestId);
+      if (event.runId !== submitted.runId || event.event.tag !== "HUMAN_INPUT_RECEIVED" ||
+          event.event.requestEventId !== submitted.requestEventId || event.event.text !== text) {
+        throw new TypeError("submitted input acceptance did not match the exact draft");
+      }
+      return event;
     },
-    onSuccess: async (event) => {
-      setMessage("");
+    onSuccess: async (event, submitted) => {
+      onDraftChange(current => current === submitted ? null : current);
       await onSubmitted(event);
     },
-    onError,
+    onError: async (error, submitted) => {
+      try {
+        await onError?.(error);
+      } finally {
+        onDraftChange(current => current === submitted ? { ...submitted, sending: false } : current);
+      }
+    },
   });
   const required = pending?.event.tag === "HUMAN_INPUT_REQUESTED";
   const durableDecision = pending?.event.tag === "HUMAN_INPUT_REQUESTED" &&
     (pending.event.category === "STAGE_CHOICE" || pending.event.category === "AUTHORITY_DECISION" || pending.event.category === "AUTHORITY_CONFLICT");
+
+  if (draft !== null && (!canReply || !matches)) {
+    return <div ref={regionRef} tabIndex={-1} data-testid="activity-unsent-draft" className="order-activity-composer">
+      <div className="order-activity-composer-context">
+        <strong>Unsent message</strong>
+        <span>{draft.text}</span>
+        <span>{draft.sending ? "Waiting for the submitted message to settle." : canReply
+          ? canRebindDraft
+            ? "This draft belongs to earlier input. Choose whether to use it for the current input."
+            : "This draft belongs to an independent or abandoned workflow attempt. It cannot be sent here."
+          : "This message is retained while the workflow is unavailable for input."}</span>
+      </div>
+      <div className="order-inline-actions">
+        {canReply && canRebindDraft ? <WorkbenchAction label="Use draft for current input" tone="secondary"
+          disabled={mutationsDisabled || draft.sending || input.isPending}
+          onClick={() => onDraftChange(current => current === draft ? bind(draft.text) : current)} /> : null}
+        <WorkbenchAction label="Discard unsent message" tone="secondary" disabled={draft.sending || input.isPending}
+          onClick={() => onDraftChange(current => current === draft ? null : current)} />
+      </div>
+    </div>;
+  }
+  if (!canReply) return null;
 
   return <div ref={regionRef} tabIndex={-1} data-testid="activity-composer" className="order-activity-composer">
     {input.error && onError === undefined ? <WorkbenchNotice
@@ -64,17 +108,22 @@ export const ActivityComposer = ({
     </div>
     <form className="order-activity-message-form" onSubmit={(event) => {
       event.preventDefault();
-      if (!mutationsDisabled && !input.isPending && message.trim().length > 0) {
-        input.mutate(message);
+      if (!mutationsDisabled && !input.isPending && draft !== null && matches && !draft.sending && message.trim().length > 0) {
+        const submitted = { ...draft, sending: true };
+        onDraftChange(current => current === draft ? submitted : current);
+        input.mutate(submitted);
       }
     }}>
       <TextInput label="Message input" isLabelHidden width="100%" size="sm"
-        value={message} onChange={setMessage}
+        value={message} onChange={text => onDraftChange(current =>
+          current === null || (activityDraftMatches(current, run, requestId) && !current.sending)
+            ? text.length === 0 ? null : bind(text)
+            : current)}
         placeholder={required ? "Answer and continue" : "Send a message"}
-        isDisabled={mutationsDisabled || input.isPending} />
+        isDisabled={mutationsDisabled || input.isPending || draft?.sending === true} />
       <WorkbenchAction label="Send" type="submit" tone="primary"
-        disabled={mutationsDisabled || input.isPending || message.trim().length === 0}
-        loading={input.isPending} />
+        disabled={mutationsDisabled || input.isPending || draft?.sending === true || message.trim().length === 0}
+        loading={input.isPending || draft?.sending === true} />
     </form>
   </div>;
 };

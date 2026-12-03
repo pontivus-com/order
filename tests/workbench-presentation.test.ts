@@ -19,6 +19,8 @@ import {
   type WorkItem,
 } from "../src/core/contracts.ts";
 import {
+  activityDraftCanRebind,
+  activityDraftMatches,
   agentActivityRunEvents,
   verifiedCandidateProofEvents,
   conversationRunEvents,
@@ -280,6 +282,35 @@ describe("IA32 execution feedback", () => {
 });
 
 describe("workflow presentation policy", () => {
+  it("U2-C10.02 unsent activity input retains exact identity and only explicitly linked attempts can rebind", () => {
+    const original = stageRun("R1", "CANCELLED", 1, uuidB);
+    const linked = stageRun("R1", "CANCELLED", 2, uuidC);
+    const current = stageRun("R1", "RUNNING", 3, uuidD);
+    const independent = stageRun("R1", "RUNNING", 4, uuidE);
+    const otherStage = stageRun("R2", "RUNNING", 4, uuidF);
+    const draft = {
+      workItemId: original.workItemId, stage: original.stage, runId: original.id,
+      requestEventId: null, text: "Unsent review clarification", sending: false,
+    };
+    const start = (run: Run, predecessor: Run, suffix: string) => RunEventSchema.parse({
+      id: `event_${suffix}`, runId: run.id, sequence: 1, occurredAt: stamp,
+      event: { tag: "STAGE_STARTED", stage: run.stage, mode: run.mode,
+        contextHash: run.contextHash, continuedFromRunId: predecessor.id },
+    });
+    const events = [start(linked, original, uuidG), start(current, linked, uuidH)];
+    const runs = [original, linked, current, independent, otherStage];
+    expect(activityDraftMatches(draft, original, null)).toBe(true);
+    expect(activityDraftMatches(draft, original, `event_${uuidI}`)).toBe(false);
+    expect(activityDraftMatches(draft, current, null)).toBe(false);
+    expect(activityDraftCanRebind(draft, current, runs, events)).toBe(true);
+    expect(activityDraftCanRebind(draft, original, runs, events)).toBe(true);
+    expect(activityDraftCanRebind(draft, current, runs, events.slice(1))).toBe(false);
+    expect(activityDraftCanRebind(draft, independent, runs, events)).toBe(false);
+    expect(activityDraftCanRebind(draft, otherStage, runs, events)).toBe(false);
+    expect(activityDraftCanRebind(draft, current, runs, [...events, start(current, original, uuidI)])).toBe(false);
+    expect(draft.text).toBe("Unsent review clarification");
+  });
+
   it("binds Context to exact ArtifactRef identity rather than same-path bytes or a foreign WorkItem", () => {
     const item = workItem("PLAN");
     const historical = artifact("PLAN", uuidB);

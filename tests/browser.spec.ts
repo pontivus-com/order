@@ -7728,11 +7728,18 @@ test("OPEN continuation keeps the agent anchor visible and admits exactly one cu
     }), width + "px readable Work request resource identity").toBe(true);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  const unsent = "Retain this exact clarification while inspecting material";
+  await composer.getByLabel("Message input").fill(unsent);
   await support.getByRole("button", { name: "View Work request", exact: true }).click();
   await expect(page.getByRole("button", { name: "Back to workflow context", exact: true })).toBeVisible();
+  await expect(page.getByTestId("activity-composer")).toHaveCount(0);
   await page.getByRole("button", { name: "Back to workflow context", exact: true }).click();
   await expect(detail.getByRole("button", { name: "View Research document", exact: true })).toBeVisible();
   await expect(composer.getByLabel("Message input")).toBeEditable();
+  await expect(composer.getByLabel("Message input")).toHaveValue(unsent);
+  await expect(detail.getByText(unsent, { exact: true })).toHaveCount(0);
+  await composer.getByLabel("Message input").fill("");
+  await expect(composer.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await expect(page.getByTestId("proposal-review-workspace")).toHaveCount(0);
 });
 
