@@ -343,8 +343,9 @@ const inspectQueue = async (
   diagnostics: readonly WorkItemSourceDiagnostic[];
   projects: ReadonlyMap<ProjectId, ConfiguredProject>;
 }>> => {
-  for (const root of repositoryRoots) requireSelectedRepositorySourcePaths(runtime, root);
+  const selected = new Map(repositoryRoots.map(root => [root, requireSelectedRepositorySourcePaths(runtime, root).sha256] as const));
   const configuredProjects = await loadConfiguredProjects(repositoryRoots);
+  for (const [root, hash] of selected) requireSelectedRepositorySourcePaths(runtime, root, hash);
   const projects = new Map(
     configuredProjects.map((project) => [project.manifest.projectId, project] as const),
   );
@@ -460,6 +461,7 @@ const inspectQueue = async (
     ));
   }
 
+  for (const [root, hash] of selected) requireSelectedRepositorySourcePaths(runtime, root, hash);
   return { plans, diagnostics, projects };
 };
 
@@ -526,10 +528,9 @@ export const reconcileWorkItemSources = async (
     const acceptance = new Set(loadWorkItems(runtime.database).filter(value=>value.stage==="AWAITING_ACCEPTANCE").map(value=>value.id));
     if(operator&&inspected.plans.some(plan=>acceptance.has(plan.workItem.id)&&plan.disposition!=="UNCHANGED")) throw new TypeError("changed Acceptance source requires exact targeted reconciliation");
     const plans=inspected.plans.filter(plan=>!acceptance.has(plan.workItem.id));
-    const affectedIds = plans
-      .filter((plan) => plan.disposition !== "UNCHANGED")
-      .map((plan) => plan.workItem.id)
-      .sort();
+    const priorById = new Map(loadWorkItems(runtime.database).map(item => [item.id, item] as const));
+    const changedPlans = plans.filter(plan => JSON.stringify(priorById.get(plan.workItem.id)) !== JSON.stringify(plan.workItem));
+    const affectedIds = changedPlans.map(plan => plan.workItem.id).sort();
 
     for (const workItemId of affectedIds) {
       if (workItemOperatorMutationIsActive(runtime, workItemId)) {
@@ -545,8 +546,16 @@ export const reconcileWorkItemSources = async (
 
     return await withSourceMutationGuards(runtime, affectedIds, async () => {
       for (const [root, hash] of manifests) requireSelectedRepositorySourcePaths(runtime, root, hash);
+      for (const plan of plans) {
+        const project = inspected.projects.get(plan.workItem.projectId);
+        if (project === undefined) throw new TypeError("WorkItem source project disappeared during reconciliation");
+        const bytes = readWorkItemSource(plan.workItem.repositoryRoot, plan.workItem.sourcePath);
+        if (bytes.sha256 !== plan.source.sha256 ||
+            readWorkItemArchived(plan.workItem.repositoryRoot, project.manifest.workItems.root, plan.workItem.id) !== plan.workItem.archived)
+          throw new TypeError("WorkItem source or archive marker changed during reconciliation");
+      }
       withTransaction(runtime.database, () => {
-        for (const plan of plans) applyPlan(runtime, plan);
+        for (const plan of changedPlans) applyPlan(runtime, plan);
       });
       for (const plan of plans) {
         const project = inspected.projects.get(plan.workItem.projectId);
@@ -555,6 +564,14 @@ export const reconcileWorkItemSources = async (
         }
       }
       for (const [root, hash] of manifests) requireSelectedRepositorySourcePaths(runtime, root, hash);
+      for (const plan of plans) {
+        const project = inspected.projects.get(plan.workItem.projectId);
+        if (project === undefined ||
+            JSON.stringify(loadWorkItem(runtime.database, plan.workItem.id)) !== JSON.stringify(plan.workItem) ||
+            readWorkItemSource(plan.workItem.repositoryRoot, plan.workItem.sourcePath).sha256 !== plan.source.sha256 ||
+            readWorkItemArchived(plan.workItem.repositoryRoot, project.manifest.workItems.root, plan.workItem.id) !== plan.workItem.archived)
+          throw new TypeError("WorkItem source projection did not converge");
+      }
       const byDisposition = (
         disposition: "REGISTERED" | WorkItemSourceDisposition,
       ): readonly WorkItemId[] =>
@@ -584,11 +601,13 @@ const inspectWorkItemSource = async (
 }>> => {
   const before = loadWorkItem(runtime.database, workItemId);
   requireRepositorySourceAvailable(runtime, before.repositoryRoot);
-  requireSelectedRepositorySourcePaths(runtime, before.repositoryRoot);
+  const selected = requireSelectedRepositorySourcePaths(runtime, before.repositoryRoot);
   const projectForPath = await resolveConfiguredProject(
     [before.repositoryRoot],
     before.projectId,
   );
+  requireRepositorySourceAvailable(runtime, before.repositoryRoot);
+  requireSelectedRepositorySourcePaths(runtime, before.repositoryRoot, selected.sha256);
   const expectedPath = workItemDocumentPath(
     projectForPath.manifest.workItems.root,
     before.id,
@@ -650,6 +669,12 @@ const inspectWorkItemSource = async (
     ));
   }
 
+  requireRepositorySourceAvailable(runtime, before.repositoryRoot);
+  requireSelectedRepositorySourcePaths(runtime, before.repositoryRoot, selected.sha256);
+  if (JSON.stringify(loadWorkItem(runtime.database, workItemId)) !== JSON.stringify(before) ||
+      sha256(readWorkingTreeFile(before.repositoryRoot, expectedPath)) !== current.sha256) {
+    throw new TypeError("WorkItem source changed during current observation");
+  }
   const unresolvedConcerns = unresolvedConcernIdsForProject(
     current.metadata.concernIds,
     project.manifest,
@@ -726,7 +751,7 @@ export const reconcileAcceptanceSource = (
     let diagnostics:readonly WorkItemSourceDiagnostic[]=[];
     try {
       const source=await inspectWorkItemSource(runtime,workItemId);
-      const scanned=await inspectQueue(runtime);
+      const scanned=await inspectQueue(runtime,[before.workItem.repositoryRoot]);
       diagnostics=scanned.diagnostics.filter(value=>value.workItemId===workItemId);
       if(diagnostics.length===0&&source.source.sha256!==before.approval.sourceSha256&&source.plan.disposition==="UPDATED") plan=source.plan;
     } catch(error) {

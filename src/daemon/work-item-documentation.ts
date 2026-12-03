@@ -20,8 +20,9 @@ import { loadRunsForWorkItem } from "../shell/sqlite.ts";
 import {
   currentLifecycleArtifacts,
   getWorkItem,
+  requireSelectedRepositorySourcePaths,
 } from "./authority.ts";
-import type { CoordinatorRuntime } from "./runtime.ts";
+import { requireRepositorySourceAvailable, withWorkItemOperatorMutation, type CoordinatorRuntime } from "./runtime.ts";
 
 const eligibleStages = new Set([
   "IDEA",
@@ -45,6 +46,8 @@ const governedDocumentationPaths = async (
   archiveMarkerPath: RepositoryPath;
 }>> => {
   const workItem = getWorkItem(runtime, workItemId);
+  requireRepositorySourceAvailable(runtime, workItem.repositoryRoot);
+  const selected = requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot);
   const project = await resolveConfiguredProject(
     [workItem.repositoryRoot],
     workItem.projectId,
@@ -53,6 +56,8 @@ const governedDocumentationPaths = async (
     throw new TypeError("WorkItem repositoryRoot no longer matches configured project");
   }
   const lifecycle = await currentLifecycleArtifacts(runtime, workItemId);
+  requireRepositorySourceAvailable(runtime, workItem.repositoryRoot);
+  requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot, selected.sha256);
   const archiveMarkerPath = workItemArchiveMarkerPath(
     project.manifest.workItems.root,
     workItem.id,
@@ -146,7 +151,7 @@ export const commitWorkItemDocumentation = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   input: CommitWorkItemDocumentation,
-): Promise<WorkItemDocumentationCommit> => {
+): Promise<WorkItemDocumentationCommit> => withWorkItemOperatorMutation(runtime, workItemId, async () => {
   const command = CommitWorkItemDocumentationSchema.parse(input);
   const status = await documentationGitStatus(runtime, workItemId);
   if (status.blockers.length !== 0) {
@@ -182,4 +187,4 @@ export const commitWorkItemDocumentation = async (
     gitCommit,
     repositoryPaths: expected.map((path) => path.repositoryPath),
   });
-};
+});

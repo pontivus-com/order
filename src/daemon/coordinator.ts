@@ -154,6 +154,7 @@ import {
   createWorkItemFromSource,
   currentWorkItemSource,
   reconcileWorkItemSources,
+  requireSelectedRepositorySourcePaths,
   reconcileAcceptanceSource,
   revalidateWorkItemSource,
   saveWorkItemSource,
@@ -170,6 +171,7 @@ export const listWorkItems = (
 ): readonly WorkItem[] =>
   loadWorkItems(runtime.database)
     .filter((workItem) => runtime.config.repositoryRoots.includes(workItem.repositoryRoot))
+    .filter((workItem) => !runtime.repositorySourceEffects.has(workItem.repositoryRoot) && !runtime.repositorySourceAttention.has(workItem.repositoryRoot))
     .filter((workItem) => includeArchived || !workItem.archived);
 
 export const createWorkItem = (
@@ -198,6 +200,7 @@ export const listCurrentLifecycleArtifacts = async (
 export const getWorkItemSource = currentWorkItemSource;
 export const getWorkItemSourceDiagnostics = workItemSourceDiagnostics;
 export const reconcileSources = reconcileWorkItemSources;
+export { requireSelectedRepositorySourcePaths };
 export { reconcileAcceptanceSource };
 export const saveSource = saveWorkItemSource;
 export const saveSourceBody = saveWorkItemSourceBody;

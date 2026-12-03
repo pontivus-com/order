@@ -80,6 +80,7 @@ import {
 import {
   pauseCoordinatorScheduler,
   reconcileSources,
+  requireSelectedRepositorySourcePaths,
   requestCoalescedRefill,
   runCoordinatorTick,
   startCoordinatorScheduler,
@@ -87,7 +88,6 @@ import {
   type TickResult,
 } from "./coordinator.ts";
 import { openCodeAccountState } from "./opencode-account.ts";
-import { requireSelectedRepositorySourcePaths } from "./work-item-source.ts";
 
 export type CoordinatorRuntimeOwner = {
   current: CoordinatorRuntime;
@@ -250,13 +250,12 @@ export const connectedRepositoryStates = async (
   }));
   const counts = new Map<string, number>();
   for (const state of states) {
-    if (state.status === "READY" && state.projectId !== null) {
+    if (state.projectId !== null) {
       counts.set(state.projectId, (counts.get(state.projectId) ?? 0) + 1);
     }
   }
   return states.map((state) =>
-    state.status === "READY" &&
-      state.projectId !== null &&
+    state.projectId !== null &&
       (counts.get(state.projectId) ?? 0) > 1
       ? {
           repositoryRoot: state.repositoryRoot,
@@ -952,8 +951,8 @@ export const reconcileExactRepositorySources = async (
   const runtime = owner.current;
   if (owner.settingsMutationActive || runtime.tickActive || runtime.repositorySourceEffects.has(repositoryRoot))
     throw new TypeError("repository source operation is active");
-  const state = await repositoryState(repositoryRoot);
-  if (state.status !== "READY" || state.manifestSha256 !== expectedManifestSha256 ||
+  const state = (await connectedRepositoryStates(runtime.config)).find(candidate => candidate.repositoryRoot === repositoryRoot);
+  if (state?.status !== "READY" || state.manifestSha256 !== expectedManifestSha256 ||
       owner.current !== runtime || owner.settingsMutationActive || runtime.tickActive ||
       runtime.repositorySourceEffects.has(repositoryRoot))
     throw new TypeError("selected repository manifest or source operation changed");
@@ -967,10 +966,12 @@ export const reconcileExactRepositorySources = async (
     runtime.repositorySourceAttention.delete(repositoryRoot);
     return result;
   } catch (error) {
+    retainUnprovedProcessSettlement(runtime, error);
     runtime.repositorySourceAttention.add(repositoryRoot);
     throw error;
   } finally {
     runtime.repositorySourceEffects.delete(repositoryRoot);
+    if (!runtime.repositorySourceAttention.has(repositoryRoot)) requestCoalescedRefill(runtime);
   }
 };
 
@@ -1040,8 +1041,8 @@ export const migrateWorkItemDocumentRoot = async (
   if (!runtime.config.repositoryRoots.includes(command.repositoryRoot)) {
     throw new TypeError("configured repository does not exist");
   }
-  const beforeRepository = await repositoryState(command.repositoryRoot);
-  if (beforeRepository.status !== "READY" || beforeRepository.workItemsRoot === null) {
+  const beforeRepository = (await connectedRepositoryStates(runtime.config, runtime)).find(candidate => candidate.repositoryRoot === command.repositoryRoot);
+  if (beforeRepository?.status !== "READY" || beforeRepository.workItemsRoot === null) {
     throw new TypeError("repository must be READY before its WorkItem document root can migrate");
   }
 

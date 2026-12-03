@@ -152,6 +152,8 @@ import {
   revalidateWorkItemSource,
 } from "./work-item-source.ts";
 
+export { requireSelectedRepositorySourcePaths };
+
 const STALE_AUTHORITY_FAILURE = "STALE_AUTHORITY";
 
 type StaleAuthorityFailure = TypeError & Readonly<{
@@ -1214,7 +1216,7 @@ export const currentLifecycleArtifacts = async (
 ): Promise<readonly ArtifactRef[]> => {
   const workItem = getWorkItem(runtime, workItemId);
   requireRepositorySourceAvailable(runtime, workItem.repositoryRoot);
-  requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot);
+  const selected = requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot);
   const current: ArtifactRef[] = [];
 
   const persisted = listArtifacts(runtime, workItemId);
@@ -1223,7 +1225,7 @@ export const currentLifecycleArtifacts = async (
     for (const candidate of persisted) {
       if (
         candidate.role !== role ||
-        !candidate.repositoryPath.endsWith(".md")
+        candidate.repositoryPath !== workItemDocumentPath(selected.manifest.workItems.root, workItem.id, role)
       ) {
         continue;
       }
