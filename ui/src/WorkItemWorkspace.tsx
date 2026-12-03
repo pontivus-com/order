@@ -540,7 +540,7 @@ export const WorkItemWorkspace = ({
     observedPackageError.orderError.code === "STALE_AUTHORITY"
       ? observedPackageError.orderError.staleAuthorityOwner
       : null;
-  const stageAuthorityRequired = preSignoff.has(workItem.stage);
+  const stageAuthorityRequired = preSignoff.has(workItem.stage) && workItem.stage !== "IDEA";
   const authorityRequired = stageAuthorityRequired || workItem.stage === "EXECUTION";
   const authorityIdentity = workItem.stage === "EXECUTION" ? currentApproval?.id ?? null : currentStageRun?.id ?? null;
   const authorityCurrentnessQuery = useQuery({
@@ -1281,7 +1281,7 @@ export const WorkItemWorkspace = ({
 
   const currentStepSelected = selectedStep === workItem.stage;
   const canStart =
-    stageAuthorityRequired && authorityReady &&
+    preSignoff.has(workItem.stage) && authorityReady &&
     currentAttention === "ACTIONABLE";
   const canRetry =
     !interactionMutationsDisabled && authorityRecoveryReady &&

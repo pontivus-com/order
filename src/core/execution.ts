@@ -361,6 +361,26 @@ export const entitledExecutionContinuation = (input: Readonly<{
   return null;
 };
 
+export const executionRecoveryBudgetIsExhausted = (
+  latestRun: Run,
+  history: readonly Run[],
+  events: readonly RunEvent[],
+  priorRepairClassifications: readonly string[],
+): boolean => {
+  if (latestRun.executionTaskId === null || !isPostSignoffRole(latestRun.role) ||
+      (latestRun.status !== "FAILED" && latestRun.status !== "BLOCKED")) return false;
+  if (latestRun.terminalClassification === "PROVIDER_FAILURE" ||
+      latestRun.terminalClassification === "COORDINATOR_INTERRUPTED")
+    return decideOperationalRecovery(history,{
+      executionTaskId:latestRun.executionTaskId,role:latestRun.role,triggerEventId:latestRun.triggerEventId,
+    }) === "BLOCK";
+  const failure = events.filter(event=>event.runId===latestRun.id).findLast(event=>event.event.tag==="VALIDATION_FAILED");
+  if (failure?.event.tag !== "VALIDATION_FAILED") return false;
+  const classification = failure.event.classification;
+  return (classification === "TEST_FAILURE" || classification === "REVIEW_FAILURE" || classification === "CHANGE_BLOAT") &&
+    latestRun.terminalClassification === classification && !semanticRepairIsAllowed(classification,priorRepairClassifications);
+};
+
 export const executionResumeIsAllowed = (input: Readonly<{
   workItemStatus: WorkItem["status"];
   taskState: ExecutionTaskState;

@@ -1154,12 +1154,22 @@ describe("daemon control plane", () => {
       database.query(
         "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'RUNNING',1,?4,?5,NULL,NULL,?6,NULL)"
       ).run(run, work, task.id, approval.baselineCommit, hash, stamp);
+      let unownedRejected = false;
+      try { await coord.cancelRun(runtime,run); } catch { unownedRejected = true; }
+      if (!unownedRejected || coord.getRun(runtime,run).status !== "RUNNING")
+        throw new Error("unowned Run cancellation must fail without a durable change");
+      // Model an admitted, physically settled drive for this isolated transition test.
+      runtime.executionDrives.set(task.id,Promise.resolve());
       const cancelled = await coord.cancelRun(runtime, run);
+      runtime.executionDrives.delete(task.id);
       const afterCancel = {
         workItem: coord.getWorkItem(runtime, work),
         task: (await coord.listExecutionTasks(runtime, work))[0],
       };
-      const resumed = await coord.resumeWorkItem(runtime, work, task.id);
+      const eligible = await coord.observeExecutionTaskActionEligibility(runtime,work,task.id,
+        "RESUME",approval.id,run,0);
+      if (eligible.id !== task.id) throw new Error("exact Resume observation did not resolve selected task");
+      const resumed = await coord.resumeWorkItem(runtime, work, task.id,{approvalId:approval.id,runId:run});
       const afterResume = {
         workItem: resumed,
         task: (await coord.listExecutionTasks(runtime, work))[0],
