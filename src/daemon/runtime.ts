@@ -18,6 +18,8 @@ import {
   type OpenCodeServer,
 } from "../shell/opencode.ts";
 
+import { processSettlementUnproved } from "../shell/process.ts";
+
 export type ActiveProvider = Readonly<{
   server: OpenCodeServer;
   sessionId: string;
@@ -42,6 +44,8 @@ export type CoordinatorRuntime = {
   readonly environment: NodeJS.ProcessEnv;
   readonly activeProviders: Map<RunId, ActiveProvider>;
   readonly activeProviderDrains: Map<RunId, Promise<void>>;
+  readonly activeAccountControls: Set<OpenCodeProviderProcess>;
+  unprovedProcessSettlement: Error | null;
   readonly stageTurnTasks: Map<RunId, Promise<Run>>;
   // Transient duplicate-drive fence, capacity accounting and shutdown drain.
   // Never persisted: RUNNING task links are the durable ownership record.
@@ -69,6 +73,8 @@ export const createCoordinatorRuntime = (
   environment,
   activeProviders: new Map(),
   activeProviderDrains: new Map(),
+  activeAccountControls: new Set(),
+  unprovedProcessSettlement: null,
   stageTurnTasks: new Map(),
   executionDrives: new Map(),
   executionGateAborts: new Map(),
@@ -84,6 +90,7 @@ export const createCoordinatorRuntime = (
 
 export const latchRuntimeInfrastructureFault = (runtime: CoordinatorRuntime, error: unknown): Error => {
   const failure = error instanceof Error ? error : new Error("Coordinator infrastructure failure", { cause: error });
+  if (processSettlementUnproved(error)) runtime.unprovedProcessSettlement ??= failure;
   if (runtime.infrastructureFault === null) {
     runtime.infrastructureFault = failure;
     console.error("Order coordinator infrastructure custody remains unproved", failure);
@@ -95,6 +102,16 @@ export const latchRuntimeInfrastructureFault = (runtime: CoordinatorRuntime, err
   }
   for (const controller of runtime.executionGateAborts.values()) controller.abort();
   return runtime.infrastructureFault;
+};
+
+export const retainUnprovedProcessSettlement = (runtime: CoordinatorRuntime, error: unknown): void => {
+  if (processSettlementUnproved(error)) latchRuntimeInfrastructureFault(runtime, error);
+};
+
+export const requireRuntimeProcessSettlement = (runtime: CoordinatorRuntime): void => {
+  if (runtime.unprovedProcessSettlement !== null || runtime.activeAccountControls.size !== 0) {
+    throw new Error("Coordinator process settlement remains unproved", { cause: runtime.unprovedProcessSettlement });
+  }
 };
 
 export const requireRuntimeInfrastructureSound = (runtime: CoordinatorRuntime): void => {

@@ -67,6 +67,8 @@ import {
 } from "../shell/runtime.ts";
 import { closeOrderDatabase, openOrderDatabase } from "../shell/sqlite.ts";
 import { gitVersion } from "../shell/repository.ts";
+import { processSettlementUnproved } from "../shell/process.ts";
+import { retainUnprovedProcessSettlement, requireRuntimeProcessSettlement } from "./runtime.ts";
 import {
   adoptArtifactProposal,
   cancelRun,
@@ -1384,6 +1386,7 @@ export const startDaemonServer = (
         try {
           return await operation;
         } catch (error) {
+          retainUnprovedProcessSettlement(owner.current, error);
           const failure = classifyHttpFailure(error);
           return errorResponse(
             failure.status,
@@ -1438,6 +1441,7 @@ const cleanupFailedDaemonStart = async (
     const current = owner.current;
     await stopSavedOpenCodeAccountControl(current);
     await stopCoordinatorScheduler(current);
+    requireRuntimeProcessSettlement(current);
   }
   if (database !== undefined) database.close();
   await settleStateRootCustody(stateRoot);
@@ -1490,6 +1494,7 @@ export const startOrderDaemon = async (
           const current = owner!.current;
           await stopSavedOpenCodeAccountControl(current);
           await stopCoordinatorScheduler(current);
+          requireRuntimeProcessSettlement(current);
           await closeOrderDatabase(stateRoot, database!);
           stopped = true;
         })();
@@ -1501,6 +1506,10 @@ export const startOrderDaemon = async (
       },
     };
   } catch (error) {
+    if (processSettlementUnproved(error)) {
+      if (owner !== undefined) retainUnprovedProcessSettlement(owner.current, error);
+      throw error;
+    }
     try {
       await cleanupFailedDaemonStart(stateRoot, database, owner, http);
     } catch (drainError) {

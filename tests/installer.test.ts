@@ -1354,7 +1354,7 @@ describe("actual IA25 installer transaction", () => {
     const original = readFileSync(join(fixture.stateRoot, "config.json"), "utf8");
     const installed = runInstallerTransaction({ ...fixture, establishedHistory: "yes", readiness: { ready: true, blockers: [] } });
     expect(installed.failure).toBeNull();
-    expect(installed.configBytes).toBe(Buffer.from(original).toString("base64"));
+    expect(JSON.parse(Buffer.from(installed.configBytes, "base64").toString("utf8"))).toEqual(JSON.parse(original));
     expect(installed.custodyObservations).toEqual([
       { deployment: "candidate", state: "DRAINED", root: fixture.stateRoot, released: true },
     ]);

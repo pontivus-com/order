@@ -37,9 +37,11 @@ import {
   loadRunsForWorkItem,
   loadWorkItems,
 } from "../shell/sqlite.ts";
-import type {
-  CoordinatorRuntime,
-  OpenCodeAccountLoginControl,
+import {
+  retainUnprovedProcessSettlement,
+  requireRuntimeInfrastructureSound,
+  type CoordinatorRuntime,
+  type OpenCodeAccountLoginControl,
 } from "./runtime.ts";
 
 const activeRunExists = (runtime: CoordinatorRuntime): boolean =>
@@ -68,14 +70,33 @@ const stateFromAccounts = (
     mutationBlockers: mutationBlockers(runtime),
   });
 
+const startOwnedAccountControl = async (runtime: CoordinatorRuntime): Promise<OpenCodeProviderProcess> => {
+  requireRuntimeInfrastructureSound(runtime);
+  try {
+    const control = await startOpenCodeAccountControl(runtime.stateRoot, runtime.environment);
+    runtime.activeAccountControls.add(control);
+    return control;
+  } catch (error) {
+    retainUnprovedProcessSettlement(runtime, error);
+    throw error;
+  }
+};
+
+const stopOwnedAccountControl = async (runtime: CoordinatorRuntime, control: OpenCodeProviderProcess): Promise<void> => {
+  try {
+    await stopOpenCodeAccountControl(control);
+    runtime.activeAccountControls.delete(control);
+  } catch (error) {
+    retainUnprovedProcessSettlement(runtime, error);
+    throw error;
+  }
+};
+
 const withAccountControl = async <T>(
   runtime: CoordinatorRuntime,
   effect: (control: OpenCodeProviderProcess) => Promise<T>,
 ): Promise<T> => {
-  const control = await startOpenCodeAccountControl(
-    runtime.stateRoot,
-    runtime.environment,
-  );
+  const control = await startOwnedAccountControl(runtime);
   let operationFailure: unknown = null;
   try {
     return await effect(control);
@@ -84,7 +105,7 @@ const withAccountControl = async <T>(
     throw error;
   } finally {
     try {
-      await stopOpenCodeAccountControl(control);
+      await stopOwnedAccountControl(runtime, control);
     } catch (error) {
       if (operationFailure !== null) {
         throw new AggregateError(
@@ -261,7 +282,7 @@ const releaseLogin = async (
 ): Promise<OpenCodeAccountLoginAttempt> => {
   const control = runtime.openCodeAccountLogin;
   if (control !== null) {
-    await stopOpenCodeAccountControl(control.process);
+    await stopOwnedAccountControl(runtime, control.process);
   }
   runtime.openCodeAccountLogin = null;
   runtime.openCodeAccountLoginTerminal = terminal;
@@ -281,10 +302,7 @@ export const startSavedOpenCodeAccountLogin = async (
   beginMutation(runtime);
   let control: OpenCodeProviderProcess | null = null;
   try {
-    control = await startOpenCodeAccountControl(
-      runtime.stateRoot,
-      runtime.environment,
-    );
+    control = await startOwnedAccountControl(runtime);
     repeatMutationAdmission(runtime);
     const currentAccounts = await listOpenCodeAccounts(control);
     requireUniqueLabel(currentAccounts, command.label, null);
@@ -305,9 +323,10 @@ export const startSavedOpenCodeAccountLogin = async (
     control = null;
     return pendingAttempt(runtime.openCodeAccountLogin);
   } finally {
-    runtime.openCodeAccountMutationActive = false;
-    if (control !== null) {
-      await stopOpenCodeAccountControl(control);
+    try {
+      if (control !== null) await stopOwnedAccountControl(runtime, control);
+    } finally {
+      runtime.openCodeAccountMutationActive = false;
     }
   }
 };
@@ -413,9 +432,8 @@ export const cancelSavedOpenCodeAccountLogin = async (
 export const stopSavedOpenCodeAccountControl = async (
   runtime: CoordinatorRuntime,
 ): Promise<void> => {
-  const control = runtime.openCodeAccountLogin;
-  if (control !== null) {
-    await stopOpenCodeAccountControl(control.process);
+  for (const control of [...runtime.activeAccountControls]) {
+    await stopOwnedAccountControl(runtime, control);
   }
   runtime.openCodeAccountLogin = null;
   runtime.openCodeAccountLoginTerminal = null;

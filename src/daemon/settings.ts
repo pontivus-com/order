@@ -66,7 +66,9 @@ import {
 import {
   createCoordinatorRuntime,
   latchRuntimeInfrastructureFault,
+  retainUnprovedProcessSettlement,
   requireRuntimeInfrastructureSound,
+  requireRuntimeProcessSettlement,
   type CoordinatorRuntime,
 } from "./runtime.ts";
 import {
@@ -278,7 +280,12 @@ export const availableOpenCodeModels = async (
 ): Promise<readonly OpenCodeModelRef[]> => {
   const runtime = owner.current;
   requireRuntimeInfrastructureSound(runtime);
-  return listAvailableOpenCodeModels(runtime.stateRoot, runtime.environment);
+  try {
+    return await listAvailableOpenCodeModels(runtime.stateRoot, runtime.environment);
+  } catch (error) {
+    retainUnprovedProcessSettlement(runtime, error);
+    throw error;
+  }
 };
 
 const providerReadinessBlockers = async (
@@ -287,7 +294,10 @@ const providerReadinessBlockers = async (
 ): Promise<readonly InstallationReadiness["blockers"][number][]> => {
   const runtime = owner.current;
   const blockers: InstallationReadiness["blockers"][number][] = [];
-  const accounts = await openCodeAccountState(runtime).catch(()=>null);
+  const accounts = await openCodeAccountState(runtime).catch(error => {
+    retainUnprovedProcessSettlement(runtime, error);
+    return null;
+  });
   const usableAccount = accounts !== null &&
     usableActiveOpenCodeAccount(accounts.accounts)?.id === accounts.activeAccountId && accounts.activeAccountId !== null;
 
@@ -301,10 +311,7 @@ const providerReadinessBlockers = async (
     blockers.push("MODEL_INVALID");
   } else if (usableAccount && requireAvailableDefault) {
     try {
-      const models = await listAvailableOpenCodeModels(
-        runtime.stateRoot,
-        runtime.environment,
-      );
+      const models = await availableOpenCodeModels(owner);
       if (!models.some((model) =>
         model.providerID === runtime.config.model!.providerID &&
         model.id === runtime.config.model!.id
@@ -551,7 +558,7 @@ export const saveAgentInstructionsExpected = async (
           usableActiveOpenCodeAccount(account.accounts)?.id !== account.activeAccountId) {
         throw new TypeError("selected OpenCode model requires a usable active account");
       }
-      const models = await listAvailableOpenCodeModels(runtime.stateRoot, runtime.environment);
+      const models = await availableOpenCodeModels(owner);
       for (const entry of changed) {
         if (!models.some(model => model.providerID === entry.model.providerID && model.id === entry.model.id)) {
           throw new TypeError("selected OpenCode model is not currently available");
@@ -612,8 +619,8 @@ const beginSettingsMutation = (
   if (runtime.openCodeAccountLogin !== null) {
     throw new TypeError("Settings configuration mutation is blocked while OpenCode login is active");
   }
-  if (runtime.openCodeAccountMutationActive) {
-    throw new TypeError("Settings configuration mutation is blocked while OpenCode account state is changing");
+  if (runtime.openCodeAccountMutationActive || runtime.activeAccountControls.size !== 0) {
+    throw new TypeError("Settings configuration mutation is blocked while OpenCode account control is active");
   }
   owner.settingsMutationActive = true;
   return runtime;
@@ -690,6 +697,7 @@ const activateConfigurationUnlocked = async (
 
     activationEffectsStarted=true;
     await stopCoordinatorScheduler(oldRuntime);
+    requireRuntimeProcessSettlement(oldRuntime);
     predecessorDrained = true;
     candidate = proposedRuntime(oldRuntime, canonical);
     candidate.schedulerStopped = true;
@@ -721,6 +729,7 @@ const activateConfigurationUnlocked = async (
     if (candidate !== null) {
       try {
         await stopCoordinatorScheduler(candidate);
+        requireRuntimeProcessSettlement(candidate);
       } catch (drainError) {
         owner.current = candidate;
         throw new AggregateError([error, drainError], "Settings activation failed and candidate effect custody remains unproved");
