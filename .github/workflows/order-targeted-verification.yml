@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   selected:
-    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Run exact Order verification retry for 45bb89717a3b4d04bc5fb466c49823c1ea383d7f'
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Run P06 capability probe for 45bb89717a3b4d04bc5fb466c49823c1ea383d7f'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -50,27 +50,38 @@ jobs:
           test "$(node --version)" = "v26.13.0"
           test "$(bun --version)" = "1.4.4"
 
-      - name: dependency-lock
-        run: bun ci
-      - name: typecheck
-        run: bun run tsc --noEmit
-      - name: Exact Settings custody regression
+      - name: P06 actual descriptor capability probe
         shell: bash
         run: |
           set -euo pipefail
-          node node_modules/vitest/vitest.mjs run tests/daemon-settings.test.ts -t '(?:^| )U2-C01\.02 failed predecessor drain refuses configuration replacement and live rearm$' --reporter=json --outputFile="${RUNNER_TEMP}/order-settings-report.json"
-          node -e 'const r=require(process.argv[1]); const a=r.testResults.flatMap(t=>t.assertionResults).filter(t=>t.status==="passed"); console.log(JSON.stringify(r.testResults.flatMap(t=>t.assertionResults).map(t=>({fullName:t.fullName,status:t.status})))); if(a.length!==1||a[0].title!=="U2-C01.02 failed predecessor drain refuses configuration replacement and live rearm") throw Error("incorrect case selection"); console.log(a[0].fullName+": PASS");' "${RUNNER_TEMP}/order-settings-report.json"
-      - name: Exact source shell regression
-        shell: bash
-        run: |
-          set -euo pipefail
-          node node_modules/vitest/vitest.mjs run tests/daemon-source.test.ts -t '(?:^| )U2-P08-SOURCE-SHELL$' --reporter=json --outputFile="${RUNNER_TEMP}/order-source-report.json"
-          node -e 'const r=require(process.argv[1]); const a=r.testResults.flatMap(t=>t.assertionResults).filter(t=>t.status==="passed"); console.log(JSON.stringify(r.testResults.flatMap(t=>t.assertionResults).map(t=>({fullName:t.fullName,status:t.status})))); if(a.length!==1||a[0].title!=="U2-P08-SOURCE-SHELL") throw Error("incorrect case selection"); console.log(a[0].fullName+": PASS");' "${RUNNER_TEMP}/order-source-report.json"
-      - name: Retain selected results
-        if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: selected-order-reports
-          path: ${{ runner.temp }}/order-*-report.json
-          if-no-files-found: ignore
-          retention-days: 14
+          flock --version
+          cat > "$RUNNER_TEMP/order-p06-probe.ts" <<'PROBE'
+          import { mkdtempSync, openSync, closeSync, fstatSync, statSync, readdirSync, rmSync, constants } from "node:fs";
+          import { tmpdir } from "node:os";
+          import { join } from "node:path";
+          import { strict as assert } from "node:assert";
+          const root = mkdtempSync(join(tmpdir(),"order-lock-probe-"));
+          const path = join(root,"lock");
+          const lock = (fd:number) => Bun.spawnSync(["flock","-x","-n","-E","75","3"],{stdio:["ignore","ignore","ignore",fd]}).exitCode;
+          const independent = (p:string) => Bun.spawnSync([process.execPath,"-e",`const fs = require("node:fs"); const fd=fs.openSync(process.argv[1],fs.constants.O_RDWR|fs.constants.O_NOFOLLOW);try{process.exitCode=Bun.spawnSync(["flock","-x","-n","-E","75","3"],{stdio:["ignore","ignore","ignore",fd]}).exitCode}finally{fs.closeSync(fd)}`,p],{stdio:["ignore","ignore","inherit"]}).exitCode;
+          let owner:number|null = openSync(path,constants.O_CREAT|constants.O_EXCL|constants.O_RDWR|constants.O_NOFOLLOW,0o600);
+          let ordinary:ReturnType<typeof Bun.spawn>|undefined;
+          try {
+            assert(owner>=3);
+            const stat=fstatSync(owner), named=statSync(path);
+            assert.equal(stat.dev,named.dev);assert.equal(stat.ino,named.ino);
+            const first=lock(owner);assert.equal(first,0);
+            const contender=openSync(path,constants.O_RDWR|constants.O_NOFOLLOW);
+            try {const same=lock(contender);assert.equal(same,75);console.log("same-process independent descriptor",same);} finally {closeSync(contender);}
+            const cross=independent(path);assert.equal(cross,75);console.log("cross-process descriptor",cross);
+            ordinary=Bun.spawn(["sleep","30"],{stdio:["ignore","ignore","ignore"]});
+            const inherited=readdirSync("/proc/"+ordinary.pid+"/fd").some(entry=>{const candidate=statSync("/proc/"+ordinary!.pid+"/fd/"+entry);return candidate.dev===stat.dev&&candidate.ino===stat.ino;});
+            assert.equal(inherited,false);console.log("ordinary child lock inode inherited",inherited);
+            closeSync(owner);owner=null;
+            const after=independent(path);assert.equal(after,0);console.log("independent lock after owner close while ordinary child alive",after);
+            const separate=openSync(join(root,"separate"),constants.O_CREAT|constants.O_EXCL|constants.O_RDWR,0o600);
+            try {assert.equal(lock(separate),0);} finally {closeSync(separate);}
+            console.log("P06 capability PASS",Bun.version,stat.dev,stat.ino);
+          } finally {if(owner!==null)closeSync(owner);if(ordinary){ordinary.kill();await ordinary.exited;}rmSync(root,{recursive:true,force:true});}
+          PROBE
+          bun "$RUNNER_TEMP/order-p06-probe.ts"
