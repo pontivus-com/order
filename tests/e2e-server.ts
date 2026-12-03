@@ -126,6 +126,7 @@ let runningDaemon: Awaited<ReturnType<typeof startOrderDaemon>> | undefined;
 let fixtureControl: ReturnType<typeof Bun.serve> | undefined;
 let stopping = false;
 let stateRootCustodyClaimed = false;
+let daemonStartAttempted = false;
 
 const stop = async (exitCode?: number): Promise<void> => {
   if (stopping) return;
@@ -139,12 +140,14 @@ const stop = async (exitCode?: number): Promise<void> => {
     }
   };
 
+  let daemonStopped = false;
   await attempt(() => fixtureControl?.stop(true));
   if (runningDaemon !== undefined) {
     const daemon = runningDaemon;
     await attempt(async () => {
       try {
         await daemon.stop();
+        daemonStopped = true;
         openedDatabase = undefined;
       } finally {
         runningDaemon = undefined;
@@ -161,8 +164,11 @@ const stop = async (exitCode?: number): Promise<void> => {
       }
     });
   }
-  if (stateRootCustodyClaimed) await attempt(() => settleStateRootCustody(stateRoot));
-  if (stateRootCustodyClaimed && process.env.PONTIVUS_ORDER_E2E_KEEP_STATE !== "1") {
+  if (stateRootCustodyClaimed && !daemonStartAttempted && failures.length === 0) {
+    await attempt(() => settleStateRootCustody(stateRoot));
+  }
+  if (stateRootCustodyClaimed && failures.length === 0 &&
+      (!daemonStartAttempted || daemonStopped) && process.env.PONTIVUS_ORDER_E2E_KEEP_STATE !== "1") {
     await attempt(() => rmSync(stateRoot, { recursive: true, force: true }));
     await attempt(() => rmSync(repositoryRoot, { recursive: true, force: true }));
   }
@@ -2518,7 +2524,7 @@ writeFileSync(
   "This file is intentionally not valid WorkItem source Markdown.\n",
 );
 
-database.close();
+await closeOrderDatabase(stateRoot, database);
 openedDatabase = undefined;
 
 const environment: NodeJS.ProcessEnv = {
@@ -2526,6 +2532,7 @@ const environment: NodeJS.ProcessEnv = {
   PONTIVUS_ORDER_STATE_ROOT: stateRoot,
   PONTIVUS_ORDER_BIND: browserBind,
 };
+daemonStartAttempted = true;
 const daemon = await startOrderDaemon(environment);
 runningDaemon = daemon;
 
