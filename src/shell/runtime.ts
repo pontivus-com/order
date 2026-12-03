@@ -13,6 +13,7 @@ import {
   readdirSync,
   renameSync,
   readFileSync,
+  realpathSync,
   statfsSync,
   writeFileSync,
 } from "node:fs";
@@ -269,13 +270,24 @@ const writeCustodyRecord = (stateRoot: string, state: "DRAINED" | "OWNED"): void
   try { fsyncSync(directory); } finally { closeSync(directory); }
 };
 
+const requireNamedLock = (stateRoot: string, descriptor: number): void => {
+  if (realpathSync(stateRoot) !== stateRoot) throw new TypeError("state-root identity changed");
+  const retained = fstatSync(descriptor);
+  const named = lstatSync(statePaths(stateRoot).lock);
+  if (!retained.isFile() || !named.isFile() || retained.nlink !== 1 ||
+      (retained.mode & 0o777) !== 0o600 ||
+      retained.dev !== named.dev || retained.ino !== named.ino) {
+    throw new TypeError("state-root lock must retain its private regular inode");
+  }
+};
+
 const acquireLock = (stateRoot: string): StateRootCustody => {
   const lockPath = statePaths(stateRoot).lock;
   const fd = openSync(lockPath, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || (stat.mode & 0o777) !== 0o600) throw new TypeError("state-root lock must be a private regular file");
+    requireNamedLock(stateRoot, fd);
     acquireDescriptorLock(fd);
+    requireNamedLock(stateRoot, fd);
     return { stateRoot, descriptor: fd };
   } catch (error) {
     try { closeSync(fd); } catch { /* already closed */ }
@@ -284,8 +296,10 @@ const acquireLock = (stateRoot: string): StateRootCustody => {
 };
 
 export const claimStateRootCustody = (stateRoot: string): void => {
+  if (resolve(stateRoot) !== stateRoot) throw new TypeError("state-root must be canonical");
   ensureSupportedStateRoot(stateRoot);
-  if (stateRootCustody.has(stateRoot)) return;
+  if (realpathSync(stateRoot) !== stateRoot) throw new TypeError("state-root must not be aliased");
+  if (stateRootCustody.has(stateRoot)) throw new TypeError("state-root custody is already owned");
   const paths = statePaths(stateRoot);
   const custody = acquireLock(stateRoot);
   try {
@@ -311,6 +325,11 @@ export const claimStateRootCustody = (stateRoot: string): void => {
 export const settleStateRootCustody = async (stateRoot: string): Promise<void> => {
   const custody = stateRootCustody.get(stateRoot);
   if (custody === undefined) return;
+  requireNamedLock(stateRoot, custody.descriptor);
+  const prior = readCustodyRecord(statePaths(stateRoot).custody, stateRoot);
+  if (prior?.state !== "OWNED" || prior.bootId !== currentBootId() || prior.pid !== process.pid) {
+    throw new TypeError("state-root settlement ownership changed");
+  }
   writeCustodyRecord(stateRoot, "DRAINED");
   try {
     closeSync(custody.descriptor);

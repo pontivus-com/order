@@ -172,12 +172,14 @@ export const startManagedProcess = (
 // Acquire a Linux open-file-description lock through the bounded helper and
 // retain the caller-owned descriptor after the helper exits.
 export const acquireDescriptorLock = (descriptor: number): void => {
+  if (!Number.isInteger(descriptor) || descriptor < 3) throw new TypeError("invalid lock descriptor");
   const result = Bun.spawnSync(["flock", "-x", "-n", "-E", "75", "3"], {
     stdio: ["ignore", "ignore", "ignore", descriptor],
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
   });
+  if (result.exitCode === 75) throw new TypeError("descriptor lock is already owned");
   if (result.exitCode !== 0) {
-    throw new TypeError("descriptor lock is already owned or lock acquisition failed");
+    throw new TypeError("descriptor lock acquisition failed: exit " + result.exitCode);
   }
 };
 

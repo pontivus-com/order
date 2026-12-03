@@ -186,9 +186,29 @@ describe("process shell", () => {
       const r = await import("./src/shell/runtime.ts");
       const root = ${JSON.stringify(root)};
       r.claimStateRootCustody(root);
-      fs.writeFileSync(${JSON.stringify(ready)}, "ready");
-      while (!fs.existsSync(${JSON.stringify(release)})) await Bun.sleep(10);
-      await r.settleStateRootCustody(root);
+      let duplicateRefused = false;
+      try { r.claimStateRootCustody(root); } catch { duplicateRefused = true; }
+      const lockPath = r.statePaths(root).lock;
+      const fd = fs.openSync(lockPath, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
+      const tryLock = (descriptor) => Bun.spawnSync(["flock", "-x", "-n", "-E", "75", "3"],
+        { stdio: ["ignore", "ignore", "ignore", descriptor] }).exitCode;
+      try {
+        const contention = tryLock(fd);
+        const ordinary = Bun.spawn(["sleep", "30"], { stdio: ["ignore", "ignore", "ignore"] });
+        try {
+          const lock = fs.fstatSync(fd);
+          const inherited = fs.readdirSync("/proc/" + ordinary.pid + "/fd").some(entry => {
+            const candidate = fs.statSync("/proc/" + ordinary.pid + "/fd/" + entry);
+            return candidate.dev === lock.dev && candidate.ino === lock.ino;
+          });
+          fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify({duplicateRefused, contention, inherited}));
+          while (!fs.existsSync(${JSON.stringify(release)})) await Bun.sleep(10);
+          await r.settleStateRootCustody(root);
+          // The child remains alive during release; no inherited lock may
+          // prolong custody after the owning descriptor closes.
+          if (tryLock(fd) !== 0) throw new Error("descriptor remained locked after owner release");
+        } finally { ordinary.kill(); await ordinary.exited; }
+      } finally { fs.closeSync(fd); }
     `;
     const holder = spawn("bun", ["--eval", holderCode], {
       cwd: process.cwd(),
@@ -206,19 +226,9 @@ describe("process shell", () => {
       }
       if (!existsSync(ready)) throw new Error("custody holder did not become ready: " + holderStderr);
 
-      const ordinary = spawn("sleep", ["300"], { stdio: "ignore" });
-      try {
-        const lock = statSync(join(root, "order.lock"));
-        const inherited = readdirSync(`/proc/${ordinary.pid}/fd`).some((entry) => {
-          try {
-            const descriptor = statSync(`/proc/${ordinary.pid}/fd/${entry}`);
-            return descriptor.dev === lock.dev && descriptor.ino === lock.ino;
-          } catch {
-            return false;
-          }
-        });
-        expect(inherited).toBe(false);
-
+      const observed = JSON.parse(readFileSync(ready, "utf8"));
+      expect(observed).toEqual({ duplicateRefused: true, contention: 75, inherited: false });
+      {
         const sameRoot = spawnSync("bun", ["--eval", `
           const r = await import("./src/shell/runtime.ts");
           r.claimStateRootCustody(${JSON.stringify(root)});
@@ -246,8 +256,6 @@ describe("process shell", () => {
           await r.settleStateRootCustody(root);
         `], { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } });
         expect(reacquired.status).toBe(0);
-      } finally {
-        ordinary.kill("SIGTERM");
       }
     } finally {
       if (holder.exitCode === null && holder.signalCode === null) {
