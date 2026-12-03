@@ -26,6 +26,7 @@ export type ActiveProvider = Readonly<{
   sessionId: string;
   trustedAccountId: OpenCodeAccountId;
   stageMaterialIdentity: Sha256 | null;
+  cancellation: AbortController;
 }>;
 
 export type OpenCodeAccountLoginControl = {

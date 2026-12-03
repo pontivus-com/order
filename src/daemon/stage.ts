@@ -76,6 +76,7 @@ import {
   admitProductiveOpenCode,
   productiveInvocationFailure,
   productiveInvocationFailureClassification,
+  readAdmittedSessionModel,
   runOpenCodeTurn,
   stopOpenCodeServer,
 } from "../shell/opencode.ts";
@@ -974,6 +975,30 @@ const persistAndReactStageBatch = async (
   });
 };
 
+/** Recover an unbound historical stage only through its exact still-live session or durable evidence. */
+const retainedStageModel = async (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  key: Readonly<{kind: ReturnType<typeof workItemKindForSchema>; stage: PreSignoffStage; role: "STAGE"; qa: false}>,
+) => {
+  if (!hasInstructionBinding(runtime, run)) return null;
+  const method = resolveBoundInstructionMethod(runtime, run, null, key);
+  const active = runtime.activeProviders.get(run.id);
+  if (method.model !== undefined || active === undefined) {
+    return resolveRetainedModelForRun(runtime, run, null, key);
+  }
+  const current = getRun(runtime, run.id);
+  if (current.providerSessionId !== active.sessionId || runtime.activeProviderDrains.has(run.id)) {
+    throw new TypeError("legacy stage session no longer belongs to the Run");
+  }
+  const observed = await readAdmittedSessionModel(active.server, active.sessionId, active.cancellation.signal);
+  if (runtime.activeProviders.get(run.id) !== active || runtime.activeProviderDrains.has(run.id) ||
+      getRun(runtime, run.id).providerSessionId !== active.sessionId) {
+    throw new TypeError("legacy stage session retired during readback");
+  }
+  return resolveRetainedModelForRun(runtime, run, null, key, observed);
+};
+
 export const runStageTurn = async (
   runtime: CoordinatorRuntime,
   run: Run,
@@ -992,21 +1017,15 @@ export const runStageTurn = async (
   try {
     const workItem = getWorkItem(runtime, run.workItemId);
     let active = runtime.activeProviders.get(run.id);
+    const key = {kind:workItemKindForSchema(workItem.schemaId),stage:runStage,role:"STAGE" as const,qa:false as const};
+    let retainedModel: Awaited<ReturnType<typeof retainedStageModel>>;
+    try { retainedModel = await retainedStageModel(runtime, run, key); }
+    catch (error) { throw productiveInvocationFailure("PRECONDITION_FAILED", error); }
+    if (retainedModel === null) {
+      throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("a proved retained model is required for productive stage work"));
+    }
     if (active === undefined) {
-      // D06.2/D06.3: admit the retained model or exact legacy proof, never the live default.
-      const retainedModel = resolveRetainedModelForRun(runtime, run, null, {
-        kind: workItemKindForSchema(workItem.schemaId),
-        stage: run.stage,
-        role: "STAGE",
-        qa: false,
-      });
-      const configuredModel = retainedModel?.model ?? null;
-      if (configuredModel === null) {
-        throw productiveInvocationFailure(
-          "PRECONDITION_FAILED",
-          new TypeError("a proved retained model is required for productive stage work"),
-        );
-      }
+      const configuredModel = retainedModel.model;
       let workspace: string;
       let currentProjectDeltaSha256: Sha256;
       try {
@@ -1033,19 +1052,25 @@ export const runStageTurn = async (
         [],
         retainedModel,
       );
-      const afterAdmissionCancellation = cancelledStageRun(runtime, run.id);
-      if (afterAdmissionCancellation !== null) {
-        await stopOpenCodeServer(admission.server);
-        return afterAdmissionCancellation;
+      const current = getRun(runtime, run.id);
+      const owner = getWorkItem(runtime, workItem.id);
+      if (runtime.schedulerStopped || current.status !== "RUNNING" || owner.stage !== runStage ||
+          owner.status !== "ACTIVE" || runtime.activeProviders.has(run.id) ||
+          runtime.activeProviderDrains.has(run.id)) {
+        try { await stopOpenCodeServer(admission.server); }
+        catch (error) { throw latchRuntimeInfrastructureFault(runtime, error); }
+        if (current.status === "CANCELLED") return current;
+        throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("stage admission retired before session publication"));
       }
-      updateRun(runtime, run.id, { providerSessionId: admission.sessionId });
       active = {
         server: admission.server,
         sessionId: admission.sessionId,
         trustedAccountId: admission.trustedAccountId,
         stageMaterialIdentity: stageMaterialIdentity(run, currentProjectDeltaSha256),
+        cancellation: new AbortController(),
       };
       runtime.activeProviders.set(run.id, active);
+      updateRun(runtime, run.id, { providerSessionId: admission.sessionId });
     } else {
       let sourceHead: Run["baselineCommit"];
       let currentProjectDeltaSha256: Sha256;
@@ -1128,10 +1153,7 @@ export const runStageTurn = async (
             })
           : null,
       ),
-      resolveRetainedModelForRun(runtime, run, null, {
-        kind: workItemKindForSchema(workItem.schemaId), stage: run.stage,
-        role: "STAGE", qa: false,
-      }),
+      retainedModel,
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(
           runtime,
@@ -1144,13 +1166,7 @@ export const runStageTurn = async (
       (() => {
         const binding = instructionBindingEvidenceForRun(runtime, run);
         if (binding === null) return undefined;
-        const selectedModel = resolveRetainedModelForRun(runtime, run, null, {
-          kind: workItemKindForSchema(workItem.schemaId),
-          stage: run.stage,
-          role: "STAGE",
-          qa: false,
-        });
-        return createInvocationEvidenceSink(runtime, run, null, triggeringEventId, binding, selectedModel);
+        return createInvocationEvidenceSink(runtime, run, null, triggeringEventId, binding, retainedModel);
       })(),
       () => {
         const current = getRun(runtime, run.id);
@@ -1162,6 +1178,7 @@ export const runStageTurn = async (
           throw new TypeError("stage transport owner retired");
         }
       },
+      active.cancellation.signal,
     );
     const [, currentAuthority] = await resolveCurrentStageAuthority(
       workItem,
@@ -1532,15 +1549,15 @@ const startStageRunUnlocked = async (
     kind: workItemKindForSchema(workItem.schemaId),
     stage: targetStage,
     role: "STAGE" as const,
-    qa: false,
+    qa: false as const,
   };
   // D06.2: resolve the effective model exactly once at the D05.3 binding
   // point and retain it with the method evidence. resolveEffectiveInstructionModel
   // fails closed on missing/ambiguous selection before any Run is created.
   const binding = retainedBinding !== null && predecessor !== null
-    ? (() => {
+    ? await (async () => {
         const method = resolveBoundInstructionMethod(runtime, predecessor, null, stageKey);
-        const model = resolveRetainedModelForRun(runtime, predecessor, null, stageKey);
+        const model = await retainedStageModel(runtime, predecessor, stageKey);
         if (model === null) throw new TypeError("linked stage predecessor has no proved retained model");
         if (model.origin === "LEGACY_DEFAULT") throw new TypeError("linked STAGE cannot inherit a new legacy default");
         return {configurationSha256:retainedBinding.configurationSha256,

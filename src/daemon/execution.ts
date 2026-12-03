@@ -71,6 +71,7 @@ import {
   productiveInvocationFailure,
   productiveInvocationFailureClassification,
   runOpenCodeTurn,
+  stopOpenCodeServer,
 } from "../shell/opencode.ts";
 import {
   byteEqual,
@@ -97,7 +98,7 @@ import {
   updateWorkItemLifecycle,
   withTransaction,
 } from "../shell/sqlite.ts";
-import { rethrowUnprovedInfrastructureFailure, type ActiveProvider, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { latchRuntimeInfrastructureFault, rethrowUnprovedInfrastructureFailure, type ActiveProvider, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
 import {
   appendRunEvent,
   createAgentActivityRecorder,
@@ -597,17 +598,20 @@ export const startProviderForExecutionRun = async (
     protectedPaths,
     retainedModel,
   );
+  if (!runAcceptsFinalization(runtime, run.id, approvalId) || runtime.schedulerStopped ||
+      runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id)) {
+    try { await stopOpenCodeServer(admission.server); }
+    catch (error) { throw latchRuntimeInfrastructureFault(runtime, error); }
+    throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("execution provider admission retired before session binding"));
+  }
   const active: ActiveProvider = {
     server: admission.server,
     sessionId: admission.sessionId,
     trustedAccountId: admission.trustedAccountId,
     stageMaterialIdentity: null,
+    cancellation: new AbortController(),
   };
   runtime.activeProviders.set(run.id, active);
-  if (!runAcceptsFinalization(runtime, run.id, approvalId) || runtime.schedulerStopped) {
-    await stopActiveProvider(runtime, run.id);
-    throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("execution provider admission retired before session binding"));
-  }
   updateRun(runtime, run.id, { providerSessionId: admission.sessionId });
   return active;
 };
@@ -735,6 +739,7 @@ export const executeMutatingRun = async (
             runtime, run, approval.id, triggeringEvent.id, binding, selectedModel);
         })(),
         () => assertExecutionTransportOwner(runtime, run, approval.id, active),
+        active.cancellation.signal,
       );
 
       const checkpointRequest = builderCheckpointRequestForTurn(run.role, payloads);
@@ -1068,6 +1073,7 @@ export const executeReviewerRun = async (
         return createInvocationEvidenceSink(runtime, run, approval.id, v3.id, binding, selectedModel);
       })(),
       () => assertExecutionTransportOwner(runtime, run, approval.id, active),
+      active.cancellation.signal,
     );
     const submission = context.qa?.events[0];
     const submitted = submission?.event.tag === "SUBMIT" ? submission.event.findingIds : null;

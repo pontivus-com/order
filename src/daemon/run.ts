@@ -324,6 +324,10 @@ const isModelOrigin = (value: unknown): value is ModelSelectionOrigin =>
  */
 const validateRetainedModels = (binding: InstructionBinding): void => {
   for (const method of binding.methods) {
+    if ([method.prompt, ...method.skills].some(part =>
+      sha256(new TextEncoder().encode(part.markdown)) !== part.sha256)) {
+      throw new TypeError("retained instruction method content hash mismatch");
+    }
     const record = method as { model?: unknown; modelOrigin?: unknown };
     if (record.model === undefined && record.modelOrigin === undefined) continue;
     if (!isModelRef(record.model) || !isModelOrigin(record.modelOrigin)) {
@@ -564,10 +568,12 @@ export const instructionBindingEvidenceForRun = (
 const proveLegacyRunModel = (
   runtime: CoordinatorRuntime, run: Run,
   binding: Readonly<{ref: EvidenceRef; rootRunId: RunId}>,
+  observedLegacyModel?: OpenCodeModelRef,
 ): OpenCodeModelRef => {
   const events = listRunEvents(runtime, run.id);
   const productiveIds = new Set(events.map(event => openCodePromptId(run, event.id)));
-  const claims: OpenCodeModelRef[] = [];
+  const claims: OpenCodeModelRef[] = observedLegacyModel === undefined ? [] :
+    [OpenCodeModelRefSchema.parse(observedLegacyModel)];
   const refs = events.flatMap(event => evidenceRefsInPayload(event.event));
   const preparedSessions = new Map<string, string>();
   for (const path of new Set(refs.map(ref => ref.relativePath))) {
@@ -617,6 +623,7 @@ export const resolveRetainedModelForRun = (
   run: Run,
   approvalId: ApprovalId | null,
   key: Readonly<{kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean}>,
+  observedLegacyModel?: OpenCodeModelRef,
 ): RetainedModelSelection | null => {
   if (!hasInstructionBinding(runtime, run)) return null;
   const method = resolveBoundInstructionMethod(runtime, run, approvalId, key);
@@ -628,7 +635,8 @@ export const resolveRetainedModelForRun = (
   if (method.model !== undefined && method.modelOrigin !== undefined) {
     return {model: method.model, origin: method.modelOrigin};
   }
-  return {model: proveLegacyRunModel(runtime, run, instructionBindingEvidenceForRun(runtime, run)!), origin: "LEGACY_PROVEN"};
+  return {model: proveLegacyRunModel(runtime, run, instructionBindingEvidenceForRun(runtime, run)!, observedLegacyModel),
+    origin: "LEGACY_PROVEN"};
 };
 
 /** New reference to an unbound historical root: reuse actual prior admission, or the default for a new role only. */
@@ -1035,6 +1043,7 @@ export const stopActiveProvider = async (
   if (draining !== undefined) return draining;
   const active = runtime.activeProviders.get(runId);
   if (active === undefined) return;
+  active.cancellation.abort(new TypeError("provider owner retired"));
   const drain = (async () => {
     await stopOpenCodeServer(active.server);
     if (runtime.activeProviders.get(runId) !== active) throw new TypeError("provider drain ownership changed");

@@ -1163,6 +1163,23 @@ const requireSessionBinding = (
   return { providerID: session.model.providerID, id: session.model.id };
 };
 
+/** Read the exact still-live session without switching its model or permissions. */
+export const readAdmittedSessionModel = async (
+  server: OpenCodeServer,
+  sessionID: string,
+  cancellationSignal?: AbortSignal,
+): Promise<OpenCodeModelRef> => {
+  const binding = server.binding;
+  if (binding === null || binding.sessionId !== sessionID) {
+    throw new TypeError("legacy model readback has no exact admitted session");
+  }
+  const timeout = AbortSignal.timeout(startupTimeoutMillis);
+  const signal = cancellationSignal === undefined ? timeout : AbortSignal.any([timeout, cancellationSignal]);
+  const observed = await server.client.session.get({sessionID}, {signal});
+  if (observed.id !== sessionID) throw new TypeError("legacy model readback belongs to another session");
+  return requireSessionBinding(observed, server.model, binding.permissions);
+};
+
 type ProductiveInvocationClassification = Extract<
   NonNullable<Run["terminalClassification"]>,
   "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED"
@@ -1413,11 +1430,13 @@ const pollForTerminal = async (
   sessionID: string,
   priorIdle: number | undefined,
   deadline: number,
+  cancellationSignal?: AbortSignal,
 ): Promise<SessionInfo> => {
   while (Date.now() < deadline) {
+    cancellationSignal?.throwIfAborted();
     let session: SessionInfo;
     try {
-      session = await client.session.get({ sessionID });
+      session = await client.session.get({ sessionID }, { signal: cancellationSignal });
     } catch (error) {
       throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
     }
@@ -1443,9 +1462,16 @@ const promptWithReconciliation = async (
   onCapture?: ProviderInvocationCapture,
   selectedModel?: SelectedInstructionModel,
   beforeSubmission?: () => void,
+  cancellationSignal?: AbortSignal,
 ): Promise<void> => {
+  const assertSubmission = (): void => {
+    beforeSubmission?.();
+    if (cancellationSignal?.aborted) {
+      throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
+    }
+  };
   // Check before evidence capture and again synchronously before transport.
-  beforeSubmission?.();
+  assertSubmission();
   if (onCapture !== undefined) {
     await onCapture({
       phase: "PREPARED", promptId, kind, providerSessionId: sessionID, text,
@@ -1454,13 +1480,13 @@ const promptWithReconciliation = async (
       modelOrigin: selectedModel?.modelOrigin,
     });
   }
-  beforeSubmission?.();
+  assertSubmission();
   try {
-    await client.session.prompt({ sessionID, id: promptId, text });
+    await client.session.prompt({ sessionID, id: promptId, text }, { signal: cancellationSignal });
   } catch {
     try {
-      beforeSubmission?.();
-      await client.session.prompt({ sessionID, id: promptId, text });
+      assertSubmission();
+      await client.session.prompt({ sessionID, id: promptId, text }, { signal: cancellationSignal });
     } catch (error) {
       // The first attempt was sent but its outcome is unproved. Retain that
       // evidence even if retirement now forbids the deterministic resend.
@@ -1757,10 +1783,11 @@ const runPromptToText = async (
   onCapture?: ProviderInvocationCapture,
   selectedModel?: SelectedInstructionModel,
   beforeSubmission?: () => void,
+  cancellationSignal?: AbortSignal,
 ): Promise<string> => {
   let before: SessionInfo;
   try {
-    before = await client.session.get({ sessionID });
+    before = await client.session.get({ sessionID }, { signal: cancellationSignal });
   } catch (error) {
     throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
   }
@@ -1785,67 +1812,72 @@ const runPromptToText = async (
       onActivity,
     ).catch(() => undefined);
   }
-  await promptWithReconciliation(
-    client,
-    sessionID,
-    promptId,
-    prompt,
-    kind,
-    observedModel,
-    onCapture,
-    selectedModel,
-    beforeSubmission,
-  );
-
-  let terminal: SessionInfo;
   try {
-    terminal = await pollForTerminal(
+    await promptWithReconciliation(
       client,
       sessionID,
-      before.time.idle,
-      deadline,
+      promptId,
+      prompt,
+      kind,
+      observedModel,
+      onCapture,
+      selectedModel,
+      beforeSubmission,
+      cancellationSignal,
     );
-  } catch (error) {
-    if (!isProviderTurnFailure(error) || error.providerOutcome !== "TIMEOUT") {
-      throw error;
+
+    let terminal: SessionInfo;
+    try {
+      terminal = await pollForTerminal(
+        client,
+        sessionID,
+        before.time.idle,
+        deadline,
+        cancellationSignal,
+      );
+    } catch (error) {
+      if (!isProviderTurnFailure(error) || error.providerOutcome !== "TIMEOUT") {
+        throw error;
+      }
+      try {
+        await client.session.interrupt({ sessionID, resume: false }, { signal: cancellationSignal });
+      } catch {
+        // The timeout remains the governing failure if interruption cannot be confirmed.
+      }
+      const interruptDeadline = Date.now() + postInterruptPollMillis;
+      const afterInterrupt = await pollForTerminal(
+        client,
+        sessionID,
+        before.time.idle,
+        interruptDeadline,
+        cancellationSignal,
+      ).catch(() => undefined);
+      if (afterInterrupt?.outcome !== "succeeded") throw error;
+      terminal = afterInterrupt;
+    }
+
+    if (terminal.outcome !== "succeeded") {
+      throw providerTurnFailure(
+        terminal.outcome === "interrupted" ? "INTERRUPTED" : "FAILED",
+        "PROVIDER",
+        new TypeError(`OpenCode productive turn ended with outcome ${terminal.outcome}`),
+      );
+    }
+
+    let context: readonly SessionMessageInfo[];
+    try {
+      context = await client.session.context({ sessionID }, { signal: cancellationSignal });
+    } catch (error) {
+      throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
     }
     try {
-      await client.session.interrupt({ sessionID, resume: false });
-    } catch {
-      // The timeout remains the governing failure if interruption cannot be confirmed.
+      if (onActivity !== undefined) {
+        await recordTerminalContextActivity(context, promptId, onActivity);
+      }
+      return completedAssistantText(context, promptId);
+    } catch (error) {
+      throw providerTurnFailure("FAILED", "COMPLETION", error);
     }
-    const interruptDeadline = Date.now() + postInterruptPollMillis;
-    const afterInterrupt = await pollForTerminal(
-      client,
-      sessionID,
-      before.time.idle,
-      interruptDeadline,
-    ).catch(() => undefined);
-    if (afterInterrupt?.outcome !== "succeeded") throw error;
-    terminal = afterInterrupt;
-  }
-
-  if (terminal.outcome !== "succeeded") {
-    throw providerTurnFailure(
-      terminal.outcome === "interrupted" ? "INTERRUPTED" : "FAILED",
-      "PROVIDER",
-      new TypeError(`OpenCode productive turn ended with outcome ${terminal.outcome}`),
-    );
-  }
-
-  let context: readonly SessionMessageInfo[];
-  try {
-    context = await client.session.context({ sessionID });
-  } catch (error) {
-    throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
-  }
-  try {
-    if (onActivity !== undefined) {
-      await recordTerminalContextActivity(context, promptId, onActivity);
-    }
-    return completedAssistantText(context, promptId);
-  } catch (error) {
-    throw providerTurnFailure("FAILED", "COMPLETION", error);
   } finally {
     activityController?.abort();
   }
@@ -1875,21 +1907,22 @@ export const runOpenCodeTurn = async (
   onActivity: AgentActivitySink = () => undefined,
   onCapture?: ProviderInvocationCapture,
   assertAdmittedOwner?: () => void,
+  cancellationSignal?: AbortSignal,
 ): Promise<readonly RunEventPayload[]> => {
   const requiredPermissions = openCodePermissionRules(role, task, referenceRoots);
   const promptId = openCodePromptId(run, triggeringRunEventId);
   const startedAt = nowIsoDateTime();
   server.diagnosticStderr.reset();
 
-  // D06.2/D06.3: the retained effective selection governs this Run's admitted
-  // model. A legacy chain without a retained claim keeps the D05.3 law and its
-  // server-model binding; a present-but-unreadable selection fails closed.
+  // D06.2/D06.3: daemon invocations carry the retained effective selection.
+  // The separately admitted direct shell caller uses its exact server binding.
   const retainedModel = requireSelectedInstructionModel(selectedModel);
   const admittedModel = retainedModel === null ? server.model : retainedModel.model;
   const assertOwner = (): void => {
     assertTransportOwner(server, sessionID, admittedModel);
     try {
       assertAdmittedOwner?.();
+      cancellationSignal?.throwIfAborted();
     } catch (error) {
       throw providerTurnFailure("FAILED", "ADMISSION", error);
     }
@@ -1954,6 +1987,7 @@ export const runOpenCodeTurn = async (
       onCapture,
       retainedModel ?? undefined,
       assertOwner,
+      cancellationSignal,
     );
 
     try {
@@ -1986,6 +2020,7 @@ export const runOpenCodeTurn = async (
         onCapture,
         retainedModel ?? undefined,
         assertOwner,
+        cancellationSignal,
       ).catch((error: unknown) => {
         if (isProviderTurnFailure(error)) {
           throw providerTurnFailure(

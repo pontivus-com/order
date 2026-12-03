@@ -1170,6 +1170,7 @@ describe("OpenCode shell", () => {
         [],
       );
       let owned = true;
+      const cancellation = new AbortController();
       const captures = [];
       let diagnostic = null;
       let failure = null;
@@ -1181,9 +1182,10 @@ describe("OpenCode shell", () => {
           "Return the canonical event array.", null, value => { diagnostic = value; }, undefined,
           async event => {
             captures.push(event.phase);
-            if (event.phase === "PREPARED") { await Promise.resolve(); owned = false; }
+            if (event.phase === "PREPARED") { await Promise.resolve(); owned = false; cancellation.abort(new TypeError("owner retired during PREPARED")); }
           },
           () => { if (!owned) throw new TypeError("owner retired during PREPARED"); },
+          cancellation.signal,
         );
       } catch (error) { failure = String(error); }
       finally { await o.stopOpenCodeServer(admission.server); }
@@ -1228,6 +1230,7 @@ describe("OpenCode shell", () => {
         [],
       );
       let owned = true;
+      const cancellation = new AbortController();
       const captures = [];
       let diagnostic = null;
       let failure = null;
@@ -1243,12 +1246,17 @@ describe("OpenCode shell", () => {
             if (boundary === "REPAIR" && event.phase === "PREPARED" && event.kind === "FORMAT_REPAIR") {
               await Promise.resolve();
               owned = false;
+              cancellation.abort(new TypeError("owner retired at " + boundary));
             }
           },
           () => {
-            if (boundary === "RESEND" && fs.existsSync(promptRecordPath)) owned = false;
+            if (boundary === "RESEND" && fs.existsSync(promptRecordPath)) {
+              owned = false;
+              cancellation.abort(new TypeError("owner retired at " + boundary));
+            }
             if (!owned) throw new TypeError("owner retired at " + boundary);
           },
+          cancellation.signal,
         );
       } catch (error) { failure = String(error); }
       finally { await o.stopOpenCodeServer(admission.server); }
