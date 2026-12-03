@@ -169,6 +169,79 @@ describe("daemon control plane", () => {
     expect(output.duplicateSelection).toBe(false);
   });
 
+  it("projects retained model readiness by explicit STAGE continuation, not null task identity", () => {
+    const repository = createRepository();
+    const state = tempDir("order-retained-stage-chain-");
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/daemon/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const runs = await import("./src/daemon/run.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const shell = await import("./src/shell/runtime.ts");
+      const instructions = await import("./src/core/agent-instructions.ts");
+      const root = ${JSON.stringify(repository)};
+      const stateRoot = ${JSON.stringify(state)};
+      const model = { providerID: "opencode", id: "glm-5.3-flash-free" };
+      const database = sql.openOrderDatabase(stateRoot);
+      const runtime = rt.createCoordinatorRuntime(database,stateRoot,process.env,{
+        version:4, model, repositoryRoots:[root], referenceRoots:[],
+      });
+      try {
+        const workItem = await coord.createWorkItem(runtime,{
+          projectId:"fixture", schemaId:"change-v1", title:"Retained STAGE chain", concernIds:["shell"],
+        });
+        sql.promoteIdeaToR1(database,workItem.id);
+        const baselineCommit = await repo.resolveHeadCommit(root);
+        const markdown = "# Fixture instruction\\n";
+        const add = (attempt,status,predecessor,selected) => {
+          const run = runs.insertRun(runtime,{
+            id:shell.newRunId(), workItemId:workItem.id, executionTaskId:null, stage:"R1",
+            mode:"INTERACTIVE", role:"STAGE", triggerEventId:null, status, attempt,
+            baselineCommit, contextHash:"sha256:"+"a".repeat(64),
+            providerSessionId:null, terminalClassification:null, startedAt:shell.nowIsoDateTime(),
+            endedAt:status==="RUNNING"?null:shell.nowIsoDateTime(),
+          });
+          runs.appendRunEvent(runtime,run.id,{
+            tag:"STAGE_STARTED", stage:"R1", mode:"INTERACTIVE", contextHash:run.contextHash,
+            ...(predecessor===null?{}:{continuedFromRunId:predecessor.id}),
+          });
+          runs.recordInstructionBinding(runtime,run,{
+            workItemId:workItem.id, approvalId:null, executionTaskId:null, baselineCommit,
+            configurationSha256:shell.sha256Text(markdown), origin:"NEW_STAGE",
+            legacyPredecessorRunId:predecessor?.id??null, legacyTriggerEventId:null,
+            methods:[{kind:"CHANGE",stage:"R1",role:"STAGE",qa:false,model:selected,modelOrigin:"ASSIGNMENT",
+              prompt:{id:"fixture",sha256:shell.sha256Text(markdown),markdown},skills:[]}],
+          });
+          return run;
+        };
+        const first = add(1,"CANCELLED",null,model);
+        const continued = add(2,"CANCELLED",first,model);
+        const independent = add(3,"RUNNING",null,{...model,id:"different-model"});
+        const config = instructions.parseAgentInstructionsConfig(fs.readFileSync("resources/agent-instructions.json"));
+        const before = runs.listRuns(runtime,workItem.id);
+        const readiness = runs.projectInstructionModelReadiness(runtime,config);
+        console.log(JSON.stringify({continued:continued.id,independent:independent.id,
+          unchanged:JSON.stringify(before)===JSON.stringify(runs.listRuns(runtime,workItem.id)),
+          chains:readiness.retainedChains}));
+      } finally { database.close(); }
+    `) as {
+      continued: string;
+      independent: string;
+      unchanged: boolean;
+      chains: readonly { rootRunId: string; status: string; selectedModel: { id: string } }[];
+    };
+    expect(output.unchanged).toBe(true);
+    expect(output.chains).toHaveLength(2);
+    expect(output.chains).toEqual(expect.arrayContaining([
+      expect.objectContaining({rootRunId:output.continued,status:"CANCELLED",
+        selectedModel:expect.objectContaining({id:"glm-5.3-flash-free"})}),
+      expect.objectContaining({rootRunId:output.independent,status:"RUNNING",
+        selectedModel:expect.objectContaining({id:"different-model"})}),
+    ]));
+  });
+
   it("U2-P03-INTENT-PARTIAL-STAGE", () => {
     const repository = createRepository();
     const output = bunEval(`

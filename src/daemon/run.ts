@@ -1087,16 +1087,42 @@ export const projectInstructionModelReadiness = (
 
   const retainedChains: InstructionModelReadinessChain[] = [];
   for (const workItem of loadWorkItems(runtime.database)) {
-    const runs = loadRunsForWorkItem(runtime.database, workItem.id);
-    const activeChain = (root: Run): Run["status"] => {
-      const chain = runs.filter((candidate) =>
-        sameNullable(candidate.executionTaskId, root.executionTaskId));
-      return chain.find((candidate) => activeRunStatuses.has(candidate.status))?.status ?? root.status;
-    };
-    for (const root of runs) {
-      const ref = evidenceRefAtPath(runtime, root.id, INSTRUCTION_BINDING_PATH);
-      if (ref === null) continue; // legacy / unbound run: no model claim
+    const runs = [...loadRunsForWorkItem(runtime.database, workItem.id)]
+      .sort((a, b) => a.attempt - b.attempt);
+    const byId = new Map(runs.map((run) => [run.id, run]));
+    const chainKeys = new Map<RunId, RunId | ExecutionTaskId>();
+    const chains = new Map<RunId | ExecutionTaskId, Run[]>();
+    for (const run of runs) {
+      let key: RunId | ExecutionTaskId = run.executionTaskId ?? run.id;
+      if (run.role === "STAGE") {
+        const starts = listRunEvents(runtime, run.id).filter((event) => event.event.tag === "STAGE_STARTED");
+        if (starts.length > 1) throw new TypeError("ambiguous retained STAGE chain start");
+        const start = starts[0]?.event;
+        if (start?.tag === "STAGE_STARTED" && start.continuedFromRunId !== undefined) {
+          const predecessor = byId.get(start.continuedFromRunId);
+          const predecessorKey = chainKeys.get(start.continuedFromRunId);
+          if (predecessor === undefined || predecessorKey === undefined ||
+              predecessor.role !== "STAGE" || predecessor.stage !== run.stage ||
+              predecessor.attempt >= run.attempt) {
+            throw new TypeError("retained STAGE continuation does not identify its predecessor chain");
+          }
+          key = predecessorKey;
+        }
+      }
+      chainKeys.set(run.id, key);
+      const chain = chains.get(key) ?? [];
+      chain.push(run);
+      chains.set(key, chain);
+    }
+    for (const chain of chains.values()) {
+      const root = [...chain].reverse().find((run) =>
+        evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_PATH) !== null);
+      if (root === undefined) continue; // legacy / unbound chain: no model claim
+      const ref = evidenceRefAtPath(runtime, root.id, INSTRUCTION_BINDING_PATH)!;
       const binding = parseStrictJson(readEvidenceRef(runtime, root.id, ref), InstructionBindingSchema);
+      assertRootBindingIdentity(binding, root, root.role === "STAGE" ? null : binding.approvalId);
+      validateRetainedModels(binding);
+      const status = chain[chain.length - 1]!.status;
       for (const method of binding.methods) {
         const record = method as { model?: unknown; modelOrigin?: unknown };
         const retained = isModelRef(record.model) && isModelOrigin(record.modelOrigin)
@@ -1107,7 +1133,7 @@ export const projectInstructionModelReadiness = (
           workItemId: workItem.id,
           executionTaskId: root.executionTaskId,
           rootRunId: root.id,
-          status: activeChain(root),
+          status,
           kind: method.kind,
           stage: method.stage,
           role: method.role,
