@@ -608,6 +608,8 @@ const routeApi = async (
     if (auth) return auth;
     const body = await readJsonBody(request);
     requireKeys(body, []);
+    if (runtime.infrastructureFault !== null)
+      return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
     try {
       requireOpenCodeAccountStableForRunStart(owner);
       await requireExecutionReadiness(owner);
@@ -622,6 +624,8 @@ const routeApi = async (
 
   if (request.method === "GET" && url.pathname === "/api/settings/readiness" &&
       hasDaemonBearer(request, sessions)) {
+    if (runtime.infrastructureFault !== null)
+      return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
     return jsonResponse(await installationReadiness(owner));
   }
 
@@ -630,6 +634,10 @@ const routeApi = async (
     ? requireBrowserQuery(request, sessions)
     : requireBrowserMutation(request, sessions, bind.origin);
   if (browserAuth) return browserAuth;
+  if (runtime.infrastructureFault !== null &&
+      !(request.method === "GET" && url.pathname === "/api/settings/config")) {
+    return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
+  }
 
   if (request.method === "GET" && url.pathname === "/api/settings/config") {
     return jsonResponse(orderConfigState(owner));

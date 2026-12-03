@@ -69,6 +69,8 @@ import {
 } from "../shell/sqlite.ts";
 import {
   createCoordinatorRuntime,
+  latchRuntimeInfrastructureFault,
+  requireRuntimeInfrastructureSound,
   type CoordinatorRuntime,
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
@@ -759,6 +761,7 @@ export const startCoordinatorScheduler = async (
   tick: CoordinatorTick = defaultCoordinatorTick(runtime),
   initialTick: CoordinatorTick = tick,
 ): Promise<void> => {
+  requireRuntimeInfrastructureSound(runtime);
   runtime.schedulerStopped = false;
   await initialTick();
   armScheduler(runtime, tick);
@@ -772,18 +775,24 @@ export const stopCoordinatorScheduler = async (
     clearTimeout(runtime.schedulerTimer);
     runtime.schedulerTimer = null;
   }
-  while (runtime.tickActive) await Bun.sleep(10);
-  for (const controller of runtime.executionGateAborts.values()) controller.abort();
-  for (const runId of [...runtime.activeProviders.keys()]) {
-    await stopActiveProvider(runtime, runId);
+  try {
+    while (runtime.tickActive) await Bun.sleep(10);
+    for (const controller of runtime.executionGateAborts.values()) controller.abort();
+    const stops = await Promise.allSettled(
+      [...runtime.activeProviders.keys()].map(runId => stopActiveProvider(runtime, runId)),
+    );
+    const failed = stops.filter(result => result.status === "rejected");
+    if (failed.length !== 0) throw new AggregateError(failed.map(result => result.reason), "provider drainage failed");
+    await Promise.all(
+      [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
+    );
+    await waitForExecutionDrains(runtime);
+    if (runtime.activeProviders.size !== 0 || runtime.activeProviderDrains.size !== 0 ||
+        runtime.executionGateAborts.size !== 0 || runtime.stageTurnTasks.size !== 0)
+      throw new TypeError("coordinator effect drain remains unproved");
+  } catch (error) {
+    throw latchRuntimeInfrastructureFault(runtime, error);
   }
-  await Promise.all(
-    [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
-  );
-  await waitForExecutionDrains(runtime);
-  if (runtime.activeProviders.size !== 0 || runtime.activeProviderDrains.size !== 0 ||
-      runtime.executionGateAborts.size !== 0)
-    throw new TypeError("coordinator effect drain remains unproved");
   // Live Settings rearm is not invocation shutdown. The daemon/DB owner
   // releases the state-root claim only after all effects and DB are closed.
 };

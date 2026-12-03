@@ -245,6 +245,38 @@ describe("daemon control plane", () => {
     expect(output.stale).toContain("changed since it was loaded");
   });
 
+  it("U2-C01.02 failed predecessor drain refuses configuration replacement and live rearm", () => {
+    const state = tempDir("order-settings-undrained-");
+    const output = bunEval(`
+      const cfg = await import("./src/shell/config.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/daemon/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const settings = await import("./src/daemon/settings.ts");
+      const contracts = await import("./src/core/contracts.ts");
+      cfg.writeOrderConfig(${JSON.stringify(state)}, cfg.buildOrderConfig(null, [], []));
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = rt.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, cfg.readOrderConfig(${JSON.stringify(state)}));
+      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const before = cfg.readOrderConfigState(runtime.stateRoot);
+      const drain = Promise.reject(new Error("unproved effect"));
+      drain.catch(() => undefined);
+      runtime.executionDrives.set("retained-test-drive", drain);
+      let failure = null;
+      try { await settings.updateReferenceRoots(owner, {expectedConfigSha256:before.sha256,referenceRoots:[]}); }
+      catch(error) { failure = error.message; }
+      let rearm = null;
+      try { await coord.startCoordinatorScheduler(runtime); }
+      catch(error) { rearm = error.message; }
+      console.log(JSON.stringify({failure,rearm,sameOwner:owner.current===runtime,stopped:runtime.schedulerStopped,
+        retained:runtime.executionDrives.size,unchanged:cfg.readOrderConfigState(runtime.stateRoot).sha256===before.sha256}));
+      database.close();
+    `) as { failure: string | null; rearm: string | null; sameOwner: boolean; stopped: boolean; retained: number; unchanged: boolean };
+    expect(output.failure).toContain("unproved effect");
+    expect(output.rearm).toContain("custody remains unproved");
+    expect(output).toMatchObject({sameOwner:true,stopped:true,retained:1,unchanged:true});
+  });
+
   it("retains disconnected repository history while removing it from productive work projection", () => {
     const repository = createRepository("settings-disconnect");
     const state = tempDir("order-settings-disconnect-");

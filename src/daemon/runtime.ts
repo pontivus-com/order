@@ -54,6 +54,7 @@ export type CoordinatorRuntime = {
   tickActive: boolean;
   schedulerTimer: ReturnType<typeof setTimeout> | null;
   schedulerStopped: boolean;
+  infrastructureFault: Error | null;
 };
 
 export const createCoordinatorRuntime = (
@@ -78,7 +79,29 @@ export const createCoordinatorRuntime = (
   tickActive: false,
   schedulerTimer: null,
   schedulerStopped: false,
+  infrastructureFault: null,
 });
+
+export const latchRuntimeInfrastructureFault = (runtime: CoordinatorRuntime, error: unknown): Error => {
+  const failure = error instanceof Error ? error : new Error("Coordinator infrastructure failure", { cause: error });
+  if (runtime.infrastructureFault === null) {
+    runtime.infrastructureFault = failure;
+    console.error("Order coordinator infrastructure custody remains unproved", failure);
+  }
+  runtime.schedulerStopped = true;
+  if (runtime.schedulerTimer !== null) {
+    clearTimeout(runtime.schedulerTimer);
+    runtime.schedulerTimer = null;
+  }
+  for (const controller of runtime.executionGateAborts.values()) controller.abort();
+  return runtime.infrastructureFault;
+};
+
+export const requireRuntimeInfrastructureSound = (runtime: CoordinatorRuntime): void => {
+  if (runtime.infrastructureFault !== null) {
+    throw new Error("Coordinator infrastructure custody remains unproved; restart is required", { cause: runtime.infrastructureFault });
+  }
+};
 
 
 export const workItemOperatorMutationIsActive = (

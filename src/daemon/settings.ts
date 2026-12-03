@@ -65,6 +65,8 @@ import {
 } from "../shell/sqlite.ts";
 import {
   createCoordinatorRuntime,
+  latchRuntimeInfrastructureFault,
+  requireRuntimeInfrastructureSound,
   type CoordinatorRuntime,
 } from "./runtime.ts";
 import {
@@ -274,6 +276,7 @@ export const availableOpenCodeModels = async (
   owner: CoordinatorRuntimeOwner,
 ): Promise<readonly OpenCodeModelRef[]> => {
   const runtime = owner.current;
+  requireRuntimeInfrastructureSound(runtime);
   return listAvailableOpenCodeModels(runtime.stateRoot, runtime.environment);
 };
 
@@ -428,8 +431,9 @@ export const runReadyCoordinatorTick = async (
     return { result: "NO_WORK", executionTaskId: null, runId: null };
   }
   const runtime = owner.current;
+  if (runtime.infrastructureFault !== null) return { result: "NO_WORK", executionTaskId: null, runId: null };
   const roots = await executionReadyRepositoryRoots(owner);
-  if (owner.current !== runtime ||
+  if (owner.current !== runtime || runtime.infrastructureFault !== null ||
       (owner.settingsMutationActive && !allowDuringSettingsMutation) ||
       runtime.openCodeAccountMutationActive || runtime.openCodeAccountLogin !== null) {
     return { result: "NO_WORK", executionTaskId: null, runId: null };
@@ -522,6 +526,7 @@ export const saveAgentInstructionsExpected = async (
   input: AgentInstructionsPut,
 ): Promise<AgentInstructionsState> => {
   const runtime = owner.current;
+  requireRuntimeInfrastructureSound(runtime);
   if (owner.settingsMutationActive || runtime.tickActive ||
       runtime.operatorMutations.size !== 0 || runtime.openCodeAccountMutationActive ||
       runtime.openCodeAccountLogin !== null) {
@@ -593,6 +598,7 @@ const beginSettingsMutation = (
   owner: CoordinatorRuntimeOwner,
 ): CoordinatorRuntime => {
   const runtime = owner.current;
+  requireRuntimeInfrastructureSound(runtime);
   if (owner.settingsMutationActive) {
     throw new TypeError("Settings configuration mutation is already active");
   }
@@ -666,6 +672,7 @@ const activateConfigurationUnlocked = async (
   let candidate: CoordinatorRuntime | null = null;
   let persisted: OrderConfigState | null = null;
   let activationEffectsStarted=false;
+  let predecessorDrained = false;
 
   try {
     if (oldState.sha256 !== expectedConfigSha256) {
@@ -682,6 +689,7 @@ const activateConfigurationUnlocked = async (
 
     activationEffectsStarted=true;
     await stopCoordinatorScheduler(oldRuntime);
+    predecessorDrained = true;
     candidate = proposedRuntime(oldRuntime, canonical);
     candidate.schedulerStopped = true;
     await requireCandidate();
@@ -708,9 +716,14 @@ const activateConfigurationUnlocked = async (
     );
     return { configState: persisted, readiness };
   } catch (error) {
-    if(!activationEffectsStarted) throw error;
+    if(!activationEffectsStarted || !predecessorDrained) throw error;
     if (candidate !== null) {
-      await stopCoordinatorScheduler(candidate).catch(() => undefined);
+      try {
+        await stopCoordinatorScheduler(candidate);
+      } catch (drainError) {
+        owner.current = candidate;
+        throw new AggregateError([error, drainError], "Settings activation failed and candidate effect custody remains unproved");
+      }
     }
     if (persisted !== null) {
       const restored = writeOrderConfigExpected(
@@ -719,22 +732,23 @@ const activateConfigurationUnlocked = async (
         oldState.config,
       );
       if (restored.tag !== "UPDATED") {
-        throw new TypeError(
+        throw latchRuntimeInfrastructureFault(owner.current, new Error(
           "failed to restore Order configuration after activation failure",
           { cause: error },
-        );
+        ));
       }
     }
     owner.current = oldRuntime;
-    const oldRoots = await readyRepositoryRoots(oldRuntime.config);
-    await reconcileSources(oldRuntime, oldRoots).catch(() => undefined);
-    if (oldSchedulerStopped) {
-      oldRuntime.schedulerStopped = true;
-    } else {
-      await startCoordinatorScheduler(
-        oldRuntime,
-        () => runReadyCoordinatorTick(owner),
-      ).catch(() => undefined);
+    try {
+      const oldRoots = await readyRepositoryRoots(oldRuntime.config);
+      await reconcileSources(oldRuntime, oldRoots);
+      if (oldSchedulerStopped) {
+        oldRuntime.schedulerStopped = true;
+      } else {
+        await startCoordinatorScheduler(oldRuntime, () => runReadyCoordinatorTick(owner));
+      }
+    } catch (recoveryError) {
+      throw latchRuntimeInfrastructureFault(oldRuntime, new AggregateError([error, recoveryError], "Settings activation compensation did not converge"));
     }
     throw error;
   }
@@ -891,6 +905,7 @@ const beginDocumentRootMigration = (
   repositoryRoot: string,
 ): CoordinatorRuntime => {
   const runtime = owner.current;
+  requireRuntimeInfrastructureSound(runtime);
   if (owner.settingsMutationActive) {
     throw new TypeError("Settings configuration mutation is already active");
   }
