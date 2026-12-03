@@ -175,6 +175,53 @@ describe("process shell", () => {
     expect(output).toEqual({ exitCode: 0, timedOut: false, cancelled: false, groupDrained: true });
   });
 
+  it("U2-P06-DIRECT-CUSTODY retains ownership when terminal process settlement cannot be proved", () => {
+    const fixture = tempDir("order-direct-custody-");
+    const root = join(fixture, "state");
+    const binary = join(fixture, "opencode");
+    const pidFile = join(fixture, "login.pid");
+    writeFileSync(binary, '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "opencode v2.2.6\\n"; exit 0; fi\nprintf "%s" "$$" > ' + JSON.stringify(pidFile) + '\nexit 0\n', { mode: 0o700 });
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const p = await import("./src/shell/process.ts");
+      const r = await import("./src/shell/runtime.ts");
+      const cli = await import("./src/cli.ts");
+      const root = ${JSON.stringify(root)};
+      const pidFile = ${JSON.stringify(pidFile)};
+      const kill = process.kill.bind(process);
+      process.kill = (pid, signal) => {
+        if (fs.existsSync(pidFile) && pid === -Number(fs.readFileSync(pidFile, "utf8"))) {
+          throw Object.assign(new Error("injected group observation failure"), { code: "EACCES" });
+        }
+        return kill(pid, signal);
+      };
+      let refused = false;
+      try {
+        await cli.runCli(["provider", "login", "openai"], {
+          ...process.env,
+          PONTIVUS_ORDER_STATE_ROOT: root,
+          PONTIVUS_ORDER_OPENCODE_BIN: ${JSON.stringify(binary)}
+        });
+      } catch (error) {
+        refused = p.processSettlementUnproved(error) &&
+          p.processSettlementUnproved(new Error("wrapped", { cause: error }));
+      } finally {
+        process.kill = kill;
+      }
+      const recordPath = root + "/invocation-custody.json";
+      const owned = JSON.parse(fs.readFileSync(recordPath, "utf8")).state === "OWNED";
+      let duplicateRefused = false;
+      try { r.claimStateRootCustody(root); } catch { duplicateRefused = true; }
+      let groupDrained = false;
+      try { kill(-Number(fs.readFileSync(pidFile, "utf8")), 0); }
+      catch (error) { groupDrained = error.code === "ESRCH"; }
+      if (groupDrained) await r.settleStateRootCustody(root);
+      const drained = JSON.parse(fs.readFileSync(recordPath, "utf8")).state === "DRAINED";
+      console.log(JSON.stringify({ refused, owned, duplicateRefused, groupDrained, drained }));
+    `);
+    expect(output).toEqual({ refused: true, owned: true, duplicateRefused: true, groupDrained: true, drained: true });
+  });
+
   it("U2-P06-STATE-ROOT-CLAIM", async () => {
     expect(spawnSync("bun", ["--version"], { encoding: "utf8" }).stdout.trim()).toBe("1.4.4");
     const root = tempDir("order-state-root-claim-");

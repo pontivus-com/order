@@ -35,9 +35,17 @@ export type ManagedProcess = Readonly<{
 const sleep = (milliseconds: number): Promise<void> =>
   new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
 
-export const processSettlementUnproved = (error: unknown): boolean =>
-  typeof error === "object" && error !== null && "code" in error &&
-  error.code === "PROCESS_SETTLEMENT_UNPROVED";
+export const processSettlementUnproved = (error: unknown): boolean => {
+  const visited = new Set<object>();
+  const inspect = (value: unknown): boolean => {
+    if (typeof value !== "object" || value === null || visited.has(value)) return false;
+    visited.add(value);
+    if ("code" in value && value.code === "PROCESS_SETTLEMENT_UNPROVED") return true;
+    if (value instanceof AggregateError && value.errors.some(inspect)) return true;
+    return "cause" in value && inspect(value.cause);
+  };
+  return inspect(error);
+};
 
 const unprovedSettlement = (cause: unknown): Error =>
   Object.assign(new Error("process group settlement could not be proved", { cause }),
@@ -162,10 +170,15 @@ export const startManagedProcess = (
     stdout: child.stdout,
     stderr: child.stderr,
     exited,
-    terminate: async () =>
-      processGroupExists(processGroupId)
-        ? terminateProcessGroup(processGroupId, exited)
-        : exited,
+    terminate: async () => {
+      try {
+        return await (processGroupExists(processGroupId)
+          ? terminateProcessGroup(processGroupId, exited)
+          : exited);
+      } catch (error) {
+        throw unprovedSettlement(error);
+      }
+    },
   };
 };
 
@@ -301,6 +314,7 @@ export const runTerminalProcess = async (
   environment: Readonly<Record<string, string>>,
   cancellationSignal?: AbortSignal,
 ): Promise<TerminalProcessResult> => {
+  if (cancellationSignal?.aborted) return { exitCode: 130, cancelled: true };
   const child = startManagedProcess(argv, cwd, environment, { terminal: true });
   let cancelled = false;
   let resolveStop!: () => void;
@@ -333,6 +347,13 @@ export const runTerminalProcess = async (
       await child.exited;
     }
     return { exitCode, cancelled };
+  } catch (error) {
+    try {
+      await child.terminate();
+    } catch (settlement) {
+      throw unprovedSettlement(new AggregateError([error, settlement], "terminal process failure and failed drain"));
+    }
+    throw error;
   } finally {
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", terminate);

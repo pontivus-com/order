@@ -686,20 +686,21 @@ const startOpenCodeProviderProcess = async (
       return { client, process: child, workspace, deadline, diagnosticStderr };
     }
     const cleanup = (): void => rmSync(processRoot, { recursive: true, force: true });
-    void child.exited.finally(cleanup);
     const process: ManagedProcess = {
       ...child,
       terminate: async () => {
-        try {
-          return await child.terminate();
-        } finally {
-          cleanup();
-        }
+        const exitCode = await child.terminate();
+        cleanup();
+        return exitCode;
       },
     };
     return { client, process, workspace, deadline, diagnosticStderr };
   } catch (error) {
-    await child.terminate().catch(() => undefined);
+    try {
+      await child.terminate();
+    } catch (settlement) {
+      throw new AggregateError([error, settlement], "OpenCode startup and process settlement failed");
+    }
     if (processRoot !== undefined) rmSync(processRoot, { recursive: true, force: true });
     throw error;
   }
@@ -769,7 +770,11 @@ export const startOpenCodeAccountControl = async (
     await waitForOpenCodeLocationIntegration(control);
     return control;
   } catch (error) {
-    await control.process.terminate().catch(() => undefined);
+    try {
+      await control.process.terminate();
+    } catch (settlement) {
+      throw new AggregateError([error, settlement], "OpenCode account startup and process settlement failed");
+    }
     throw error;
   }
 };
@@ -981,7 +986,11 @@ export const startOpenCodeServer = async (
       binding: null,
     };
   } catch (error) {
-    await provider.process.terminate().catch(() => undefined);
+    try {
+      await provider.process.terminate();
+    } catch (settlement) {
+      throw new AggregateError([error, settlement], "OpenCode server startup and process settlement failed");
+    }
     throw error;
   }
 };

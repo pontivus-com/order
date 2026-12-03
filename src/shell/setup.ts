@@ -35,6 +35,7 @@ import {
   observeSavedOpenCodeAccounts,
   usableActiveOpenCodeAccount,
 } from "./opencode.ts";
+import { processSettlementUnproved } from "./process.ts";
 import {
   loadConfiguredProjects,
   prepareProjectRootForInstall,
@@ -614,6 +615,7 @@ const runGuidedSetupInternal = async (
       try {
         return await operation();
       } catch (error) {
+        if (processSettlementUnproved(error)) throw error;
         if (await repairStartupDrift()) continue;
         throw error;
       }
@@ -668,6 +670,7 @@ const runGuidedSetupInternal = async (
         return 1;
       }
     } catch (error) {
+      if (processSettlementUnproved(error)) throw error;
       writeStdout(String(error) + "\n");
       return 1;
     }

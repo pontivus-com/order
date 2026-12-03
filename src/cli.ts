@@ -11,6 +11,7 @@ import {
 import {
   loginOpenCodeProvider,
 } from "./shell/opencode.ts";
+import { processSettlementUnproved } from "./shell/process.ts";
 import {
   runGuidedSetup,
   type SetupQuestion,
@@ -84,11 +85,20 @@ const withDirectStateRootCustody = async <T>(
 ): Promise<T> => {
   const stateRoot = resolveStateRoot(environment);
   claimStateRootCustody(stateRoot);
+  let result: T;
   try {
-    return await operation();
-  } finally {
-    await settleStateRootCustody(stateRoot);
+    result = await operation();
+  } catch (error) {
+    if (processSettlementUnproved(error)) throw error;
+    try {
+      await settleStateRootCustody(stateRoot);
+    } catch (settlement) {
+      throw new AggregateError([error, settlement], "direct operation and custody settlement failed");
+    }
+    throw error;
   }
+  await settleStateRootCustody(stateRoot);
+  return result;
 };
 
 const usage =
