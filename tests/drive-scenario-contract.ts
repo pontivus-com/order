@@ -1,5 +1,60 @@
 import { z } from "zod";
-import { RunRoleSchema, ExecutionTaskSchema, RepositoryPathSchema, RunEventPayloadSchema, StageCompletionSchema, Sha256Schema, ArtifactRefIdSchema } from "../src/core/contracts.ts";
+import { ApprovalIdSchema, ArtifactRefIdSchema, ExecutionTaskIdSchema, ExecutionTaskSchema, OpenCodeModelRefSchema, RepositoryPathSchema, RunEventIdSchema, RunEventPayloadSchema, RunIdSchema, RunRoleSchema, Sha256Schema, StageCompletionSchema, WorkItemIdSchema, type ApprovalId, type Run } from "../src/core/contracts.ts";
+import { isAbsolute } from "node:path";
+
+const absolutePathSchema = z.string().min(1).refine(isAbsolute, "path must be absolute");
+export const driveModelSchema = OpenCodeModelRefSchema;
+export type DriveModel = z.infer<typeof driveModelSchema>;
+
+export const driveLineageSchema = z.strictObject({
+  runId: RunIdSchema,
+  workItemId: WorkItemIdSchema,
+  approvalId: ApprovalIdSchema.nullable(),
+  executionTaskId: ExecutionTaskIdSchema.nullable(),
+  role: RunRoleSchema,
+  triggerEventId: RunEventIdSchema.nullable(),
+  attempt: z.number().int().positive(),
+  workspacePath: absolutePathSchema,
+});
+export type DriveLineage = z.infer<typeof driveLineageSchema>;
+export const driveLineageFromRun = (run: Run, approvalId: ApprovalId | null, workspacePath: string): DriveLineage =>
+  driveLineageSchema.parse({
+    runId: run.id,
+    workItemId: run.workItemId,
+    approvalId,
+    executionTaskId: run.executionTaskId,
+    role: run.role,
+    triggerEventId: run.triggerEventId,
+    attempt: run.attempt,
+    workspacePath,
+  });
+
+export const driveClaimSchema = z.strictObject({
+  version: z.literal(1),
+  processId: z.number().int().positive(),
+  cwd: absolutePathSchema,
+  registryRoot: absolutePathSchema,
+  claimPath: absolutePathSchema,
+  observedAt: z.string().datetime({ offset: true }),
+});
+export type DriveClaim = z.infer<typeof driveClaimSchema>;
+
+export const driveRegistrationSchema = z.strictObject({
+  version: z.literal(1),
+  scenarioRoot: absolutePathSchema,
+  expectedModel: driveModelSchema,
+  lineage: driveLineageSchema,
+  claim: driveClaimSchema,
+});
+export type DriveRegistration = z.infer<typeof driveRegistrationSchema>;
+
+export const driveSessionReadbackSchema = z.strictObject({
+  version: z.literal(1),
+  sessionId: z.string().min(1),
+  workspacePath: absolutePathSchema,
+  lineage: driveLineageSchema,
+});
+export type DriveSessionReadback = z.infer<typeof driveSessionReadbackSchema>;
 const stepSchema = z.strictObject({
   tool: z.enum(["read","glob","grep","edit"]),
   input: z.record(z.string(),z.unknown()),
@@ -32,6 +87,8 @@ export const driveScenarioSchema = z.strictObject({
   task: ExecutionTaskSchema.nullable().default(null),
   protectedPaths: z.array(RepositoryPathSchema).default([]),
   instructionPaths: z.array(RepositoryPathSchema).default(["AGENTS.md","nested/AGENTS.md"]),
+  expectedModel: driveModelSchema.default({ providerID: "simulation", id: "order-sim-model" }),
+  expectedLineage: driveLineageSchema.optional(),
 }).refine(scenario=>(scenario.role==="STAGE")===(scenario.task===null),"Scenario role/task mismatch")
   .refine(turn=>!(turn.rawOutput!==undefined&&turn.completion!==undefined),"raw output and completion binding are mutually exclusive")
   .refine(scenario=>scenario.fault===undefined ? scenario.continuations.every(turn=>turn.fault===undefined) :
@@ -59,10 +116,12 @@ const messageSchema=z.object({
   tool_call_id:z.string().optional(),
 });
 export const driveRequestSchema=z.object({
-  model:z.literal("order-sim-model"),
+  model:z.string().min(1),
   messages:z.array(messageSchema),
   tools:z.array(z.object({type:z.literal("function"),function:z.object({name:z.string()})})).optional(),
+  usage:z.unknown().optional(),
 });
+export type DriveRequest = z.infer<typeof driveRequestSchema>;
 export const nativeResult = (messages: z.infer<typeof messageSchema>[], callId:string):string=>{
   const matches=messages.filter(message=>message.role==="tool"&&message.tool_call_id===callId);
   if(matches.length!==1)throw new Error("Missing or duplicate native tool result: "+callId);

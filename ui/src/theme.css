@@ -671,13 +671,27 @@
 }
 .order-workbench-review-section-content > .order-workbench-facts ul { margin: 0; padding-inline-start: var(--spacing-4); }
 .order-workbench-review-section-content > p { margin: 0; max-width: var(--order-prose-max-width); }
-.order-workbench-timeline { min-width: 0; max-width: 100%; }
+.order-workbench-timeline,
+.order-workbench-timeline-list,
+.order-workbench-resource-list {
+  min-width: 0;
+  max-width: 100%;
+}
 .order-workbench-resource-list {
   border: 1px solid var(--color-border-emphasized);
   border-radius: var(--radius-container);
+  overflow: hidden;
+}
+.order-workbench-timeline-list > li,
+.order-workbench-resource-list > li {
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
+}
+.order-workbench-timeline-list > li:has(> span:last-child > button) > span:last-child,
+.order-workbench-resource-list > li:has(> span:last-child > button) > span:last-child {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
 }
 .order-workbench-fact dd ul {
   margin: 0;
@@ -713,11 +727,21 @@
   padding-top: var(--spacing-4);
   border-top: 1px solid var(--color-border-emphasized);
 }
+.order-workbench-review-decisions > *,
+.order-proposal-decisions > *,
+.order-review-primary-decisions > * {
+  min-width: 0;
+  max-width: 100%;
+}
 .order-review-primary-decisions {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
   margin-inline-start: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .order-review-navigation {
@@ -838,10 +862,21 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-2);
 }
-.order-workbench-context-panel code { overflow-wrap: anywhere; }
-.order-workbench-context-panel pre,
+.order-workbench-context-panel code,
 .order-workbench-timeline-description code,
-.order-workbench-resource-detail code { overflow-wrap: anywhere; }
+.order-workbench-resource-detail code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.order-workbench-context-panel pre,
+.order-workbench-timeline-description pre,
+.order-workbench-resource-detail pre {
+  max-width: 100%;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .order-workbench-context-panel h2 {
   min-width: 0;
   margin: 0;
@@ -889,8 +924,10 @@
   color: var(--color-text-secondary);
 }
 .order-workbench-timeline-description > *,
-.order-workbench-resource-list > li {
+.order-workbench-timeline-list > li > *,
+.order-workbench-resource-list > li > * {
   min-width: 0;
+  max-width: 100%;
 }
 
 .order-state {
@@ -1227,6 +1264,7 @@
 .order-settings-bounded-task,
 .order-settings-login-task {
   min-width: 0;
+  min-height: 0;
   display: grid;
   gap: var(--spacing-3);
 }

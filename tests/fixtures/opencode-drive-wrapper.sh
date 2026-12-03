@@ -77,23 +77,62 @@ if [[ "${1:-}" == "serve" ]]; then
     fi
     exec "${real}" "$@"
   fi
-  if [[ -f "${root}/case-queue" ]]; then
-    exec 9>"${root}/case-queue.lock"
-    flock -x 9
-    IFS= read -r selected < "${root}/case-queue" || { echo "Unexpected productive provider invocation" >&2; exit 92; }
-    tail -n +2 "${root}/case-queue" > "${root}/case-queue.next"
-    mv "${root}/case-queue.next" "${root}/case-queue"
-    flock -u 9
-    exec 9>&-
-    [[ "${selected}" =~ ^case-[a-f0-9-]+$ ]]
-    root="${root}/${selected}"
-    test -d "${root}"
-    touch "${root}/provider-started"
-  elif [[ -f "${root}/active-case" ]]; then
+  if [[ -f "${root}/active-case" ]]; then
     selected="$(cat "${root}/active-case")"
     [[ "${selected}" =~ ^case-[a-f0-9-]+$ ]]
     root="${root}/${selected}"
     test -d "${root}"
+  elif [[ -f "${root}/case-queue" && -z "${ORDER_DRIVE_REGISTRY_ROOT:-}" && ! -d "${root}/drive-registry" ]]; then
+    echo "Legacy FIFO productive selection is not supported; publish an observed Drive registration" >&2
+    exit 92
+  elif [[ -n "${ORDER_DRIVE_REGISTRY_ROOT:-}" || -d "${root}/drive-registry" ]]; then
+    # Concurrent productive providers are admitted by observed cwd/process
+    # claims. Arrival order is not a scenario selector.
+    registry="${ORDER_DRIVE_REGISTRY_ROOT:-${root}/drive-registry}"
+    claims="${registry}/claims"
+    mkdir -p "${claims}"
+    pid="${BASHPID:-$$}"
+    claim="${claims}/claim-${pid}.json"
+    registration="${claim%.json}.registration.json"
+    claimed="${claim%.json}.claimed.json"
+    claimMoved=0
+    observed_at="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
+    tmp="${claim}.tmp"
+    claim_json="$(DRIVE_CLAIM_PID="${pid}" DRIVE_CLAIM_CWD="${PWD}" DRIVE_REGISTRY="${registry}" DRIVE_CLAIM_PATH="${claim}" DRIVE_CLAIM_AT="${observed_at}" bun -e 'process.stdout.write(JSON.stringify({version:1,processId:Number(process.env.DRIVE_CLAIM_PID),cwd:process.env.DRIVE_CLAIM_CWD,registryRoot:process.env.DRIVE_REGISTRY,claimPath:process.env.DRIVE_CLAIM_PATH,observedAt:process.env.DRIVE_CLAIM_AT}));')"
+    printf '%s\n' "${claim_json}" > "${tmp}"
+    mv "${tmp}" "${claim}"
+    cleanup_claim() {
+      if [[ "${claimAccepted:-0}" != "1" ]]; then
+        rm -f "${tmp}" "${claim}" "${registration}"
+        if [[ "${claimMoved:-0}" == "1" ]]; then rm -f "${claimed}"; fi
+      fi
+    }
+    trap cleanup_claim EXIT
+    while [[ ! -f "${registration}" ]]; do sleep 0.01; done
+    exec 9>"${registry}/registry.lock"
+    flock -x 9
+    if [[ -e "${claimed}" ]]; then
+      flock -u 9
+      exec 9>&-
+      echo "Drive registration was claimed more than once" >&2
+      exit 92
+    fi
+    mv "${registration}" "${claimed}"
+    claimMoved=1
+    flock -u 9
+    exec 9>&-
+    selected="$(DRIVE_CLAIM_PID="${pid}" DRIVE_CLAIM_PATH="${claim}" DRIVE_CLAIM_CWD="${PWD}" DRIVE_HARNESS_ROOT="${root}" bun -e '
+      const [file]=process.argv.slice(1),value=JSON.parse(await Bun.file(file).text());
+      if(value.version!==1||value.claim?.claimPath!==process.env.DRIVE_CLAIM_PATH||value.claim?.processId!==Number(process.env.DRIVE_CLAIM_PID)||value.claim?.cwd!==process.env.DRIVE_CLAIM_CWD)
+        throw new Error("foreign or conflicting Drive registration");
+      if(typeof value.scenarioRoot!=="string"||!value.scenarioRoot.startsWith(process.env.DRIVE_HARNESS_ROOT+"/"))
+        throw new Error("Drive registration escaped the harness root");
+      process.stdout.write(value.scenarioRoot);
+    ' "${claimed}")" || { echo "Invalid Drive registration" >&2; exit 92; }
+    [[ -d "${selected}" ]]
+    root="${selected}"
+    claimAccepted=1
+    touch "${root}/provider-started"
   fi
   # Test-owned fault, after real binary/version and local productive admission.
   # Account-control processes never reach this marker.

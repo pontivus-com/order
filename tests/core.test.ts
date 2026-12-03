@@ -360,6 +360,8 @@ describe("canonical scalar and strict ingress contracts", () => {
       detail: "source settlement is uncertain",
     } as const;
     expect(WorkItemSourceDiagnosticSchema.safeParse(settlement).success).toBe(true);
+    expect(WorkItemSourceDiagnosticSchema.safeParse({ ...ordinary, unexpected: true }).success)
+      .toBe(false);
     expect(WorkItemSourceDiagnosticSchema.safeParse({ ...settlement, path: null }).success)
       .toBe(false);
     expect(WorkItemSourceDiagnosticSchema.safeParse({ ...settlement, workItemId: null }).success)
@@ -389,6 +391,8 @@ describe("canonical scalar and strict ingress contracts", () => {
       ...sourceConflict,
       code: "CURRENT_STATE_CONFLICT",
     }).success).toBe(false);
+    expect(OrderHttpErrorSchema.safeParse({ ...sourceConflict, unexpected: true }).success)
+      .toBe(false);
     expect(OrderHttpErrorSchema.safeParse({
       ...sourceConflict,
       staleAuthorityOwner: "R1",
@@ -888,6 +892,7 @@ describe("functional lifecycle and execution policy", () => {
         question: "Which authority should govern?",
       },
     });
+    expect(stageInputIsAdmitted({ tag: "OPEN" }, request.id)).toBe(false);
     const waiting = RunSchema.parse({ ...run, status: "WAITING_FOR_INPUT" });
     expect(stageRunInteraction(waiting, [started, request])).toEqual({
       tag: "REQUIRED_INPUT",
@@ -914,6 +919,7 @@ describe("functional lifecycle and execution policy", () => {
     };
     expect(stageProviderBatchRejectionCode(run, [started], [proposal, completion]))
       .toBe("PROPOSAL_WITH_CONTROL");
+    expect(stageProviderBatchRejectionCode(run, [started], [])).toBe("EMPTY_BATCH");
 
     const answer = RunEventSchema.parse({
       id: `event_${uuidD}`,
@@ -970,6 +976,14 @@ describe("functional lifecycle and execution policy", () => {
     expect(durableDecisionCompletionIsAdmitted(run, adoptedHistory)).toBe(true);
     expect(() => validateStageProviderTurn(run, adoptedHistory, [completion])).toThrow();
     expect(() => validateStageProviderTurn(run, adoptedHistory, [message, completion])).not.toThrow();
+
+    const wrongStageCompletion = {
+      tag: "STAGE_COMPLETED" as const,
+      completion: { stage: "R1" as const, outcome: "CONFIRMED" as const },
+      artifactRefIds: [],
+    };
+    expect(stageProviderBatchRejectionCode(run, [started], [wrongStageCompletion]))
+      .toBe("COMPLETION_STAGE_MISMATCH");
   });
 
   it("returns adopted R3 artifacts to R3 even when they are P7 material", () => {
@@ -1678,6 +1692,7 @@ describe("functional lifecycle and execution policy", () => {
     const taskD = `task_${uuidD}` as ExecutionTaskId;
     expect(executionCapacityAvailable([taskA, taskB], [taskB, taskC])).toBe(true);
     expect(executionCapacityAvailable([taskA, taskB, taskC], [taskD])).toBe(false);
+    expect(executionCapacityAvailable([taskA, taskA], [taskA, taskB, taskC])).toBe(true);
 
     const firstLoss = baseRun({
       status: "FAILED",
@@ -1700,8 +1715,13 @@ describe("functional lifecycle and execution policy", () => {
     const dependent = baseTask(taskC, "TODO", [blocked.id]);
     expect(executionAggregateIsBlocked([blocked, independent])).toBe(false);
     expect(executionAggregateIsBlocked([blocked, dependent])).toBe(true);
+    expect(executionAggregateIsBlocked([
+      blocked,
+      { ...independent, state: "RUNNING" },
+    ])).toBe(false);
     expect(executionAggregateIsBlocked([{ ...blocked, state: "CANDIDATE_DONE" }, dependent])).toBe(false);
     expect(executionTaskIsEligible(dependent, [blocked, dependent])).toBe(false);
+    expect(executionTaskIsEligible({ ...independent, state: "RUNNING" }, [independent])).toBe(false);
   });
 
   it("admits exactly one terminal checkpoint request only for BUILDER", () => {

@@ -127,6 +127,42 @@ describe("SQLite shell", () => {
     });
   });
 
+  it("keeps committed SQLite state after a real transaction rollback", () => {
+    const root = tempDir();
+    const result = bun(`
+      const s = await import("./src/shell/sqlite.ts");
+      const root = ${JSON.stringify(root)};
+      const work = "work_00000000-0000-4000-8000-000000000001";
+      const time = "2026-11-28T00:00:00.000Z";
+      const db = s.openOrderDatabase(root);
+      db.query("INSERT INTO workItems VALUES (?1,'fixture','/repo','initial','origin','EXECUTION','ACTIVE',NULL,'[]',0,?2)")
+        .run(work, time);
+      s.withTransaction(db, () => {
+        db.query("UPDATE workItems SET title='committed' WHERE id=?1").run(work);
+      });
+      let rolledBack = false;
+      try {
+        s.withTransaction(db, () => {
+          db.query("UPDATE workItems SET title='uncertain' WHERE id=?1").run(work);
+          throw new Error("abort after the write");
+        });
+      } catch {
+        rolledBack = true;
+      }
+      const afterRollback = db.query("SELECT title FROM workItems WHERE id=?1").get(work).title;
+      db.close();
+      const reopened = s.openOrderDatabase(root);
+      const afterReopen = reopened.query("SELECT title FROM workItems WHERE id=?1").get(work).title;
+      reopened.close();
+      console.log(JSON.stringify({ rolledBack, afterRollback, afterReopen }));
+    `);
+    expect(JSON.parse(result.stdout.trim())).toEqual({
+      rolledBack: true,
+      afterRollback: "committed",
+      afterReopen: "committed",
+    });
+  });
+
   it("reads distinct v1 WorkItem repository roots as installer migration evidence", () => {
     const root = tempDir();
     const result = bun(`

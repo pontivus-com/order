@@ -1,13 +1,13 @@
 // Bun-only subprocess: actual pinned provider, actual Order shell admission,
 // test-owned model responses. No synthetic implementations of native tools.
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ArtifactRefSchema } from "../src/core/contracts.ts";
 import { captureCandidate, materializeStageInspectionWorkspace, resolveHeadCommit, readWorkingTreeFile } from "../src/shell/repository.ts";
 import { sha256 } from "../src/shell/runtime.ts";
 import { admitProductiveOpenCode, startOpenCodeAccountControl, listOpenCodeAccounts,
   stopOpenCodeAccountControl, stopOpenCodeServer, runOpenCodeTurn } from "../src/shell/opencode.ts";
-import { driveScenarioSchema } from "./drive-scenario-contract.ts";
+import { driveScenarioSchema, driveSessionReadbackSchema } from "./drive-scenario-contract.ts";
 import { simulationConsoleServer } from "./console-protocol-fixture.ts";
 
 const [root,source,scenarioPath,referenceRoot]=process.argv.slice(2);
@@ -67,11 +67,18 @@ try{
     if(!ready.some(account=>account.active&&account.status.status==="READY"))throw new Error("Simulation account not ready");
   }finally{await stopOpenCodeAccountControl(control);}
   const roots=referenceRoot?[referenceRoot]:[];
-  const admission=await admitProductiveOpenCode(state,workspace,{providerID:"simulation",id:"order-sim-model"},
+  const admission=await admitProductiveOpenCode(state,workspace,scenario.expectedModel,
     env,scenario.role,scenario.task,refs,roots,scenario.protectedPaths);
   try{
     const version=(await admission.server.client.server.info()).version;
     const session=await admission.server.client.session.get({sessionID:admission.sessionId});
+    if(scenario.expectedLineage!==undefined){
+      if(scenario.expectedLineage.workspacePath!==workspace)
+        throw new Error("Expected drive lineage workspace does not match the allocated workspace");
+      const readback=driveSessionReadbackSchema.parse({version:1,sessionId:admission.sessionId,
+        workspacePath:workspace,lineage:scenario.expectedLineage});
+      writeFileSync(join(harness,"session-readback.json"),JSON.stringify(readback),{flag:"wx"});
+    }
     const skills=(await admission.server.client.skill.list({location:{directory:workspace}})).data;
     const mcps=(await admission.server.client.mcp.list({location:{directory:workspace}})).data;
     if(skills.some(skill=>skill.id==="ambient"||JSON.stringify(skill).includes("ORDER_AMBIENT_HOST_SKILL")))
@@ -79,14 +86,14 @@ try{
     const diagnostics:unknown[]=[];
     const events=await runOpenCodeTurn(admission.server,admission.sessionId,
       {id:"run_33333333-3333-4333-8333-333333333333",contextHash:"sha256:"+"b".repeat(64)},
-      "event_44444444-4444-4444-8444-444444444444",scenario.role,scenario.task,roots,scenario.prompt,{model:{providerID:"simulation",id:"order-sim-model"},modelOrigin:"ASSIGNMENT"},
+      "event_44444444-4444-4444-8444-444444444444",scenario.role,scenario.task,roots,scenario.prompt,{model:scenario.expectedModel,modelOrigin:"ASSIGNMENT"},
       record=>{diagnostics.push(record);});
     const additionalEvents:unknown[]=[];
     for(const turn of scenario.continuations){
       if(turn.prompt.startsWith("Re-encode the immediately preceding answer"))continue;
       additionalEvents.push(await runOpenCodeTurn(admission.server,admission.sessionId,
         {id:"run_33333333-3333-4333-8333-333333333333",contextHash:"sha256:"+"b".repeat(64)},
-        "event_"+crypto.randomUUID(),scenario.role,scenario.task,roots,turn.prompt,{model:{providerID:"simulation",id:"order-sim-model"},modelOrigin:"ASSIGNMENT"},record=>{diagnostics.push(record);}));
+        "event_"+crypto.randomUUID(),scenario.role,scenario.task,roots,turn.prompt,{model:scenario.expectedModel,modelOrigin:"ASSIGNMENT"},record=>{diagnostics.push(record);}));
     }
     const rebound=await admission.server.client.session.get({sessionID:admission.sessionId});
     if(JSON.stringify(rebound.permissions)!==JSON.stringify(session.permissions))throw new Error("Final exact session permissions changed");
@@ -103,6 +110,8 @@ try{
       before:{patchSha256:before.patchSha256,changedPaths:before.changedPaths},
       after:{patchSha256:after.patchSha256,changedPaths:after.changedPaths,patch:new TextDecoder().decode(after.patch)},
       sessionId:admission.sessionId,accountId:admission.trustedAccountId,refs,events,additionalEvents,diagnostics,exchanges,
+      driveObservations:existsSync(join(harness,"request-observations.jsonl"))
+        ? readFileSync(join(harness,"request-observations.jsonl"),"utf8").trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)) : [],
       skillIds:skills.map(skill=>skill.id).sort(),mcpNames:mcps.map(mcp=>mcp.name).sort()}));
   }finally{await stopOpenCodeServer(admission.server);}
 }finally{

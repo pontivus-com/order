@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { requiredCaseNames, mandatoryTitle, requiredOpenCodeCaseNames, openCodeIntegrationSuite, requiredInstallerCaseNames, installerSuite } from "./required-case-inventory.ts";
+import { requiredCaseNames, mandatoryTitle, requiredOpenCodeCaseNames, openCodeIntegrationSuite, requiredInstallerCaseNames, installerSuite,
+  requiredMigrationCaseNames, standaloneCaseInventory, scopeForCase } from "./required-case-inventory.ts";
 import { verifyRequiredReport, verifyStandaloneRequiredReport } from "./required-report.ts";
 const root = "/candidate";
 const name = mandatoryTitle + " OC-01";
@@ -54,9 +55,19 @@ describe("required certification report rejection", () => {
     const matrix = "### 14.4 Required permanent test matrix\n" +
       Array.from({ length: 73 }, (_, i) => (i + 1) + ". proposition").join("\n");
     expect(requiredCaseNames(matrix)).toHaveLength(108);
+    expect(requiredOpenCodeCaseNames).toHaveLength(21);
+    expect(requiredInstallerCaseNames).toHaveLength(3);
+    expect(requiredMigrationCaseNames).toHaveLength(2);
     expect(new Set([...requiredCaseNames(matrix),...requiredOpenCodeCaseNames,...requiredInstallerCaseNames]).size).toBe(132);
+    expect(new Set([...requiredCaseNames(matrix),...requiredOpenCodeCaseNames,...requiredInstallerCaseNames,
+      ...requiredMigrationCaseNames]).size).toBe(134);
+    expect(standaloneCaseInventory(matrix)).toHaveLength(134);
+    for (const id of ["PV-CONTEXT", "PV-METHODS", "PV-CAPACITY", "PV-QUALIFICATION"]) {
+      expect(scopeForCase(id)).toBe("full");
+    }
     expect(() => requiredCaseNames(matrix.replace("73. proposition", ""))).toThrow();
     expect(() => requiredCaseNames(matrix.replace("73. proposition", "72. proposition"))).toThrow();
+    expect(() => scopeForCase("PV-NOT-REGISTERED")).toThrow();
   });
   it("rejects an unselected failed assertion even when the selected report claims success", () => {
     const selected = { fullName: name, status: "passed" };
@@ -72,6 +83,14 @@ describe("required certification report rejection", () => {
     expect(() => verifyStandaloneRequiredReport(standalone, root, {
       suite: "tests/productive-certification.test.ts",
       fullName: name,
+    }, 100)).toThrow("failed assertion");
+  });
+  it("rejects unselected failed assertions in complete reports without relying on counters", () => {
+    const failed = { fullName: mandatoryTitle + " OC-02", status: "failed" };
+    const value = report([file([passed, failed])]);
+    expect(() => verifyRequiredReport(value, root, [name], 100)).toThrow();
+    expect(() => verifyStandaloneRequiredReport(value, root, {
+      suite: "tests/productive-certification.test.ts", fullName: name,
     }, 100)).toThrow("failed assertion");
   });
 });

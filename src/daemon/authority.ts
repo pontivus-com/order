@@ -1621,10 +1621,13 @@ export const approvalContext = async (
     ? await enumerateCommittedTree(validated.workItem.repositoryRoot, approval.baselineCommit) : undefined;
   const expanded: ExpandedAuthoritySources = baselineTree === undefined
     ? signedAuthoritySources(manifest, signedGov)
-    : Object.fromEntries(projectAuthorityLayers.map(layer => [layer, baselineTree
-      .filter(entry => entry.type === "blob" && (entry.mode === "100644" || entry.mode === "100755") &&
-        manifest.authority[layer].some(pattern => repositoryPatternMatches(pattern, entry.repositoryPath)))
-      .map(entry => entry.repositoryPath)])) as unknown as ExpandedAuthoritySources;
+    : projectAuthorityLayers.reduce<ExpandedAuthoritySources>((sources, layer) => ({
+      ...sources,
+      [layer]: baselineTree
+        .filter(entry => entry.type === "blob" && (entry.mode === "100644" || entry.mode === "100755") &&
+          manifest.authority[layer].some(pattern => repositoryPatternMatches(pattern, entry.repositoryPath)))
+        .map(entry => entry.repositoryPath),
+    }), { p1: [], p2: [], p3: [], p4: [], p5: [], p6: [] });
   const resolvedAuthority = resolveProjectAuthority(manifest, expanded,
     retainedOrder.map(artifact => artifact.orderSource!.ref));
   const authority = projectAuthorityForSources(resolvedAuthority, signedGov.map(artifact => artifact.repositoryPath));

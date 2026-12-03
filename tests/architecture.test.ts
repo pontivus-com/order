@@ -2274,6 +2274,29 @@ describe("architecture fitness", () => {
     }
   });
 
+  it("keeps the V1 verification bundle in exact T07 scope with one sensor writer", () => {
+    const plan = sourceText(
+      "docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-2026-12-01/implementation-plan.md",
+    );
+    const block = plan.match(
+      /^~~~uat-2026-12-01-production-ownership\r?\n([\s\S]*?)^~~~$/m,
+    )?.[1];
+    if (block === undefined) throw new Error("missing exact production ownership register");
+    const expected = [
+      "tests/architecture.test.ts",
+      "tests/core.test.ts",
+      "tests/process.test.ts",
+      "tests/sqlite.test.ts",
+    ].map((path) => "T07\t" + path).sort();
+    const actual = block
+      .trimEnd()
+      .split("\n")
+      .filter((row) => expected.some((owned) => row === owned))
+      .sort();
+    expect(actual).toEqual(expected);
+    expect(block.match(/^T07\ttests\/architecture\.test\.ts$/gm)).toHaveLength(1);
+  });
+
   it("enforces the registered verification level for every test owner", () => {
     const remediationPath =
       "docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-specification.md";

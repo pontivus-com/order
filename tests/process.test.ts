@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -145,5 +145,115 @@ describe("process shell", () => {
       cancelled: true,
       descendantDead: true,
     });
+  });
+
+  it("U2-P06-PROCESS-DRAIN", () => {
+    const root = tempDir("order-process-drain-");
+    const leaderFile = join(root, "leader.pid");
+    const pidFile = join(root, "descendant.pid");
+    const output = bunEval(`
+      const p = await import("./src/shell/process.ts");
+      const fs = await import("node:fs");
+      const leaderFile = ${JSON.stringify(leaderFile)};
+      const pidFile = ${JSON.stringify(pidFile)};
+      const result = await p.runProcess(
+        ["bash", "-c", 'printf "%s" "$$" > "$LEADERFILE.tmp" && mv -- "$LEADERFILE.tmp" "$LEADERFILE"; sleep 300 & echo "$!" > "$PIDFILE.tmp" && mv -- "$PIDFILE.tmp" "$PIDFILE"; exit 0'],
+        ${JSON.stringify(root)},
+        {PATH:process.env.PATH ?? "/usr/bin:/bin",LEADERFILE:leaderFile,PIDFILE:pidFile},
+        30,
+      );
+      const leader = Number(fs.readFileSync(leaderFile, "utf8").trim());
+      let groupDrained = false;
+      try { process.kill(-leader, 0); } catch { groupDrained = true; }
+      console.log(JSON.stringify({
+        exitCode: result.exitCode,
+        timedOut: result.timedOut,
+        cancelled: result.cancelled,
+        groupDrained,
+      }));
+    `) as { exitCode: number; timedOut: boolean; cancelled: boolean; groupDrained: boolean };
+    expect(output).toEqual({ exitCode: 0, timedOut: false, cancelled: false, groupDrained: true });
+  });
+
+  it("U2-P06-STATE-ROOT-CLAIM", async () => {
+    expect(spawnSync("bun", ["--version"], { encoding: "utf8" }).stdout.trim()).toBe("1.4.4");
+    const root = tempDir("order-state-root-claim-");
+    const otherRoot = tempDir("order-state-root-other-");
+    const ready = join(root, "ready");
+    const release = join(root, "release");
+    const holderCode = `
+      const fs = await import("node:fs");
+      const r = await import("./src/shell/runtime.ts");
+      const root = ${JSON.stringify(root)};
+      r.claimStateRootCustody(root);
+      fs.writeFileSync(${JSON.stringify(ready)}, "ready");
+      while (!fs.existsSync(${JSON.stringify(release)})) await Bun.sleep(10);
+      await r.settleStateRootCustody(root);
+    `;
+    const holder = spawn("bun", ["--eval", holderCode], {
+      cwd: process.cwd(),
+      env: { ...process.env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let holderStderr = "";
+    holder.stderr?.on("data", (chunk) => { holderStderr += String(chunk); });
+    const holderExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+      holder.once("exit", (code, signal) => resolve({ code, signal }));
+    });
+    try {
+      for (let index = 0; index < 120 && !existsSync(ready); index += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      if (!existsSync(ready)) throw new Error("custody holder did not become ready: " + holderStderr);
+
+      const ordinary = spawn("sleep", ["300"], { stdio: "ignore" });
+      try {
+        const lock = statSync(join(root, "order.lock"));
+        const inherited = readdirSync(`/proc/${ordinary.pid}/fd`).some((entry) => {
+          try {
+            const descriptor = statSync(`/proc/${ordinary.pid}/fd/${entry}`);
+            return descriptor.dev === lock.dev && descriptor.ino === lock.ino;
+          } catch {
+            return false;
+          }
+        });
+        expect(inherited).toBe(false);
+
+        const sameRoot = spawnSync("bun", ["--eval", `
+          const r = await import("./src/shell/runtime.ts");
+          r.claimStateRootCustody(${JSON.stringify(root)});
+        `], { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } });
+        expect(sameRoot.status).not.toBe(0);
+
+        const differentRoot = spawnSync("bun", ["--eval", `
+          const r = await import("./src/shell/runtime.ts");
+          const root = ${JSON.stringify(otherRoot)};
+          r.claimStateRootCustody(root);
+          await r.settleStateRootCustody(root);
+        `], { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } });
+        expect(differentRoot.status).toBe(0);
+
+        writeFileSync(release, "release");
+        const settled = await holderExit;
+        expect(settled.code).toBe(0);
+        expect(JSON.parse(readFileSync(join(root, "invocation-custody.json"), "utf8")).state)
+          .toBe("DRAINED");
+
+        const reacquired = spawnSync("bun", ["--eval", `
+          const r = await import("./src/shell/runtime.ts");
+          const root = ${JSON.stringify(root)};
+          r.claimStateRootCustody(root);
+          await r.settleStateRootCustody(root);
+        `], { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } });
+        expect(reacquired.status).toBe(0);
+      } finally {
+        ordinary.kill("SIGTERM");
+      }
+    } finally {
+      if (holder.exitCode === null && holder.signalCode === null) {
+        holder.kill("SIGTERM");
+        await holderExit;
+      }
+    }
   });
 });

@@ -71,6 +71,7 @@ export type RequiredCaseScope = "auth" | "provider" | "stage" | "git" | "active"
 
 export const caseEvidenceScope: Readonly<Record<string, RequiredCaseScope>> = {
   "PV-BOOT": "auth", "PV-AUTH": "auth",
+  "PV-ACCOUNT": "full",
   "OC-41": "provider", "OC-42": "provider", "OC-43": "provider", "OC-44": "provider", "OC-45": "provider",
   "OC-10": "stage", "OC-28": "stage", "OC-29": "stage", "OC-30": "stage", "OC-31": "stage",
   "OC-32": "stage", "OC-50": "stage",
@@ -91,6 +92,10 @@ export const caseEvidenceScope: Readonly<Record<string, RequiredCaseScope>> = {
   "PV-PROPOSAL": "full", "PV-UI": "full",
   "PV-CONTEXT": "full", "PV-METHODS": "full", "PV-CAPACITY": "full", "PV-QUALIFICATION": "full",
 };
+const additionalIds = new Set<string>(additionalCaseIds);
+if (additionalIds.size !== additionalCaseIds.length) {
+  throw new Error("Duplicate additional required certification identity");
+}
 export function scopeForCase(id: string): RequiredCaseScope {
   const scope = caseEvidenceScope[id];
   if (scope === undefined) throw new Error("Unregistered stage evidence scope: " + id);

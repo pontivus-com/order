@@ -576,10 +576,29 @@ export const ReconcileWorkItemAuthoritySchema = z.union([
     expectedApprovalId: ApprovalIdSchema,
     expectedReviewSequence: z.number().int().nonnegative(),
   }),
+  z.strictObject({
+    expectedOwner: UpstreamReturnStageSchema,
+    expectedStage: UpstreamReturnStageSchema,
+    expectedRunId: RunIdSchema.nullable(),
+  }),
+  z.strictObject({
+    expectedOwner: UpstreamReturnStageSchema,
+    expectedApprovalId: ApprovalIdSchema,
+  }),
+  z.strictObject({
+    reason: z.literal("RECOVERY_BUDGET_EXHAUSTED"),
+    expectedApprovalId: ApprovalIdSchema,
+    executionTaskId: ExecutionTaskIdSchema,
+    expectedRunId: RunIdSchema,
+  }),
 ]);
 
 export const ReconcileWorkItemSourcesCommandSchema = z.union([
   z.strictObject({}),
+  z.strictObject({
+    repositoryRoot: AbsoluteDirectoryPathSchema,
+    expectedManifestSha256: Sha256Schema,
+  }),
   z.strictObject({
     workItemId: WorkItemIdSchema,
     expectedApprovalId: ApprovalIdSchema,
@@ -649,6 +668,8 @@ export type UpdateWorkItemTitle = Readonly<z.infer<typeof UpdateWorkItemTitleSch
 export type SetWorkItemArchived = Readonly<z.infer<typeof SetWorkItemArchivedSchema>>;
 export type UpstreamReturnStage = z.infer<typeof UpstreamReturnStageSchema>;
 export type ReconcileWorkItemAuthority = Readonly<z.infer<typeof ReconcileWorkItemAuthoritySchema>>;
+export type StartWorkItemRun = Readonly<z.infer<typeof StartWorkItemRunSchema>>;
+export type ResumeWorkItem = Readonly<z.infer<typeof ResumeWorkItemSchema>>;
 export type StableHttpErrorCode = z.infer<typeof StableHttpErrorCodeSchema>;
 export type OrderHttpError = Readonly<z.infer<typeof OrderHttpErrorSchema>>;
 export type WorkItemDocumentGitState = z.infer<typeof WorkItemDocumentGitStateSchema>;
@@ -869,6 +890,32 @@ export const RunTerminalClassificationSchema = z.union([
     "COORDINATOR_INTERRUPTED",
     "CANDIDATE_DONE",
   ]),
+]);
+
+// P6 §18 keeps the three Start branches and the two Resume branches
+// distinguishable at ingress.  The first Start branch is deliberately broad
+// only in `mode`; strict objects prevent a linked or terminal-attempt key from
+// being smuggled into an ordinary admission.
+export const StartWorkItemRunSchema = z.union([
+  z.strictObject({ mode: RunModeSchema }),
+  z.strictObject({
+    mode: z.literal("INTERACTIVE"),
+    continueFromRunId: RunIdSchema,
+    expectedAdoptedArtifactRefId: ArtifactRefIdSchema.nullable(),
+  }),
+  z.strictObject({
+    mode: z.literal("INTERACTIVE"),
+    expectedTerminalRunId: RunIdSchema,
+  }),
+]);
+
+export const ResumeWorkItemSchema = z.union([
+  z.strictObject({}),
+  z.strictObject({
+    executionTaskId: ExecutionTaskIdSchema,
+    expectedApprovalId: ApprovalIdSchema,
+    expectedRunId: RunIdSchema,
+  }),
 ]);
 
 export const RunSchema = z
@@ -1898,7 +1945,7 @@ export const InstructionBindingSchema = z.strictObject({
 export type InstructionBinding = Readonly<z.infer<typeof InstructionBindingSchema>>;
 
 export const ProviderRequestKindSchema = z.enum(["PRODUCTIVE", "FORMAT_REPAIR"]);
-export const ProviderPreparedRequestSchema = z.strictObject({
+const ProviderPreparedRequestV1Schema = z.strictObject({
   version: z.literal(1),
   runId: RunIdSchema,
   triggeringRunEventId: RunEventIdSchema,
@@ -1910,11 +1957,37 @@ export const ProviderPreparedRequestSchema = z.strictObject({
   model: OpenCodeModelRefSchema.optional(),
   modelOrigin: InstructionModelOriginSchema.optional(),
   request: EvidenceRefSchema,
-});
+}).refine(
+  value => (value.model === undefined) === (value.modelOrigin === undefined),
+  "prepared request model and origin must be present together",
+);
+
+const ProviderPreparedRequestV2Schema = z.strictObject({
+  version: z.literal(2),
+  runId: RunIdSchema,
+  triggeringRunEventId: RunEventIdSchema,
+  providerSessionId: z.string().min(1),
+  promptId: z.string().min(1),
+  kind: ProviderRequestKindSchema,
+  rootRunId: RunIdSchema,
+  bindingSha256: Sha256Schema,
+  model: OpenCodeModelRefSchema.optional(),
+  modelOrigin: InstructionModelOriginSchema.optional(),
+  admittedModel: OpenCodeModelRefSchema,
+  request: EvidenceRefSchema,
+}).refine(
+  value => (value.model === undefined) === (value.modelOrigin === undefined),
+  "prepared request model and origin must be present together",
+);
+
+export const ProviderPreparedRequestSchema = z.union([
+  ProviderPreparedRequestV1Schema,
+  ProviderPreparedRequestV2Schema,
+]);
 export type ProviderPreparedRequest = Readonly<z.infer<typeof ProviderPreparedRequestSchema>>;
 
 export const ProviderSubmissionStatusSchema = z.enum(["CONFIRMED", "UNCONFIRMED"]);
-export const ProviderSubmissionSchema = z.strictObject({
+const ProviderSubmissionV1Schema = z.strictObject({
   version: z.literal(1),
   runId: RunIdSchema,
   promptId: z.string().min(1),
@@ -1922,7 +1995,23 @@ export const ProviderSubmissionSchema = z.strictObject({
   preparedSha256: Sha256Schema,
   model: OpenCodeModelRefSchema.optional(),
   modelOrigin: InstructionModelOriginSchema.optional(),
+}).refine(
+  value => (value.model === undefined) === (value.modelOrigin === undefined),
+  "provider submission model and origin must be present together",
+);
+
+const ProviderSubmissionV2Schema = z.strictObject({
+  version: z.literal(2),
+  runId: RunIdSchema,
+  promptId: z.string().min(1),
+  status: ProviderSubmissionStatusSchema,
+  preparedSha256: Sha256Schema,
 });
+
+export const ProviderSubmissionSchema = z.union([
+  ProviderSubmissionV1Schema,
+  ProviderSubmissionV2Schema,
+]);
 export type ProviderSubmission = Readonly<z.infer<typeof ProviderSubmissionSchema>>;
 
 export const InstructionBindingReferenceSchema = z.strictObject({

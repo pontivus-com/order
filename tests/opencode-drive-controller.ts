@@ -1,13 +1,37 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { completionOutput, driveRequestSchema, driveScenarioSchema, nativeResult } from "./drive-scenario-contract.ts";
+import { completionOutput, driveRegistrationSchema, driveRequestSchema, driveScenarioSchema, driveSessionReadbackSchema, nativeResult, type DriveRegistration, type DriveRequest } from "./drive-scenario-contract.ts";
 
 const driveRoot = process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT;
 const endpoint = process.env.ORDER_SD20_BACKEND_ENDPOINT;
 const harness = process.env.ORDER_DRIVE_SCENARIO_ROOT;
 if (!driveRoot || !endpoint || !harness) throw new TypeError("Drive scenario environment is incomplete");
 const scenario=driveScenarioSchema.parse(JSON.parse(readFileSync(join(harness,"scenario.json"),"utf8")));
+const registrationPath=join(harness,"registration.json");
+const sessionReadbackPath=join(harness,"session-readback.json");
+const observationPath=join(harness,"request-observations.jsonl");
+
+const sameLineage=(left:DriveRegistration["lineage"],right:DriveRegistration["lineage"]):boolean =>
+  left.runId===right.runId && left.workItemId===right.workItemId && left.approvalId===right.approvalId &&
+  left.executionTaskId===right.executionTaskId && left.role===right.role &&
+  left.triggerEventId===right.triggerEventId && left.attempt===right.attempt &&
+  left.workspacePath===right.workspacePath;
+const waitForRegistration=async():Promise<DriveRegistration> => {
+  const deadline=Date.now()+150_000;
+  while(!existsSync(registrationPath)&&Date.now()<deadline)await Bun.sleep(10);
+  if(!existsSync(registrationPath))throw new Error("Drive registration was not observed");
+  const registration=driveRegistrationSchema.parse(JSON.parse(readFileSync(registrationPath,"utf8")));
+  if(scenario.expectedLineage===undefined||!sameLineage(registration.lineage,scenario.expectedLineage))
+    throw new Error("Drive registration lineage does not match the selected scenario");
+  if(JSON.stringify(registration.expectedModel)!==JSON.stringify(scenario.expectedModel))
+    throw new Error("Drive registration model does not match the selected scenario");
+  if(registration.claim.cwd!==registration.lineage.workspacePath)
+    throw new Error("Drive registration claim is not for the expected workspace");
+  return registration;
+};
+const registration=scenario.expectedLineage===undefined ? undefined : await waitForRegistration();
 const moduleUrl = (path: string): string => pathToFileURL(join(driveRoot, path)).href;
 const { Effect, Llm } = await import(moduleUrl("node_modules/opencode-drive/src/index.ts"));
 const SimulationConnector = await import(moduleUrl("node_modules/opencode-drive/src/simulation/connector.ts"));
@@ -35,6 +59,16 @@ if(process.env.ORDER_DRIVE_QUEUED==="1"){
 }
 const deadline=Date.now()+45_000;
 const record=(value:unknown):void=>appendFileSync(join(harness,"requests.jsonl"),JSON.stringify(value)+"\n");
+const recordObservation=(value:unknown):void=>appendFileSync(observationPath,JSON.stringify(value)+"\n");
+if(registration!==undefined)recordObservation({kind:"registration",registration});
+const recordRequestObservation=(request:{id:string},parsed:DriveRequest,userText:string,index:number,turnIndex:number,stepIndex:number,requestStartedAt:string,extra:Record<string,unknown>):void=>{
+  const context=JSON.stringify(parsed.messages);
+  recordObservation({kind:"request",requestId:request.id,index,turnIndex,stepIndex,
+    expectedModel:scenario.expectedModel,receivedModel:{providerID:scenario.expectedModel.providerID,id:parsed.model},
+    promptBytes:new TextEncoder().encode(userText).byteLength,contextBytes:new TextEncoder().encode(context).byteLength,
+    contextSha256:"sha256:"+createHash("sha256").update(context).digest("hex"),requestStartedAt,
+    ...(parsed.usage===undefined ? {} : {usage:parsed.usage}),...extra});
+};
 const callId=(index:number)=>"order_native_"+String(index);
 const textContent=(content:unknown):string=>{
   if(typeof content==="string")return content;
@@ -44,6 +78,7 @@ const textContent=(content:unknown):string=>{
 };
 const response=(request:{id:string;url:string;body:unknown},index:number)=>{
   try {
+    const requestStartedAt=new Date().toISOString();
     const turn=turns[turnIndex];
     // A fault request ends this turn. The pinned provider retires that
     // session and may issue a bounded retry against the same controlled
@@ -51,6 +86,7 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
     if(faultStarted!==null&&turn===undefined){
       const fault=turns.at(-1)?.fault??"disconnect";
       record({kind:"fault-retry",id:request.id,index,fault});
+      recordObservation({kind:"fault-retry",requestId:request.id,index,fault,observedAt:new Date().toISOString()});
       // Retries are answered while the backend stays attached, so the
       // provider observes an immediate transport error on every attempt.
       faultLastRequestAt=Date.now();
@@ -62,6 +98,10 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
       throw new Error("Unexpected or duplicate model exchange");
     if(!request.url.endsWith("/chat/completions"))throw new Error("Unexpected model endpoint");
     const parsed=driveRequestSchema.parse(typeof request.body==="string"?JSON.parse(request.body):request.body);
+    if(parsed.model!==scenario.expectedModel.id){
+      recordObservation({kind:"model-mismatch",requestId:request.id,expectedModel:scenario.expectedModel,receivedModel:{providerID:scenario.expectedModel.providerID,id:parsed.model},observedAt:new Date().toISOString()});
+      throw new Error("Received model does not match the selected expected model: "+parsed.model);
+    }
     // The pinned binary injects admitted repository instructions as real user
     // messages ("Instructions from: ...") between native tool results. The
     // independently selected turn prompt can therefore be earlier than the
@@ -94,6 +134,7 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
     if(next!==undefined){
       if(!parsed.tools?.some(tool=>tool.function.name===next.tool))throw new Error("Native tool was not advertised: "+next.tool);
       stepIndex++;
+      recordRequestObservation(request,parsed,userText,index,turnIndex,stepIndex,requestStartedAt,{requestSettledAt:new Date().toISOString()});
       return LlmController.response(
         Llm.toolCall({index:0,id:callId(index),name:next.tool,input:next.input}),
         Llm.finish("tool-calls"),
@@ -103,6 +144,7 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
       faultStarted=Date.now();
       faultLastRequestAt=faultStarted;
       record({kind:"fault-request",fault:turn.fault,id:request.id,startedAt:faultStarted});
+      recordRequestObservation(request,parsed,userText,index,turnIndex,stepIndex,requestStartedAt,{kind:"fault-request",fault:turn.fault,requestSettledAt:new Date().toISOString()});
       turnIndex++; stepIndex=0;
       return turn.fault==="disconnect" ? LlmController.response(Llm.disconnect()) :
         LlmController.response(Llm.pause(faultBudget),Llm.disconnect());
@@ -110,6 +152,7 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
     const output=completionOutput(turn,userText);
     turnIndex++;
     stepIndex=0;
+    recordRequestObservation(request,parsed,userText,index,turnIndex,stepIndex,requestStartedAt,{requestSettledAt:new Date().toISOString()});
     return LlmController.response(Llm.text(output),Llm.finish("stop"));
   }catch(error){
     record({kind:"unexpected",id:request.id,index,message:String(error)});
@@ -160,6 +203,14 @@ const program=Effect.scoped(Effect.gen(function*(){
       if(!settlementRequested())return yield* Effect.die(new Error("Scenario settlement was not requested"));
       yield* controller.settle();
       if(observed!==total||turnIndex!==turns.length)return yield* Effect.die(new Error("Incomplete native tool scenario"));
+      if(scenario.expectedLineage!==undefined){
+        if(!existsSync(sessionReadbackPath))return yield* Effect.die(new Error("Drive session readback was not observed"));
+        const readback=driveSessionReadbackSchema.parse(JSON.parse(readFileSync(sessionReadbackPath,"utf8")));
+        if(!sameLineage(readback.lineage,scenario.expectedLineage) || readback.workspacePath!==scenario.expectedLineage.workspacePath)
+          return yield* Effect.die(new Error("Drive session readback lineage does not match the selected Run"));
+        recordObservation({kind:"session-correlation",sessionId:readback.sessionId,workspacePath:readback.workspacePath,lineage:readback.lineage,observedAt:new Date().toISOString()});
+      }
+      recordObservation({kind:"settlement",observedAt:new Date().toISOString(),observedRequests:observed,observedTurns:turnIndex});
       yield* Effect.promise(()=>Bun.write(join(harness,"settled"),"settled\n"));
       yield* attachment.detach();
     }));

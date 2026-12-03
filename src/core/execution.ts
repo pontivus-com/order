@@ -8,6 +8,8 @@ import {
   type ExecutionTaskId,
   type ExecutionTaskState,
   type Run,
+  type RunEvent,
+  type RunEventId,
   type RunEventPayload,
   type RunEventPayloadTag,
   type RunRole,
@@ -274,6 +276,91 @@ export const decideOperationalRecovery = (
     throw new TypeError("operational recovery requires a recorded operational loss");
   }
   return losses === 1 ? "REPLACE" : "BLOCK";
+};
+
+// The daemon owns context resolution, evidence publication and the guarded
+// transaction.  This pure selector owns only the next-role entitlement over
+// the already-read canonical facts.  It returns the existing action-key shape
+// so callers cannot persist a second continuation/status representation.
+export const entitledExecutionContinuation = (input: Readonly<{
+  task: Pick<ExecutionTask, "id" | "state">;
+  latestRun: Run;
+  runHistory: readonly Run[];
+  runEvents: readonly RunEvent[];
+  priorRepairClassifications?: readonly string[];
+}>): OperationalActionKey | null => {
+  const { task, latestRun } = input;
+  if (
+    task.state !== "RUNNING" ||
+    latestRun.executionTaskId !== task.id ||
+    !isPostSignoffRole(latestRun.role) ||
+    (latestRun.status !== "FAILED" && latestRun.status !== "BLOCKED" &&
+      latestRun.status !== "COMPLETED")
+  ) return null;
+
+  const events = [...input.runEvents]
+    .filter((event) => event.runId === latestRun.id)
+    .sort((left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id));
+  const eventIds = new Set<RunEventId>();
+  let priorSequence = 0;
+  for (const event of events) {
+    if (eventIds.has(event.id) || event.sequence <= priorSequence) {
+      throw new TypeError("execution continuation events must be unique and ordered");
+    }
+    eventIds.add(event.id);
+    priorSequence = event.sequence;
+  }
+
+  if (
+    latestRun.terminalClassification === "PROVIDER_FAILURE" ||
+    latestRun.terminalClassification === "COORDINATOR_INTERRUPTED"
+  ) {
+    const decision = decideOperationalRecovery(input.runHistory, {
+      executionTaskId: task.id,
+      role: latestRun.role,
+      triggerEventId: latestRun.triggerEventId,
+    });
+    return decision === "REPLACE"
+      ? {
+          executionTaskId: task.id,
+          role: latestRun.role,
+          triggerEventId: latestRun.triggerEventId,
+        }
+      : null;
+  }
+
+  const candidate = events.findLast(
+    (event) => event.event.tag === "CANDIDATE_STATE_RECORDED",
+  );
+  if (candidate !== undefined) {
+    return {
+      executionTaskId: task.id,
+      role: "REVIEWER",
+      triggerEventId: candidate.id,
+    };
+  }
+
+  const failure = events.findLast(
+    (event) => event.event.tag === "VALIDATION_FAILED",
+  );
+  if (
+    failure?.event.tag === "VALIDATION_FAILED" &&
+    (failure.event.classification === "TEST_FAILURE" ||
+      failure.event.classification === "REVIEW_FAILURE" ||
+      failure.event.classification === "CHANGE_BLOAT") &&
+    semanticRepairIsAllowed(
+      failure.event.classification,
+      input.priorRepairClassifications ?? [],
+    )
+  ) {
+    return {
+      executionTaskId: task.id,
+      role: "REMEDIATOR",
+      triggerEventId: failure.id,
+    };
+  }
+
+  return null;
 };
 
 export const executionResumeIsAllowed = (input: Readonly<{

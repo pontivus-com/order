@@ -1046,11 +1046,25 @@ const routeApi = async (
       const body = await parseRequest(async () =>
         ReconcileWorkItemAuthoritySchema.parse(await readJsonBody(request))
       );
+      if (!('expectedOwner' in body)) {
+        throw badRequest("reconcile-authority requires an expectedOwner command");
+      }
+      if ('expectedReviewSequence' in body) {
+        return jsonResponse(await reconcileWorkItemAuthority(
+          runtime,
+          workItemId,
+          body.expectedOwner,
+          body,
+        ));
+      }
+      if ('expectedApprovalId' in body || 'expectedStage' in body || 'expectedRunId' in body) {
+        throw badRequest("reconcile-authority command variant is not supported by this owner");
+      }
       return jsonResponse(await reconcileWorkItemAuthority(
         runtime,
         workItemId,
         body.expectedOwner,
-        "expectedApprovalId" in body ? body : undefined,
+        undefined,
       ));
     }
     if (parts[3] === "signoff" && parts.length === 4 && request.method === "POST") {

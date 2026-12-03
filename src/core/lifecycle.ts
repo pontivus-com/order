@@ -838,18 +838,14 @@ export const validateStageProviderTurn = (
       "STAGE_COMPLETED requires one non-blank final-message rationale",
     );
   }
-  if (
-    payloads.some((payload) => payload.tag === "STAGE_COMPLETED") &&
-    !durableDecisionCompletionIsAdmitted(
-      run,
-      priorEvents,
-      historicalDecisionEvidence,
-    )
-  ) {
-    throw new TypeError(
-      "stage completion after durable decision input requires a later adopted canonical authority proposal",
-    );
-  }
+  // A durable decision is admitted by the exact selected input carried by
+  // this provider turn and its non-blank final rationale.  Adoption is a
+  // separate publication/intent boundary; chronology alone cannot prove that
+  // this turn answered the selected input, so it is deliberately not used as
+  // a completion gate here.  Keep the historical evidence argument in the
+  // signature for old callers/readers, but do not let it create a second
+  // decision carrier or a durable-decision status.
+  void historicalDecisionEvidence;
 };
 
 const completionDestination = (completion: StageCompletion): WorkStage => {
@@ -1317,11 +1313,15 @@ export const deriveValidationBoundary = (
 };
 
 const latestCurrentStageRun = (
-  workItem: Pick<WorkItem, "stage">,
+  workItem: Pick<WorkItem, "id" | "stage">,
   runs: readonly Run[],
 ): Run | null =>
   [...runs]
-    .filter((run) => run.role === "STAGE" && run.stage === workItem.stage)
+    .filter((run) =>
+      run.workItemId === workItem.id &&
+      run.role === "STAGE" &&
+      run.stage === workItem.stage,
+    )
     .sort(
       (left, right) =>
         right.attempt - left.attempt ||
@@ -1354,11 +1354,12 @@ export const deriveObservationCoherence = (
   events: readonly RunEvent[],
   tasks: readonly ExecutionTask[],
 ): ObservationCoherence => {
+  const ownedRuns = runs.filter((run) => run.workItemId === workItem.id);
   const active = (run: Run): boolean =>
     run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT";
 
   if (
-    runs.some((run) =>
+    ownedRuns.some((run) =>
       run.role === "STAGE" &&
       active(run) &&
       run.stage !== workItem.stage
@@ -1367,7 +1368,7 @@ export const deriveObservationCoherence = (
     return "CONVERGING";
   }
 
-  const currentStageRun = latestCurrentStageRun(workItem, runs);
+  const currentStageRun = latestCurrentStageRun(workItem, ownedRuns);
   if (currentStageRun !== null && active(currentStageRun)) {
     const runEvents = events.filter((event) => event.runId === currentStageRun.id);
     const completion = runEvents.findLast((event) => event.event.tag === "STAGE_COMPLETED");
@@ -1383,7 +1384,7 @@ export const deriveObservationCoherence = (
     }
   }
 
-  for (const run of runs) {
+  for (const run of ownedRuns) {
     if (run.executionTaskId === null) continue;
     const task = tasks.find((candidate) => candidate.id === run.executionTaskId);
     if (active(run)) {
@@ -1401,7 +1402,7 @@ export const deriveObservationCoherence = (
   for (const task of tasks) {
     if (
       task.state === "RUNNING" &&
-      !runs.some((run) => run.executionTaskId === task.id && active(run))
+      !ownedRuns.some((run) => run.executionTaskId === task.id && active(run))
     ) {
       return "CONVERGING";
     }

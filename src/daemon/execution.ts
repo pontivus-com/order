@@ -34,6 +34,7 @@ import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import {
   aggregateTaskCompletion,
+  entitledExecutionContinuation,
   executionAggregateIsBlocked,
   builderCheckpointRequestForTurn,
   decideOperationalRecovery,
@@ -1376,7 +1377,6 @@ export const continuationForRunningTask = async (
   if (!isPostSignoffRole(last.role)) {
     throw new TypeError("ExecutionTask Run history contains STAGE role");
   }
-  const lastRole = last.role;
   const qaHistory = loadCandidateReviewEvents(runtime.database, approval.id);
   const submissionId = qaHistory.length === 0 ? null : linkedSubmission(last, history,
     history.flatMap(value => listRunEvents(runtime, value.id)), qaHistory);
@@ -1449,13 +1449,26 @@ export const continuationForRunningTask = async (
     });
   };
 
+  const continuation = entitledExecutionContinuation({
+    task,
+    latestRun: last,
+    runHistory: history,
+    runEvents: listRunEvents(runtime, last.id),
+    priorRepairClassifications: priorSemanticRepairClassifications(runtime, task.id),
+  });
+  if (continuation !== null) {
+    const operationalReplacement = last.terminalClassification === "PROVIDER_FAILURE" ||
+      last.terminalClassification === "COORDINATOR_INTERRUPTED";
+    return createContinuation(continuation.role, continuation.triggerEventId, operationalReplacement);
+  }
+
   if (
     last.terminalClassification === "PROVIDER_FAILURE" ||
     last.terminalClassification === "COORDINATOR_INTERRUPTED"
   ) {
     const decision = decideOperationalRecovery(history, {
       executionTaskId: task.id,
-      role: lastRole,
+      role: last.role,
       triggerEventId: last.triggerEventId,
     });
     if (decision === "BLOCK") {
@@ -1472,13 +1485,6 @@ export const continuationForRunningTask = async (
       });
       return null;
     }
-    return createContinuation(lastRole, last.triggerEventId, true);
-  }
-
-  const candidate = listRunEvents(runtime, last.id)
-    .findLast((event) => event.event.tag === "CANDIDATE_STATE_RECORDED");
-  if (candidate !== undefined) {
-    return createContinuation("REVIEWER", candidate.id);
   }
 
   const failure = listRunEvents(runtime, last.id)

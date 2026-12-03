@@ -1,11 +1,113 @@
 // Exercise the genuine production build and release packaging path against a
 // private exact Git-visible candidate, not the source checkout or a fake app.
-import { mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { captureCandidate, materializeStageInspectionWorkspace, resolveHeadCommit } from "../src/shell/repository.ts";
 import { GitCommitSchema } from "../src/core/contracts.ts";
 import { canonicalJson } from "../src/core/canonical.ts";
+
+export const qualificationVariants = ["S4", "S1", "A1"] as const;
+export type QualificationVariant = typeof qualificationVariants[number];
+export type QualificationChange = Readonly<{
+  path: string;
+  beforeSha256: string;
+  afterSha256: string;
+  beforeBytes: number;
+  afterBytes: number;
+}>;
+export type QualificationPackage = Readonly<{
+  app: string;
+  archive: string;
+  variant: QualificationVariant;
+  parentCommit: string;
+  sourceCommit: string;
+  baseline: string;
+  sourcePatchSha256: string;
+  sourceChangedPaths: readonly string[];
+  variantPatchSha256: string;
+  variantChangedPaths: readonly string[];
+  changes: readonly QualificationChange[];
+  packageSha256: string;
+}>;
+
+const sha256 = (bytes: Uint8Array): string =>
+  "sha256:" + createHash("sha256").update(bytes).digest("hex");
+
+const qualificationAnchor = "export const maxConcurrentExecutionTasks = 4;";
+const v4ProjectionAnchor = `return deduplicateArtifactsPreservingOrder(ordered.filter(value => value.id !== closure.r3.id &&
+      (own.has(value.id) || !siblingOnly.has(value.id))));`;
+const v4ProjectionExpansion = `return deduplicateArtifactsPreservingOrder(ordered.filter(value => value.id !== closure.r3.id &&
+      (own.has(value.id) || !siblingOnly.has(value.id) ||
+        (value.role === "GOVERNANCE" && value.orderSource === undefined))));`;
+
+const assertQualificationVariant = (variant: string): QualificationVariant => {
+  if (!qualificationVariants.includes(variant as QualificationVariant)) {
+    throw new Error("Unknown qualification variant: " + variant);
+  }
+  return variant as QualificationVariant;
+};
+
+const validatePrivateQualificationRoot = (root: string, source: string): string => {
+  if (!isAbsolute(root) || !isAbsolute(source)) throw new Error("qualification paths must be absolute");
+  const candidate = realpathSync(source);
+  if (existsSync(root)) {
+    const stat = lstatSync(root);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("qualification root must be a private directory");
+  }
+  const target = existsSync(root) ? realpathSync(root) : resolve(root);
+  const withinCandidate = relative(candidate, target);
+  if (withinCandidate === "" || (!isAbsolute(withinCandidate) && withinCandidate !== ".." &&
+      !withinCandidate.startsWith(".." + sep))) {
+    throw new Error("qualification root must be outside the frozen candidate");
+  }
+  return candidate;
+};
+
+const replaceUniqueQualificationAnchor = (
+  checkout: string, path: string, anchor: string, replacement: string,
+): QualificationChange => {
+  const file = join(checkout, path);
+  const before = readFileSync(file);
+  const text = before.toString("utf8");
+  const occurrences = text.split(anchor).length - 1;
+  if (occurrences !== 1) throw new Error("qualification anchor is absent or ambiguous: " + path);
+  const afterText = text.replace(anchor, replacement);
+  const after = Buffer.from(afterText, "utf8");
+  writeFileSync(file, after);
+  return { path, beforeSha256: sha256(before), afterSha256: sha256(after),
+    beforeBytes: before.byteLength, afterBytes: after.byteLength };
+};
+
+const applyQualificationVariant = (
+  checkout: string, variant: QualificationVariant,
+): readonly QualificationChange[] => {
+  const changes: QualificationChange[] = [];
+  const executionPath = "src/core/execution.ts";
+  const execution = readFileSync(join(checkout, executionPath), "utf8");
+  if (execution.split(qualificationAnchor).length - 1 !== 1) {
+    throw new Error("qualification capacity anchor is absent or ambiguous");
+  }
+  const authorityPath = "src/daemon/authority.ts";
+  const authority = readFileSync(join(checkout, authorityPath), "utf8");
+  if (authority.split(v4ProjectionAnchor).length - 1 !== 1) {
+    throw new Error("qualification V4 projection anchor is absent or ambiguous");
+  }
+  if (variant !== "S4") {
+    changes.push(replaceUniqueQualificationAnchor(checkout, executionPath,
+      qualificationAnchor, "export const maxConcurrentExecutionTasks = 1;"));
+  }
+  if (variant === "A1") {
+    changes.push(replaceUniqueQualificationAnchor(checkout, authorityPath,
+      v4ProjectionAnchor, v4ProjectionExpansion));
+  }
+  return changes;
+};
+
+const expectedVariantPaths = (variant: QualificationVariant): readonly string[] =>
+  variant === "S4" ? [] : variant === "S1" ? ["src/core/execution.ts"] :
+    ["src/core/execution.ts", "src/daemon/authority.ts"];
 
 export const command=(cwd:string,argv:readonly string[]):string=>{
   const result=spawnSync(argv[0]!,argv.slice(1),{cwd,encoding:"utf8",maxBuffer:16*1024*1024});
@@ -34,6 +136,53 @@ export const packageCandidate=async(root:string,source:string)=>{
       canonicalJson(before.changedPaths)!==canonicalJson(after.changedPaths))
     throw new Error("source candidate changed during packaging");
   return {app,sourceCommit,baseline,patchSha256:before.patchSha256,changedPaths:before.changedPaths};
+};
+
+// Package one of the four-case private matched-control arms. The source is the
+// frozen clean candidate; only the detached checkout may receive the two
+// explicitly authorized test-only deltas.
+export const packageQualificationCandidate=async(
+  root:string, source:string, requestedVariant:string,
+):Promise<QualificationPackage>=>{
+  const variant=assertQualificationVariant(requestedVariant);
+  const candidate=validatePrivateQualificationRoot(root,source);
+  const before=await captureCandidate(candidate);
+  const baseline=await resolveHeadCommit(candidate);
+  if(before.changedPaths.length!==0)throw new Error("qualification requires a frozen clean candidate");
+  const checkout=join(root,"qualification-source");
+  await materializeStageInspectionWorkspace(candidate,checkout,baseline);
+  const sourceAfterMaterialization=await captureCandidate(candidate);
+  if(sourceAfterMaterialization.patchSha256!==before.patchSha256||
+    canonicalJson(sourceAfterMaterialization.changedPaths)!==canonicalJson(before.changedPaths)||
+    await resolveHeadCommit(candidate)!==baseline)
+    throw new Error("frozen candidate changed during private qualification setup");
+
+  const changes=applyQualificationVariant(checkout,variant);
+  const variantCapture=await captureCandidate(checkout);
+  const expectedPaths=expectedVariantPaths(variant);
+  if(canonicalJson(variantCapture.changedPaths)!==canonicalJson(expectedPaths))
+    throw new Error("qualification variant changed an unauthorized path");
+  if((variant==="S4")!== (changes.length===0) ||
+    (variant==="S1"&&changes.length!==1) || (variant==="A1"&&changes.length!==2))
+    throw new Error("qualification variant change audit is incomplete");
+  const parentCommit=await resolveHeadCommit(checkout);
+  if(parentCommit!==baseline)throw new Error("private qualification checkout baseline drifted");
+  if(variantCapture.changedPaths.length>0){
+    command(checkout,["git","add","--",...variantCapture.changedPaths]);
+    command(checkout,["git","-c","user.name=Order certification","-c","user.email=certification@example.invalid",
+      "commit","-qm","private qualification variant"]);
+  }
+  const sourceCommit=GitCommitSchema.parse(command(checkout,["git","rev-parse","HEAD"]));
+  const app=buildDistribution(root,checkout,sourceCommit,true);
+  const archive=join(root,"release","pontivus-order.tar.gz");
+  const after=await captureCandidate(candidate);
+  if(await resolveHeadCommit(candidate)!==baseline||after.patchSha256!==before.patchSha256||
+    canonicalJson(after.changedPaths)!==canonicalJson(before.changedPaths))
+    throw new Error("source candidate changed during qualification packaging");
+  return {app,archive,variant,parentCommit,sourceCommit,baseline,
+    sourcePatchSha256:before.patchSha256,sourceChangedPaths:before.changedPaths,
+    variantPatchSha256:variantCapture.patchSha256,variantChangedPaths:variantCapture.changedPaths,
+    changes,packageSha256:sha256(readFileSync(archive))};
 };
 
 const buildDistribution=(root:string,checkout:string,sourceCommit:string,verifyCatalog:boolean)=>{
