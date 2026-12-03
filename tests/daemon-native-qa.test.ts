@@ -51,7 +51,74 @@ describe("native QA assessment evidence", () => {
   });
 });
 
+// Seed a verified signed candidate for exact command/admission boundary cases.
+const seedCandidateReviewScript = (repository: string, state: string): string => `
+      ${seedSignoffScript(repository,state)}
+      const execution = await import("./src/daemon/execution.ts");
+      const core = await import("./src/core/lifecycle.ts");
+      const task = (await coord.listExecutionTasks(runtime,work))[0];
+      sql.setExecutionTaskState(database,task.id,"RUNNING");
+      const running = {...task,state:"RUNNING"};
+      const workItem = coord.getWorkItem(runtime,work);
+      const ordinary = await authority.approvalContext(runtime,approval,running,"BUILDER");
+      const builder = execution.createExecutionRun(runtime,workItem,running,approval,"BUILDER",null,ordinary.contextHash);
+      const patch = runStore.writeRunEvidence(runtime,builder.id,"candidate/patch.diff",new TextEncoder().encode("patch"),"text/x-diff");
+      const candidateState = runStore.appendRunEvent(runtime,builder.id,{tag:"CANDIDATE_STATE_RECORDED",patch,changedPaths:["src/target.ts"]});
+      runStore.updateRun(runtime,builder.id,{status:"COMPLETED",endedAt:timestamp});
+      const ordinaryReview = await authority.approvalContext(runtime,approval,running,"REVIEWER");
+      const reviewer = execution.createExecutionRun(runtime,workItem,running,approval,"REVIEWER",candidateState.id,ordinaryReview.contextHash);
+      const validations = [];
+      for (const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) {
+        if(stage==="V4") runStore.appendRunEvent(runtime,reviewer.id,{tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[]});
+        validations.push(runStore.appendRunEvent(runtime,reviewer.id,{tag:"VALIDATION_PASSED",stage,evidence:[]}));
+      }
+      const member = runStore.appendRunEvent(runtime,reviewer.id,{tag:"CANDIDATE_RECORDED",candidateStateEventId:candidateState.id,validationEventIds:validations.map(value=>value.id)});
+      runStore.updateRun(runtime,reviewer.id,{status:"COMPLETED",terminalClassification:"CANDIDATE_DONE",endedAt:timestamp});
+      sql.setExecutionTaskState(database,task.id,"CANDIDATE_DONE");
+      const hash=rt.sha256Text(core.candidateMembershipCanonicalJson(approval.id,[[task.id,member.id]]));
+      const append=(sequence,actor,event)=>{const value={id:rt.newCandidateReviewEventId(),approvalId:approval.id,sequence,occurredAt:timestamp,actor,event};sql.storeCandidateReviewEvent(database,value);return value;};
+      const opened=append(1,null,{tag:"OPENED",candidateHash:hash});
+      sql.updateWorkItemLifecycle(database,work,{stage:"AWAITING_ACCEPTANCE",status:"ACTIVE",outcome:null});
+`;
+
 describe("native QA immutable execution context", () => {
+  it("U2-P07-REPORT-EVIDENCE", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-qa-report-evidence-");
+    const output = bunEval(`
+      ${seedCandidateReviewScript(repository,state)}
+      const valid=runStore.writeRunEvidence(runtime,reviewer.id,"qa/valid.txt",new TextEncoder().encode("exact selected text"),"text/plain");
+      const binary=runStore.writeRunEvidence(runtime,reviewer.id,"qa/binary.bin",new Uint8Array([255]),"application/octet-stream");
+      const malformed=runStore.writeRunEvidence(runtime,reviewer.id,"qa/malformed.txt",new Uint8Array([255]),"text/plain");
+      const addEvidence=ref=>runStore.appendRunEvent(runtime,reviewer.id,{tag:"PROVIDER_DIAGNOSTICS_RECORDED",evidence:[ref]});
+      const validEvent=addEvidence(valid);
+      const binaryEvent=addEvidence(binary);
+      const malformedEvent=addEvidence(malformed);
+      const changes=()=>database.query("SELECT total_changes() AS n").get().n;
+      const report=evidence=>({tag:"REPORT",candidateHash:hash,taskId:task.id,candidateEventId:member.id,acceptanceRefs:[],expected:"expected",observed:"observed",reproduction:"steps",impact:"impact",evidence});
+      const classify=(await import("./src/daemon/server.ts")).classifyHttpFailure;
+      const reject=async evidence=>{
+        const before=changes();
+        try { await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,1,"human",report(evidence)); return null; }
+        catch(error) { return {code:classify(error).code,message:error.message,unchanged:changes()===before&&sql.loadCandidateReviewEvents(database,approval.id).length===1}; }
+      };
+      const unsupported=await reject([binaryEvent.id]);
+      const invalidUtf8=await reject([malformedEvent.id]);
+      const missing=await reject([rt.newRunEventId()]);
+      const accepted=await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,1,"human",report([validEvent.id]));
+      const text=runStore.renderRequiredQaEvidence(runtime,[accepted]);
+      console.log(JSON.stringify({unsupported,invalidUtf8,missing,accepted:accepted.sequence===2&&accepted.event.evidence[0]===validEvent.id,
+        selectedText:text.includes("exact selected text")&&!text.includes(binaryEvent.id)&&!text.includes(malformedEvent.id)}));
+      database.close();
+    `);
+    expect(output).toMatchObject({
+      unsupported:{code:"CURRENT_STATE_CONFLICT",message:expect.stringContaining("unsupported media type"),unchanged:true},
+      invalidUtf8:{code:"CURRENT_STATE_CONFLICT",message:expect.stringContaining("not valid UTF-8"),unchanged:true},
+      missing:{code:"CURRENT_STATE_CONFLICT",unchanged:true},
+      accepted:true,selectedText:true,
+    });
+  });
+
   it("shares exact Acceptance identity admission without making source recovery depend on candidate proof", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-qa-source-return-");
@@ -95,34 +162,9 @@ describe("native QA immutable execution context", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-qa-context-");
     const output = bunEval(`
-      ${seedSignoffScript(repository,state)}
-      const execution = await import("./src/daemon/execution.ts");
-      const core = await import("./src/core/lifecycle.ts");
-      const task = (await coord.listExecutionTasks(runtime,work))[0];
-      sql.setExecutionTaskState(database,task.id,"RUNNING");
-      const running = {...task,state:"RUNNING"};
-      const workItem = coord.getWorkItem(runtime,work);
-      const ordinary = await authority.approvalContext(runtime,approval,running,"BUILDER");
-      const builder = execution.createExecutionRun(runtime,workItem,running,approval,"BUILDER",null,ordinary.contextHash);
-      const patch = runStore.writeRunEvidence(runtime,builder.id,"candidate/patch.diff",new TextEncoder().encode("patch"),"text/x-diff");
-      const candidateState = runStore.appendRunEvent(runtime,builder.id,{tag:"CANDIDATE_STATE_RECORDED",patch,changedPaths:["src/target.ts"]});
-      runStore.updateRun(runtime,builder.id,{status:"COMPLETED",endedAt:timestamp});
-      const ordinaryReview = await authority.approvalContext(runtime,approval,running,"REVIEWER");
-      const reviewer = execution.createExecutionRun(runtime,workItem,running,approval,"REVIEWER",candidateState.id,ordinaryReview.contextHash);
-      const validations = [];
-      for (const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) {
-        if(stage==="V4") runStore.appendRunEvent(runtime,reviewer.id,{tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[]});
-        validations.push(runStore.appendRunEvent(runtime,reviewer.id,{tag:"VALIDATION_PASSED",stage,evidence:[]}));
-      }
-      const member = runStore.appendRunEvent(runtime,reviewer.id,{tag:"CANDIDATE_RECORDED",candidateStateEventId:candidateState.id,validationEventIds:validations.map(value=>value.id)});
-      runStore.updateRun(runtime,reviewer.id,{status:"COMPLETED",terminalClassification:"CANDIDATE_DONE",endedAt:timestamp});
-      sql.setExecutionTaskState(database,task.id,"CANDIDATE_DONE");
-      const hash=rt.sha256Text(core.candidateMembershipCanonicalJson(approval.id,[[task.id,member.id]]));
-      const append=(sequence,actor,event)=>{const value={id:rt.newCandidateReviewEventId(),approvalId:approval.id,sequence,occurredAt:timestamp,actor,event};sql.storeCandidateReviewEvent(database,value);return value;};
-      const opened=append(1,null,{tag:"OPENED",candidateHash:hash});
+      ${seedCandidateReviewScript(repository,state)}
       // Exact current proof is observational; history remains inspectable even
       // after the current source or evidence has become unavailable.
-      sql.updateWorkItemLifecycle(database,work,{stage:"AWAITING_ACCEPTANCE",status:"ACTIVE",outcome:null});
       const fs=await import("node:fs");
       const changes=()=>database.query("SELECT total_changes() AS n").get().n;
       const beforeProof=changes();
@@ -146,21 +188,34 @@ describe("native QA immutable execution context", () => {
       fs.mkdirSync(patchFile.slice(0,patchFile.lastIndexOf("/")));
       fs.writeFileSync(patchFile,originalPatch);
       const observational=changes()===beforeProof&&proof[0].id===opened.id&&history[0].id===opened.id;
-      sql.updateWorkItemLifecycle(database,work,{stage:"EXECUTION",status:"ACTIVE",outcome:null});
-
-      const report=append(2,"human",{tag:"REPORT",candidateHash:hash,taskId:task.id,candidateEventId:member.id,acceptanceRefs:[],expected:"expected",observed:"observed",reproduction:"steps",impact:"impact",evidence:[candidateState.id]});
-      const submit=append(3,"human",{tag:"SUBMIT",candidateHash:hash,findingIds:[report.id]});
+      const report=await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,1,"human",{tag:"REPORT",candidateHash:hash,taskId:task.id,candidateEventId:member.id,acceptanceRefs:[],expected:"expected",observed:"observed",reproduction:"steps",impact:"impact",evidence:[candidateState.id]});
+      const submit=await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,2,"human",{tag:"SUBMIT",candidateHash:hash,findingIds:[report.id]});
       const qa={submissionId:submit.id,triggerEventId:member.id};
-      sql.updateWorkItemLifecycle(database,work,{stage:"AWAITING_ACCEPTANCE",status:"ACTIVE",outcome:null});
       const beforeQueued=changes();
       const queued=await coord.observeCandidateReviewEvents(runtime,work,approval.id,3);
       const queuedReadOnly=changes()===beforeQueued && queued.at(-1).id===submit.id &&
         sql.loadTaskStatesForApproval(database,approval.id)[0][1]==="CANDIDATE_DONE";
-      sql.updateWorkItemLifecycle(database,work,{stage:"EXECUTION",status:"ACTIVE",outcome:null});
+      fs.unlinkSync(patchFile);
+      const beforeRefusal=changes();
+      const refused=await execution.startEligibleTask(runtime);
+      const queuedRefusalReadOnly=refused===null&&changes()===beforeRefusal&&
+        sql.loadCandidateReviewEvents(database,approval.id).at(-1).id===submit.id&&
+        sql.loadTaskStatesForApproval(database,approval.id)[0][1]==="CANDIDATE_DONE"&&
+        coord.getWorkItem(runtime,work).stage==="AWAITING_ACCEPTANCE";
+      fs.writeFileSync(patchFile,originalPatch);
       const done=await authority.approvalContext(runtime,approval,{...task,state:"CANDIDATE_DONE"},"REVIEWER",qa);
       const active=await authority.approvalContext(runtime,approval,running,"REVIEWER",qa);
-      const replay=execution.createExecutionRun(runtime,workItem,running,approval,"REVIEWER",member.id,active.contextHash);
-      append(4,null,{tag:"REVIEW_STARTED",submissionId:submit.id,runId:replay.id});
+      const admission=await execution.startEligibleTask(runtime);
+      if(admission===null) throw new Error("restored exact queued member was not admitted");
+      const replay=admission.run;
+      const started=sql.loadCandidateReviewEvents(database,approval.id).at(-1);
+      const queuedAdmissionExact=admission.task.id===task.id&&replay.role==="REVIEWER"&&
+        replay.triggerEventId===member.id&&started.sequence===4&&started.event.tag==="REVIEW_STARTED"&&
+        started.event.submissionId===submit.id&&started.event.runId===replay.id&&
+        coord.getWorkItem(runtime,work).stage==="EXECUTION"&&
+        sql.loadTaskStatesForApproval(database,approval.id)[0][1]==="RUNNING";
+      const duplicate=await execution.startEligibleTask(runtime);
+      const queuedSingleAdmission=duplicate===null&&sql.loadCandidateReviewEvents(database,approval.id).length===4;
       const reloaded=await authority.approvalContextForRun(runtime,approval,running,replay);
       const replayState=execution.candidateForRun(runtime,replay,approval);
       const prompt=await execution.executionPrompt(workItem,"REVIEWER",running,reloaded,undefined,undefined,runtime.stateRoot);
@@ -177,14 +232,14 @@ describe("native QA immutable execution context", () => {
         replacementExact:replacement.id!==replay.id&&replacement.triggerEventId===replay.triggerEventId&&
           replacementContext.contextHash===replay.contextHash&&replacementHistory.at(-1).event.runId===replacement.id&&
           replacementHistory.at(-1).event.submissionId===submit.id,
-        observational,queuedReadOnly,proofMissing,staleBeforeProof,missing,noEvidenceReadEffects,sequenceConflict,
+        observational,queuedReadOnly,queuedRefusalReadOnly,queuedAdmissionExact,queuedSingleAdmission,proofMissing,staleBeforeProof,missing,noEvidenceReadEffects,sequenceConflict,
         ordinaryDifferent:ordinaryReview.contextHash!==active.contextHash,
         events:reloaded.qa.events.map(value=>value.id),expected:[submit.id,report.id],
         promptContains:prompt.includes(JSON.stringify(report.id))&&prompt.includes(member.id)&&!prompt.includes('"state":"RUNNING"'),
         wrongTrigger,wrongHash}));
       database.close();
     `) as {stable:boolean;ordinaryDifferent:boolean;events:string[];expected:string[];promptContains:boolean;wrongTrigger:boolean;wrongHash:boolean;replayExact:boolean;replacementExact:boolean};
-    expect(output).toMatchObject({stable:true,ordinaryDifferent:true,promptContains:true,wrongTrigger:true,wrongHash:true,replayExact:true,replacementExact:true,observational:true,queuedReadOnly:true,proofMissing:"CANDIDATE_PROOF_UNAVAILABLE",staleBeforeProof:"SOURCE_AUTHORITY_STALE",missing:"CANDIDATE_PROOF_UNAVAILABLE",noEvidenceReadEffects:true,sequenceConflict:"CURRENT_STATE_CONFLICT"});
+    expect(output).toMatchObject({stable:true,ordinaryDifferent:true,promptContains:true,wrongTrigger:true,wrongHash:true,replayExact:true,replacementExact:true,observational:true,queuedReadOnly:true,queuedRefusalReadOnly:true,queuedAdmissionExact:true,queuedSingleAdmission:true,proofMissing:"CANDIDATE_PROOF_UNAVAILABLE",staleBeforeProof:"SOURCE_AUTHORITY_STALE",missing:"CANDIDATE_PROOF_UNAVAILABLE",noEvidenceReadEffects:true,sequenceConflict:"CURRENT_STATE_CONFLICT"});
     expect(output.events).toEqual(output.expected);
   });
 });
