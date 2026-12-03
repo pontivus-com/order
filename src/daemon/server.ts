@@ -1326,6 +1326,7 @@ export type DaemonServer = Readonly<{
   server: Bun.Server<unknown>;
   bind: BindAddress;
   sessions: LocalSessions;
+  stop: () => Promise<void>;
 }>;
 
 export const startDaemonServer = (
@@ -1343,6 +1344,10 @@ export const startDaemonServer = (
     connectTokens: new Map(),
   };
 
+  const admittedRequests = new Set<Promise<Response>>();
+  let closing = false;
+  let stopping: Promise<void> | undefined;
+
   const server = Bun.serve({
     hostname: bind.hostname,
     port: bind.port,
@@ -1352,6 +1357,7 @@ export const startDaemonServer = (
     // Align with the 180s bound already used by the guided setup owner.
     idleTimeout: 180,
     async fetch(request) {
+      if (closing) return errorResponse(503, "INTERNAL_ERROR", "daemon is shutting down");
       const url = new URL(request.url);
 
       if (request.method === "GET" && url.pathname === "/connect") {
@@ -1373,8 +1379,10 @@ export const startDaemonServer = (
       }
 
       if (url.pathname.startsWith("/api/")) {
+        const operation = routeApi(owner, sessions, bind, request, url);
+        admittedRequests.add(operation);
         try {
-          return await routeApi(owner, sessions, bind, request, url);
+          return await operation;
         } catch (error) {
           const failure = classifyHttpFailure(error);
           return errorResponse(
@@ -1384,6 +1392,8 @@ export const startDaemonServer = (
             failure.sourceDiagnostic,
             failure.staleAuthorityOwner,
           );
+        } finally {
+          admittedRequests.delete(operation);
         }
       }
 
@@ -1396,7 +1406,18 @@ export const startDaemonServer = (
         : response;
     },
   });
-  return { server, bind, sessions };
+  const stop = (): Promise<void> => {
+    if (stopping !== undefined) return stopping;
+    closing = true;
+    stopping = (async () => {
+      // No request can acquire custody after the synchronous ingress fence.
+      // Wait even for an abandoned client's already admitted operation.
+      await Promise.allSettled([...admittedRequests]);
+      await server.stop(false);
+    })();
+    return stopping;
+  };
+  return { server, bind, sessions, stop };
 };
 
 export type RunningDaemon = Readonly<{
@@ -1412,7 +1433,7 @@ const cleanupFailedDaemonStart = async (
   owner: CoordinatorRuntimeOwner | undefined,
   http: DaemonServer | undefined,
 ): Promise<void> => {
-  if (http !== undefined) http.server.stop(true);
+  if (http !== undefined) await http.stop();
   if (owner !== undefined) {
     const current = owner.current;
     await stopSavedOpenCodeAccountControl(current);
@@ -1465,7 +1486,7 @@ export const startOrderDaemon = async (
         if (stopped) return;
         if (stopping !== undefined) return stopping;
         stopping = (async () => {
-          http!.server.stop(true);
+          await http!.stop();
           const current = owner!.current;
           await stopSavedOpenCodeAccountControl(current);
           await stopCoordinatorScheduler(current);

@@ -10,6 +10,7 @@ import {
   bunEval,
   createFakeOpenCode,
   createRepository,
+  ensureFixtureDist,
   providerEnvironment,
   seedSignoffScript,
   tempDir,
@@ -93,6 +94,67 @@ describe("daemon control plane", () => {
     `) as { refusal: string; tokenCreated: boolean; finalCustody: string; itemUnchanged: boolean; runsUnchanged: boolean };
     expect(output.refusal).toContain("approval closure does not match the signed package hash");
     expect(output).toMatchObject({ tokenCreated: false, finalCustody: "DRAINED", itemUnchanged: true, runsUnchanged: true });
+  });
+
+  it("U2-P06-SHUTDOWN-CUSTODY drains admitted HTTP operations before releasing state ownership", () => {
+    const state = tempDir("order-daemon-http-drain-");
+    ensureFixtureDist();
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const rt = await import("./src/shell/runtime.ts");
+      const cfg = await import("./src/shell/config.ts");
+      const srv = await import("./src/daemon/server.ts");
+      const http = await import("node:http");
+      const stateRoot = ${JSON.stringify(state)};
+      rt.claimStateRootCustody(stateRoot);
+      cfg.writeOrderConfig(stateRoot, cfg.buildOrderConfig(null, [], []));
+      await rt.settleStateRootCustody(stateRoot);
+      const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") });
+      const port = probe.port;
+      await probe.stop(true);
+      const daemon = await srv.startOrderDaemon({
+        ...process.env, PONTIVUS_ORDER_STATE_ROOT: stateRoot,
+        PONTIVUS_ORDER_BIND: "127.0.0.1:" + port,
+      });
+      const token = rt.loadDaemonToken(stateRoot);
+      const custodyState = () => JSON.parse(fs.readFileSync(rt.statePaths(stateRoot).custody, "utf8")).state;
+      const headers = { authorization: "Bearer " + token, "content-type": "application/json", "content-length": 2 };
+      let request;
+      const response = new Promise((resolve, reject) => {
+        request = http.request(daemon.http.bind.origin + "/api/auth/connect-token",
+          { method: "POST", headers }, res => {
+            res.resume();
+            res.on("end", () => resolve(res.statusCode));
+            res.on("error", reject);
+          });
+        request.on("error", reject);
+        request.setTimeout(10000, () => request.destroy(new Error("fixture request did not settle")));
+        request.write("{");
+      });
+      let stopping;
+      try {
+        for (let attempt = 0; attempt < 100 && daemon.http.server.pendingRequests === 0; attempt++) await Bun.sleep(10);
+        if (daemon.http.server.pendingRequests !== 1) throw new Error("request was not admitted");
+        let stopped = false;
+        stopping = daemon.stop().then(() => { stopped = true; });
+        const rejected = await fetch(daemon.http.bind.origin + "/api/health");
+        const during = { stopped, custody: custodyState(), databaseOpen: daemon.database.query("SELECT 1 AS value").get().value === 1 };
+        request.end("}");
+        const admittedStatus = await response;
+        await stopping;
+        let databaseClosed = false;
+        try { daemon.database.query("SELECT 1").get(); } catch { databaseClosed = true; }
+        console.log(JSON.stringify({ during, rejected: rejected.status, admittedStatus, databaseClosed, after: custodyState() }));
+      } finally {
+        if (!request.writableEnded && !request.destroyed) request.end("}");
+        await response.catch(() => undefined);
+        await (stopping ?? daemon.stop());
+      }
+    `) as { during: { stopped: boolean; custody: string; databaseOpen: boolean }; rejected: number; admittedStatus: number; databaseClosed: boolean; after: string };
+    expect(output).toEqual({
+      during: { stopped: false, custody: "OWNED", databaseOpen: true },
+      rejected: 503, admittedStatus: 200, databaseClosed: true, after: "DRAINED",
+    });
   });
 
   it("blocks a stage completion that has no lifecycle output artifact", () => {
