@@ -296,6 +296,9 @@ const server = Bun.serve({
       if (config.promptRecordPath) {
         writeFileSync(config.promptRecordPath, JSON.stringify({ count: promptCounter, body }));
       }
+      if (config.failFirstPrompt && promptCounter === 1) {
+        return json({ message: "injected uncertain prompt response" }, 503);
+      }
       const output =
         config.outputs?.[promptCounter - 1] ??
         '[{"tag":"AGENT_MESSAGE_FINAL","text":"ok","evidence":[]}]';
@@ -1194,6 +1197,75 @@ describe("OpenCode shell", () => {
     expect(output.failure).toContain("owner retired during PREPARED");
     expect(output.diagnostic).toMatchObject({ outcome: "FAILED", failurePhase: "ADMISSION", formatRepairAttempted: false });
     expect(existsSync(promptRecordPath)).toBe(false);
+  });
+
+  it.each(["RESEND", "REPAIR"] as const)("U2-P06-TRANSPORT-FENCE-%s", boundary => {
+    const workspace = tempDir("order-opencode-late-retirement-");
+    const state = tempDir("order-opencode-late-retirement-state-");
+    const promptRecordPath = join(workspace, "prompt-record.json");
+    writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
+    const binary = createFakeOpenCode(workspace, {
+      promptRecordPath,
+      failFirstPrompt: boundary === "RESEND",
+      outputs: ["not valid canonical JSON"],
+      accountConnections: [{
+        type: "credential", id: "cred_transport", label: "transport@example.com", method: "oauth",
+      }],
+    });
+    const output = bunEval(`
+      const o = await import("./src/shell/opencode.ts");
+      const runtime = await import("./src/shell/runtime.ts");
+      const repository = await import("./src/shell/repository.ts");
+      const fs = await import("node:fs");
+      const boundary = ${JSON.stringify(boundary)};
+      const promptRecordPath = ${JSON.stringify(promptRecordPath)};
+      const admission = await o.admitProductiveOpenCode(
+        ${JSON.stringify(state)}, ${JSON.stringify(workspace)},
+        { providerID: "opencode", id: "glm-5.3-flash-free" }, process.env, "STAGE", null,
+        [{ authorityLayer: "P1", repositoryPath: "AGENTS.md",
+          sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
+        [],
+      );
+      let owned = true;
+      const captures = [];
+      let diagnostic = null;
+      let failure = null;
+      try {
+        await o.runOpenCodeTurn(
+          admission.server, admission.sessionId,
+          { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
+          "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
+          "Return the canonical event array.", null, value => { diagnostic = value; }, undefined,
+          async event => {
+            captures.push(event.phase === "PREPARED" ? event.kind + ":" + event.phase : event.phase);
+            if (boundary === "REPAIR" && event.phase === "PREPARED" && event.kind === "FORMAT_REPAIR") {
+              await Promise.resolve();
+              owned = false;
+            }
+          },
+          () => {
+            if (boundary === "RESEND" && fs.existsSync(promptRecordPath)) owned = false;
+            if (!owned) throw new TypeError("owner retired at " + boundary);
+          },
+        );
+      } catch (error) { failure = String(error); }
+      finally { await o.stopOpenCodeServer(admission.server); }
+      console.log(JSON.stringify({ captures, diagnostic, failure }));
+    `, providerEnvironment(binary)) as {
+      captures: string[];
+      diagnostic: { outcome: string; failurePhase: string; formatRepairAttempted: boolean } | null;
+      failure: string | null;
+    };
+    expect(output.failure).toContain("owner retired at " + boundary);
+    expect(output.captures).toEqual(boundary === "RESEND"
+      ? ["PRODUCTIVE:PREPARED", "UNCONFIRMED"]
+      : ["PRODUCTIVE:PREPARED", "CONFIRMED", "FORMAT_REPAIR:PREPARED"]);
+    expect(output.diagnostic).toMatchObject({
+      outcome: "FAILED",
+      failurePhase: boundary === "RESEND" ? "ADMISSION" : "FORMAT_REPAIR",
+      formatRepairAttempted: boundary === "REPAIR",
+    });
+    expect(JSON.parse(readFileSync(promptRecordPath, "utf8")).count).toBe(1);
   });
 
   it("uses exactly one deny-all format repair and restores productive permissions", () => {
