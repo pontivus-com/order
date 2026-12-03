@@ -24,6 +24,7 @@ import {
   ExpectedHashWorkItemBodyWriteSchema,
   ExpectedHashWriteResultSchema,
   ExecutionTaskSchema,
+  type ExecutionTaskAction,
   ActivateOpenCodeAccountSchema,
   InstallationReadinessSchema,
   MigrateWorkItemDocumentRootSchema,
@@ -182,6 +183,21 @@ export const getWorkItem = async (
   WorkItemSchema.parse(await json(
     `/api/work-items/${encodeURIComponent(workItemId)}`,
   ));
+
+export const observeWorkItemAuthorityCurrentness = async (
+  workItemId: WorkItemId,
+  expectedStage: WorkItem["stage"],
+  expectedIdentity: string | null,
+): Promise<WorkItem> => {
+  const params = new URLSearchParams({view:"authority-currentness",expectedStage});
+  params.set(expectedStage === "EXECUTION" ? "expectedApprovalId" : "expectedRunId",expectedIdentity ?? "none");
+  const observed = WorkItemSchema.parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}?${params}`,
+  ));
+  if (observed.id !== workItemId || observed.stage !== expectedStage)
+    throw new TypeError("authority currentness response owner changed");
+  return observed;
+};
 
 export const listWorkItemSchemas = async (): Promise<readonly WorkItemSchemaCatalogEntry[]> =>
   WorkItemSchemaCatalogEntrySchema.array().parse(await json("/api/work-item-schemas"));
@@ -385,6 +401,26 @@ export const listExecutionTasks = async (
     throw new TypeError("task response does not match selected Approval");
   }
   return tasks;
+};
+
+export const observeExecutionTaskActionEligibility = async (
+  workItemId: WorkItemId,
+  task: ExecutionTask,
+  action: ExecutionTaskAction,
+  expectedRunId: RunId | null,
+  expectedRunEventSequence: number,
+): Promise<ExecutionTask> => {
+  const query = new URLSearchParams({
+    view: "action-eligibility", action, expectedApprovalId: task.approvalId,
+    executionTaskId: task.id, expectedRunId: expectedRunId ?? "none",
+    expectedRunEventSequence: String(expectedRunEventSequence),
+  });
+  const observed = ExecutionTaskSchema.parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/tasks?${query}`,
+  ));
+  if (observed.id !== task.id || observed.approvalId !== task.approvalId ||
+      observed.state !== task.state) throw new TypeError("execution eligibility identity changed");
+  return observed;
 };
 
 export const listSignoffPackageArtifacts = async (

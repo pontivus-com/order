@@ -155,7 +155,7 @@ type StaleAuthorityFailure = TypeError & Readonly<{
   staleAuthorityOwner: UpstreamReturnStage;
 }>;
 
-const staleAuthorityFailure = (
+export const staleAuthorityFailure = (
   staleAuthorityOwner: UpstreamReturnStage,
   message: string,
 ): StaleAuthorityFailure =>
@@ -1957,6 +1957,25 @@ export const currentMaterialFresh = async (
   runtime: CoordinatorRuntime,
   approval: Approval,
 ): Promise<boolean> => (await approvalFreshness(runtime, approval)).fresh;
+
+export const observeExecutionAuthorityCurrentness = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  expectedApprovalId: Approval["id"],
+): Promise<WorkItem> => {
+  const workItem = getWorkItem(runtime, workItemId);
+  const approval = currentApprovalForWorkItem(runtime, workItemId);
+  if (workItem.stage !== "EXECUTION" || approval === null || approval.id !== expectedApprovalId)
+    throw new TypeError("execution authority observation owner changed");
+  await revalidateWorkItemSource(runtime, workItemId);
+  const freshness = await approvalFreshness(runtime, approval);
+  if (canonicalJson(getWorkItem(runtime, workItemId)) !== canonicalJson(workItem) ||
+      canonicalJson(currentApprovalForWorkItem(runtime, workItemId)) !== canonicalJson(approval))
+    throw new TypeError("execution authority observation owner changed");
+  if (!freshness.fresh)
+    throw staleAuthorityFailure(routeApprovalStale(freshness.changedOwners), "execution Approval material is stale");
+  return workItem;
+};
 
 export const latestR3Root = (
   runtime: CoordinatorRuntime,

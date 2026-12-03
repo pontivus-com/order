@@ -14,6 +14,8 @@ import {
   type ArtifactRefId,
   type ExecutionTaskId,
   type ExecutionTask,
+  type ExecutionTaskAction,
+  type ReconcileWorkItemAuthority,
   type Run,
   type RunId,
   type RunEvent,
@@ -26,7 +28,6 @@ import {
   decideOperationalRecovery,
   executionBlockerResolved,
   executionAggregateIsBlocked,
-  executionCapacityAvailable,
   executionResumeIsAllowed,
   executionTaskIsEligible,
   entitledExecutionContinuation,
@@ -42,6 +43,7 @@ import {
   deriveAcceptanceDecision,
   linkedSubmission,
   artifactReturnOwner,
+  routeApprovalStale,
   stageRunCancellationIsAdmitted,
   transitionWorkItem,
 } from "../core/lifecycle.ts";
@@ -96,11 +98,15 @@ import {
 import {
   canonicalTasksForApproval,
   observeCurrentCandidateReview,
+  observeExecutionAuthorityCurrentness,
   requireCurrentAcceptanceIdentity,
   acceptanceObservationCodeForFailure,
   currentApprovalForWorkItem,
   currentLifecycleArtifacts,
   currentMaterialFresh,
+  approvalContext,
+  approvalFreshness,
+  staleAuthorityFailure,
   getArtifact,
   getWorkItem,
   listArtifacts,
@@ -123,6 +129,7 @@ import {
 } from "./stage.ts";
 import {
   activeExecutionRun,
+  blockOldApprovalAndReturn,
   applyExecutionBlockDecision,
   executionAdmissionHasCapacity,
   loadCandidateCapture,
@@ -586,6 +593,7 @@ const cancelRunUnlocked = async (
           owner.stage !== "EXECUTION" || owner.status !== "ACTIVE" ||
           currentApprovalForWorkItem(runtime, owner.id)?.id !== approval.id ||
           latestRunForTask(runtime, current.executionTaskId)?.id !== current.id ||
+          !runtime.executionDrives.has(current.executionTaskId) ||
           !loadTaskStatesForApproval(runtime.database, approval.id)
             .some(([id, state]) => id === current.executionTaskId && state === "RUNNING")) {
         throw new TypeError("execution cancellation owner changed before Cancel commit");
@@ -774,13 +782,6 @@ export const resumeWorkItem = (
   return resumed;
 })();
 
-export type ExecutionTaskAction =
-  | "CONTINUE"
-  | "RESUME"
-  | "START"
-  | "CANCEL"
-  | "RETURN_EXHAUSTED";
-
 type ExecutionTaskActionContext = Readonly<{
   runtime: CoordinatorRuntime;
   workItem: WorkItem;
@@ -794,6 +795,16 @@ type ExecutionTaskActionContext = Readonly<{
   blockerResolved: boolean;
   active: boolean;
 }>;
+
+const assertIdleApprovalEffects = (runtime: CoordinatorRuntime, approval: Approval): void => {
+  const taskIds = new Set(loadTaskStatesForApproval(runtime.database, approval.id).map(([id]) => id));
+  if ([...taskIds].some(id => runtime.executionDrives.has(id)) ||
+      listRuns(runtime, approval.workItemId).some(run =>
+        run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT" ||
+        runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id) ||
+        runtime.executionGateAborts.has(run.id) || runtime.stageTurnTasks.has(run.id)))
+    throw new TypeError("Approval still owns active or undrained effects");
+};
 
 const assertExecutionTaskActionEligibility = async (
   context: ExecutionTaskActionContext,
@@ -814,16 +825,18 @@ const assertExecutionTaskActionEligibility = async (
   switch (action) {
     case "START":
       if (workItem.status !== "ACTIVE" || task.state !== "TODO" ||
-          !executionTaskIsEligible(task, tasks) || active ||
-          !executionCapacityAvailable([], [...runtime.executionDrives.keys()])) {
+          !executionTaskIsEligible(task, tasks) || active || runtime.executionDrives.has(task.id) ||
+          runtime.tickActive || !executionAdmissionHasCapacity(runtime)) {
         throw new TypeError("execution START is not currently admissible");
       }
+      await approvalContext(runtime, approval, task, "BUILDER");
       break;
     case "CONTINUE":
       if (workItem.status !== "ACTIVE" || task.state !== "RUNNING" ||
-          latestRun === null || active || runtime.executionDrives.has(task.id) ||
-          continuation === null ||
-          !executionCapacityAvailable([], [...runtime.executionDrives.keys()])) {
+          latestRun === null || active ||
+          (continuation === null && latestRun.terminalClassification !== "PROVIDER_FAILURE" &&
+            latestRun.terminalClassification !== "COORDINATOR_INTERRUPTED") ||
+          (!runtime.executionDrives.has(task.id) && !executionAdmissionHasCapacity(runtime))) {
         throw new TypeError("execution CONTINUE is not currently admissible");
       }
       break;
@@ -847,6 +860,7 @@ const assertExecutionTaskActionEligibility = async (
       await signedPlanBytes(runtime, approval);
       break;
     case "RETURN_EXHAUSTED": {
+      assertIdleApprovalEffects(runtime, approval);
       const lastFailure = latestRunEvents.findLast((event) =>
         event.event.tag === "VALIDATION_FAILED" &&
         (event.event.classification === "TEST_FAILURE" ||
@@ -894,9 +908,12 @@ const recheckExecutionTaskActionObservation = async (input: Readonly<{
   workItem: WorkItem;
   approval: Approval;
   task: ExecutionTask;
+  tasks: readonly ExecutionTask[];
   latestRun: Run | null;
   latestRunEvents: readonly RunEvent[];
   latestSequence: number;
+  driveOwners: ReadonlyMap<ExecutionTaskId, Promise<void>>;
+  qaHistory: readonly CandidateReviewEvent[];
 }>): Promise<ExecutionTask> => {
   const {
     runtime,
@@ -904,15 +921,17 @@ const recheckExecutionTaskActionObservation = async (input: Readonly<{
     workItem,
     approval,
     task,
+    tasks,
     latestRun,
     latestRunEvents,
     latestSequence,
+    driveOwners,
+    qaHistory,
   } = input;
   // Keep the observation read-only: freshness and task proof precede the
   // synchronous identity snapshots and final comparison.
-  if (!(await currentMaterialFresh(runtime, approval))) {
-    throw new TypeError("action eligibility Approval material became stale during observation");
-  }
+  const freshness = await approvalFreshness(runtime, approval);
+  if (!freshness.fresh) throw staleAuthorityFailure(routeApprovalStale(freshness.changedOwners), "action eligibility Approval material became stale during observation");
   const finalTasks = await listExecutionTasks(runtime, workItemId);
   const observedWorkItem = getWorkItem(runtime, workItemId);
   const observedApproval = currentApprovalForWorkItem(runtime, workItemId);
@@ -926,7 +945,11 @@ const recheckExecutionTaskActionObservation = async (input: Readonly<{
     observedWorkItem.status !== workItem.status ||
     observedApproval === null ||
     canonicalJson(observedApproval) !== canonicalJson(approval) ||
-    observedLatestRun?.id !== latestRun?.id ||
+    canonicalJson(observedLatestRun) !== canonicalJson(latestRun) ||
+    canonicalJson(finalTasks) !== canonicalJson(tasks) ||
+    canonicalJson(loadCandidateReviewEvents(runtime.database, approval.id)) !== canonicalJson(qaHistory) ||
+    runtime.executionDrives.size !== driveOwners.size ||
+    [...driveOwners].some(([id,drive]) => runtime.executionDrives.get(id) !== drive) ||
     (observedEvents.at(-1)?.sequence ?? 0) !== latestSequence ||
     canonicalJson(observedEvents) !== canonicalJson(latestRunEvents) ||
     finalTask === undefined ||
@@ -966,9 +989,11 @@ export const observeExecutionTaskActionEligibility = async (
   if ((latestRun?.id ?? null) !== expectedRunId || latestSequence !== expectedRunEventSequence) {
     throw new TypeError("action eligibility Run predecessor is stale");
   }
-  if (!(await currentMaterialFresh(runtime, approval))) {
-    throw new TypeError("action eligibility Approval material is stale");
-  }
+  const driveOwners = new Map(runtime.executionDrives);
+  const qaHistory = loadCandidateReviewEvents(runtime.database, approval.id);
+  await revalidateWorkItemSource(runtime, workItemId);
+  const freshness = await approvalFreshness(runtime, approval);
+  if (!freshness.fresh) throw staleAuthorityFailure(routeApprovalStale(freshness.changedOwners), "action eligibility Approval material is stale");
 
   const history = runHistoryForTask(runtime, task.id);
   const continuation = latestRun === null ? null : entitledExecutionContinuation({
@@ -1005,11 +1030,53 @@ export const observeExecutionTaskActionEligibility = async (
     workItem,
     approval,
     task,
+    tasks,
     latestRun,
     latestRunEvents,
     latestSequence,
+    driveOwners,
+    qaHistory,
   });
 };
+
+export const reconcileExecutionAuthority = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  command: Extract<ReconcileWorkItemAuthority, {expectedApprovalId: Approval["id"]}>,
+): Promise<WorkItem> => withWorkItemOperatorMutation(runtime, workItemId, async () => {
+  const item = getWorkItem(runtime, workItemId);
+  const approval = currentApprovalForWorkItem(runtime, workItemId);
+  if (item.stage !== "EXECUTION" || approval === null || approval.id !== command.expectedApprovalId ||
+      "expectedReviewSequence" in command)
+    throw new TypeError("execution reconciliation owner changed");
+  assertIdleApprovalEffects(runtime, approval);
+  const snapshot = () => canonicalJson({
+    item: getWorkItem(runtime, workItemId),
+    approval: currentApprovalForWorkItem(runtime, workItemId),
+    tasks: loadTaskStatesForApproval(runtime.database, approval.id),
+    runs: listRuns(runtime, workItemId).map(run => ({run,events:listRunEvents(runtime,run.id)})),
+    review: loadCandidateReviewEvents(runtime.database, approval.id),
+  });
+  const before = snapshot();
+  if ("reason" in command) {
+    await observeExecutionTaskActionEligibility(runtime, workItemId, command.executionTaskId,
+      "RETURN_EXHAUSTED", approval.id, command.expectedRunId,
+      listRunEvents(runtime, command.expectedRunId).at(-1)?.sequence ?? 0);
+  } else {
+    try {
+      await observeExecutionAuthorityCurrentness(runtime, workItemId, approval.id);
+      throw new TypeError("execution authority is current");
+    } catch (error) {
+      if (staleAuthorityOwnerForFailure(error) !== command.expectedOwner) throw error;
+    }
+  }
+  return withTransaction(runtime.database, () => {
+    assertIdleApprovalEffects(runtime, approval);
+    if (snapshot() !== before) throw new TypeError("execution reconciliation owner changed during proof");
+    blockOldApprovalAndReturn(runtime, approval, "reason" in command ? "PLAN" : command.expectedOwner);
+    return getWorkItem(runtime, workItemId);
+  });
+});
 
 export const schedulerIntervalMillis = 3_600_000;
 
@@ -1172,6 +1239,7 @@ export {
   listArtifacts,
   listExecutionTasks,
   observeCurrentApproval,
+  observeExecutionAuthorityCurrentness,
   observeApprovalHistory,
   observeApprovalArtifacts,
   observeCandidateReviewEvents,
@@ -1187,4 +1255,6 @@ export {
   rejectArtifactProposal,
   startStageRun,
   submitRunInput,
+  observeStageAuthorityCurrentness,
+  reconcileStageAuthority,
 } from "./stage.ts";

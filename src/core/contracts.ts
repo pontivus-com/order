@@ -569,6 +569,9 @@ export const UpstreamReturnStageSchema = z.enum([
   "R3",
 ]);
 
+export const ExecutionTaskActionSchema = z.enum(["CONTINUE", "RESUME", "START", "CANCEL", "RETURN_EXHAUSTED"]);
+export type ExecutionTaskAction = z.infer<typeof ExecutionTaskActionSchema>;
+
 export const ReconcileWorkItemAuthoritySchema = z.union([
   z.strictObject({ expectedOwner: UpstreamReturnStageSchema }),
   z.strictObject({

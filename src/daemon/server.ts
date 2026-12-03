@@ -31,11 +31,14 @@ import {
   ExpectedHashMarkdownWriteSchema,
   ExpectedHashWorkItemBodyWriteSchema,
   ExecutionTaskIdSchema,
+  ExecutionTaskActionSchema,
+  type ExecutionTaskAction,
   ActivateOpenCodeAccountSchema,
   OpenCodeAccountIdSchema,
   OpenCodeAccountLoginAttemptIdSchema,
   OrderHttpErrorSchema,
   ReconcileWorkItemAuthoritySchema,
+  UpstreamReturnStageSchema,
   ReconcileWorkItemSourcesCommandSchema,
   RemoveOpenCodeAccountSchema,
   RenameOpenCodeAccountSchema,
@@ -99,6 +102,10 @@ import {
   reconcileSources,
   reconcileAcceptanceSource,
   reconcileWorkItemAuthority,
+  reconcileStageAuthority,
+  reconcileExecutionAuthority,
+  observeStageAuthorityCurrentness,
+  observeExecutionAuthorityCurrentness,
   rejectArtifactProposal,
   resumeWorkItem,
   saveArtifactContent,
@@ -114,7 +121,6 @@ import {
   submitRunInput,
   observeExecutionTaskActionEligibility,
   updateTitle,
-  type ExecutionTaskAction,
   type CoordinatorRuntime,
 } from "./coordinator.ts";
 import {
@@ -287,6 +293,9 @@ export const classifyHttpFailure = (
       staleAuthorityOwner,
     };
   }
+
+  if (error instanceof TypeError && "orderCode" in error && error.orderCode === "STAGE_CONTINUATION_REQUIRED")
+    return {status:409,code:"STAGE_CONTINUATION_REQUIRED",message:error.message,sourceDiagnostic:null,staleAuthorityOwner:null};
 
   const acceptanceCode = acceptanceObservationCodeForFailure(error);
   if (acceptanceCode !== null) return { status: 409, code: acceptanceCode, message: (error as Error).message, sourceDiagnostic: null, staleAuthorityOwner: null };
@@ -613,25 +622,15 @@ const parseActionEligibilityQuery = async (
     if (values.length !== 1) throw badRequest(`action eligibility requires one ${key}`);
     return values[0]!;
   };
-  const action = value("action");
-  const actions: readonly ExecutionTaskAction[] = [
-    "CONTINUE",
-    "RESUME",
-    "START",
-    "CANCEL",
-    "RETURN_EXHAUSTED",
-  ];
-  if (!actions.includes(action as ExecutionTaskAction)) {
-    throw badRequest("action eligibility action is invalid");
-  }
+  const action = await parseRequest(() => ExecutionTaskActionSchema.parse(value("action")));
   const rawSequence = value("expectedRunEventSequence");
-  if (!/^\d+$/.test(rawSequence)) throw badRequest("expectedRunEventSequence must be nonnegative");
+  if (!/^(0|[1-9]\d*)$/.test(rawSequence)) throw badRequest("expectedRunEventSequence must be a canonical nonnegative integer");
   const expectedRunEventSequence = Number(rawSequence);
   if (!Number.isSafeInteger(expectedRunEventSequence)) {
     throw badRequest("expectedRunEventSequence must be a safe integer");
   }
   return {
-    action: action as ExecutionTaskAction,
+    action,
     executionTaskId: value("executionTaskId"),
     expectedApprovalId: value("expectedApprovalId"),
     expectedRunId: value("expectedRunId"),
@@ -640,20 +639,28 @@ const parseActionEligibilityQuery = async (
 };
 
 const actionEligibilityResponse = async (
+  owner: CoordinatorRuntimeOwner,
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   url: URL,
 ): Promise<Response> => {
   const query = await parseActionEligibilityQuery(url);
+  const taskId = await parseRequest(() => ExecutionTaskIdSchema.parse(query.executionTaskId));
+  const approvalId = await parseRequest(() => ApprovalIdSchema.parse(query.expectedApprovalId));
+  const runId = query.expectedRunId === "none" ? null : await parseRequest(() => RunIdSchema.parse(query.expectedRunId));
+  if (query.action === "START" || query.action === "RESUME" || query.action === "CONTINUE") {
+    requireOpenCodeAccountStableForRunStart(owner);
+    const roots = await requireExecutionReadiness(owner);
+    if (!roots.includes(getWorkItem(runtime,workItemId).repositoryRoot) || owner.current !== runtime)
+      throw new TypeError("execution owner readiness unavailable");
+  }
   return jsonResponse(await observeExecutionTaskActionEligibility(
     runtime,
     workItemId,
-    await parseRequest(() => ExecutionTaskIdSchema.parse(query.executionTaskId)),
+    taskId,
     query.action,
-    await parseRequest(() => ApprovalIdSchema.parse(query.expectedApprovalId)),
-    query.expectedRunId === "none"
-      ? null
-      : await parseRequest(() => RunIdSchema.parse(query.expectedRunId)),
+    approvalId,
+    runId,
     query.expectedRunEventSequence,
   ));
 };
@@ -966,7 +973,19 @@ const routeApi = async (
     const workItemId = await parseRequest(() => WorkItemIdSchema.parse(parts[2]));
 
     if (parts.length === 3 && request.method === "GET") {
-      return jsonResponse(getWorkItem(runtime, workItemId));
+      if (url.searchParams.size === 0) return jsonResponse(getWorkItem(runtime, workItemId));
+      const stage = url.searchParams.get("expectedStage");
+      const identityKey = stage === "EXECUTION" ? "expectedApprovalId" : "expectedRunId";
+      if (url.searchParams.size !== 3 || url.searchParams.get("view") !== "authority-currentness" ||
+          ["view","expectedStage",identityKey].some(key => url.searchParams.getAll(key).length !== 1))
+        throw badRequest("invalid authority currentness query");
+      const identity = url.searchParams.get(identityKey);
+      if (stage === "EXECUTION")
+        return jsonResponse(await observeExecutionAuthorityCurrentness(runtime,workItemId,
+          await parseRequest(() => ApprovalIdSchema.parse(identity))));
+      return jsonResponse(await observeStageAuthorityCurrentness(runtime,workItemId,
+        await parseRequest(() => UpstreamReturnStageSchema.parse(stage)),
+        identity === "none" ? null : await parseRequest(() => RunIdSchema.parse(identity))));
     }
     if (parts[3] === "artifacts" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(listArtifacts(runtime, workItemId));
@@ -1104,7 +1123,7 @@ const routeApi = async (
       const entries = [...url.searchParams.entries()];
       if (entries.length === 0) return jsonResponse(await listExecutionTasks(runtime, workItemId));
       if (url.searchParams.get("view") === "action-eligibility") {
-        return actionEligibilityResponse(runtime, workItemId, url);
+        return actionEligibilityResponse(owner, runtime, workItemId, url);
       }
       const entry = entries[0]!;
       if (entries.length !== 1 || entry[0] !== "approvalId") {
@@ -1164,9 +1183,8 @@ const routeApi = async (
       const body = await parseRequest(async () =>
         ReconcileWorkItemAuthoritySchema.parse(await readJsonBody(request))
       );
-      if (!('expectedOwner' in body)) {
-        throw badRequest("reconcile-authority requires an expectedOwner command");
-      }
+      if ("reason" in body)
+        return jsonResponse(await reconcileExecutionAuthority(runtime,workItemId,body));
       if ('expectedReviewSequence' in body) {
         return jsonResponse(await reconcileWorkItemAuthority(
           runtime,
@@ -1175,9 +1193,10 @@ const routeApi = async (
           body,
         ));
       }
-      if ('expectedApprovalId' in body || 'expectedStage' in body || 'expectedRunId' in body) {
-        throw badRequest("reconcile-authority command variant is not supported by this owner");
-      }
+      if ("expectedStage" in body)
+        return jsonResponse(await reconcileStageAuthority(runtime,workItemId,body));
+      if ("expectedApprovalId" in body)
+        return jsonResponse(await reconcileExecutionAuthority(runtime,workItemId,body));
       return jsonResponse(await reconcileWorkItemAuthority(
         runtime,
         workItemId,

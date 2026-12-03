@@ -10,6 +10,7 @@ import {
   type RunEventPayload,
   type RunId,
   type RunMode,
+  type ReconcileWorkItemAuthority,
   type StartWorkItemRun,
   RunSchema,
   type Sha256,
@@ -134,6 +135,7 @@ import {
   getWorkItem,
   resolveCurrentStageAuthority,
   resolveStageContextState,
+  staleAuthorityFailure,
   validateTaskDefinitions,
   type ResolvedContext,
 } from "./authority.ts";
@@ -146,6 +148,83 @@ const stageMaterialIdentity = (
   currentProjectDeltaSha256,
   contextHash: run.contextHash,
 }));
+
+const stageContinuationFailure = (detail: string): TypeError =>
+  Object.assign(new TypeError(detail), {orderCode:"STAGE_CONTINUATION_REQUIRED" as const});
+
+const stageSessionMaterialIsCurrent = async (
+  runtime: CoordinatorRuntime, workItem: WorkItem, run: Run, context: ResolvedContext,
+): Promise<boolean> => {
+  const active = runtime.activeProviders.get(run.id);
+  if (active === undefined || run.providerSessionId !== active.sessionId ||
+      context.contextHash !== run.contextHash || runtime.activeProviderDrains.has(run.id)) return false;
+  const head = await resolveHeadCommit(workItem.repositoryRoot);
+  const delta = await captureCandidate(workItem.repositoryRoot);
+  return head === run.baselineCommit && runtime.activeProviders.get(run.id) === active &&
+    active.stageMaterialIdentity === stageMaterialIdentity(run,delta.patchSha256);
+};
+
+const stageAuthorityIdentity = (
+  runtime: CoordinatorRuntime, workItemId: WorkItemId, stage: PreSignoffStage, expectedRunId: RunId | null,
+) => {
+  const workItem = getWorkItem(runtime,workItemId);
+  if (workItem.stage !== stage || (workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED"))
+    throw new TypeError("stage authority owner changed");
+  const run = listRuns(runtime,workItemId).filter(candidate => candidate.role === "STAGE" && candidate.stage === stage)
+    .sort((left,right)=>right.attempt-left.attempt).at(0) ?? null;
+  if ((run?.id ?? null) !== expectedRunId) throw new TypeError("stage authority Run predecessor changed");
+  return {workItem,run,events:run === null ? [] : listRunEvents(runtime,run.id)};
+};
+
+export const observeStageAuthorityCurrentness = async (
+  runtime: CoordinatorRuntime, workItemId: WorkItemId, stage: PreSignoffStage, expectedRunId: RunId | null,
+): Promise<WorkItem> => {
+  const before = stageAuthorityIdentity(runtime,workItemId,stage,expectedRunId);
+  const resolution = await resolveStageContextState(runtime,before.workItem,stage,false);
+  const interaction = before.run === null ? null : stageRunInteraction(before.run,before.events);
+  const settled = before.run !== null && (interaction?.tag === "OPEN" || interaction?.tag === "REQUIRED_INPUT") &&
+    deriveProposalDecision(before.events).tag === "NONE" && !runtime.stageTurnTasks.has(before.run.id);
+  const sessionCurrent = resolution.staleStage !== null || !settled || before.run === null ||
+    await stageSessionMaterialIsCurrent(runtime,before.workItem,before.run,resolution.context);
+  if (canonicalJson(stageAuthorityIdentity(runtime,workItemId,stage,expectedRunId)) !== canonicalJson(before))
+    throw new TypeError("stage authority observation changed during proof");
+  if (resolution.staleStage !== null)
+    throw staleAuthorityFailure(resolution.staleStage,"current upstream stage authority is stale");
+  if (!sessionCurrent) throw stageContinuationFailure("current stage requires a linked continuation with fresh material/session");
+  return before.workItem;
+};
+
+export const reconcileStageAuthority = (
+  runtime: CoordinatorRuntime, workItemId: WorkItemId,
+  command: Extract<ReconcileWorkItemAuthority,{expectedStage:PreSignoffStage}>,
+): Promise<WorkItem> => withWorkItemOperatorMutation(runtime,workItemId,async()=>{
+  const {expectedStage,expectedRunId,expectedOwner} = command;
+  const before = stageAuthorityIdentity(runtime,workItemId,expectedStage,expectedRunId);
+  const assertSettled = (): void => {
+    const now = stageAuthorityIdentity(runtime,workItemId,expectedStage,expectedRunId);
+    if (canonicalJson(now) !== canonicalJson(before) || deriveProposalDecision(now.events).tag !== "NONE" ||
+        listRuns(runtime,workItemId).some(run => activeRunStatuses.has(run.status) && run.id !== now.run?.id) ||
+        (now.run !== null && (runtime.stageTurnTasks.has(now.run.id) || runtime.activeProviderDrains.has(now.run.id) ||
+          (activeRunStatuses.has(now.run.status) &&
+            !["OPEN","REQUIRED_INPUT"].includes(stageRunInteraction(now.run,now.events).tag)))))
+      throw new TypeError("stage authority return has competing or unresolved work");
+  };
+  assertSettled();
+  for (let i=0;i<2;i++) {
+    const state = await resolveStageContextState(runtime,before.workItem,expectedStage,false);
+    if (state.staleStage !== expectedOwner) throw new TypeError("earlier stale authority owner changed");
+    assertSettled();
+  }
+  const result = withTransaction(runtime.database,()=>{
+    assertSettled();
+    if (before.run !== null && activeRunStatuses.has(before.run.status))
+      updateRun(runtime,before.run.id,{status:"CANCELLED",terminalClassification:null,providerSessionId:null,endedAt:nowIsoDateTime()});
+    updateWorkItemLifecycle(runtime.database,workItemId,transitionWorkItem(before.workItem,{tag:"RECONCILE_AUTHORITY",owner:expectedOwner}));
+    return getWorkItem(runtime,workItemId);
+  });
+  if (before.run !== null) await stopActiveProvider(runtime,before.run.id);
+  return result;
+});
 
 const cancelledStageRun = (
   runtime: CoordinatorRuntime,
@@ -1197,7 +1276,8 @@ const assertPredecessorIsSettled = (
 ): void => {
   if (
     context.runtime.stageTurnTasks.has(candidate.id) ||
-    context.runtime.activeProviders.has(candidate.id) ||
+    (context.runtime.activeProviders.has(candidate.id) &&
+      !(context.linked && activeRunStatuses.has(candidate.status))) ||
     context.runtime.activeProviderDrains.has(candidate.id)
   ) {
     throw new TypeError("stage Start predecessor still owns active or draining work");
@@ -1323,6 +1403,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     assertNoConflictingActiveRun(runtime, workItem.id, predecessor?.id ?? null);
     if (predecessor !== null) {
       const currentPredecessor = getRun(runtime, predecessor.id);
+      if (canonicalJson(currentPredecessor) !== canonicalJson(predecessor)) throw new TypeError("stage Start predecessor changed");
       assertPredecessor(predecessorContext, currentPredecessor);
       if (linked && activeRunStatuses.has(currentPredecessor.status)) {
         updateRun(runtime, currentPredecessor.id, {
@@ -1419,12 +1500,15 @@ const startStageRunUnlocked = async (
     ? readInstructionBindingRoot(runtime, predecessor, null)
     : null;
 
-  const contextState = await resolveStageContextState(runtime, workItem, targetStage);
-  if (contextState.staleStage !== null) {
-    throw new TypeError(
-      `current upstream conformance is missing or stale: ${contextState.staleStage}`,
-    );
-  }
+  const observation = await resolveStageContextState(runtime,workItem,targetStage,false);
+  if (observation.staleStage !== null)
+    throw staleAuthorityFailure(observation.staleStage,"current upstream conformance is missing or stale");
+  if (linked && predecessor !== null && activeRunStatuses.has(predecessor.status) &&
+      await stageSessionMaterialIsCurrent(runtime,workItem,predecessor,observation.context))
+    throw new TypeError("linked Continue requires invalid or unavailable session/material");
+  const contextState = await resolveStageContextState(runtime,workItem,targetStage);
+  if (contextState.staleStage !== null || contextState.context.contextHash !== observation.context.contextHash)
+    throw new TypeError("stage authority changed during Start preparation");
   const context = contextState.context;
   const currentWorkItem = getWorkItem(runtime, workItem.id);
   const baselineCommit = await resolveHeadCommit(currentWorkItem.repositoryRoot);
@@ -1455,9 +1539,6 @@ const startStageRunUnlocked = async (
           model:selected.model, modelOrigin:selected.origin,
         }};
       })();
-  if (linked && predecessor !== null && activeRunStatuses.has(predecessor.status) &&
-      predecessor.contextHash === context.contextHash && predecessor.providerSessionId !== null)
-    throw new TypeError("linked Continue requires invalid or unavailable session/material");
   const run = createStageRun({
     runtime,
     storedWorkItem,
@@ -1472,6 +1553,10 @@ const startStageRunUnlocked = async (
     expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
   });
 
+  if (linked && predecessor !== null) {
+    try { await stopActiveProvider(runtime,predecessor.id); }
+    catch (error) { return failRunForProductiveInvocation(runtime,run.value.id,"PRECONDITION_FAILED",error); }
+  }
   scheduleStageTurn(runtime, run.value, run.started.id, context);
   return run.value;
 };
@@ -1513,16 +1598,15 @@ const submitRunInputUnlocked = async (
   }
 
   const workItem = getWorkItem(runtime, run.workItemId);
-  const contextState = await resolveStageContextState(runtime, workItem, run.stage);
+  if (workItem.stage !== run.stage || workItem.status !== "ACTIVE" || runtime.stageTurnTasks.has(run.id))
+    throw new TypeError("stage input owner is not settled");
+  await observeStageAuthorityCurrentness(runtime,workItem.id,run.stage,run.id);
+  const contextState = await resolveStageContextState(runtime,workItem,run.stage);
+  if (contextState.staleStage !== null)
+    throw staleAuthorityFailure(contextState.staleStage,"current upstream authority is stale");
   const context = contextState.context;
-  if(contextState.staleStage!==null||context.contextHash!==run.contextHash){
-    await stopActiveProvider(runtime,run.id);
-    const detail=contextState.staleStage===null
-      ? "STAGE canonical context changed; retry after re-resolution"
-      : "current upstream conformance is missing or stale: "+contextState.staleStage;
-    failRunForProductiveInvocation(runtime,run.id,"PRECONDITION_FAILED",new TypeError(detail));
-    throw new TypeError(detail);
-  }
+  if (!await stageSessionMaterialIsCurrent(runtime,workItem,run,context))
+    throw stageContinuationFailure("stage input requires a linked continuation");
 
   const received = withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);

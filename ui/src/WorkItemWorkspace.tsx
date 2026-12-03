@@ -9,6 +9,7 @@ import {
   deriveAcceptanceDecision,
   reconstructCandidateRounds,
   deriveExecutionOwner,
+  executionTaskRuns,
   deriveObservationCoherence,
   deriveValidationBoundary,
   deriveProposalDecision,
@@ -411,6 +412,27 @@ export const WorkItemWorkspace = ({
     })),
   });
   const allRunEvents = runEventQueries.flatMap((query) => query.data ?? []);
+  const currentRunningTasks = currentExecutionTasks.filter(task => task.state === "RUNNING");
+  const runningActionQueries = useQueries({
+    queries: currentRunningTasks.map(task => {
+      const run = executionTaskRuns(task.id,runs).at(-1) ?? null;
+      const history = runEventQueries[runs.findIndex(candidate => candidate.id === run?.id)];
+      const action = run !== null && runIsActive(run) ? "CANCEL" as const : "CONTINUE" as const;
+      const sequence = history?.data?.at(-1)?.sequence ?? 0;
+      return {
+        queryKey:workbenchQueryKeys.taskAction(workItem.id,task,action,run?.id ?? null,sequence),
+        queryFn:() => {
+          if (run === null) throw new TypeError("current task has no controlling Run");
+          return api.observeExecutionTaskActionEligibility(workItem.id,task,action,run.id,sequence);
+        },
+        enabled:run !== null && history?.isSuccess === true && !history.isFetching &&
+          tasksQuery.isSuccess && !tasksQuery.isFetching,
+        retry:false,
+      };
+    }),
+  });
+  const runningActionObservations = new Map(currentRunningTasks.map((task,index) =>
+    [task.id,runningActionQueries[index]!] as const));
   const workflow = workflowPresentation(workItem.stage);
   const selectedWorkflow = workflowPresentation(selectedStep);
   const sharedPreSignoffStage =
@@ -518,12 +540,28 @@ export const WorkItemWorkspace = ({
     observedPackageError.orderError.code === "STALE_AUTHORITY"
       ? observedPackageError.orderError.staleAuthorityOwner
       : null;
+  const stageAuthorityRequired = preSignoff.has(workItem.stage);
+  const authorityRequired = stageAuthorityRequired || workItem.stage === "EXECUTION";
+  const authorityIdentity = workItem.stage === "EXECUTION" ? currentApproval?.id ?? null : currentStageRun?.id ?? null;
+  const authorityCurrentnessQuery = useQuery({
+    queryKey: workbenchQueryKeys.authorityCurrentness(workItem.id,workItem.stage,authorityIdentity,
+      currentStageEvents.at(-1)?.sequence ?? 0,currentStageRun?.status ?? workItem.status),
+    queryFn: () => api.observeWorkItemAuthorityCurrentness(workItem.id,workItem.stage,authorityIdentity),
+    enabled: authorityRequired && runsQuery.isSuccess && !currentStageObservationPending &&
+      (workItem.stage !== "EXECUTION" || currentApproval != null),
+    retry:false,
+  });
+  const authorityError = api.isOrderHttpRequestFailure(authorityCurrentnessQuery.error)
+    ? authorityCurrentnessQuery.error.orderError : null;
+  const observedStaleOwner = authorityError?.code === "STALE_AUTHORITY" ? authorityError.staleAuthorityOwner : null;
+  const stageContinuationRequired = stageAuthorityRequired && authorityError?.code === "STAGE_CONTINUATION_REQUIRED";
+  const authorityReady = !authorityRequired || (authorityCurrentnessQuery.isSuccess && !authorityCurrentnessQuery.isFetching);
+  const authorityRecoveryReady = !authorityCurrentnessQuery.isFetching && (authorityReady || stageContinuationRequired || observedStaleOwner !== null);
   const changedAuthorityOwners =
     sourceAuthorityRequiresReconciliation
       ? (["R1"] as const)
-      : packageStaleOwner === null
-        ? []
-        : [packageStaleOwner];
+      : observedStaleOwner !== null ? [observedStaleOwner]
+        : packageStaleOwner === null ? [] : [packageStaleOwner];
   const currentness = normalizeMaterialCurrentness(
     changedAuthorityOwners.length === 0,
     changedAuthorityOwners,
@@ -551,7 +589,7 @@ export const WorkItemWorkspace = ({
       validationObservationError = error instanceof Error ? error : new Error(String(error));
     }
   }
-  const recovery = deriveRecoveryDisposition(workItem, runs, currentness);
+  const recovery = deriveRecoveryDisposition(workItem, runs, currentness,stageContinuationRequired);
   const semanticCoherence = deriveObservationCoherence(
     workItem,
     runs,
@@ -603,6 +641,7 @@ export const WorkItemWorkspace = ({
     (currentApprovalRequired && currentApprovalQuery.isPending) ||
     executionEventsPending ||
     currentStageEventsPending ||
+    (stageAuthorityRequired && authorityCurrentnessQuery.isFetching) ||
     selectedStageConformancePending ||
     (
       workItem.stage === "AWAITING_SIGNOFF" &&
@@ -615,6 +654,8 @@ export const WorkItemWorkspace = ({
     sourceQuery.error ??
     diagnosticsQuery.error ??
     currentStageEventsError ??
+    (stageAuthorityRequired && !sourceAuthorityRequiresReconciliation && !stageContinuationRequired && observedStaleOwner === null
+      ? authorityCurrentnessQuery.error : null) ??
     currentExecutionEventsError ??
     validationObservationError ??
     (
@@ -665,9 +706,10 @@ export const WorkItemWorkspace = ({
     recovery,
     currentness,
     executionOwner,
-    automaticWorkActive: runs.some(
-      (run) => run.role !== "STAGE" && runIsActive(run),
-    ),
+    automaticWorkActive: currentRunningTasks.some(task =>
+      executionTaskRuns(task.id,runs).some(runIsActive) &&
+      runningActionObservations.get(task.id)?.isSuccess === true &&
+      runningActionObservations.get(task.id)?.isFetching === false),
     ordinaryActionAvailable:
       workItem.status === "ACTIVE" &&
       !runs.some(runIsActive),
@@ -692,6 +734,7 @@ export const WorkItemWorkspace = ({
       : undefined;
   const workflowMutationsDisabled =
     interactionMutationsDisabled ||
+    (stageAuthorityRequired && !authorityReady && proposalDecision.tag === "NONE") ||
     (currentness.tag === "STALE" && !activeRunOwnsAuthoring) ||
     validationObservationError !== null;
 
@@ -1019,9 +1062,10 @@ export const WorkItemWorkspace = ({
 
   const start = useMutation({
     mutationFn: (independent: Run["id"] | null = null) => {
-      if (mutationsDisabled) throw new TypeError("workflow observation is converging");
+      if (interactionMutationsDisabled || dirty || !authorityRecoveryReady || currentness.tag === "STALE")
+        throw new TypeError("workflow observation is not ready for Start");
+      if (independent !== null && independent !== currentStageRun?.id) throw new TypeError("stage predecessor changed");
       if (currentStageRun !== null) {
-        if (independent !== null && independent !== currentStageRun.id) throw new TypeError("stage predecessor changed");
         if (independent !== null || currentStageRun.status === "CANCELLED")
           return api.startInteractiveRun(workItem.id,{mode:"INTERACTIVE",expectedTerminalRunId:currentStageRun.id});
         if (recovery.tag === "RETRY_CURRENT_STAGE" || runIsActive(currentStageRun)) {
@@ -1074,6 +1118,16 @@ export const WorkItemWorkspace = ({
       if (sourceAuthorityRequiresReconciliation) {
         await api.reconcileWorkItemSources();
         return;
+      }
+      if (observedStaleOwner !== null && authorityRecoveryReady) {
+        if (workItem.stage === "EXECUTION" && currentApproval != null) {
+          await api.reconcileWorkItemAuthority(workItem.id,{expectedOwner:observedStaleOwner,expectedApprovalId:currentApproval.id});
+          return;
+        }
+        if (workItem.stage === "R1" || workItem.stage === "R2" || workItem.stage === "DESIGN" || workItem.stage === "PLAN" || workItem.stage === "R3") {
+          await api.reconcileWorkItemAuthority(workItem.id,{expectedOwner:observedStaleOwner,expectedStage:workItem.stage,expectedRunId:currentStageRun?.id ?? null});
+          return;
+        }
       }
       if (packageStaleOwner !== null) {
         await api.reconcileWorkItemAuthority(workItem.id, {
@@ -1227,18 +1281,21 @@ export const WorkItemWorkspace = ({
 
   const currentStepSelected = selectedStep === workItem.stage;
   const canStart =
-    preSignoff.has(workItem.stage) &&
+    stageAuthorityRequired && authorityReady &&
     currentAttention === "ACTIONABLE";
   const canRetry =
-    !interactionMutationsDisabled &&
-    (recovery.tag === "RETRY_CURRENT_STAGE" || recovery.tag === "START_NEW_STAGE_ATTEMPT");
+    !interactionMutationsDisabled && authorityRecoveryReady &&
+    proposalDecision.tag === "NONE" &&
+    (recovery.tag === "RETRY_CURRENT_STAGE" || recovery.tag === "START_NEW_STAGE_ATTEMPT" || recovery.tag === "CONTINUE_CURRENT_STAGE");
   const canResume =
-    currentAttention !== "MUTATION_CONFLICT" &&
+    !interactionMutationsDisabled && authorityReady &&
     recovery.tag === "RESUME_CURRENT_OWNER" && workItem.stage !== "EXECUTION";
   const canReconcile =
-    currentAttention !== "MUTATION_CONFLICT" &&
-    recovery.tag === "RECONCILE_AUTHORITY" &&
-    !runs.some(runIsActive);
+    !interactionMutationsDisabled &&
+    recovery.tag === "RECONCILE_AUTHORITY" && proposalDecision.tag === "NONE" &&
+    (sourceAuthorityRequiresReconciliation || packageStaleOwner !== null || authorityRecoveryReady) &&
+    (!runs.some(runIsActive) || (stageAuthorityRequired && !sourceAuthorityRequiresReconciliation &&
+      (currentStageInteraction?.tag === "OPEN" || currentStageInteraction?.tag === "REQUIRED_INPUT")));
   const summaryBlocker = sourceDiagnostics[0]
       ? {
           status: "error" as const,
@@ -1329,7 +1386,7 @@ export const WorkItemWorkspace = ({
     canRetry ? (
       <>
         <WorkbenchAction
-          label={(recovery.tag === "START_NEW_STAGE_ATTEMPT" ? "Start new " : "Retry ") + workflow.label}
+          label={(recovery.tag === "START_NEW_STAGE_ATTEMPT" ? "Start new " : recovery.tag === "CONTINUE_CURRENT_STAGE" ? "Continue " : "Retry ") + workflow.label}
           tone="primary"
           loading={start.isPending}
           disabled={mutationsDisabled || dirty || start.isPending}
@@ -1680,6 +1737,7 @@ export const WorkItemWorkspace = ({
             workItem={workItem}
             material={material}
             tasks={inspectionTasks}
+            runningActionObservations={runningActionObservations}
             approvals={qaApprovals}
             selectedApprovalId={executionApprovalId}
             currentApprovalId={currentApproval?.id ?? null}

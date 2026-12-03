@@ -237,6 +237,7 @@ export type RecoveryDisposition =
   | Readonly<{ tag: "NONE" }>
   | Readonly<{ tag: "RETRY_CURRENT_STAGE" }>
   | Readonly<{ tag: "START_NEW_STAGE_ATTEMPT" }>
+  | Readonly<{ tag: "CONTINUE_CURRENT_STAGE" }>
   | Readonly<{ tag: "RESUME_CURRENT_OWNER" }>
   | Readonly<{ tag: "RECONCILE_AUTHORITY" }>;
 
@@ -345,11 +346,15 @@ export const transitionWorkItem = (
         throw new TypeError("SIGN_OFF requires AWAITING_SIGNOFF / ACTIVE");
       }
       return lifecycleTuple("EXECUTION", "ACTIVE", null);
-    case "RECONCILE_AUTHORITY":
-      if ((workItem.stage !== "AWAITING_SIGNOFF" && workItem.stage !== "AWAITING_ACCEPTANCE") || workItem.status !== "ACTIVE") {
-        throw new TypeError("RECONCILE_AUTHORITY requires active Approval or Acceptance");
-      }
+    case "RECONCILE_AUTHORITY": {
+      const preSignoff = workItem.stage === "R1" || workItem.stage === "R2" ||
+        workItem.stage === "DESIGN" || workItem.stage === "PLAN" || workItem.stage === "R3";
+      const allowed = preSignoff
+        ? (workItem.status === "ACTIVE" || workItem.status === "BLOCKED") && stageRank(cause.owner) < stageRank(workItem.stage)
+        : (workItem.stage === "AWAITING_SIGNOFF" || workItem.stage === "AWAITING_ACCEPTANCE") && workItem.status === "ACTIVE";
+      if (!allowed) throw new TypeError("RECONCILE_AUTHORITY requires the exact earlier stale owner");
       return lifecycleTuple(cause.owner, "ACTIVE", null);
+    }
     case "EXECUTION_RETURN":
       if (workItem.stage !== "EXECUTION" && !(workItem.stage === "AWAITING_ACCEPTANCE" && workItem.status === "ACTIVE" && cause.owner === "PLAN")) {
         throw new TypeError("EXECUTION_RETURN requires EXECUTION owner or active Acceptance PLAN return");
@@ -1356,9 +1361,11 @@ export const deriveRecoveryDisposition = (
   workItem: WorkItem,
   runs: readonly Run[],
   currentness: MaterialCurrentness,
+  continuationRequired = false,
 ): RecoveryDisposition => {
   if (currentness.tag === "STALE") return { tag: "RECONCILE_AUTHORITY" };
   if (workItem.status === "BLOCKED") return { tag: "RESUME_CURRENT_OWNER" };
+  if (continuationRequired) return {tag:"CONTINUE_CURRENT_STAGE"};
   const latest = latestCurrentStageRun(workItem, runs);
   if (
     latest !== null &&
@@ -1463,14 +1470,15 @@ export const deriveCurrentAttention = (input: Readonly<{
       default: return "ACTIONABLE";
     }
   }
-  if (input.stageInteraction?.tag === "REQUIRED_INPUT") return "REQUIRED_INPUT";
   if (input.proposal.tag === "PENDING") return "PROPOSAL_DECISION";
   if (input.proposal.tag === "ADOPTION_IN_PROGRESS") return "PROPOSAL_ADOPTION";
+  if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
+  if (input.recovery.tag === "CONTINUE_CURRENT_STAGE") return "RECOVERY";
+  if (input.stageInteraction?.tag === "REQUIRED_INPUT") return "REQUIRED_INPUT";
   if (
     input.workItem.status === "BLOCKED" ||
     input.executionOwner.tag === "BLOCKED_TASK"
   ) return "BLOCKER";
-  if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
   if (input.recovery.tag !== "NONE") return "RECOVERY";
   if (
     input.stageInteraction?.tag === "PROCESSING" ||
@@ -1494,6 +1502,7 @@ const railMarkerForCurrent = (
     attention === "PROPOSAL_DECISION" ||
     attention === "MUTATION_CONFLICT" ||
     recovery.tag === "RETRY_CURRENT_STAGE" ||
+    recovery.tag === "START_NEW_STAGE_ATTEMPT" || recovery.tag === "CONTINUE_CURRENT_STAGE" ||
     recovery.tag === "RESUME_CURRENT_OWNER" ||
     recovery.tag === "RECONCILE_AUTHORITY"
   ) return "ACTION_REQUIRED";

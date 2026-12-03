@@ -6,6 +6,8 @@ import type {
   WorkItem,
   AuthorityRef,
   ExecutionTaskId,
+  ExecutionTask,
+  ExecutionTaskAction,
   Sha256,
   ArtifactRefId,
   EvidencePath,
@@ -36,6 +38,8 @@ export const workbenchQueryKeys = {
 
   workItem: (workItemId: WorkItemId) =>
     ["workItem", workItemId] as const,
+  authorityCurrentness: (workItemId: WorkItemId, stage: WorkItem["stage"], identity: string | null, sequence: number, status: string | null) =>
+    ["workItem", workItemId, "authority-currentness", stage, identity, sequence, status] as const,
   workItemSource: (workItemId: WorkItemId) =>
     ["workItemSource", workItemId] as const,
   workItemDocumentationGitStatus: (workItemId: WorkItemId) =>
@@ -70,6 +74,9 @@ export const workbenchQueryKeys = {
     ["tasks", workItemId] as const,
   approvalTasks: (workItemId: WorkItemId, approvalId: ApprovalId | null) =>
     ["tasks", workItemId, approvalId] as const,
+  taskAction: (workItemId: WorkItemId, task: ExecutionTask | null, action: ExecutionTaskAction | null,
+    runId: RunId | null, sequence: number) =>
+    ["tasks", workItemId, task?.approvalId ?? null, task?.id ?? null, task?.state ?? null, action, runId, sequence] as const,
   runs: (workItemId: WorkItemId) =>
     ["runs", workItemId] as const,
   artifacts: (workItemId: WorkItemId) =>
