@@ -1865,7 +1865,7 @@ export const loadRunningExecutionTaskLinks = (
          AND a.id=(SELECT current.id FROM approvals current
                    WHERE current.workItemId=a.workItemId
                    ORDER BY current.approvedAt DESC, current.id DESC LIMIT 1)
-       ORDER BY a.approvedAt, et.planTaskId, et.id;`,
+       ORDER BY a.approvedAt, a.id, et.planTaskId, et.id;`,
     )
     .all()
     .map((value) => {

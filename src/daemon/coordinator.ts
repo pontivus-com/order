@@ -80,6 +80,7 @@ import {
 import {
   createCoordinatorRuntime,
   latchRuntimeInfrastructureFault,
+  rethrowUnprovedInfrastructureFailure,
   requireRuntimeInfrastructureSound,
   type CoordinatorRuntime,
   withWorkItemOperatorMutation,
@@ -452,19 +453,24 @@ const trackExecutionDrive = (
     try {
       await driveExecutionTask(runtime, taskId, repositoryRoots, admittedRun);
     } catch (error) {
+      rethrowUnprovedInfrastructureFailure(runtime, error);
       failed = true;
       console.error("Order execution task loop failed", error);
     }
     const runs = runHistoryForTask(runtime, taskId);
     if (runs.some(run => runtime.activeProviders.has(run.id) ||
       runtime.activeProviderDrains.has(run.id) || runtime.executionGateAborts.has(run.id)))
-      throw new TypeError("execution drive retains unproved effect custody");
+      throw latchRuntimeInfrastructureFault(runtime, new TypeError("execution drive retains unproved effect custody"));
+    requireRuntimeInfrastructureSound(runtime);
     runtime.executionDrives.delete(taskId);
     // An unresolved local proof must not generate an immediate retry loop.
     if (!failed) requestCoalescedRefill(runtime);
   });
   runtime.executionDrives.set(taskId, drive);
-  void drive.catch(error => console.error("Order retained execution drive", error));
+  void drive.catch(error => {
+    latchRuntimeInfrastructureFault(runtime, error);
+    console.error("Order retained execution drive", error);
+  });
 };
 
 export const waitForExecutionDrains = async (
@@ -493,36 +499,46 @@ export const runCoordinatorTick = async (
     // ordinary Start. Resolve DB-only ownership/root before signed bytes.
     const refused = new Set<ExecutionTaskId>();
     const links = loadRunningExecutionTaskLinks(runtime.database);
-    for (const [taskId,,workItemId] of links) {
-      if (!executionAdmissionHasCapacity(runtime)) break;
-      if (runtime.executionDrives.has(taskId) || refused.has(taskId) ||
-          !repositoryRoots.includes(getWorkItem(runtime, workItemId).repositoryRoot)) continue;
-      if (runHistoryForTask(runtime, taskId).length === 0)
-        throw new TypeError("RUNNING ExecutionTask has no Run history");
-      try {
-        let running = await runningTaskById(runtime, taskId);
-        if (running === null) continue;
-        const abandoned = activeExecutionRun(runtime, taskId);
-        if (abandoned !== null) {
-          await recoverInterruptedExecutionRun(runtime, abandoned, running.approval, running.task);
-          running = await runningTaskById(runtime, taskId);
-          if (running === null) continue;
-        }
-        const continuation = await continuationForLiveRunningTask(runtime, running);
-        if (continuation === null) continue;
-        trackExecutionDrive(runtime, taskId, repositoryRoots, continuation);
-        if (dispatched === null) dispatched = { executionTaskId: taskId, runId: continuation.id };
-      } catch (error) {
-        if (error instanceof Error && error.name === "SQLiteError") throw error;
-        refused.add(taskId);
-        console.error("Order deferred exact execution owner", taskId, error);
-      }
-    }
-
-    // First traversal admits at most one eligible task per WorkItem, so a
-    // single plan cannot monopolise the bounded slots. Only when that fair
-    // traversal is exhausted do spare slots fill by repeated traversal.
     const admittedFirstTraversal = new Set<WorkItemId>();
+    const attempted = new Set<ExecutionTaskId>();
+    // First give each WorkItem one recovery admission; only then consider
+    // ordinary/queued work, and finally repeat the recovery/ordinary scans.
+    const recover = async (firstTraversal: boolean): Promise<void> => {
+      for (const [taskId,,workItemId] of links) {
+        if (!executionAdmissionHasCapacity(runtime)) break;
+        if (attempted.has(taskId) || runtime.executionDrives.has(taskId) || refused.has(taskId) ||
+            (firstTraversal && admittedFirstTraversal.has(workItemId))) continue;
+        const owner = getWorkItem(runtime, workItemId);
+        if (!repositoryRoots.includes(owner.repositoryRoot) ||
+            runtime.repositorySourceEffects.has(owner.repositoryRoot) ||
+            runtime.repositorySourceAttention.has(owner.repositoryRoot) ||
+            runtime.operatorMutations.has(workItemId)) continue;
+        attempted.add(taskId);
+        try {
+          if (runHistoryForTask(runtime, taskId).length === 0)
+            throw new TypeError("RUNNING ExecutionTask has no Run history");
+          let running = await runningTaskById(runtime, taskId);
+          if (running === null) continue;
+          const abandoned = activeExecutionRun(runtime, taskId);
+          if (abandoned !== null) {
+            await recoverInterruptedExecutionRun(runtime, abandoned, running.approval, running.task);
+            running = await runningTaskById(runtime, taskId);
+            if (running === null) continue;
+          }
+          const continuation = await continuationForLiveRunningTask(runtime, running);
+          if (continuation === null) continue;
+          trackExecutionDrive(runtime, taskId, repositoryRoots, continuation);
+          admittedFirstTraversal.add(workItemId);
+          if (dispatched === null) dispatched = { executionTaskId: taskId, runId: continuation.id };
+        } catch (error) {
+          rethrowUnprovedInfrastructureFailure(runtime, error);
+          refused.add(taskId);
+          console.error("Order deferred exact execution owner", taskId, error);
+        }
+      }
+    };
+    await recover(true);
+
     let firstTraversal = true;
     while (executionAdmissionHasCapacity(runtime)) {
       const started = await startEligibleTask(
@@ -534,6 +550,7 @@ export const runCoordinatorTick = async (
       if (started === null) {
         if (firstTraversal) {
           firstTraversal = false;
+          await recover(false);
           continue;
         }
         break;
@@ -551,6 +568,9 @@ export const runCoordinatorTick = async (
     return dispatched === null
       ? { result: "NO_WORK", executionTaskId: null, runId: null }
       : { result: "STARTED", ...dispatched };
+  } catch (error) {
+    rethrowUnprovedInfrastructureFailure(runtime, error);
+    throw error;
   } finally {
     releaseCoordinatorDecision(runtime);
   }

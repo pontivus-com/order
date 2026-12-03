@@ -98,7 +98,7 @@ import {
   updateWorkItemLifecycle,
   withTransaction,
 } from "../shell/sqlite.ts";
-import { type ActiveProvider, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { rethrowUnprovedInfrastructureFailure, type ActiveProvider, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
 import {
   appendRunEvent,
   createAgentActivityRecorder,
@@ -437,6 +437,11 @@ export const publishCandidate = (
   run: Run,
   capture: CandidateCapture,
 ): RunEvent => {
+  const approval = currentApprovalForWorkItem(runtime, run.workItemId);
+  if (approval === null || !runAcceptsFinalization(runtime, run.id, approval.id) ||
+      canonicalJson(getRun(runtime, run.id)) !== canonicalJson(run)) {
+    throw new TypeError("execution candidate publication owner changed");
+  }
   const patch = writeRunEvidence(
     runtime,
     run.id,
@@ -445,14 +450,10 @@ export const publishCandidate = (
     "text/x-diff",
   );
   return withTransaction(runtime.database, () => {
-    const current = getRun(runtime, run.id);
-    if (current.status === "CANCELLED") {
-      throw new TypeError("cancelled execution Run cannot publish a candidate");
-    }
-    if (current.status !== "RUNNING") {
-      throw new TypeError(
-        `execution Run cannot publish a candidate from status ${current.status}`,
-      );
+    if (!runAcceptsFinalization(runtime, run.id, approval.id) ||
+        canonicalJson(getRun(runtime, run.id)) !== canonicalJson(run) ||
+        canonicalJson(currentApprovalForWorkItem(runtime, run.workItemId)) !== canonicalJson(approval)) {
+      throw new TypeError("execution candidate publication owner changed before settlement");
     }
     const event = appendRunEvent(runtime, run.id, {
       tag: "CANDIDATE_STATE_RECORDED",
@@ -535,6 +536,7 @@ const settleExecutionRunFailure = async (
   error: unknown,
   evidence: readonly EvidenceRef[] = [],
 ): Promise<void> => {
+  rethrowUnprovedInfrastructureFailure(runtime, error);
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
   const plan = await signedPlanBytes(runtime, approval);
   const payload = runFailurePayload(classification, error, evidence);
@@ -1202,6 +1204,7 @@ export const executePostSignoffRun = async (
     }
   } catch (error) {
     await stopActiveProvider(runtime, run.id);
+    rethrowUnprovedInfrastructureFailure(runtime, error);
     if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
     if (runtime.executionGateAborts.has(run.id)) throw error;
     const stale = staleAuthorityOwnerForFailure(error);
@@ -1408,6 +1411,7 @@ export const continuationForRunningTask = async (
       context = await approvalContext(runtime, approval, task, role, submissionId === null ? undefined :
         { submissionId, triggerEventId: triggerEventId! });
     } catch (error) {
+      rethrowUnprovedInfrastructureFailure(runtime, error);
       const returnTo = staleAuthorityOwnerForFailure(error);
       const plan = returnTo === null ? await signedPlanBytes(runtime, approval) : null;
       const returned = withTransaction(runtime.database, () => {
@@ -1657,7 +1661,10 @@ export const startEligibleTask = async (
   }
   for (const approval of refillApprovalOrder(approvals, admittedWorkItems)) {
     const workItem = getWorkItem(runtime, approval.workItemId);
-    if (!repositoryRoots.includes(workItem.repositoryRoot)) continue;
+    if (!repositoryRoots.includes(workItem.repositoryRoot) ||
+        runtime.repositorySourceEffects.has(workItem.repositoryRoot) ||
+        runtime.repositorySourceAttention.has(workItem.repositoryRoot) ||
+        runtime.operatorMutations.has(workItem.id)) continue;
     // One task per WorkItem per refill pass: a fresh pass prefers WorkItems
     // that have not yet been admitted.
     if (alreadyAdmittedWorkItems.has(workItem.id)) continue;
@@ -1684,7 +1691,7 @@ export const startEligibleTask = async (
         try {
           context=await approvalContext(runtime,approval,task,"REVIEWER",{submissionId:submission.id,triggerEventId:member[1]});
         } catch (error) {
-          if (error instanceof Error && error.name === "SQLiteError") throw error;
+          rethrowUnprovedInfrastructureFailure(runtime, error);
           refusedTaskIds.add(task.id);
           console.error("Order deferred queued QA preparation", task.id, error);
           return null;
@@ -1716,7 +1723,7 @@ export const startEligibleTask = async (
       plan = await signedPlanBytes(runtime, approval);
       if (!(await currentMaterialFresh(runtime, approval))) continue;
     } catch (error) {
-      if (error instanceof Error && error.name === "SQLiteError") throw error;
+      rethrowUnprovedInfrastructureFailure(runtime, error);
       console.error("Order deferred signed material", approval.id, error);
       continue;
     }
@@ -1728,7 +1735,7 @@ export const startEligibleTask = async (
       try {
         context = await approvalContext(runtime, approval, task, "BUILDER");
       } catch (error) {
-        if (error instanceof Error && error.name === "SQLiteError") throw error;
+        rethrowUnprovedInfrastructureFailure(runtime, error);
         refusedTaskIds.add(task.id);
         console.error("Order deferred ordinary task preparation", task.id, error);
         continue;

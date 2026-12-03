@@ -116,6 +116,21 @@ export const retainUnprovedProcessSettlement = (runtime: CoordinatorRuntime, err
   if (processSettlementUnproved(error)) latchRuntimeInfrastructureFault(runtime, error);
 };
 
+// A database or physical-settlement exception cannot be converted into a
+// task-local provider/precondition failure or release its drive reservation.
+export const rethrowUnprovedInfrastructureFailure = (runtime: CoordinatorRuntime, error: unknown): void => {
+  const seen = new Set<object>();
+  const databaseFailure = (value: unknown): boolean => {
+    if (typeof value !== "object" || value === null || seen.has(value)) return false;
+    seen.add(value);
+    if (value instanceof Error && value.name === "SQLiteError") return true;
+    if ("code" in value && typeof value.code === "string" && value.code.startsWith("SQLITE_")) return true;
+    if (value instanceof AggregateError && value.errors.some(databaseFailure)) return true;
+    return "cause" in value && databaseFailure(value.cause);
+  };
+  if (processSettlementUnproved(error) || databaseFailure(error)) throw latchRuntimeInfrastructureFault(runtime, error);
+};
+
 export const requireRuntimeProcessSettlement = (runtime: CoordinatorRuntime): void => {
   if (runtime.unprovedProcessSettlement !== null || runtime.activeAccountControls.size !== 0 || runtime.pendingAccountControlOperations !== 0) {
     throw new Error("Coordinator process settlement remains unproved", { cause: runtime.unprovedProcessSettlement });
