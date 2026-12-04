@@ -2475,7 +2475,7 @@ try {
           const mismatchObservations = existsSync(
             join(mismatchDir, "request-observations.jsonl"),
           )
-            ? driveObservations(mismatchDir)
+            ? driveObservations({ dir: mismatchDir })
             : [];
           const mismatchEvidence = mismatchEvents.flatMap((event) =>
             event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
@@ -2626,7 +2626,7 @@ try {
           };
           const submittedValue = async (
             ref: (typeof submittedRefs)[number],
-            preparedValue: Awaited<ReturnType<typeof preparedValue>>,
+            preparedRecord: Awaited<ReturnType<typeof preparedValue>>,
           ) => {
             const value = z
               .object({
@@ -2638,13 +2638,13 @@ try {
               .passthrough()
               .parse(await readEvidenceJson(repair.run, ref));
             assert(
-              value.preparedSha256 === preparedValue.sha256,
+              value.preparedSha256 === preparedRecord.sha256,
               "submitted evidence does not link its exact prepared record",
             );
             return {
               relativePath: ref.relativePath,
-              model: preparedValue.model,
-              origin: preparedValue.origin,
+              model: preparedRecord.model,
+              origin: preparedRecord.origin,
               preparedSha256: value.preparedSha256,
               status: value.status,
               runId: value.runId,
@@ -2716,12 +2716,8 @@ try {
                   wouldUseEditedValue: z.boolean(),
                 }),
               ),
-            })
-            .parse(
-              (
-                await modelInstructionRead()
-              ).modelReadiness,
-            );
+            });
+          const beforeEvents = await events(pending.run);
           const before = await modelInstructionRead();
           const beforeReadiness = readinessSchema.parse(before.modelReadiness);
           const sourceBefore = WorkItemSourceSnapshotSchema.parse(
@@ -2787,7 +2783,6 @@ try {
           const sourceAfter = WorkItemSourceSnapshotSchema.parse(
             await json("GET", workPath(pending.item.id) + "/source"),
           );
-          const beforeEvents = await events(pending.run);
           const afterEvents = await events(pending.run);
           const beforeEventIds = new Set(beforeEvents.map((event) => event.id));
           const mutations = afterEvents
@@ -2799,7 +2794,8 @@ try {
           assert(
             after.sha256 === before.sha256 &&
               JSON.stringify(afterReadiness) === JSON.stringify(beforeReadiness) &&
-              sourceAfter.sha256 === sourceBefore.sha256,
+              sourceAfter.sha256 === sourceBefore.sha256 &&
+              JSON.stringify(afterEvents) === JSON.stringify(beforeEvents),
             "read-only readiness query changed persisted state",
           );
           const beforeRunIds = [
@@ -6268,7 +6264,7 @@ CREATE TABLE candidateReviewEvents (
             task,
             role: row.run.role,
             triggerRunEventId: row.run.triggerEventId ?? row.events[0]!.id,
-            gateIds: z.array(z.string()).parse(taskRecord.gateIds ?? []),
+            gateIds: [...task.gateIds],
             acceptance: { approval, history: finalQaHistory, accepted },
             patch: {
               sha256: patch.ref.sha256,
