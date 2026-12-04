@@ -931,7 +931,9 @@ if (
   selectedEditorCase ===
     "long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths" ||
   selectedEditorCase ===
-    "dirty Markdown navigation is explicit, preserves the buffer when cancelled, restores queue focus when discarded, and PLAN/R3 editing remains correct"
+    "dirty Markdown navigation is explicit, preserves the buffer when cancelled, restores queue focus when discarded, and PLAN/R3 editing remains correct" ||
+  selectedEditorCase ===
+    "source editor preserves stale buffers, never overwrites newer source, and returns work visibly to R1"
 ) {
   const titles =
     selectedEditorCase ===
@@ -942,7 +944,10 @@ if (
           "Long source editing workbench narrow",
           "Long lifecycle editing workbench narrow",
         ]
-      : ["Lifecycle editing workbench"];
+      : selectedEditorCase ===
+          "source editor preserves stale buffers, never overwrites newer source, and returns work visibly to R1"
+        ? ["Source editing workbench"]
+        : ["Lifecycle editing workbench"];
   const selectedItems = titles.map((title) =>
     workItem(title, "AWAITING_SIGNOFF", "ACTIVE", null),
   );
@@ -1022,7 +1027,7 @@ if (
     JSON.stringify({
       status: "ready",
       repositoryRoot,
-      case: process.env.PONTIVUS_ORDER_E2E_CASE,
+      case: selectedCase,
     }),
   );
   await new Promise<never>(() => undefined);
@@ -3578,6 +3583,7 @@ console.log(
   JSON.stringify({
     status: "ready",
     repositoryRoot,
+    case: selectedCase,
     proposalEventId,
   }),
 );

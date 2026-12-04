@@ -4,11 +4,13 @@ import { join } from "node:path";
 
 import { test as base } from "@playwright/test";
 
-const declaredCaseIdentities = new Set(
-  [...readFileSync(join(process.cwd(), "tests/browser.spec.ts"), "utf8").matchAll(
-    /^test\(\s*"([^"]+)"/gm,
-  )].map((match) => match[1]),
-);
+const declaredCases = [...readFileSync(join(process.cwd(), "tests/browser.spec.ts"), "utf8").matchAll(
+  /^test\(\s*"([^"]+)"/gm,
+)].map((match) => match[1]!);
+const declaredCaseIdentities = new Set(declaredCases);
+if (declaredCaseIdentities.size !== declaredCases.length) {
+  throw new TypeError("Duplicate declared browser case identity");
+}
 
 export const isDeclaredBrowserCase = (selectedCase: string): boolean =>
   selectedCase.length > 0 && declaredCaseIdentities.has(selectedCase);
