@@ -64,16 +64,6 @@ const addStageCompletionRationale = (binary: string): string => {
   return binary;
 };
 
-const forceFreshRunCompletion = (binary: string): string => {
-  let source = readFileSync(binary, "utf8");
-  const from = `? '[{"tag":"AGENT_MESSAGE_FINAL","text":"prior durable decision requires current coverage","evidence":[]}]'`;
-  const to = `? '[{"tag":"AGENT_MESSAGE_FINAL","text":"fresh-run completion","evidence":[]},{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]'`;
-  if (!source.includes(from)) throw new Error("fresh-run completion fixture patch did not apply");
-  source = source.replace(from, to);
-  writeFileSync(binary, source);
-  return binary;
-};
-
 registerDaemonCleanup();
 
 describe("daemon control plane", () => {
@@ -1420,137 +1410,108 @@ describe("daemon control plane", () => {
     }
   });
 
-  it("rejects STAGE completion after durable decision input without later adoption", () => {
+  it("U2-P01-FEEDBACK-SETTLEMENT", () => {
     const repository = createRepository();
-    const state = tempDir("order-daemon-durable-decision-");
-    const binary = forceFreshRunCompletion(
-      addStageCompletionRationale(createFakeOpenCode("stage-durable-complete")),
-    );
+    const state = tempDir("order-daemon-feedback-settlement-");
+    const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-history"));
+    const original = readFileSync(binary, "utf8");
+    const from = `output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"history captured for inspection","evidence":[]}]';`;
+    const to = `if (!text.includes("Use the existing canonical authority.")) {
+          output = '[{"tag":"HUMAN_INPUT_REQUESTED","category":"AUTHORITY_DECISION","question":"Which authority governs?"}]';
+        } else {
+          const binding = readFileSync(join(own, "binding-id"), "utf8").trim();
+          output = JSON.stringify([
+            {tag:"AGENT_MESSAGE_FINAL",text:"The committed answer confirms existing canonical intent; no new write is required.",evidence:[]},
+            {tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:[binding]},
+          ]);
+        }`;
+    if (original.split(from).length !== 2) throw new Error("feedback settlement provider anchor changed");
+    writeFileSync(binary, original.replace(from, () => to));
     const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
       const rt = await import("./src/shell/runtime.ts");
+      const repo = await import("./src/shell/repository.ts");
       const runStore = await import("./src/daemon/run.ts");
       const authority = await import("./src/daemon/authority.ts");
+      const source = await import("./src/core/work-item-source.ts");
+      const promptIds = await import("./src/shell/opencode.ts");
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
-      const runtime = coord.createCoordinatorRuntime(
-        database,
-        ${JSON.stringify(state)},
-        process.env,
-        {
-          version: 4,
-          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-          repositoryRoots: [${JSON.stringify(repository)}],
-          referenceRoots: [],
-        },
-      );
-      const created = await coord.createWorkItem(runtime, {
-        projectId: "fixture",
-        schemaId: "change-v1",
-        title: "durable decision",
-        concernIds: ["shell"],
+      const repositoryRoot = ${JSON.stringify(repository)};
+      const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
+        version:4,model:{providerID:"opencode",id:"glm-5.3-flash-free"},repositoryRoots:[repositoryRoot],referenceRoots:[],
       });
-      const run = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      const created = await coord.createWorkItem(runtime,{projectId:"fixture",schemaId:"change-v2",
+        title:"feedback settlement",concernIds:[]});
+      sql.promoteIdeaToR1(database,created.id);
+      const work = coord.getWorkItem(runtime,created.id);
+      const outputPath = source.workItemDocumentPath("docs/order/work-items",work.id,"R1");
+      const markdown = source.stageTemplateForSchema("change-v2","R1");
+      fs.writeFileSync(path.join(repositoryRoot,outputPath),markdown);
+      const artifact = await authority.currentFileArtifact(runtime,work,outputPath,"R1","P1");
+      const stamp = rt.nowIsoDateTime();
+      const predecessor = runStore.insertRun(runtime,{
+        id:rt.newRunId(),workItemId:work.id,executionTaskId:null,stage:"R1",mode:"INTERACTIVE",role:"STAGE",
+        triggerEventId:null,status:"RUNNING",attempt:1,baselineCommit:await repo.resolveHeadCommit(repositoryRoot),
+        contextHash:rt.sha256Text("historical stage"),providerSessionId:null,terminalClassification:null,
+        startedAt:stamp,endedAt:null,
+      });
+      runStore.appendRunEvent(runtime,predecessor.id,{tag:"STAGE_STARTED",stage:"R1",mode:"INTERACTIVE",contextHash:predecessor.contextHash});
+      const proposal = runStore.appendRunEvent(runtime,predecessor.id,{tag:"ARTIFACT_PROPOSAL_CREATED",
+        targetPath:outputPath,baseSha256:null,role:"R1",authorityLayer:"P1",
+        unifiedDiff:"--- /dev/null\\n+++ b/"+outputPath+"\\n@@ -0,0 +1 @@\\n+historical output\\n",rationale:"existing admitted output"});
+      runStore.appendRunEvent(runtime,predecessor.id,{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:proposal.id});
+      runStore.appendRunEvent(runtime,predecessor.id,{tag:"ARTIFACT_PROPOSAL_DISPOSITIONED",
+        proposalEventId:proposal.id,disposition:"ADOPTED",adoptedArtifactRefId:artifact.id});
+      runStore.updateRun(runtime,predecessor.id,{status:"CANCELLED",endedAt:rt.nowIsoDateTime()});
+      fs.writeFileSync(path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN),"binding-id"),artifact.id);
+      const run = await coord.startStageRun(runtime,work.id,{mode:"INTERACTIVE",expectedTerminalRunId:predecessor.id});
       await Promise.all([...runtime.stageTurnTasks.values()]);
-      const request = coord.listRunEvents(runtime, run.id).find(
-        (event) => event.event.tag === "HUMAN_INPUT_REQUESTED"
-      );
-      if (!request || request.event.tag !== "HUMAN_INPUT_REQUESTED") {
-        throw new Error("missing durable request");
-      }
-      await coord.submitRunInput(
-        runtime,
-        run.id,
-        "Use the canonical authority.",
-        request.id,
-      );
-      await Promise.all(
-        [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
-      );
-      const finalRun = coord.getRun(runtime, run.id);
-      const events = coord.listRunEvents(runtime, run.id);
-      const unrelatedRun = runStore.insertRun(runtime, {
-        id: rt.newRunId(),
-        workItemId: created.id,
-        executionTaskId: null,
-        stage: "R1",
-        mode: "INTERACTIVE",
-        role: "STAGE",
-        triggerEventId: null,
-        status: "CANCELLED",
-        attempt: runStore.nextAttempt(runtime, created.id, "R1", null),
-        baselineCommit: finalRun.baselineCommit,
-        contextHash: finalRun.contextHash,
-        providerSessionId: null,
-        terminalClassification: null,
-        startedAt: rt.nowIsoDateTime(),
-        endedAt: rt.nowIsoDateTime(),
-      });
-      runStore.appendRunEvent(runtime, unrelatedRun.id, {
-        tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: unrelatedRun.contextHash,
-      });
-      const unrelatedProposal = runStore.appendRunEvent(runtime, unrelatedRun.id, {
-        tag: "ARTIFACT_PROPOSAL_CREATED",
-        targetPath: "docs/unrelated.md", baseSha256: null, role: "R1", authorityLayer: "P1",
-        unifiedDiff: "--- /dev/null\\n+++ b/docs/unrelated.md\\n@@ -0,0 +1 @@\\n+unrelated\\n",
-        rationale: "unrelated later adoption",
-      });
-      runStore.appendRunEvent(runtime, unrelatedRun.id, {
-        tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: unrelatedProposal.id,
-      });
-      await Bun.write(${JSON.stringify(repository)} + "/docs/unrelated.md", "unrelated");
-      const unrelatedArtifact = await authority.currentFileArtifact(
-        runtime, coord.getWorkItem(runtime, created.id), "docs/unrelated.md", "R1", "P1",
-      );
-      runStore.appendRunEvent(runtime, unrelatedRun.id, {
-        tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: unrelatedProposal.id,
-        disposition: "ADOPTED", adoptedArtifactRefId: unrelatedArtifact.id,
-      });
-      const retry = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      const request = coord.listRunEvents(runtime,run.id).find(event=>event.event.tag==="HUMAN_INPUT_REQUESTED");
+      if (!request) throw Error("missing exact request");
+      const input = await coord.submitRunInput(runtime,run.id,"Use the existing canonical authority.",request.id);
       await Promise.all([...runtime.stageTurnTasks.values()]);
-      const retryEvents = coord.listRunEvents(runtime, retry.id);
-      console.log(JSON.stringify({
-        status: finalRun.status,
-        retryStatus: coord.getRun(runtime, retry.id).status,
-        retryCompletions: retryEvents.filter((event) =>
-          event.event.tag === "STAGE_COMPLETED"
-        ).length,
-        retryProviderFailure: retryEvents.find((event) =>
-          event.event.tag === "PROVIDER_FAILED"
-        )?.event ?? null,
-        terminalClassification: finalRun.terminalClassification,
-        completions: events.filter((event) =>
-          event.event.tag === "STAGE_COMPLETED"
-        ).length,
-        providerFailure: events.find((event) =>
-          event.event.tag === "PROVIDER_FAILED"
-        )?.event ?? null,
-        workItem: coord.getWorkItem(runtime, created.id),
-      }));
+      const final = coord.getRun(runtime,run.id);
+      const events = coord.listRunEvents(runtime,run.id);
+      const conformance = events.find(event=>event.event.tag==="CONFORMANCE_PASSED");
+      const promptId = promptIds.openCodePromptId(run,input.id);
+      const priorPrompt = promptIds.openCodePromptId(run,events.find(event=>event.event.tag==="STAGE_STARTED").id);
+      const feedback = conformance ? runStore.readStageConformanceFeedback(runtime,final,conformance) : null;
+      const captured = conformance?.event.evidence.find(ref=>ref.relativePath==="provider/"+promptId+"/request.txt");
+      const requestText = captured ? runStore.readRequiredTextEvidence(runtime,run.id,captured) : "";
+      const bytesUnchanged = fs.readFileSync(path.join(repositoryRoot,outputPath),"utf8")===markdown;
+      console.log(JSON.stringify({status:final.status,classification:final.terminalClassification,stage:coord.getWorkItem(runtime,work.id).stage,
+        feedback:feedback?.map(event=>event.id),input:input.id,request:request.id,
+        rationale:events.find(event=>event.event.tag==="AGENT_MESSAGE_FINAL")?.event.text,
+        evidence:conformance?.event.evidence.map(ref=>ref.relativePath),promptId,priorPrompt,
+        completed:events.filter(event=>event.event.tag==="STAGE_COMPLETED").length,
+        proposals:events.filter(event=>event.event.tag==="ARTIFACT_PROPOSAL_CREATED").length,
+        requestText,bytesUnchanged,artifactId:artifact.id,output:conformance?.event.outputArtifactRefIds,
+        diagnostics:events.filter(event=>event.event.tag==="PROVIDER_FAILED"||event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")}));
       database.close();
-    `, providerEnvironment(binary, state)) as {
-      status: string;
-      retryStatus: string;
-      retryCompletions: number;
-      retryProviderFailure: { tag: string; detail: string } | null;
-      terminalClassification: string | null;
-      completions: number;
-      providerFailure: { tag: string; detail: string } | null;
-      workItem: { stage: string; status: string };
+    `, providerEnvironment(binary,state)) as {
+      status:string; classification:string|null; stage:string; feedback:string[]; input:string; request:string;
+      rationale:string; evidence:string[]; promptId:string; priorPrompt:string; completed:number; proposals:number;
+      requestText:string; bytesUnchanged:boolean; artifactId:string; output:string[]; diagnostics:unknown[];
     };
-
-    expect(output.status).toBe("FAILED");
-    expect(output.terminalClassification).toBe("PROVIDER_FAILURE");
-    expect(output.completions).toBe(0);
-    expect(output.retryStatus).toBe("FAILED");
-    expect(output.retryCompletions).toBe(0);
-    expect(output.retryProviderFailure?.detail).toContain(
-      "later adopted canonical authority proposal",
-    );
-    expect(output.providerFailure?.detail).toContain(
-      "later adopted canonical authority proposal",
-    );
-    expect(output.workItem).toMatchObject({ stage: "R1", status: "ACTIVE" });
+    expect(output.diagnostics).toEqual([]);
+    expect(output.status).toBe("COMPLETED");
+    expect(output.stage).toBe("R2");
+    expect(output.completed).toBe(1);
+    expect(output.proposals).toBe(0);
+    expect(output.output).toEqual([output.artifactId]);
+    expect(output.bytesUnchanged).toBe(true);
+    expect(output.rationale).toContain("no new write is required");
+    expect(output.feedback).toEqual(expect.arrayContaining([output.input,output.request]));
+    expect(output.evidence).toEqual(["request.txt","prepared.json","submitted.json","diagnostic.json"].map(
+      name=>"provider/"+output.promptId+"/"+name));
+    expect(output.evidence.every(ref=>!ref.includes(output.priorPrompt))).toBe(true);
+    expect(output.requestText.split("Use the existing canonical authority.")).toHaveLength(2);
+    expect(output.requestText).toContain(output.input);
+    expect(output.requestText).toContain(output.request);
+    expect(output.requestText).not.toContain("existing admitted output");
   });
 
   it("U2-P01-FEEDBACK-PROMPT", () => {
@@ -1633,7 +1594,7 @@ describe("daemon control plane", () => {
         markdown: original + "\\nDurable authority: superseding decision gamma. Retain historical decision beta.\\n",
       });
       const current = coord.getWorkItem(runtime, work.id);
-      const fresh = await coord.startStageRun(runtime, work.id, "INTERACTIVE");
+      const fresh = await coord.startStageRun(runtime, work.id, {mode:"INTERACTIVE",expectedTerminalRunId:failed.run.id});
       await Promise.all([...runtime.stageTurnTasks.values()]);
       const prompt = fs.readFileSync(path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN), "durable-history-prompt"), "utf8");
       const events = coord.listRunEvents(runtime, fresh.id);
@@ -1662,7 +1623,7 @@ describe("daemon control plane", () => {
     ]) expect(output.prompt).toContain(evidence);
     for (const excluded of [
       "ordinary information only", "ordinary evidence only", "unanswered question excluded",
-      "unrelated adoption rationale", output.artifactId,
+      "unrelated adoption rationale",
       "foreign-stage decision", "foreign-item decision",
     ]) expect(output.prompt).not.toContain(excluded);
   });

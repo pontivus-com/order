@@ -606,6 +606,41 @@ const isProviderTurnTrigger = (run: Run, event: RunEvent): boolean =>
       : (event.event.tag === "OBSERVATION_RECORDED" && event.event.title === "EXECUTION_CONTEXT_READY") ||
         event.event.tag === "GATE_PASSED" || event.event.tag === "GATE_FAILED");
 
+/** The explicit linked stage lineage, ordered from first admission to current Run. */
+export const stageContinuationChain = (
+  runtime: CoordinatorRuntime, current: Run, throughSequence?: number,
+): readonly Run[] => {
+  const byId = new Map(listRuns(runtime, current.workItemId)
+    .filter(run => run.role === "STAGE" && run.stage === current.stage)
+    .map(run => [run.id, run] as const));
+  if (current.role !== "STAGE" || current.executionTaskId !== null || !byId.has(current.id)) {
+    throw new TypeError("stage continuation requires the exact owning Run");
+  }
+  const seen = new Set<RunId>();
+  const chain: Run[] = [];
+  let cursor = current;
+  for (;;) {
+    if (seen.has(cursor.id)) throw new TypeError("cyclic stage feedback continuation");
+    seen.add(cursor.id);
+    chain.push(cursor);
+    const starts = listRunEvents(runtime, cursor.id).filter(event => event.event.tag === "STAGE_STARTED" &&
+      (cursor.id !== current.id || throughSequence === undefined || event.sequence <= throughSequence) &&
+      (cursor.endedAt === null || event.occurredAt <= cursor.endedAt));
+    const start = starts[0]?.event;
+    if (starts.length !== 1 || start?.tag !== "STAGE_STARTED" ||
+        start.stage !== cursor.stage || start.mode !== cursor.mode || start.contextHash !== cursor.contextHash) {
+      throw new TypeError("stage continuation requires one exact STAGE_STARTED");
+    }
+    if (start.continuedFromRunId === undefined) return chain.reverse();
+    const predecessor = byId.get(start.continuedFromRunId);
+    if (predecessor === undefined || predecessor.attempt >= cursor.attempt ||
+        predecessor.endedAt === null || predecessor.endedAt > cursor.startedAt) {
+      throw new TypeError("stage continuation has a foreign or unretired predecessor");
+    }
+    cursor = predecessor;
+  }
+};
+
 /** Exact committed feedback, shared by the productive prompt and R3 readback. */
 export const stageDecisionEvidence = (
   runtime: CoordinatorRuntime, current: Run, triggeringEventId: RunEventId,
@@ -632,29 +667,8 @@ export const stageDecisionEvidence = (
     return [run.id, listRunEvents(runtime, run.id).filter(event =>
       run.id === current.id ? event.sequence <= trigger.sequence : event.occurredAt <= run.endedAt!)] as const;
   }));
-  const chainFor = (run: Run): readonly RunId[] => {
-    const seen = new Set<RunId>();
-    const chain: RunId[] = [];
-    let cursor: Run = run;
-    for (;;) {
-      if (seen.has(cursor.id)) throw new TypeError("cyclic stage feedback continuation");
-      seen.add(cursor.id);
-      chain.push(cursor.id);
-      const starts = histories.get(cursor.id)!.filter(event => event.event.tag === "STAGE_STARTED");
-      const start = starts[0]?.event;
-      if (starts.length !== 1 || start?.tag !== "STAGE_STARTED" ||
-          start.stage !== cursor.stage || start.mode !== cursor.mode || start.contextHash !== cursor.contextHash) {
-        throw new TypeError("stage feedback requires one exact STAGE_STARTED");
-      }
-      if (start.continuedFromRunId === undefined) return chain.reverse();
-      const predecessor = byId.get(start.continuedFromRunId);
-      if (predecessor === undefined || predecessor.attempt >= cursor.attempt ||
-          predecessor.endedAt === null || predecessor.endedAt > cursor.startedAt) {
-        throw new TypeError("stage feedback continuation has a foreign or unretired predecessor");
-      }
-      cursor = predecessor;
-    }
-  };
+  const chainFor = (run: Run): readonly RunId[] =>
+    stageContinuationChain(runtime, run, run.id === current.id ? trigger.sequence : undefined).map(member => member.id);
   const chain = new Set(chainFor(current));
   const all = attempts.flatMap(run => histories.get(run.id)!);
   const causalHistory = all.filter(event => chain.has(event.runId));
@@ -1233,7 +1247,7 @@ export const readConfirmedProviderTurnEvidence = (
   };
   const productive = confirmed(productiveId, "PRODUCTIVE", prompt === null ? null : productiveRequestText(run.role, prompt), trigger.sequence);
   const repair = diagnostic.formatRepairAttempted
-    ? confirmed(repairId, "FORMAT_REPAIR", formatRepairPrompt(run.role), productive.sequence)
+    ? confirmed(repairId, "FORMAT_REPAIR", prompt === null ? null : formatRepairPrompt(run.role), productive.sequence)
     : null;
   if (repair === null && ["request.txt", "prepared.json", "submitted.json", "submission-unconfirmed.json"]
     .some(path => evidenceRefAtPath(runtime, run.id, "provider/" + repairId + "/" + path) !== null)) {
@@ -1250,6 +1264,7 @@ export const readStageConformanceFeedback = (
   if (conformance.runId !== run.id || conformance.event.tag !== "CONFORMANCE_PASSED") {
     throw new TypeError("upstream conformance does not identify the admitted Run");
   }
+  const admitted = conformance.event;
   const history = listRunEvents(runtime, run.id);
   const completion = history.find(event => event.event.tag === "STAGE_COMPLETED");
   if (completion === undefined || completion.sequence >= conformance.sequence) {
@@ -1267,18 +1282,23 @@ export const readStageConformanceFeedback = (
   if (prepared.version !== 2) return null;
   const binding = instructionBindingEvidenceForRun(runtime, run);
   if (binding === null) throw new TypeError("current upstream conformance lacks instruction binding");
-  const model = prepared.model === undefined || prepared.modelOrigin === undefined ? null :
-    {model:prepared.model,origin:prepared.modelOrigin};
+  const retained = readInstructionBindingRoot(runtime, run, null);
+  const method = retained.methods[0];
+  if (method === undefined || retained.methods.length !== 1 || method.role !== "STAGE" ||
+      method.stage !== run.stage || method.qa) {
+    throw new TypeError("upstream conformance has no exact retained STAGE method");
+  }
+  const model = resolveRetainedModelForRun(runtime, run, null, method);
   const proof = readConfirmedProviderTurnEvidence(runtime, run, null, trigger.id, binding, model, null);
   const capture = providerCaptureAtPath(runtime, run, history, "provider/" + promptId + "/diagnostic.json");
   if (capture.event.sequence >= completion.sequence ||
-      proof.some(ref => !conformance.event.evidence.some(link => canonicalJson(link) === canonicalJson(ref)))) {
+      proof.some(ref => !admitted.evidence.some(link => canonicalJson(link) === canonicalJson(ref)))) {
     throw new TypeError("upstream conformance lacks exact admitted turn evidence");
   }
   const [causal, durable] = stageDecisionEvidence(runtime, run, trigger.id);
   const requestText = readRequiredTextEvidence(runtime, run.id, prepared.request);
   if ((causal.length !== 0 || durable.length !== 0) &&
-      !requestText.includes(renderStageFeedbackEvidence(causal, durable))) {
+      requestText.split(renderStageFeedbackEvidence(causal, durable)).length !== 2) {
     throw new TypeError("upstream conformance request does not prove selected feedback");
   }
   const rationale = history.filter(event => event.sequence > capture.event.sequence &&

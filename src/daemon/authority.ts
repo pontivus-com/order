@@ -145,7 +145,7 @@ import {
   requireRepositorySourceAvailable,
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
-import { getRun, getRunEvent, listRunEvents, listRuns, readStageConformanceFeedback, renderRequiredQaEvidence, validatePayloadEvidence } from "./run.ts";
+import { getRun, getRunEvent, listRunEvents, listRuns, readStageConformanceFeedback, renderRequiredQaEvidence, stageContinuationChain, validatePayloadEvidence } from "./run.ts";
 import {
   currentWorkItemSource,
   requireSelectedRepositorySourcePaths,
@@ -1194,11 +1194,48 @@ const latestRunCandidateArtifacts = (
   return [];
 };
 
+/** R3 output is only the exact own-stage adoption from the selected linked
+ * attempt chain. A later matching snapshot is not that adoption. */
+export const linkedR3OutputArtifact = (
+  runtime: CoordinatorRuntime, workItem: WorkItem, run: Run,
+): ArtifactRef | null => {
+  if (run.workItemId !== workItem.id || run.stage !== "R3" || run.role !== "STAGE") {
+    throw new TypeError("R3 output selection has a foreign Run");
+  }
+  const chain = stageContinuationChain(runtime, run);
+  for (const member of [...chain].reverse()) {
+    const events = listRunEvents(runtime, member.id)
+      .filter(event => member.endedAt === null || event.occurredAt <= member.endedAt);
+    for (const event of [...events].reverse()) {
+      const disposition = event.event;
+      if (disposition.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+          disposition.disposition !== "ADOPTED" || disposition.adoptedArtifactRefId === null) continue;
+      const artifact = getArtifact(runtime, disposition.adoptedArtifactRefId);
+      if (artifact.workItemId !== workItem.id) throw new TypeError("R3 adopted artifact belongs to another WorkItem");
+      if (artifact.role !== "R3") continue;
+      const proposal = events.find(candidate => candidate.id === disposition.proposalEventId);
+      if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+          proposal.sequence >= event.sequence || proposal.event.role !== "R3" ||
+          proposal.event.targetPath !== artifact.repositoryPath) {
+        throw new TypeError("R3 adoption does not identify its exact proposed output");
+      }
+      return currentArtifactBytesMatch(workItem, artifact) ? artifact : null;
+    }
+  }
+  return null;
+};
+
 export const currentStageCompletionArtifacts = (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
   stage: PreSignoffStage,
 ): readonly ArtifactRef[] => {
+  if (stage === "R3") {
+    const active = listRuns(runtime, workItem.id).findLast(run => run.role === "STAGE" && run.stage === stage &&
+      (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"));
+    const artifact = active === undefined ? null : linkedR3OutputArtifact(runtime, workItem, active);
+    return artifact === null ? [] : [artifact];
+  }
   const candidates = latestRunCandidateArtifacts(
     runtime, workItem.id, stage, workItem.schemaId.endsWith("-v2") && stage !== "R3",
   );
@@ -1312,25 +1349,7 @@ const currentProducingStageArtifact = async (
   manifest: ProjectManifest,
   stage: PreSignoffStage,
 ): Promise<ArtifactRef | null> => {
-  if (stage === "R3") {
-    // A fresh independent R3 never imports a failed or historical R3 output.
-    // Only the active review's own adopted draft can seed its next turn.
-    const active = [...listRuns(runtime, workItem.id)].reverse().find((run) =>
-      run.role === "STAGE" && run.stage === "R3" &&
-      (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
-    );
-    if (active === undefined) return null;
-    const adopted = listRunEvents(runtime, active.id).findLast((event) =>
-      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-      event.event.disposition === "ADOPTED" &&
-      event.event.adoptedArtifactRefId !== null &&
-      getArtifact(runtime, event.event.adoptedArtifactRefId).role === "R3"
-    );
-    if (adopted?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
-        adopted.event.adoptedArtifactRefId === null) return null;
-    const candidate = getArtifact(runtime, adopted.event.adoptedArtifactRefId);
-    return persistedCurrentArtifactSnapshot(runtime, workItem, candidate);
-  }
+  if (stage === "R3") return currentStageCompletionArtifacts(runtime, workItem, stage)[0] ?? null;
 
   const expected = workItemDocumentPath(manifest.workItems.root, workItem.id, stage);
   const selected = deduplicateArtifacts([
@@ -1377,7 +1396,12 @@ export const resolveStageContextState = async (
       break;
     }
     priorOutputs.push(...conformance.outputs);
-    if (conformance.admission !== undefined) upstreamConformance.push(conformance.admission);
+    if (stage === "R3" && conformance.admission !== undefined) {
+      const run = getRun(runtime, conformance.admission.runId);
+      const event = listRunEvents(runtime, run.id).find(value => value.event.tag === "CONFORMANCE_PASSED");
+      if (event === undefined) throw new TypeError("upstream conformance event is unavailable");
+      upstreamConformance.push({...conformance.admission, feedback:readStageConformanceFeedback(runtime, run, event)});
+    }
   }
 
   const artifacts: ArtifactRef[] = [];
@@ -1499,7 +1523,7 @@ export const resolveStageConformanceState = async (
         contextHash: conformanceEvent.event.contextHash,
         outputArtifactRefIds: conformanceEvent.event.outputArtifactRefIds,
         evidence: conformanceEvent.event.evidence,
-        feedback: readStageConformanceFeedback(runtime, latestRun!, conformanceEvent),
+        feedback: null,
       }
     : undefined;
   // A bare CONFORMANCE_PASSED event is not admitted lifecycle authority.

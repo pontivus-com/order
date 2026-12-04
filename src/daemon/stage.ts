@@ -138,6 +138,7 @@ import {
   currentStageDraftArtifacts,
   getArtifact,
   getWorkItem,
+  linkedR3OutputArtifact,
   resolveCurrentStageAuthority,
   resolveStageContextState,
   staleAuthorityFailure,
@@ -1036,7 +1037,8 @@ export const runStageTurn = async (
     }
 
     const latestContext=await resolveStageContextState(runtime,workItem,runStage,false);
-    if(latestContext.staleStage!==null||latestContext.context.contextHash!==run.contextHash){
+    if(latestContext.staleStage!==null||latestContext.context.contextHash!==run.contextHash||
+        canonicalJson(latestContext.context.upstreamConformance ?? []) !== canonicalJson(context.upstreamConformance ?? [])){
       await stopActiveProvider(runtime,run.id);
       return failRunForProductiveInvocation(runtime,run.id,"PRECONDITION_FAILED",
         new TypeError("STAGE context changed before the productive prompt; retry after re-resolution"));
@@ -1056,13 +1058,14 @@ export const runStageTurn = async (
     );
     const binding = instructionBindingEvidenceForRun(runtime, run);
     if (binding === null) throw new TypeError("productive stage requires exact instruction binding");
+    const activeOwner = active;
     const assertOwner = (): void => {
       const current = getRun(runtime, run.id);
       const owner = getWorkItem(runtime, workItem.id);
       if (runtime.schedulerStopped || current.status !== "RUNNING" ||
           owner.stage !== runStage || owner.status !== "ACTIVE" ||
-          current.providerSessionId !== active.sessionId ||
-          runtime.activeProviders.get(run.id) !== active || runtime.activeProviderDrains.has(run.id)) {
+          current.providerSessionId !== activeOwner.sessionId ||
+          runtime.activeProviders.get(run.id) !== activeOwner || runtime.activeProviderDrains.has(run.id)) {
         throw new TypeError("stage transport owner retired");
       }
     };
@@ -1450,13 +1453,16 @@ const startStageRunUnlocked = async (
     ? readInstructionBindingRoot(runtime, predecessor, null)
     : null;
 
-  const observation = await resolveStageContextState(runtime,workItem,targetStage,false);
+  const producingOutput = targetStage === "R3"
+    ? linked && predecessor !== null ? linkedR3OutputArtifact(runtime, workItem, predecessor) : null
+    : undefined;
+  const observation = await resolveStageContextState(runtime,workItem,targetStage,false,producingOutput);
   if (observation.staleStage !== null)
     throw staleAuthorityFailure(observation.staleStage,"current upstream conformance is missing or stale");
   if (linked && predecessor !== null && activeRunStatuses.has(predecessor.status) &&
       await stageSessionMaterialIsCurrent(runtime,workItem,predecessor,observation.context))
     throw new TypeError("linked Continue requires invalid or unavailable session/material");
-  const contextState = await resolveStageContextState(runtime,workItem,targetStage);
+  const contextState = await resolveStageContextState(runtime,workItem,targetStage,true,producingOutput);
   if (contextState.staleStage !== null || contextState.context.contextHash !== observation.context.contextHash)
     throw new TypeError("stage authority changed during Start preparation");
   const context = contextState.context;
