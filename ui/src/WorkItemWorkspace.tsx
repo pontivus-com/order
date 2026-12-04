@@ -1860,7 +1860,7 @@ export const WorkItemWorkspace = ({
             {material.kind === "SOURCE_DOCUMENT" ? (
               <SourceDocumentMaterial
                 workItem={workItem}
-                readOnly={inspectedHistorical}
+                readOnly={selectedStep !== "IDEA"}
                 authoringLocked={activeRunOwnsAuthoring}
                 mutationsDisabled={documentMutationsDisabled}
                 authoringBlockedReason={authoringBlockedReason}
