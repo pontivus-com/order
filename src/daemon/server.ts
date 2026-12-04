@@ -68,7 +68,7 @@ import {
 import { closeOrderDatabase, openOrderDatabase } from "../shell/sqlite.ts";
 import { gitVersion } from "../shell/repository.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
-import { retainUnprovedProcessSettlement, requireRuntimeProcessSettlement, requireRepositorySourceAvailable } from "./runtime.ts";
+import { retainUnprovedInfrastructureFailure, retainUnprovedProcessSettlement, requireRuntimeProcessSettlement, requireRepositorySourceAvailable } from "./runtime.ts";
 import {
   adoptArtifactProposal,
   cancelRun,
@@ -1414,7 +1414,9 @@ export const startDaemonServer = (
         try {
           return await operation;
         } catch (error) {
-          retainUnprovedProcessSettlement(owner.current, error);
+          const infrastructureFailure = retainUnprovedInfrastructureFailure(owner.current, error);
+          if (infrastructureFailure !== null || owner.current.infrastructureFault !== null)
+            return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
           const failure = classifyHttpFailure(error);
           return errorResponse(
             failure.status,

@@ -5,6 +5,7 @@ import {
   bunEval,
   createFakeOpenCode,
   createRepository,
+  ensureFixtureDist,
   providerEnvironment,
   seedSignoffScript,
   tempDir,
@@ -82,6 +83,62 @@ describe("daemon control plane", () => {
     expect(output.refusedReplayUnchanged).toBe(true);
     expect(output.recovered).toBe(true);
     expect(output.reconciledWithoutReplay).toBe(true);
+  });
+
+  it("U2-P10-SETTLEMENT-HTTP-COMMIT", () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-commit-boundary-");
+    ensureFixtureDist();
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const settings = await import("./src/daemon/settings.ts");
+      const server = await import("./src/daemon/server.ts");
+      const root = ${JSON.stringify(repository)};
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
+        version:4,model:null,repositoryRoots:[root],referenceRoots:[],
+      });
+      const work = await coord.createWorkItem(runtime,{projectId:"fixture",schemaId:"change-v1",title:"Cancel commit",concernIds:["shell"]});
+      sql.promoteIdeaToR1(database,work.id);
+      const hash = rt.sha256Text("cancel commit fixture");
+      const run = runStore.insertRun(runtime,{id:rt.newRunId(),workItemId:work.id,executionTaskId:null,
+        stage:"R1",mode:"INTERACTIVE",role:"STAGE",triggerEventId:null,status:"RUNNING",attempt:1,
+        baselineCommit:await repo.resolveHeadCommit(root),contextHash:hash,providerSessionId:null,
+        terminalClassification:null,startedAt:rt.nowIsoDateTime(),endedAt:null});
+      runStore.appendRunEvent(runtime,run.id,{tag:"STAGE_STARTED",stage:"R1",mode:"INTERACTIVE",contextHash:hash});
+      const snapshot=()=>JSON.stringify({run:coord.getRun(runtime,run.id),events:coord.listRunEvents(runtime,run.id),work:coord.getWorkItem(runtime,work.id)});
+      const before=snapshot();
+      // A real deferred foreign-key violation rejects COMMIT after the actual
+      // Cancel callback returns. No manufactured exception or daemon bypass.
+      database.exec("CREATE TEMP TABLE commit_parent(id TEXT PRIMARY KEY); CREATE TEMP TABLE commit_child(id TEXT REFERENCES commit_parent(id) DEFERRABLE INITIALLY DEFERRED); CREATE TEMP TRIGGER refuse_cancel_commit AFTER UPDATE OF status ON runs WHEN NEW.status='CANCELLED' BEGIN INSERT INTO commit_child VALUES ('missing'); END;");
+      const probe=Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>new Response("probe")});
+      const port=probe.port; await probe.stop(true);
+      const token="a".repeat(64);
+      const http=server.startDaemonServer(settings.createCoordinatorRuntimeOwner(runtime),token,server.resolveDaemonBind("127.0.0.1:"+port));
+      try {
+        const minted=await fetch(http.bind.origin+"/api/auth/connect-token",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:"{}"});
+        const {token:connect}=await minted.json();
+        const connected=await fetch(http.bind.origin+"/connect?token="+connect,{redirect:"manual"});
+        const cookie=connected.headers.get("set-cookie").split(";")[0];
+        const cancel=()=>fetch(http.bind.origin+"/api/runs/"+run.id+"/cancel",{method:"POST",headers:{cookie,origin:http.bind.origin,"content-type":"application/json"},body:"{}"});
+        const first=await cancel();
+        const firstBody=await first.json();
+        const afterFailure={unchanged:snapshot()===before,latched:runtime.infrastructureFault!==null,stopped:runtime.schedulerStopped,
+          unproved:sql.transactionSettlementUnproved(runtime.infrastructureFault),inTransaction:database.inTransaction,
+          mutationReleased:runtime.operatorMutations.size===0};
+        database.exec("DROP TRIGGER refuse_cancel_commit");
+        const second=await cancel();
+        const secondBody=await second.json();
+        console.log(JSON.stringify({first:first.status,firstBody,afterFailure,second:second.status,secondBody,stillUnchanged:snapshot()===before}));
+      } finally { await http.stop(); database.close(); }
+    `);
+    expect(output).toMatchObject({first:500,firstBody:{code:"INTERNAL_ERROR"},
+      afterFailure:{unchanged:true,latched:true,stopped:true,unproved:true,inTransaction:false,mutationReleased:true},
+      second:500,secondBody:{code:"INTERNAL_ERROR"},stillUnchanged:true});
   });
 
   it("classifies canonical HTTP failures without leaking unexpected daemon detail", () => {

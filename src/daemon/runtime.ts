@@ -127,13 +127,16 @@ export const retainUnprovedProcessSettlement = (runtime: CoordinatorRuntime, err
 
 // A database or physical-settlement exception cannot be converted into a
 // task-local provider/precondition failure or release its drive reservation.
-export const rethrowUnprovedInfrastructureFailure = (runtime: CoordinatorRuntime, error: unknown): void => {
+export const retainUnprovedInfrastructureFailure = (runtime: CoordinatorRuntime, error: unknown): Error | null => {
   const seen = new Set<object>();
   const databaseFailure = (value: unknown): boolean => {
     if (typeof value !== "object" || value === null || seen.has(value)) return false;
     seen.add(value);
     if (transactionSettlementUnproved(value)) return true;
     if (transactionRollbackProved(value)) {
+      // Rollback does not establish the integrity of an unreadable database.
+      if ("code" in value && typeof value.code === "string" &&
+          /^SQLITE_(?:CORRUPT|NOTADB|IOERR|INTERNAL)(?:_|$)/.test(value.code)) return true;
       // A wrapper may retain a genuinely unproved inner effect as its cause.
       return (value instanceof AggregateError && value.errors.some(databaseFailure)) ||
         ("cause" in value && databaseFailure(value.cause));
@@ -143,7 +146,13 @@ export const rethrowUnprovedInfrastructureFailure = (runtime: CoordinatorRuntime
     if (value instanceof AggregateError && value.errors.some(databaseFailure)) return true;
     return "cause" in value && databaseFailure(value.cause);
   };
-  if (processSettlementUnproved(error) || databaseFailure(error)) throw latchRuntimeInfrastructureFault(runtime, error);
+  return processSettlementUnproved(error) || databaseFailure(error)
+    ? latchRuntimeInfrastructureFault(runtime, error) : null;
+};
+
+export const rethrowUnprovedInfrastructureFailure = (runtime: CoordinatorRuntime, error: unknown): void => {
+  const failure = retainUnprovedInfrastructureFailure(runtime, error);
+  if (failure !== null) throw failure;
 };
 
 export const requireRuntimeProcessSettlement = (runtime: CoordinatorRuntime): void => {
