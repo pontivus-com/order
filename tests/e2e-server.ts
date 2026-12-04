@@ -30,7 +30,7 @@ import {
 } from "../src/core/contracts.ts";
 import { canonicalApprovalPackageJson } from "../src/core/canonical.ts";
 import { candidateMembershipCanonicalJson } from "../src/core/lifecycle.ts";
-import { renderWorkItemSourceMarkdown } from "../src/core/work-item-source.ts";
+import { renderWorkItemSourceMarkdown, workItemDocumentPath } from "../src/core/work-item-source.ts";
 import { startOrderDaemon } from "../src/daemon/server.ts";
 import { createCoordinatorRuntime } from "../src/daemon/runtime.ts";
 import {
@@ -126,6 +126,7 @@ let runningDaemon: Awaited<ReturnType<typeof startOrderDaemon>> | undefined;
 let fixtureControl: ReturnType<typeof Bun.serve> | undefined;
 let stopping = false;
 let stateRootCustodyClaimed = false;
+let repositoryCreated = false;
 let daemonStartAttempted = false;
 
 const stop = async (exitCode?: number): Promise<void> => {
@@ -170,7 +171,7 @@ const stop = async (exitCode?: number): Promise<void> => {
   if (stateRootCustodyClaimed && failures.length === 0 &&
       (!daemonStartAttempted || daemonStopped) && process.env.PONTIVUS_ORDER_E2E_KEEP_STATE !== "1") {
     await attempt(() => rmSync(stateRoot, { recursive: true, force: true }));
-    await attempt(() => rmSync(repositoryRoot, { recursive: true, force: true }));
+    if (repositoryCreated) await attempt(() => rmSync(repositoryRoot, { recursive: true, force: true }));
   }
   if (failures.length > 0) {
     process.exitCode = 1;
@@ -189,24 +190,15 @@ process.once("SIGTERM", () => void stop());
 process.once("uncaughtException", stopOnException);
 process.once("unhandledRejection", stopOnException);
 
-mkdirSync(stateRoot, { recursive: true });
-const paths = statePaths(stateRoot);
-for (const path of [
-  paths.database,
-  `${paths.database}-wal`,
-  `${paths.database}-shm`,
-  paths.daemonToken,
-  paths.config,
-  paths.evidence,
-  paths.workspaces,
-]) {
-  rmSync(path, { recursive: true, force: true });
-}
+// Refuse a reused state root before touching any of its bytes. Every browser
+// invocation starts with exclusive private fixture ownership, not a reset.
+mkdirSync(stateRoot, { mode: 0o700 });
 claimStateRootCustody(stateRoot);
 stateRootCustodyClaimed = true;
 writeFileSync(join(stateRoot, "browser-addresses.json"), JSON.stringify({ baseURL, fixtureControlURL }, null, 2));
 
-rmSync(repositoryRoot, { recursive: true, force: true });
+mkdirSync(repositoryRoot, { mode: 0o700 });
+repositoryCreated = true;
 mkdirSync(join(repositoryRoot, "docs"), { recursive: true });
 mkdirSync(join(repositoryRoot, "src"), { recursive: true });
 
@@ -765,6 +757,103 @@ const workItem = (
   });
 };
 
+const seedConformance = async (
+  item: ReturnType<typeof workItem>,
+  stage: "R1" | "R2" | "DESIGN" | "PLAN" | "R3",
+  output: Awaited<ReturnType<typeof currentFileArtifact>>,
+  completion: StageCompletion,
+): Promise<void> => {
+  const context = await resolveStageContext(seedRuntime, item, stage);
+  const run = insertRun(seedRuntime, RunSchema.parse({
+    id: newRunId(),
+    workItemId: item.id,
+    executionTaskId: null,
+    stage,
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "COMPLETED",
+    attempt: nextAttempt(seedRuntime, item.id, stage, null),
+    baselineCommit,
+    contextHash: context.contextHash,
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: stamp,
+  }));
+  withTransaction(database, () => {
+    appendRunEvent(seedRuntime, run.id, {
+      tag: "STAGE_STARTED",
+      stage,
+      mode: "INTERACTIVE",
+      contextHash: context.contextHash,
+    });
+    for (const dependency of context.artifacts) {
+      if (dependency.id !== output.id) {
+        storeArtifactDependency(database, output.id, dependency.id);
+      }
+    }
+    appendRunEvent(seedRuntime, run.id, {
+      tag: "STAGE_COMPLETED",
+      completion,
+      artifactRefIds: [output.id],
+    });
+    appendRunEvent(seedRuntime, run.id, {
+      tag: "CONFORMANCE_PASSED",
+      stage,
+      outputArtifactRefIds: [output.id],
+      contextHash: context.contextHash,
+      evidence: [],
+    });
+  });
+};
+
+
+// This exact rendered editor case needs only its own four WorkItems and
+// committed lifecycle documents. Do not construct native QA, proposals,
+// candidate history or unrelated historical approval fixtures for it.
+if (process.env.PONTIVUS_ORDER_E2E_CASE === "long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths") {
+  const selectedItems = [
+    workItem("Long source editing workbench wide", "AWAITING_SIGNOFF", "ACTIVE", null),
+    workItem("Long lifecycle editing workbench wide", "AWAITING_SIGNOFF", "ACTIVE", null),
+    workItem("Long source editing workbench narrow", "AWAITING_SIGNOFF", "ACTIVE", null),
+    workItem("Long lifecycle editing workbench narrow", "AWAITING_SIGNOFF", "ACTIVE", null),
+  ];
+  const documents = [
+    { stage: "R1", layer: "P1", markdown: researchText, completion: { stage: "R1", outcome: "CONFIRMED" } },
+    { stage: "R2", layer: "P3", markdown: requirementsText, completion: { stage: "R2", outcome: "ACCEPTED" } },
+    { stage: "DESIGN", layer: "P6", markdown: designText, completion: { stage: "DESIGN", outcome: "ACCEPTED" } },
+    { stage: "PLAN", layer: "P7", markdown: planText, completion: { stage: "PLAN", outcome: "ACCEPTED" } },
+    { stage: "R3", layer: "P7", markdown: r3Text, completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" } },
+  ] as const;
+  for (const item of selectedItems) {
+    storeWorkItem(database, item);
+    for (const document of documents) {
+      writeFileSync(join(repositoryRoot, workItemDocumentPath(workItemsRoot, item.id, document.stage)), document.markdown);
+    }
+  }
+  git("add", workItemsRoot);
+  git("commit", "-q", "-m", "selected editor fixture documents");
+  baselineCommit = await resolveHeadCommit(repositoryRoot);
+  for (const item of selectedItems) {
+    for (const document of documents) {
+      const artifact = await currentFileArtifact(seedRuntime, item,
+        workItemDocumentPath(workItemsRoot, item.id, document.stage), document.stage, document.layer);
+      await seedConformance(item, document.stage, artifact, document.completion);
+    }
+  }
+  await closeOrderDatabase(stateRoot, database);
+  openedDatabase = undefined;
+  daemonStartAttempted = true;
+  runningDaemon = await startOrderDaemon({
+    ...process.env,
+    PONTIVUS_ORDER_STATE_ROOT: stateRoot,
+    PONTIVUS_ORDER_BIND: browserBind,
+  });
+  console.log(JSON.stringify({status: "ready", repositoryRoot, case: process.env.PONTIVUS_ORDER_E2E_CASE}));
+  await new Promise<never>(() => undefined);
+}
+
 const storePlanArtifacts = (
   workItemId: WorkItemId,
   planRepositoryPath = "docs/plan.md",
@@ -1023,57 +1112,6 @@ for (const [title, schemaId, path] of [
   storeWorkItem(database, item);
   await currentFileArtifact(seedRuntime, item, path, "PLAN", "P7");
 }
-
-const seedConformance = async (
-  item: ReturnType<typeof workItem>,
-  stage: "R1" | "R2" | "DESIGN" | "PLAN" | "R3",
-  output: Awaited<ReturnType<typeof currentFileArtifact>>,
-  completion: StageCompletion,
-): Promise<void> => {
-  const context = await resolveStageContext(seedRuntime, item, stage);
-  const run = insertRun(seedRuntime, RunSchema.parse({
-    id: newRunId(),
-    workItemId: item.id,
-    executionTaskId: null,
-    stage,
-    mode: "INTERACTIVE",
-    role: "STAGE",
-    triggerEventId: null,
-    status: "COMPLETED",
-    attempt: nextAttempt(seedRuntime, item.id, stage, null),
-    baselineCommit,
-    contextHash: context.contextHash,
-    providerSessionId: null,
-    terminalClassification: null,
-    startedAt: stamp,
-    endedAt: stamp,
-  }));
-  withTransaction(database, () => {
-    appendRunEvent(seedRuntime, run.id, {
-      tag: "STAGE_STARTED",
-      stage,
-      mode: "INTERACTIVE",
-      contextHash: context.contextHash,
-    });
-    for (const dependency of context.artifacts) {
-      if (dependency.id !== output.id) {
-        storeArtifactDependency(database, output.id, dependency.id);
-      }
-    }
-    appendRunEvent(seedRuntime, run.id, {
-      tag: "STAGE_COMPLETED",
-      completion,
-      artifactRefIds: [output.id],
-    });
-    appendRunEvent(seedRuntime, run.id, {
-      tag: "CONFORMANCE_PASSED",
-      stage,
-      outputArtifactRefIds: [output.id],
-      contextHash: context.contextHash,
-      evidence: [],
-    });
-  });
-};
 
 const seedLifecycle = async (
   item: ReturnType<typeof workItem>,
