@@ -160,13 +160,7 @@ describe("required certification report rejection", () => {
       "PV-QUALIFICATION",
     ]) {
       expect(scopeForCase(id)).toBe("matched-control");
-      expect(caseEvidenceFields[id]).toEqual([
-        "candidate",
-        "readiness",
-        "setupExit",
-        "ignoredStillExists",
-        "matchedControl",
-      ]);
+      expect(caseEvidenceFields[id]).toEqual(["matchedControl"]);
     }
     expect(caseEvidenceFields["F06-SELECT"]).toEqual([
       "candidate",

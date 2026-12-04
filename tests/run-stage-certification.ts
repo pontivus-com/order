@@ -50,7 +50,8 @@ import {
   command,
   packageCandidate,
   packageHistoricalCandidate,
-  packageQualificationCandidate,
+  packageQualificationArm,
+  qualificationArmsForCase,
   historicalSourceCommit,
 } from "./packaged-candidate.ts";
 import {
@@ -60,6 +61,7 @@ import {
 } from "./drive-scenario-contract.ts";
 import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
+import { captureCandidate, resolveHeadCommit } from "../src/shell/repository.ts";
 import { chromium } from "@playwright/test";
 import {
   consoleModel,
@@ -233,6 +235,86 @@ if (
   mode !== "--case"
 )
   throw new Error("Unknown certification mode");
+// Matched controls are dispatched before ordinary candidate packaging, daemon
+// setup or lifecycle execution. Each arm owns its actual packaged daemon.
+if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
+  const definitions = qualificationArmsForCase(caseId);
+  if (mode === "--case") {
+    const source = resolve(".");
+    const baseline = await resolveHeadCommit(source);
+    const before = await captureCandidate(source);
+    if (before.changedPaths.length !== 0)
+      throw new Error("matched control requires a frozen clean candidate");
+    const candidate = {
+      sourceCommit: baseline,
+      baseline,
+      patchSha256: before.patchSha256,
+      changedPaths: before.changedPaths,
+    };
+    const arms = [];
+    for (const definition of definitions) {
+      const { id, package: armPackage } = await packageQualificationArm(
+        join(root, "matched-package-" + definition.id), source, caseId, definition.id,
+      );
+      const armRoot = join(root, "matched-arm-" + id);
+      mkdirSync(armRoot, { mode: 0o700 });
+      const descriptor = join(armRoot, "candidate.json");
+      const expectedCandidate = {
+        app: armPackage.app,
+        sourceCommit: armPackage.sourceCommit,
+        baseline: armPackage.baseline,
+        patchSha256: armPackage.sourcePatchSha256,
+        changedPaths: armPackage.sourceChangedPaths,
+      };
+      writeFileSync(descriptor, JSON.stringify(expectedCandidate), { mode: 0o600 });
+      const child = Bun.spawn([
+        "bun", resolve("tests/run-stage-certification.ts"), armRoot,
+        "--matched-arm-child", caseId, id, descriptor,
+      ], { stdout: "pipe", stderr: "inherit" });
+      const deadline = setTimeout(() => child.kill("SIGKILL"), 480_000);
+      try {
+        const [output, exit] = await Promise.all([
+          new Response(child.stdout).text(), child.exited,
+        ]);
+        if (exit !== 0) throw new Error("matched arm " + id + " failed: " + output.trim());
+        const result = z.strictObject({
+          case: z.literal(caseId),
+          matchedArm: z.object({
+            id: z.literal(id),
+            candidate: candidateSchema,
+          }).passthrough(),
+        }).parse(JSON.parse(output.trim().split("\n").at(-1)!));
+        if (JSON.stringify(result.matchedArm.candidate) !== JSON.stringify(expectedCandidate))
+          throw new Error("matched arm executed package identity mismatch");
+        arms.push({ ...result.matchedArm, control: armPackage });
+      } finally {
+        clearTimeout(deadline);
+        if (child.exitCode === null) child.kill();
+        await child.exited;
+      }
+    }
+    const after = await captureCandidate(source);
+    const current = await resolveHeadCommit(source);
+    const candidateIsolation = {
+      sourceCommit: current,
+      baseline,
+      patchSha256: after.patchSha256,
+      changedPaths: after.changedPaths,
+    };
+    if (JSON.stringify(candidateIsolation) !== JSON.stringify(candidate))
+      throw new Error("frozen candidate changed during matched control execution");
+    console.log(JSON.stringify({
+      case: caseId,
+      matchedControl: { caseId, candidate, arms, candidateIsolation },
+    }));
+    process.exit(0);
+  }
+  if (mode !== "--matched-arm-child" || process.argv.length !== 7 ||
+      !definitions.some(definition => definition.id === matchedArmId))
+    throw new Error("Unknown or incomplete matched arm identity");
+} else if (mode === "--matched-arm-child") {
+  throw new Error("matched arm child requires a matched-control case");
+}
 const candidate =
   mode === "--matched-arm-child"
     ? candidateSchema.parse(
@@ -1711,110 +1793,6 @@ const patchFor = (path: string, text: string) =>
   "\n";
 try {
   try {
-    const matchedCaseIds = new Set([
-      "PV-CONTEXT",
-      "PV-METHODS",
-      "PV-CAPACITY",
-      "PV-QUALIFICATION",
-    ]);
-    if (mode === "--case" && caseId !== undefined && matchedCaseIds.has(caseId)) {
-      const controlSource = resolve(".");
-      assert(
-        command(controlSource, ["git", "status", "--porcelain"]) === "",
-        "matched control source is not the frozen packaged candidate",
-      );
-      const definitions =
-        caseId === "PV-CONTEXT"
-          ? ([
-              ["A1", "A1"],
-              ["S1", "S1"],
-            ] as const)
-          : caseId === "PV-METHODS"
-            ? ([
-                ["S1-prior", "S1"],
-                ["S1-enriched", "S1"],
-              ] as const)
-            : caseId === "PV-CAPACITY"
-              ? ([
-                  ["S1", "S1"],
-                  ["S4", "S4"],
-                ] as const)
-              : ([
-                  ["S4-prior", "S4"],
-                  ["S4-enriched", "S4"],
-                ] as const);
-      const packaged = [];
-      for (const [id, variant] of definitions) {
-        const packageRoot = join(root, "matched-package-" + id);
-        packaged.push({
-          id,
-          package: await packageQualificationCandidate(
-            packageRoot,
-            controlSource,
-            variant,
-          ),
-        });
-      }
-      const childResults = [];
-      for (const { id, package: armPackage } of packaged) {
-        const armRoot = join(root, "matched-arm-" + id);
-        mkdirSync(armRoot, { mode: 0o700 });
-        const descriptor = join(armRoot, "candidate.json");
-        writeFileSync(
-          descriptor,
-          JSON.stringify({
-            app: armPackage.app,
-            sourceCommit: armPackage.sourceCommit,
-            baseline: armPackage.baseline,
-            patchSha256: armPackage.sourcePatchSha256,
-            changedPaths: armPackage.sourceChangedPaths,
-          }),
-          { mode: 0o600 },
-        );
-        const child = Bun.spawn(
-          [
-            "bun",
-            resolve("tests/run-stage-certification.ts"),
-            armRoot,
-            "--matched-arm-child",
-            caseId,
-            id,
-            descriptor,
-          ],
-          { stdout: "pipe", stderr: "inherit" },
-        );
-        const [output, exit] = await Promise.all([
-          new Response(child.stdout).text(),
-          child.exited,
-        ]);
-        if (exit !== 0)
-          throw new Error(
-            "matched arm " + id + " failed: " + output.trim(),
-          );
-        const line = output.trim().split("\n").at(-1);
-        if (line === undefined) throw new Error("matched arm emitted no evidence");
-        childResults.push({ id, package: armPackage, result: JSON.parse(line) });
-      }
-      const arms = childResults.map(({ package: armPackage, result }) => ({
-        ...result.matchedArm,
-        control: armPackage,
-      }));
-      if (arms.some((arm) => arm === undefined))
-        throw new Error("matched arm omitted actual evidence");
-      throw new CaseScopeComplete({
-        candidate,
-        matchedControl: {
-          caseId,
-          arms,
-          scopedCorrectness: true,
-          candidateIsolation: {
-            sourceCommit: candidate.sourceCommit,
-            changedPaths: candidate.changedPaths,
-            unchanged: true,
-          },
-        },
-      });
-    }
     const anonymous = await request("GET", "/api/work-items");
     assert(
       anonymous.status === 401,
@@ -6121,13 +6099,7 @@ CREATE TABLE candidateReviewEvents (
           staleSubmit,
         } = executionEvidence);
       }
-      const matchedIds = new Set([
-        "PV-CONTEXT",
-        "PV-METHODS",
-        "PV-CAPACITY",
-        "PV-QUALIFICATION",
-      ]);
-      if (caseId !== undefined && matchedIds.has(caseId)) {
+      if (caseScope === "matched-control") {
         if (mode !== "--matched-arm-child" || matchedArmId === undefined)
           throw new Error("matched evidence must come from an isolated arm child");
         if (
@@ -6266,7 +6238,9 @@ CREATE TABLE candidateReviewEvents (
           return {
             id: matchedArmId,
             candidate,
-            control: undefined,
+            readiness,
+            setupExit,
+            ignoredStillExists: existsSync(join(target, ignored)),
             model,
             providerSessionId,
             method: hash(JSON.stringify(methods)),
@@ -6305,10 +6279,7 @@ CREATE TABLE candidateReviewEvents (
               (event) => event.event.tag === "CANDIDATE_STATE_RECORDED",
             ),
           ) ?? historyRows.at(-1)!;
-        throw new CaseScopeComplete({
-          candidate,
-          matchedArm: await armFor(row),
-        });
+        throw new CaseScopeComplete({ matchedArm: await armFor(row) });
       }
       const failureCases: Record<
         string,

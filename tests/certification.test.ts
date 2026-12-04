@@ -3775,13 +3775,7 @@ describe("case-local matched-control certification", () => {
     ]) {
       expect(scopeForCase(id), id).toBe("matched-control");
     }
-    expect(evidenceScopeFields["matched-control"]).toEqual([
-      "candidate",
-      "readiness",
-      "setupExit",
-      "ignoredStillExists",
-      "matchedControl",
-    ]);
+    expect(evidenceScopeFields["matched-control"]).toEqual(["matchedControl"]);
     expect(caseEvidenceFields["PV-CONTEXT"]).toEqual(
       evidenceScopeFields["matched-control"],
     );
@@ -3800,6 +3794,10 @@ describe("case-local matched-control certification", () => {
     expect(packaging).toContain(
       "qualification candidate/control identity is inconsistent",
     );
-    expect(packaging).toContain("rmSync(checkout,{recursive:true,force:true})");
+    expect(packaging).toMatch(/rmSync\(checkout,\s*\{\s*recursive:\s*true,\s*force:\s*true\s*\}\)/);
+    const harness = read("tests/run-stage-certification.ts");
+    expect(harness.indexOf('if (caseId !== undefined && scopeForCase(caseId) === "matched-control")')).toBeGreaterThan(-1);
+    expect(harness.indexOf('if (caseId !== undefined && scopeForCase(caseId) === "matched-control")')).toBeLessThan(harness.indexOf("const installed ="));
+    expect(harness).toContain("await packageQualificationArm(");
   });
 });

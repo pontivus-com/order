@@ -56,6 +56,7 @@ import {
   verifyStandaloneRequiredReport,
 } from "./required-report.ts";
 import { z } from "zod";
+import { qualificationArmsForCase } from "./packaged-candidate.ts";
 import {
   ArtifactRefSchema,
   ExecutionTaskSchema,
@@ -450,6 +451,9 @@ const matchedArmSchema = z.strictObject({
   id: z.string().min(1),
   candidate: candidatePackageIdentitySchema,
   control: qualificationPackageSchema,
+  readiness: InstallationReadinessSchema,
+  setupExit: z.literal(0),
+  ignoredStillExists: z.literal(true),
   model: OpenCodeModelRefSchema,
   providerSessionId: z.string().min(1),
   method: z.string().min(1),
@@ -492,14 +496,9 @@ const matchedControlEvidenceSchema = z.strictObject({
     "PV-CAPACITY",
     "PV-QUALIFICATION",
   ]),
-  candidate: candidatePackageIdentitySchema,
+  candidate: candidatePackageIdentitySchema.omit({ app: true }),
   arms: z.array(matchedArmSchema).length(2),
-  scopedCorrectness: z.boolean(),
-  candidateIsolation: z.strictObject({
-    sourceCommit: z.string().regex(/^[0-9a-f]{40}$/),
-    changedPaths: z.array(z.string()),
-    unchanged: z.boolean(),
-  }),
+  candidateIsolation: candidatePackageIdentitySchema.omit({ app: true }),
 });
 const ignoredMarker = "ORDER_IGNORED_BYTES_8E1FCA";
 const nearbyMarker = "ORDER_EXTERNAL_INSTRUCTION_6A840D";
@@ -1159,7 +1158,6 @@ const stageEvidenceSchema = z
     modelEvidenceProof: modelEvidenceProofSchema.optional(),
     modelReadinessProof: modelReadinessProofSchema.optional(),
     modelConcurrencyProof: modelConcurrencyProofSchema.optional(),
-    matchedControl: matchedControlEvidenceSchema.optional(),
   })
   .strict();
 type StageEvidence = z.infer<typeof stageEvidenceSchema>;
@@ -1187,10 +1185,10 @@ const validateCandidateIdentity = (raw: unknown) => {
     );
   return candidate;
 };
-const stageCertification = (
+const stageScenarioOutput = (
   caseId: string,
   includeDisconnect = false,
-): StageEvidence => {
+): Record<string, unknown> => {
   const root = mkdtempSync(
     join(tmpdir(), "order-productive-stage-" + caseId + "-"),
   );
@@ -1211,7 +1209,13 @@ const stageCertification = (
     throw new Error(
       child.stderr || String(child.error ?? child.signal ?? child.status),
     );
-  const raw = JSON.parse(child.stdout.trim().split("\n").at(-1)!);
+  return z.record(z.string(), z.unknown()).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
+};
+const stageCertification = (
+  caseId: string,
+  includeDisconnect = false,
+): StageEvidence => {
+  const raw = stageScenarioOutput(caseId, includeDisconnect);
   // Strict, case-local validation: only the fields causally required by this
   // identity are admitted. The full-scope assertion still requires every
   // field, and only the rendered-UI cases consume browser evidence.
@@ -1258,33 +1262,16 @@ const stageCertification = (
 // taken from the exact test name, so no cached or omnibus evidence is shared.
 const stageEvidence = () => stageCertification(caseIdentity());
 const matchedControlEvidence = (id: string) => {
-  const raw = (stageEvidence() as StageEvidence & { matchedControl?: unknown })
-    .matchedControl;
-  expect(
-    raw,
-    id + " producer must emit matched-control evidence",
-  ).toBeDefined();
-  const proof = matchedControlEvidenceSchema.parse(raw);
+  expect(caseIdentity()).toBe(id);
+  expect(stageFieldsForCase(id, scopeForCase(id))).toEqual(["matchedControl"]);
+  const proof = z.strictObject({
+    case: z.literal(id),
+    matchedControl: matchedControlEvidenceSchema,
+  }).parse(stageScenarioOutput(id)).matchedControl;
   expect(proof.caseId).toBe(id);
-  const expectedArms = {
-    "PV-CONTEXT": [
-      { id: "A1", variant: "A1" },
-      { id: "S1", variant: "S1" },
-    ],
-    "PV-METHODS": [
-      { id: "S1-prior", variant: "S1" },
-      { id: "S1-enriched", variant: "S1" },
-    ],
-    "PV-CAPACITY": [
-      { id: "S1", variant: "S1" },
-      { id: "S4", variant: "S4" },
-    ],
-    "PV-QUALIFICATION": [
-      { id: "S4-prior", variant: "S4" },
-      { id: "S4-enriched", variant: "S4" },
-    ],
-  }[id as "PV-CONTEXT" | "PV-METHODS" | "PV-CAPACITY" | "PV-QUALIFICATION"];
-  expect(expectedArms).toBeDefined();
+  const expectedArms = qualificationArmsForCase(id);
+  expect(proof.candidate.changedPaths).toEqual([]);
+  expect(proof.candidate.sourceCommit).toBe(proof.candidate.baseline);
   expect(proof.arms.map((arm) => arm.id).sort()).toEqual(
     expectedArms!.map((arm) => arm.id).sort(),
   );
@@ -1293,8 +1280,10 @@ const matchedControlEvidence = (id: string) => {
   for (const arm of proof.arms) {
     const expectedArm = expectedArms!.find((value) => value.id === arm.id)!;
     validateCandidateIdentity(arm.candidate);
-    expect(arm.candidate.app).toBe(proof.candidate.app);
-    expect(arm.candidate.sourceCommit).toBe(proof.candidate.sourceCommit);
+    expect(arm.candidate.app).toBe(arm.control.app);
+    expect(arm.candidate.sourceCommit).toBe(arm.control.sourceCommit);
+    expect(arm.candidate.patchSha256).toBe(proof.candidate.patchSha256);
+    expect(arm.readiness.ready).toBe(true);
     expect(arm.candidate.baseline).toBe(proof.candidate.baseline);
     expect(arm.candidate.changedPaths).toEqual(proof.candidate.changedPaths);
     expect(arm.control.baseline).toBe(proof.candidate.baseline);
@@ -1437,15 +1426,7 @@ const matchedControlEvidence = (id: string) => {
       [...arm.control.variantChangedPaths].sort(),
     );
   }
-  expect(proof.candidateIsolation.sourceCommit).toBe(
-    proof.candidate.sourceCommit,
-  );
-  expect(proof.candidateIsolation.changedPaths).toEqual(
-    proof.candidate.changedPaths,
-  );
-  expect(new Set(proof.candidateIsolation.changedPaths).size).toBe(
-    proof.candidateIsolation.changedPaths.length,
-  );
+  expect(proof.candidateIsolation).toEqual(proof.candidate);
   expect(proof.arms[0]!.control.app).not.toBe(proof.arms[1]!.control.app);
   expect(proof.arms[0]!.control.archive).not.toBe(
     proof.arms[1]!.control.archive,

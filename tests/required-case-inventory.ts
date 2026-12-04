@@ -234,7 +234,7 @@ export const evidenceScopeFields: Readonly<
     "modelReadinessProof",
     "modelConcurrencyProof",
   ],
-  "matched-control": [...baseEvidenceFields, "matchedControl"],
+  "matched-control": ["matchedControl"],
   full: [
     ...activeEvidenceFields,
     "providerFailures",
@@ -256,15 +256,15 @@ export const caseEvidenceFields: Readonly<Record<string, readonly string[]>> = {
   "F06-EVIDENCE": [...baseEvidenceFields, "modelEvidenceProof"],
   "F06-READONLY": [...baseEvidenceFields, "modelReadinessProof"],
   "F06-CONCURRENT": [...baseEvidenceFields, "modelConcurrencyProof"],
-  "PV-CONTEXT": [...baseEvidenceFields, "matchedControl"],
-  "PV-METHODS": [...baseEvidenceFields, "matchedControl"],
-  "PV-CAPACITY": [...baseEvidenceFields, "matchedControl"],
-  "PV-QUALIFICATION": [...baseEvidenceFields, "matchedControl"],
+  "PV-CONTEXT": evidenceScopeFields["matched-control"],
+  "PV-METHODS": evidenceScopeFields["matched-control"],
+  "PV-CAPACITY": evidenceScopeFields["matched-control"],
+  "PV-QUALIFICATION": evidenceScopeFields["matched-control"],
 };
 for (const [id, fields] of Object.entries(caseEvidenceFields)) {
   if (
     new Set(fields).size !== fields.length ||
-    fields.length !== baseEvidenceFields.length + 1
+    fields.length !== (scopeForCase(id) === "matched-control" ? 1 : baseEvidenceFields.length + 1)
   ) {
     throw new Error("Invalid case-local evidence declaration: " + id);
   }
