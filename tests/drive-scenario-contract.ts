@@ -55,6 +55,78 @@ export const driveSessionReadbackSchema = z.strictObject({
   lineage: driveLineageSchema,
 });
 export type DriveSessionReadback = z.infer<typeof driveSessionReadbackSchema>;
+
+// Drive owns received-request observations; the packaged daemon separately
+// owns persisted Runs and prepared/submitted records.
+export const drivePromptObservationSchema = z.object({
+  kind: z.literal("request"),
+  requestId: z.string().min(1),
+  index: z.number().int().nonnegative(),
+  receivedModel: driveModelSchema,
+  promptSha256: Sha256Schema,
+  contextSha256: Sha256Schema,
+  requestStartedAt: z.string().datetime({ offset: true }),
+  requestSettledAt: z.string().datetime({ offset: true }),
+});
+export const selectDrivePromptObservation = (
+  observations: readonly unknown[], expectedSha256: string, expectedModel: DriveModel,
+) => {
+  const candidates = observations.flatMap(raw => {
+    const row = drivePromptObservationSchema.safeParse(raw);
+    return row.success && row.data.index === 0 &&
+      row.data.promptSha256 === expectedSha256 ? [row.data] : [];
+  });
+  if (candidates.length !== 1)
+    throw new Error("Missing or ambiguous independently observed initial provider request");
+  const observed = candidates[0]!;
+  if (observed.receivedModel.providerID !== expectedModel.providerID ||
+      observed.receivedModel.id !== expectedModel.id ||
+      Date.parse(observed.requestSettledAt) < Date.parse(observed.requestStartedAt))
+    throw new Error("Observed provider request model or interval does not match");
+  return observed;
+};
+
+export const executionIntervalSchema = z.strictObject({
+  runId: RunIdSchema,
+  workItemId: WorkItemIdSchema,
+  taskId: ExecutionTaskIdSchema,
+  providerSessionId: z.string().min(1),
+  startedAt: z.string().datetime({ offset: true }),
+  endedAt: z.string().datetime({ offset: true }),
+});
+export type ExecutionInterval = z.infer<typeof executionIntervalSchema>;
+
+// Measure half-open observed intervals, never historical task cardinality.
+// Successive roles for one task cannot multiply the task count.
+export const peakObservedExecutionTasks = (intervals: readonly ExecutionInterval[]): number => {
+  const seenRuns = new Set<string>();
+  const owners = new Map<string, string>();
+  const parsed = intervals.map(row => {
+    const interval = executionIntervalSchema.parse(row);
+    const start = Date.parse(interval.startedAt), end = Date.parse(interval.endedAt);
+    if (seenRuns.has(interval.runId) || end < start ||
+        (owners.has(interval.taskId) && owners.get(interval.taskId) !== interval.workItemId))
+      throw new Error("Invalid or conflicting execution interval");
+    seenRuns.add(interval.runId);
+    owners.set(interval.taskId, interval.workItemId);
+    return { taskId: interval.taskId, start, end };
+  });
+  return parsed.reduce((peak, candidate) => Math.max(peak,
+    new Set(parsed.filter(row => row.start <= candidate.start && candidate.start < row.end)
+      .map(row => row.taskId)).size), 0);
+};
+export const requireMatchedCapacityWorkload = (intervals: readonly ExecutionInterval[]): number => {
+  const peak = peakObservedExecutionTasks(intervals);
+  const owners = new Map<string, Set<string>>();
+  for (const row of intervals) {
+    const tasks = owners.get(row.workItemId) ?? new Set<string>();
+    tasks.add(row.taskId);
+    owners.set(row.workItemId, tasks);
+  }
+  if (owners.size !== 2 || [...owners.values()].some(tasks => tasks.size !== 2))
+    throw new Error("Matched capacity requires two signed tasks in each of two WorkItems");
+  return peak;
+};
 const stepSchema = z.strictObject({
   tool: z.enum(["read","glob","grep","edit"]),
   input: z.record(z.string(),z.unknown()),

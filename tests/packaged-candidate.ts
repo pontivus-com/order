@@ -72,8 +72,8 @@ const qualificationArmDefinitions: Readonly<
     { caseId: "PV-CONTEXT", id: "S1", variant: "S1" },
   ],
   "PV-METHODS": [
-    { caseId: "PV-METHODS", id: "S1-prior", variant: "S1" },
-    { caseId: "PV-METHODS", id: "S1-enriched", variant: "S1" },
+    { caseId: "PV-METHODS", id: "S1-broad", variant: "S1" },
+    { caseId: "PV-METHODS", id: "S1-selected", variant: "S1" },
   ],
   "PV-CAPACITY": [
     { caseId: "PV-CAPACITY", id: "S1", variant: "S1" },

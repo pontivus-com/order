@@ -17,7 +17,9 @@ import {
   evidenceScopeFields,
   scopeForCase,
 } from "./required-case-inventory.ts";
-import { qualificationVariants } from "./packaged-candidate.ts";
+import { qualificationVariants, qualificationArmsForCase } from "./packaged-candidate.ts";
+import { peakObservedExecutionTasks, requireMatchedCapacityWorkload, selectDrivePromptObservation,
+  type ExecutionInterval } from "./drive-scenario-contract.ts";
 
 const root = process.cwd();
 const read = (path: string): string => readFileSync(join(root, path), "utf8");
@@ -3766,6 +3768,45 @@ describe("public release delivery certification", () => {
 });
 
 describe("case-local matched-control certification", () => {
+  it("distinguishes actual task overlap from historical cardinality and requires both WorkItems", () => {
+    const uuid = (n: number) => "00000000-0000-4000-8000-" + n.toString().padStart(12, "0");
+    const at = (second: number) => new Date(Date.UTC(2026, 11, 4, 0, 0, second)).toISOString();
+    const interval = (n: number, start: number, end: number): ExecutionInterval => ({
+      runId: "run_" + uuid(n),
+      taskId: "task_" + uuid(n),
+      workItemId: "work_" + uuid(n < 3 ? 1 : 2),
+      providerSessionId: "session-" + n,
+      startedAt: at(start), endedAt: at(end),
+    });
+    const serial = [interval(1, 0, 1), interval(2, 1, 2), interval(3, 2, 3), interval(4, 3, 4)];
+    const overlapping = [interval(1, 0, 4), interval(2, 1, 4), interval(3, 2, 4), interval(4, 3, 4)];
+    expect(requireMatchedCapacityWorkload(serial)).toBe(1);
+    expect(requireMatchedCapacityWorkload(overlapping)).toBe(4);
+    expect(peakObservedExecutionTasks([serial[0]!, { ...serial[0]!, runId: "run_" + uuid(5) }])).toBe(1);
+    expect(() => requireMatchedCapacityWorkload(serial.slice(0, 2))).toThrow(/two signed tasks/);
+    expect(() => peakObservedExecutionTasks([serial[0]!, serial[0]!])).toThrow(/conflicting/);
+    expect(() => peakObservedExecutionTasks([interval(1, 2, 1)])).toThrow(/conflicting/);
+  });
+  it("requires a unique independently received prompt and model", () => {
+    const model = { providerID: "simulation", id: "order-sim-model" };
+    const sha = "sha256:" + "a".repeat(64);
+    const observed = { kind: "request", requestId: "request-1", index: 0, receivedModel: model,
+      promptSha256: sha, contextSha256: "sha256:" + "b".repeat(64),
+      requestStartedAt: "2026-12-04T00:00:00.000Z", requestSettledAt: "2026-12-04T00:00:01.000Z" };
+    expect(selectDrivePromptObservation([observed], sha, model)).toEqual(observed);
+    expect(() => selectDrivePromptObservation([], sha, model)).toThrow(/Missing or ambiguous/);
+    expect(() => selectDrivePromptObservation([observed, observed], sha, model)).toThrow(/Missing or ambiguous/);
+    expect(() => selectDrivePromptObservation([{ ...observed, index: 1 }], sha, model)).toThrow(/Missing or ambiguous/);
+    expect(() => selectDrivePromptObservation([observed], "sha256:" + "c".repeat(64), model)).toThrow(/Missing or ambiguous/);
+    expect(() => selectDrivePromptObservation([observed], sha, { ...model, id: "other" })).toThrow(/model or interval/);
+    expect(() => selectDrivePromptObservation([{ ...observed, requestSettledAt: "2026-12-03T23:59:59.000Z" }], sha, model)).toThrow(/model or interval/);
+  });
+  it("keeps the broad-method and prior-enriched qualification arms distinct", () => {
+    expect(qualificationArmsForCase("PV-METHODS").map(arm => [arm.id, arm.variant]))
+      .toEqual([["S1-broad", "S1"], ["S1-selected", "S1"]]);
+    expect(qualificationArmsForCase("PV-QUALIFICATION").map(arm => [arm.id, arm.variant]))
+      .toEqual([["S4-prior", "S4"], ["S4-enriched", "S4"]]);
+  });
   it("dispatches matched controls without admitting the omnibus lifecycle scope", () => {
     for (const id of [
       "PV-CONTEXT",

@@ -27,6 +27,10 @@ import {
   ProviderDiagnosticRecordSchema,
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
+  AgentInstructionsConfigSchema,
+  InstructionBindingSchema,
+  Sha256Schema,
+  type AgentInstructionsConfig,
   ConnectedRepositoryStateSchema,
   OrderConfigStateSchema,
   OpenCodeModelRefSchema,
@@ -57,11 +61,17 @@ import {
 import {
   driveScenarioSchema,
   driveLineageFromRun,
+  executionIntervalSchema,
+  peakObservedExecutionTasks,
+  requireMatchedCapacityWorkload,
+  selectDrivePromptObservation,
   type DriveScenario,
 } from "./drive-scenario-contract.ts";
 import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
 import { captureCandidate, resolveHeadCommit } from "../src/shell/repository.ts";
+import { renderInstructionMethod, resolveInstructionMethod } from "../src/core/agent-instructions.ts";
+import { canonicalJson } from "../src/core/canonical.ts";
 import { chromium } from "@playwright/test";
 import {
   consoleModel,
@@ -388,7 +398,7 @@ for (const path of [
 // empty ledger created here would make every non-queued productive launch (the
 // stall/disconnect fault cases included) fail before Drive can attach. It is
 // created inside the execution scope, immediately before the queued launches.
-const project = "productive-adopter";
+const project = mode === "--matched-arm-child" ? "order" : "productive-adopter";
 const sourceMarker = "CERTIFICATION_ADOPTER_ROOT_AUTHORITY";
 const productMarker = "CERTIFICATION_ADOPTER_PRODUCT_REQUIREMENT";
 const dependencyMarker = "CERTIFICATION_IGNORED_RECHARTS_INSTRUCTIONS";
@@ -1952,6 +1962,65 @@ try {
         browserReady: browserReadiness.ready,
       },
     });
+    // Matched comparisons change Settings before the first productive chain.
+    let matchedSelectedConfig: AgentInstructionsConfig | undefined;
+    let matchedEffectiveConfig: AgentInstructionsConfig | undefined;
+    let matchedConfigurationSha256: string | undefined;
+    if (mode === "--matched-arm-child") {
+      const current = z.object({
+        configuration: AgentInstructionsConfigSchema,
+        sha256: Sha256Schema,
+      }).passthrough().parse(await json("GET", "/api/settings/agent-instructions"));
+      const resource = "resources/agent-instructions.json";
+      const readResource = (revision: string, expectedBlob: string) => {
+        assert(command(resolve("."), ["git", "rev-parse", revision + ":" + resource]) === expectedBlob,
+          "matched method resource identity changed");
+        return AgentInstructionsConfigSchema.parse(JSON.parse(
+          command(resolve("."), ["git", "show", revision + ":" + resource])));
+      };
+      const selected = readResource("HEAD", "d20310b2ef077f9a6efcde64b515252051200bad");
+      matchedSelectedConfig = AgentInstructionsConfigSchema.parse({
+        ...selected,
+        ...(current.configuration.modelSelection === undefined ? {} :
+          { modelSelection: current.configuration.modelSelection }),
+      });
+      let desired = matchedSelectedConfig;
+      if (matchedArmId === "S1-broad") {
+        const assignments = desired.assignments.map(assignment => {
+          if (assignment.kind !== "CHANGE") return assignment;
+          const applicable = new Set([...assignment.required, ...assignment.conditional
+            .filter(selector => selector.projectId === project && selector.concernId === "shell")
+            .map(selector => selector.skillId)]);
+          const extras = assignment.conditional
+            .filter(selector => selector.projectId === project && !applicable.has(selector.skillId))
+            .map(selector => selector.skillId);
+          return { ...assignment, required: [...new Set([...assignment.required, ...extras])] };
+        });
+        desired = AgentInstructionsConfigSchema.parse({ ...desired, assignments });
+        assert(canonicalJson(desired.assignments) !== canonicalJson(matchedSelectedConfig.assignments),
+          "broad method control did not add any nonapplicable declared skill");
+      } else if (matchedArmId === "S4-prior") {
+        const prior = readResource("d9e192d559ccf2859e873d040fb1bd91444976c0",
+          "4bbbf703e96c540b687341248204d7bef8a19a5e");
+        desired = AgentInstructionsConfigSchema.parse({
+          ...prior,
+          ...(current.configuration.modelSelection === undefined ? {} :
+            { modelSelection: current.configuration.modelSelection }),
+        });
+      }
+      if (canonicalJson(current.configuration) !== canonicalJson(desired)) {
+        const saved = await request("PUT", "/api/settings/agent-instructions", {
+          configuration: desired, expectedSha256: current.sha256,
+        });
+        assert(saved.status === 200, "matched Settings Save failed: " + await saved.text());
+      }
+      const readback = z.object({ configuration: AgentInstructionsConfigSchema, sha256: Sha256Schema })
+        .passthrough().parse(await json("GET", "/api/settings/agent-instructions"));
+      assert(canonicalJson(readback.configuration) === canonicalJson(desired),
+        "matched method configuration was not retained exactly");
+      matchedEffectiveConfig = readback.configuration;
+      matchedConfigurationSha256 = readback.sha256;
+    }
     // F06 (D06): each identity owns one bounded, case-local Settings/Run/provider
     // journey. The producer reads the exact packaged daemon's persisted evidence;
     // it never manufactures a binding, session, request hash or model tuple.
@@ -5645,62 +5714,6 @@ CREATE TABLE candidateReviewEvents (
             },
             true,
           );
-        if (
-          mode === "--matched-arm-child" &&
-          (matchedArmId?.endsWith("-enriched") ?? false)
-        ) {
-          const current = z
-            .object({
-              configuration: z.record(z.string(), z.unknown()),
-              sha256: z.string(),
-            })
-            .passthrough()
-            .parse(await json("GET", "/api/settings/agent-instructions"));
-          const assignments = z
-            .array(z.record(z.string(), z.unknown()))
-            .parse(current.configuration.assignments);
-          const enriched = assignments.map((assignment) => {
-            if (
-              assignment.kind !== "CHANGE" ||
-              assignment.stage !== "R1" ||
-              assignment.role !== "STAGE" ||
-              assignment.qa !== false
-            )
-              return assignment;
-            const conditional = z
-              .array(z.record(z.string(), z.unknown()))
-              .parse(assignment.conditional);
-            if (
-              conditional.some(
-                (selector) =>
-                  selector.skillId === "backend" &&
-                  selector.projectId === project &&
-                  selector.concernId === "shell",
-              )
-            )
-              return assignment;
-            return {
-              ...assignment,
-              conditional: [
-                ...conditional,
-                { skillId: "backend", projectId: project, concernId: "shell" },
-              ],
-            };
-          });
-          const saved = await request("PUT", "/api/settings/agent-instructions", {
-            configuration: { ...current.configuration, assignments: enriched },
-            expectedSha256: current.sha256,
-          });
-          assert(
-            saved.status === 200,
-            "matched enriched Settings Save failed: " + (await saved.text()),
-          );
-          const readback = z
-            .object({ sha256: z.string() })
-            .passthrough()
-            .parse(await json("GET", "/api/settings/agent-instructions"));
-          assert(readback.sha256 !== current.sha256, "matched Settings Save was not retained");
-        }
         const builder = executionCase(
           "BUILDER",
           [readValue(1), edit(1, 2)],
@@ -6176,41 +6189,76 @@ CREATE TABLE candidateReviewEvents (
             throw new Error(
               "matched Run lacks persisted provider/binding evidence",
             );
-          const prepared = await readEvidenceRef(row.run, preparedRef);
-          const submitted = await readEvidenceRef(row.run, submittedRef);
-          const binding = await readEvidenceRef(row.run, bindingRef);
-          const model = OpenCodeModelRefSchema.parse(
-            prepared.admittedModel ?? prepared.model,
-          );
-          const providerSessionId = String(prepared.providerSessionId);
-          const request = EvidenceRefSchema.parse(prepared.request);
-          const methods = z
-            .array(z.record(z.string(), z.unknown()))
-            .parse(binding.methods);
-          const methodRefs = methods.map((method) => hash(JSON.stringify(method)));
-          const authorityRefs = [
-            ...new Set([...task.authorityRefs, ...task.acceptanceRefs]),
-          ];
+          const prepared = ProviderPreparedRequestSchema.parse(await readEvidenceRef(row.run, preparedRef));
+          const submitted = ProviderSubmissionSchema.parse(await readEvidenceRef(row.run, submittedRef));
+          const binding = InstructionBindingSchema.parse(await readEvidenceRef(row.run, bindingRef));
+          assert(prepared.version === 2 && prepared.kind === "PRODUCTIVE" &&
+            prepared.runId === row.run.id && prepared.rootRunId === binding.runId &&
+            prepared.bindingSha256 === bindingRef.sha256 &&
+            prepared.providerSessionId === row.run.providerSessionId &&
+            binding.workItemId === row.run.workItemId && binding.executionTaskId === task.id &&
+            binding.approvalId === approval.id &&
+            binding.configurationSha256 === matchedConfigurationSha256 &&
+            submitted.runId === row.run.id && submitted.promptId === prepared.promptId &&
+            submitted.status === "CONFIRMED" && submitted.preparedSha256 === preparedRef.sha256,
+            "matched prepared/submitted/binding lineage does not agree");
+          const model = prepared.admittedModel;
+          const providerSessionId = prepared.providerSessionId;
+          const request = prepared.request;
           const requestBytes = await readEvidenceBytes(row.run, request);
-          const requestText = new TextDecoder().decode(requestBytes);
-          const requestAuthorityRefs = [
-            ...new Set(requestText.match(/GW-[A-Z0-9-]+/g) ?? []),
-          ];
-          const omittedAuthorityRefs = requestAuthorityRefs.filter(
-            (ref) => !authorityRefs.includes(ref),
-          );
-          const submittedRecord = z
-            .object({
-              preparedSha256: z.string(),
-              status: z.string(),
-            })
-            .passthrough()
-            .parse(submitted);
-          assert(
-            submittedRecord.status === "CONFIRMED" &&
-              submittedRecord.preparedSha256 === preparedRef.sha256,
-            "matched submission readback is not confirmed for its prepared request",
-          );
+          const requestText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(requestBytes);
+          const driveRows = readdirSync(harness).flatMap(name => {
+            if (!name.startsWith("case-")) return [];
+            const path = join(harness, name, "request-observations.jsonl");
+            return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n")
+              .filter(Boolean).map(line => JSON.parse(line) as unknown) : [];
+          });
+          const controllerObserved = selectDrivePromptObservation(driveRows, request.sha256, model);
+          const method = binding.methods.find(value => value.stage === "EXECUTION" &&
+            value.role === row.run.role && !value.qa);
+          assert(method !== undefined && matchedSelectedConfig !== undefined &&
+            matchedEffectiveConfig !== undefined,
+            "matched Run has no exact applicable retained method");
+          assert(requestText.includes(renderInstructionMethod(method).trimEnd()),
+            "matched request did not consume the retained method bytes");
+          const signedTask = ExecutionTaskSchema.parse(task);
+          const resolveMethod = (configuration: AgentInstructionsConfig) => resolveInstructionMethod({
+            config: configuration, kind: method.kind, stage: method.stage, role: method.role,
+            qa: method.qa, projectId: project, concernIds: signedTask.concernIds,
+            configuredDefault: model, sha256Text: value => Sha256Schema.parse(hash(value)),
+          });
+          assert(canonicalJson(method) === canonicalJson(resolveMethod(matchedEffectiveConfig)),
+            "retained method differs from the exact Settings configuration");
+          const selectedMethod = resolveMethod(matchedSelectedConfig);
+          const methodIdentity = (skill: { id: string; sha256: string }) => skill.id + ":" + skill.sha256;
+          const applicable = new Set(selectedMethod.skills.map(methodIdentity));
+          const actual = method.skills.map(methodIdentity);
+          const selectedMethodRefs = actual.filter(identity => applicable.has(identity));
+          const extraMethodRefs = actual.filter(identity => !applicable.has(identity));
+          if (caseId === "PV-METHODS") {
+            assert(selectedMethodRefs.length === applicable.size &&
+              selectedMethodRefs.every(identity => applicable.has(identity)),
+              "matched method control lost applicable method material");
+          }
+          // Bind the project authority observation to signed member bytes.
+          const projectMembers = closure.filter(artifact =>
+            artifact.role === "GOVERNANCE" && artifact.orderSource === undefined);
+          const projectAuthority = projectMembers.map(artifact => {
+            const result = Bun.spawnSync(["git", "show",
+              (artifact.gitCommit ?? approval.baselineCommit) + ":" + artifact.repositoryPath], { cwd: target });
+            assert(result.exitCode === 0, "signed project authority is unavailable");
+            const bytes = result.stdout;
+            assert("sha256:" + createHash("sha256").update(bytes).digest("hex") === artifact.sha256,
+              "signed project authority bytes differ");
+            const header = "--- " + artifact.repositoryPath + " [" + artifact.role + "/" +
+              (artifact.authorityLayer ?? "none") + "] ---\n";
+            const rendered = header + new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+            const first = requestText.indexOf(header);
+            const included = first !== -1;
+            assert(!included || (first === requestText.lastIndexOf(header) &&
+              requestText.startsWith(rendered, first)), "ambiguous or altered rendered project authority");
+            return { artifact, included };
+          });
           const patchEvent = row.events.find(
             (event) => event.event.tag === "CANDIDATE_STATE_RECORDED",
           );
@@ -6223,11 +6271,13 @@ CREATE TABLE candidateReviewEvents (
               : null;
           if (patch === null)
             throw new Error("matched Run lacks candidate patch evidence");
-          const observedTasks = new Set(
-            historyRows
-              .map((value) => value.run.executionTaskId)
-              .filter((value): value is string => value !== null),
-          );
+          const executionIntervals = historyRows.map(({ run }) => executionIntervalSchema.parse({
+            runId: run.id, workItemId: run.workItemId, taskId: run.executionTaskId,
+            providerSessionId: run.providerSessionId, startedAt: run.startedAt, endedAt: run.endedAt,
+          }));
+          const inFlightTasks = caseId === "PV-CAPACITY"
+            ? requireMatchedCapacityWorkload(executionIntervals)
+            : peakObservedExecutionTasks(executionIntervals);
           const terminal = [
             "COMPLETED",
             "FAILED",
@@ -6243,21 +6293,14 @@ CREATE TABLE candidateReviewEvents (
             ignoredStillExists: existsSync(join(target, ignored)),
             model,
             providerSessionId,
-            method: hash(JSON.stringify(methods)),
-            selectedAuthorityRefs: authorityRefs,
-            omittedAuthorityRefs,
-            selectedMethodRefs: methodRefs,
-            omittedMethodRefs: [],
+            method: hash(renderInstructionMethod(method)),
+            projectAuthority,
+            selectedMethodRefs,
+            extraMethodRefs,
             preparedRequest: preparedRef,
             submittedRequest: submittedRef,
-            controllerObserved: {
-              runId: row.run.id,
-              providerSessionId,
-              model,
-              preparedSha256: preparedRef.sha256,
-              submittedSha256: submittedRef.sha256,
-              requestSha256: request.sha256,
-            },
+            request,
+            controllerObserved,
             run: row.run,
             events: row.events,
             task,
@@ -6270,7 +6313,8 @@ CREATE TABLE candidateReviewEvents (
               changedPaths: patch.changedPaths,
             },
             settled: true as const,
-            inFlightTasks: observedTasks.size,
+            executionIntervals,
+            inFlightTasks,
           };
         };
         const row =

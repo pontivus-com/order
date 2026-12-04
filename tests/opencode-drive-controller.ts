@@ -65,7 +65,7 @@ const recordRequestObservation=(request:{id:string},parsed:DriveRequest,userText
   const context=JSON.stringify(parsed.messages);
   recordObservation({kind:"request",requestId:request.id,index,turnIndex,stepIndex,
     expectedModel:scenario.expectedModel,receivedModel:{providerID:scenario.expectedModel.providerID,id:parsed.model},
-    promptBytes:new TextEncoder().encode(userText).byteLength,contextBytes:new TextEncoder().encode(context).byteLength,
+    promptBytes:new TextEncoder().encode(userText).byteLength,promptSha256:"sha256:"+createHash("sha256").update(userText).digest("hex"),contextBytes:new TextEncoder().encode(context).byteLength,
     contextSha256:"sha256:"+createHash("sha256").update(context).digest("hex"),requestStartedAt,
     ...(parsed.usage===undefined ? {} : {usage:parsed.usage}),...extra});
 };
