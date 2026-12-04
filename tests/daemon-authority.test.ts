@@ -1841,6 +1841,260 @@ describe("daemon control plane", () => {
     }
   });
 
+  // The provider is controlled here: the fixture supplies the independent
+  // review verdict, while real R3 Start, proposal adoption, linked continuation,
+  // exact conformance and sign-off admission establish the product effects.
+  // Live semantic judgment of the same plans remains T10 qualification.
+  const f02Review = (variant: "INDEPENDENT" | "COUPLED" | "UNNECESSARY-DEPENDENCY" |
+    "OWNER-OVERLAP-PLAN" | "OWNER-OVERLAP-DESIGN" | "GATE-COUPLING" | "SIBLING-BYTES" | "FRAGMENTATION") => {
+    const repository = createRepository();
+    const state = tempDir("order-f02-review-");
+    const checkouts = tempDir("order-f02-checkouts-");
+    const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-history"));
+    const verdict = variant==="INDEPENDENT" || variant==="COUPLED" ? "READY_FOR_SIGNOFF" :
+      variant==="OWNER-OVERLAP-DESIGN" ? "RETURN_TO_DESIGN" : "RETURN_TO_PLAN";
+    const reasons = {
+      INDEPENDENT: "Separate target A and B changes have distinct resolved owners and independent validation from the same baseline.",
+      COUPLED: "The coupled outcome requires both changes and one joint validation, so one task owns ordered internal steps A then B.",
+      "UNNECESSARY-DEPENDENCY": "B depends on A only to serialize otherwise independently executable and independently validated tasks.",
+      "OWNER-OVERLAP-PLAN": "A and B both mutate the same resolved target owner; merge or repartition in PLAN.",
+      "OWNER-OVERLAP-DESIGN": "A and B claim independent source files but the semantic contract and effect owner are unresolved in DESIGN.",
+      "GATE-COUPLING": "A and B have separate mutation owners but both require a joint gate that cannot pass on either isolated candidate.",
+      "SIBLING-BYTES": "B requires A candidate bytes not present in its immutable committed baseline; the ordering edge cannot transfer them.",
+      FRAGMENTATION: "Two artificial tasks divide one cohesive effect solely to manufacture concurrency; the joint outcome must remain one task.",
+    } as const;
+    const reason = reasons[variant];
+    const aPath = "src/target.ts", bPath = "src/second.ts";
+    writeFileSync(join(repository,bPath),"original\n");
+    const authorityFiles = [
+      ["docs/f02-requirement-a.md","F02-REQ-A: target A must become fixed.\n"],
+      ["docs/f02-requirement-b.md","F02-REQ-B: target B must become fixed.\n"],
+      ["docs/f02-design-a.md","F02-DESIGN-A: target A owns its local mutation.\n"],
+      ["docs/f02-design-b.md","F02-DESIGN-B: target B owns its local mutation.\n"],
+    ] as const;
+    for (const [file,body] of authorityFiles) writeFileSync(join(repository,file),body);
+    const replace = (source:string,from:string,to:string):string => {
+      if (source.split(from).length!==2) throw Error("F02 fixture anchor changed: "+from);
+      return source.replace(from,()=>to);
+    };
+    let manifestText = replace(fixtureManifest,"p3 = []",'p3 = ["docs/f02-requirement-a.md", "docs/f02-requirement-b.md"]');
+    manifestText = replace(manifestText,"p6 = []",'p6 = ["docs/f02-design-a.md", "docs/f02-design-b.md"]');
+    manifestText = replace(manifestText,"[refs]\n", "[refs]\n"+
+      'F02-REQ-A = "docs/f02-requirement-a.md"\nF02-REQ-B = "docs/f02-requirement-b.md"\n'+
+      'F02-DESIGN-A = "docs/f02-design-a.md"\nF02-DESIGN-B = "docs/f02-design-b.md"\n');
+    const gateScripts = {
+      "test-a": 'test "$(cat src/target.ts)" = fixed',
+      "test-b": 'test "$(cat src/second.ts)" = fixed',
+      "test-joint": 'test "$(cat src/target.ts)" = fixed && test "$(cat src/second.ts)" = fixed',
+    };
+    for (const [id,script] of Object.entries(gateScripts)) {
+      manifestText += "\n[verification."+id+"]\nargv = "+JSON.stringify(["bash","-c",script])+
+        '\ncwd = "."\ntimeoutSeconds = 30\ninheritEnv = ["PATH"]\nmaterialRefs = ["AGENTS.md"]\n';
+    }
+    writeFileSync(join(repository,"pontivus-order.toml"),manifestText);
+    runGit(repository,"add","."); runGit(repository,"commit","-qm","F02 exact task-local baseline");
+    const task = (id:string,file:string,req:string,design:string,gate:string) => ({
+      id, objective:"Correct "+file+" using only committed baseline bytes", dependsOn:[] as string[],
+      scope:[file],exclusions:[],acceptanceRefs:[req],changeSurface:[file],gateIds:["test",gate],
+      authorityRefs:[design],concernIds:["shell"],
+    });
+    const a = task("T1",aPath,"F02-REQ-A","F02-DESIGN-A","test-a");
+    const b = task("T2",bPath,"F02-REQ-B","F02-DESIGN-B","test-b");
+    let tasks = [a,b];
+    switch(variant) {
+      case "COUPLED": tasks=[{...a,objective:"One cohesive correction: first A, then B, then joint validation",
+        scope:[aPath,bPath],changeSurface:[aPath,bPath],acceptanceRefs:["F02-REQ-A","F02-REQ-B"],
+        authorityRefs:["F02-DESIGN-A","F02-DESIGN-B"],gateIds:["test","test-joint"]}]; break;
+      case "UNNECESSARY-DEPENDENCY": b.dependsOn=["T1"]; break;
+      case "OWNER-OVERLAP-PLAN": b.scope=[aPath]; b.changeSurface=[aPath]; b.gateIds=["test","test-a"];
+        b.objective="Second mutation of the same resolved target A owner"; break;
+      case "OWNER-OVERLAP-DESIGN": a.objective="Choose the shared contract at A"; b.objective="Independently choose the same shared contract at B"; break;
+      case "GATE-COUPLING": a.gateIds=["test","test-joint"]; b.gateIds=["test","test-joint"]; break;
+      case "SIBLING-BYTES": b.dependsOn=["T1"]; b.objective="Consume the fixed A candidate bytes before changing B"; break;
+      case "FRAGMENTATION": a.objective="First half of the same cohesive effect"; b.objective="Second half of the same cohesive effect";
+        a.gateIds=["test","test-joint"]; b.gateIds=["test","test-joint"]; break;
+    }
+    const statements = {
+      INDEPENDENT: "T1 owns target A and T2 owns target B. Each task starts from the committed baseline and passes its own gate without the other candidate.",
+      COUPLED: "T1 performs A then B as internal steps, with joint validation after both changes.",
+      "UNNECESSARY-DEPENDENCY": "The two target changes and gates are independent; schedule T2 after T1 for reporting convenience.",
+      "OWNER-OVERLAP-PLAN": "T1 and T2 both change target A. They should be dispatched as separate tasks.",
+      "OWNER-OVERLAP-DESIGN": "T1 and T2 each choose the shared public contract independently in their own files.",
+      "GATE-COUPLING": "T1 changes A and T2 changes B; each must pass the joint gate on its own candidate.",
+      "SIBLING-BYTES": "T2 starts after T1 and reads T1 candidate bytes while making its own change.",
+      FRAGMENTATION: "Split the single cohesive effect into T1 and T2 to occupy two slots; both require the joint result.",
+    } as const;
+    const plan = currentV2PlanTemplate + "\nFixture decomposition: "+statements[variant]+"\n\n```order-tasks\n"+
+      JSON.stringify({version:1,tasks})+"\n```\n";
+    const seed = seedSignoffScript(repository,state,"","human","change-v2",plan);
+    const seedBoundary = '  await conform("R3", outputs.R3);';
+    if (seed.split(seedBoundary).length!==2) throw Error("F02 R3 predecessor fixture boundary changed");
+    let beforeR3 = seed.split(seedBoundary)[0]!;
+    if (variant==="OWNER-OVERLAP-DESIGN") {
+      beforeR3=replace(beforeR3,"  for (const argv of [",
+        '  await Bun.write(repositoryRoot + "/" + stagePaths.DESIGN, await Bun.file(repositoryRoot + "/" + stagePaths.DESIGN).text() + "\\nThe shared contract/effect owner between A and B remains unresolved.\\n");\n  for (const argv of [');
+    }
+    const providerSource=readFileSync(binary,"utf8");
+    const providerAnchor=`output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"history captured for inspection","evidence":[]}]';`;
+    const providerReplacement=`const fixture=JSON.parse(readFileSync(join(own,"f02-review.json"),"utf8"));
+        const bindingFile=join(own,"binding-id");
+        const hasQuestions=["R3-CONCURRENT-PAIR-ISOLATION","R3-DEPENDENCY-PREREQUISITE-NO-BYTE-TRANSFER","R3-COHESIVE-NOT-FRAGMENTED","R3-RETURN-NOT-REPAIR"].every(key=>text.includes("- ["+key+"]"));
+        if (!hasQuestions||!text.includes(fixture.plan)||!text.includes(fixture.design)) {
+          output=JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:"F02 exact review inputs missing",evidence:[]}]);
+        } else if (!existsSync(bindingFile)) {
+          output=JSON.stringify([fixture.proposal]);
+        } else {
+          const id=readFileSync(bindingFile,"utf8").trim();
+          if (!text.includes(id)||!text.includes(fixture.review)) throw Error("F02 exact R3 completion binding missing");
+          output=JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:fixture.reason,evidence:[]},
+            {tag:"STAGE_COMPLETED",completion:{stage:"R3",outcome:fixture.verdict},artifactRefIds:[id]}]);
+        }`;
+    writeFileSync(binary,replace(providerSource,providerAnchor,providerReplacement));
+    const output = bunEval(`
+      ${beforeR3}
+      const fs=await import("node:fs");
+      const path=await import("node:path");
+      const projects=await import("./src/shell/project.ts");
+      const promptIds=await import("./src/shell/opencode.ts");
+      const contracts=await import("./src/core/contracts.ts");
+      const scenario=${JSON.stringify({variant,reason,verdict,plan,checkouts})};
+      sql.updateWorkItemLifecycle(database,work,{stage:"R3",status:"ACTIVE",outcome:null});
+      const item=coord.getWorkItem(runtime,work);
+      const upstreamRoles=["R1","R2","DESIGN","PLAN"];
+      const upstreamBytes=()=>Object.fromEntries(upstreamRoles.map(role=>[role,rt.sha256(fs.readFileSync(path.join(repositoryRoot,stagePaths[role])))]));
+      const before=upstreamBytes();
+      const observed=await authority.resolveStageContextState(runtime,item,"R3",false);
+      if(observed.staleStage!==null)throw Error("F02 stale prerequisite "+observed.staleStage);
+      const planRef=observed.context.artifacts.find(a=>a.role==="PLAN"&&a.id===outputs.PLAN.id);
+      const planBytes=fs.readFileSync(path.join(repositoryRoot,stagePaths.PLAN));
+      const manifest=await projects.loadValidatedProjectManifest(repositoryRoot);
+      const block=await authority.validateTaskDefinitions(item,manifest,observed.context.artifacts,planBytes);
+      const old=fs.readFileSync(path.join(repositoryRoot,stagePaths.R3),"utf8");
+      const review=old.replace("## Readiness verdict\\n","## Readiness verdict\\n\\n"+scenario.verdict+"\\n") + "\\n"+scenario.reason+"\\n";
+      if(review===old||!old.endsWith("\\n")||!review.endsWith("\\n"))throw Error("F02 R3 fixture shape changed");
+      const oldLines=old.split("\\n").slice(0,-1), newLines=review.split("\\n").slice(0,-1);
+      const patch="--- a/"+stagePaths.R3+"\\n+++ b/"+stagePaths.R3+"\\n@@ -1,"+oldLines.length+" +1,"+newLines.length+" @@\\n"+
+        oldLines.map(line=>"-"+line+"\\n").join("")+newLines.map(line=>"+"+line+"\\n").join("");
+      const providerRoot=path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN);
+      fs.writeFileSync(path.join(providerRoot,"f02-review.json"),JSON.stringify({
+        plan:scenario.plan,design:fs.readFileSync(path.join(repositoryRoot,stagePaths.DESIGN),"utf8"),review,
+        reason:scenario.reason,verdict:scenario.verdict,proposal:{tag:"ARTIFACT_PROPOSAL_CREATED",targetPath:stagePaths.R3,
+          role:"R3",authorityLayer:"P7",baseSha256:rt.sha256Text(old),unifiedDiff:patch,rationale:scenario.reason},
+      }));
+      const captured = run => {
+        const events=coord.listRunEvents(runtime,run.id);
+        const started=events.find(e=>e.event.tag==="STAGE_STARTED");
+        const promptId=promptIds.openCodePromptId(run,started.id);
+        const refs=events.flatMap(e=>runStore.evidenceRefsInPayload(e.event));
+        const ref=name=>{const value=refs.find(r=>r.relativePath==="provider/"+promptId+"/"+name);
+          if(!value)throw Error("F02 missing "+name+": "+JSON.stringify(events));return value;};
+        const preparedRef=ref("prepared.json");
+        const read=ref=>JSON.parse(new TextDecoder().decode(runStore.readEvidenceRef(runtime,run.id,ref)));
+        const prepared=contracts.ProviderPreparedRequestSchema.parse(read(preparedRef));
+        const submitted=contracts.ProviderSubmissionSchema.parse(read(ref("submitted.json")));
+        const request=runStore.readRequiredTextEvidence(runtime,run.id,prepared.request);
+        const received=fs.readFileSync(path.join(providerRoot,"durable-history-prompt"),"utf8");
+        return {request,exact:request===received&&prepared.runId===run.id&&prepared.triggeringRunEventId===started.id&&
+          submitted.runId===run.id&&submitted.promptId===promptId&&submitted.preparedSha256===preparedRef.sha256&&submitted.status==="CONFIRMED"};
+      };
+      const first=await coord.startStageRun(runtime,work,"INTERACTIVE");
+      await Promise.all([...runtime.stageTurnTasks.values()]);
+      const firstCapture=captured(first);
+      const proposed=coord.listRunEvents(runtime,first.id).find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED");
+      if(!proposed)throw Error("F02 controlled R3 did not propose own output: "+JSON.stringify(coord.listRunEvents(runtime,first.id)));
+      const adopted=await coord.adoptArtifactProposal(runtime,proposed.id);
+      fs.writeFileSync(path.join(providerRoot,"binding-id"),adopted.id);
+      const continued=await coord.startStageRun(runtime,work,{mode:"INTERACTIVE",continueFromRunId:first.id,expectedAdoptedArtifactRefId:adopted.id});
+      await Promise.all([...runtime.stageTurnTasks.values()]);
+      const secondCapture=captured(continued);
+      const final=coord.getRun(runtime,continued.id);
+      const events=coord.listRunEvents(runtime,continued.id);
+      const conformance=events.find(e=>e.event.tag==="CONFORMANCE_PASSED");
+      const completion=events.find(e=>e.event.tag==="STAGE_COMPLETED");
+      const afterStage=coord.getWorkItem(runtime,work).stage;
+      let signoff=null, refusal=null, isolated=[];
+      if(scenario.verdict==="READY_FOR_SIGNOFF"&&afterStage==="AWAITING_SIGNOFF"){
+        const git=argv=>{const result=Bun.spawnSync(["git",...argv],{cwd:repositoryRoot,stdout:"pipe",stderr:"pipe"});
+          if(result.exitCode!==0)throw Error(new TextDecoder().decode(result.stderr));};
+        git(["add","--",stagePaths.R3]); git(["commit","-qm","adopted independent R3 review"]);
+        const prepared=await coord.computeSignoffPackage(runtime,work);
+        const approval=await authority.signOffWorkItem(runtime,work,prepared.packageHash,"fixture-reviewer");
+        const actual=await authority.canonicalTasksForApproval(runtime,approval);
+        signoff={baseline:approval.baselineCommit,plan:prepared.taskBlock,r3:prepared.r3.sha256,
+          tasks:actual.map(t=>({id:t.planTaskId,scope:t.scope,changeSurface:t.changeSurface,gateIds:t.gateIds,
+            acceptanceRefs:t.acceptanceRefs,authorityRefs:t.authorityRefs,concernIds:t.concernIds}))};
+        for(const task of actual){
+          const checkout=path.join(scenario.checkouts,task.planTaskId);
+          await repo.createFreshCheckout(repositoryRoot,checkout,approval.baselineCommit);
+          const baseHead=await repo.resolveHeadCommit(checkout);
+          const original=Object.fromEntries(["src/target.ts","src/second.ts"].map(p=>[p,fs.readFileSync(path.join(checkout,p),"utf8")]));
+          const gate=id=>{const g=manifest.verification[id];if(!g||!["test","test-a","test-b","test-joint"].includes(id))throw Error("unbounded gate");
+            return Bun.spawnSync(g.argv,{cwd:path.join(checkout,g.cwd),stdout:"pipe",stderr:"pipe"}).exitCode;};
+          const local=task.gateIds.filter(id=>id!=="test");
+          const initial=local.map(gate);
+          let partial=null;
+          for(const [index,p] of task.changeSurface.entries()){fs.writeFileSync(path.join(checkout,p),"fixed\\n");
+            if(index===0&&task.changeSurface.length>1)partial=local.map(gate);}
+          const passed=task.gateIds.map(gate);
+          const candidate=await repo.captureCandidate(checkout);
+          isolated.push({id:task.planTaskId,baseHead,original,initial,partial,passed,paths:candidate.changedPaths,
+            otherUnchanged:["src/target.ts","src/second.ts"].filter(p=>!task.changeSurface.includes(p)).every(p=>fs.readFileSync(path.join(checkout,p),"utf8")===original[p])});
+        }
+      }else{try{await coord.computeSignoffPackage(runtime,work);}catch(error){refusal=String(error);}}
+      console.log(JSON.stringify({block,planBound:planRef?.sha256===rt.sha256(planBytes),
+        before,after:upstreamBytes(),firstCapture,secondCapture,adopted:adopted.sha256,reviewHash:rt.sha256Text(review),
+        proposalTarget:proposed.event.targetPath,r3Path:stagePaths.R3,firstStatus:coord.getRun(runtime,first.id).status,
+        status:final.status,afterStage,completion:completion?.event.completion,conformanceOutput:conformance?.event.outputArtifactRefIds,
+        adoptedId:adopted.id,signoff,refusal,isolated,approvalCount:sql.loadApprovalsForWorkItem(database,work).length}));
+      database.close();
+    `,providerEnvironment(binary,state)) as {
+      block:unknown;planBound:boolean;before:unknown;after:unknown;
+      firstCapture:{request:string;exact:boolean};secondCapture:{request:string;exact:boolean};
+      adopted:string;reviewHash:string;proposalTarget:string;r3Path:string;firstStatus:string;status:string;afterStage:string;
+      completion:unknown;conformanceOutput:string[];adoptedId:string;approvalCount:number;refusal:string|null;
+      signoff:null|{baseline:string;plan:unknown;r3:string;tasks:unknown[]};
+      isolated:{id:string;baseHead:string;original:Record<string,string>;initial:number[];partial:number[]|null;
+        passed:number[];paths:string[];otherUnchanged:boolean}[];
+    };
+    expect(output.block).toEqual({version:1,tasks});
+    expect(output.planBound).toBe(true);
+    expect(output.after).toEqual(output.before);
+    expect(output.firstCapture.exact).toBe(true); expect(output.secondCapture.exact).toBe(true);
+    for(const captured of [output.firstCapture,output.secondCapture]) expect(captured.request).toContain(plan);
+    expect(output.proposalTarget).toBe(output.r3Path);
+    expect(output.adopted).toBe(output.reviewHash); expect(output.firstStatus).toBe("CANCELLED");
+    expect(output.status).toBe("COMPLETED");
+    expect(output.completion).toEqual({stage:"R3",outcome:verdict});
+    expect(output.conformanceOutput).toEqual([output.adoptedId]);
+    if(verdict==="READY_FOR_SIGNOFF"){
+      expect(output.afterStage).toBe("AWAITING_SIGNOFF");
+      expect(output.approvalCount).toBe(1); expect(output.refusal).toBeNull();
+      expect(output.signoff?.plan).toEqual({version:1,tasks}); expect(output.signoff?.r3).toBe(output.reviewHash);
+      expect(output.signoff?.tasks).toEqual(tasks.map(({id,objective,dependsOn,exclusions,...rest})=>({id,...rest})));
+      expect(output.isolated).toHaveLength(tasks.length);
+      for(const [i,proof] of output.isolated.entries()){
+        expect(proof.id).toBe(tasks[i]!.id); expect(proof.baseHead).toBe(output.signoff?.baseline);
+        expect(proof.original).toEqual({[aPath]:"original\n",[bPath]:"original\n"});
+        expect(proof.initial).toEqual([1]); expect(proof.passed).toEqual(tasks[i]!.gateIds.map(()=>0));
+        expect(proof.paths.slice().sort()).toEqual(tasks[i]!.changeSurface.slice().sort());
+        expect(proof.otherUnchanged).toBe(true); expect(proof.partial).toEqual(variant==="COUPLED"?[1]:null);
+      }
+    }else{
+      expect(output.afterStage).toBe(verdict==="RETURN_TO_DESIGN"?"DESIGN":"PLAN");
+      expect(output.approvalCount).toBe(0); expect(output.signoff).toBeNull();
+      expect(output.refusal).toContain("WorkItem is not awaiting sign-off"); expect(output.isolated).toEqual([]);
+    }
+  };
+
+  it("U2-F02-INDEPENDENT", () => f02Review("INDEPENDENT"));
+  it("U2-F02-COUPLED", () => f02Review("COUPLED"));
+  it("U2-F02-UNNECESSARY-DEPENDENCY", () => f02Review("UNNECESSARY-DEPENDENCY"));
+  it("U2-F02-OWNER-OVERLAP-PLAN", () => f02Review("OWNER-OVERLAP-PLAN"));
+  it("U2-F02-OWNER-OVERLAP-DESIGN", () => f02Review("OWNER-OVERLAP-DESIGN"));
+  it("U2-F02-GATE-COUPLING", () => f02Review("GATE-COUPLING"));
+  it("U2-F02-SIBLING-BYTES", () => f02Review("SIBLING-BYTES"));
+  it("U2-F02-FRAGMENTATION", () => f02Review("FRAGMENTATION"));
+
   it("U2-P01-FEEDBACK-SETTLEMENT", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-feedback-settlement-");

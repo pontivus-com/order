@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Cover code-owned PLAN/R3 decomposition questions in actual prepared and submitted stage prompts after editable method changes. Release impact: patch; target: `release/v0.6.0`.
+- Cover code-owned PLAN/R3 decomposition questions after editable method changes, independent and coupled task sign-off, and exact R3 return routes for invalid task decompositions using controlled provider requests. Release impact: patch; target: `release/v0.6.0`.
 
 - Route Settings WorkItem cache invalidation through the canonical query-key owner. Release impact: patch; target: `release/v0.6.0`.
 
