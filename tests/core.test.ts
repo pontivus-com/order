@@ -3954,6 +3954,29 @@ describe("closed Workbench workflow-state kernel", () => {
         [{ ...executionTask, state: "RUNNING" }],
       ),
     ).toBe("COHERENT");
+    const betweenRoleAttempt = baseRun({
+      status: "COMPLETED",
+      endedAt: "2026-11-11T03:31:00.000Z",
+    });
+    expect(
+      deriveObservationCoherence(
+        executionWorkItem,
+        [betweenRoleAttempt],
+        [],
+        [{ ...executionTask, state: "RUNNING" }],
+      ),
+    ).toBe("COHERENT");
+    expect(
+      deriveObservationCoherence(
+        executionWorkItem,
+        [betweenRoleAttempt],
+        [],
+        [
+          { ...executionTask, state: "RUNNING" },
+          baseTask(`task_${uuidB}`, "BLOCKED"),
+        ],
+      ),
+    ).toBe("COHERENT");
     expect(
       deriveObservationCoherence(
         executionWorkItem,
