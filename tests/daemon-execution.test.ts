@@ -1485,6 +1485,81 @@ describe("daemon control plane", () => {
     expect(output.mixed).toEqual(["approval_b", "approval_a", "approval_c"]);
   });
 
+  it("U2-P06-GATE-FENCE", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-gate-fence-");
+    const manifestPath = join(repository,"pontivus-order.toml");
+    const original = readFileSync(manifestPath,"utf8");
+    const before = 'argv = ["bash", "-c", "test -f src/target.ts"]';
+    const command = 'argv = ["bash", "-c", "pwd > gate-entered; while test ! -f gate-release; do sleep 0.05; done; touch gate-finished"]';
+    if (original.split(before).length !== 2) throw new Error("signed gate fixture anchor changed");
+    writeFileSync(manifestPath,original.replace(before,()=>command));
+    runGit(repository,"add","pontivus-order.toml");
+    runGit(repository,"commit","--amend","--no-edit");
+    const output = bunEval(`
+      ${seedSignoffScript(repository,state)}
+      const fs = await import("node:fs");
+      const exec = await import("./src/daemon/execution.ts");
+      const validation = await import("./src/daemon/validation.ts");
+      const processOwner = await import("./src/shell/process.ts");
+      const task = (await authority.canonicalTasksForApproval(runtime,approval))[0];
+      const run = sql.withTransaction(database,()=>{
+        exec.markTaskState(runtime,task.id,"RUNNING");
+        return runStore.insertRun(runtime,{
+          id:rt.newRunId(),workItemId:work,executionTaskId:task.id,stage:"EXECUTION",mode:"UNATTENDED",
+          role:"BUILDER",triggerEventId:null,status:"RUNNING",attempt:1,baselineCommit:approval.baselineCommit,
+          contextHash:rt.sha256Text("gate fence"),providerSessionId:null,terminalClassification:null,
+          startedAt:rt.nowIsoDateTime(),endedAt:null,
+        });
+      });
+      const running = (await authority.canonicalTasksForApproval(runtime,approval))[0];
+      const workspace = exec.workspaceForRun(runtime,run.id);
+      await repo.createFreshCheckout(repositoryRoot,workspace,approval.baselineCommit);
+      const signed = (await authority.signedManifestForClosure(runtime,approval,
+        await authority.verifyApprovalClosureBytes(runtime,approval))).manifest;
+      const preAbort = new AbortController();
+      preAbort.abort();
+      const pre = await processOwner.runVerificationGate(workspace,signed,"test",runtime.environment,preAbort.signal);
+      const preAbsent = !fs.existsSync(workspace+"/gate-entered");
+      let foreignTaskRefused = false;
+      try { await validation.runRequiredGates(runtime,run,approval,{...running,gateIds:[]},workspace,"V3"); }
+      catch(error) { foreignTaskRefused = error.message.includes("exact signed membership"); }
+      const wrongWorkspace = await validation.runRequiredGates(runtime,run,approval,running,repositoryRoot,"V3");
+      const wrongWorkspaceRefused = Array.isArray(wrongWorkspace) &&
+        wrongWorkspace[0].classification==="PRECONDITION_FAILED";
+      const beforeEffects = coord.listRunEvents(runtime,run.id).length===0 &&
+        !fs.existsSync(workspace+"/gate-entered") && !fs.existsSync(repositoryRoot+"/gate-entered");
+      const pending = validation.runRequiredGates(runtime,run,approval,running,workspace,"V3");
+      const drive = pending.then(()=>undefined).finally(()=>runtime.executionDrives.delete(task.id));
+      runtime.executionDrives.set(task.id,drive);
+      try {
+        for(let n=0;n<300&&!fs.existsSync(workspace+"/gate-entered");n++) await Bun.sleep(20);
+        if(!fs.existsSync(workspace+"/gate-entered")) throw Error("actual signed gate did not enter");
+        const observedCwd = fs.readFileSync(workspace+"/gate-entered","utf8").trim();
+        const activeGate = runtime.executionGateAborts.get(run.id);
+        if(!activeGate) throw Error("gate process has no Run cancellation owner");
+        const cancelled = await coord.cancelRun(runtime,run.id);
+        const late = await pending;
+        console.log(JSON.stringify({
+          preCancelled:pre.cancelled,preAbsent,foreignTaskRefused,wrongWorkspaceRefused,beforeEffects,
+          exactCwd:observedCwd===workspace,aborted:activeGate.signal.aborted,late,
+          run:cancelled.status,task:(await authority.canonicalTasksForApproval(runtime,approval))[0].state,
+          work:coord.getWorkItem(runtime,work).status,
+          events:coord.listRunEvents(runtime,run.id),drained:!runtime.executionGateAborts.has(run.id),
+          finished:fs.existsSync(workspace+"/gate-finished"),
+        }));
+      } finally {
+        runtime.executionGateAborts.get(run.id)?.abort();
+        await drive.catch(()=>undefined);
+        database.close();
+      }
+    `,providerEnvironment(createFakeOpenCode("fix"),state));
+    expect(output).toEqual({
+      preCancelled:true,preAbsent:true,foreignTaskRefused:true,wrongWorkspaceRefused:true,beforeEffects:true,
+      exactCwd:true,aborted:true,late:null,run:"CANCELLED",task:"BLOCKED",work:"BLOCKED",events:[],drained:true,finished:false,
+    });
+  });
+
   it("settles an actual failed signed gate and its controlling validation result atomically", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-gate-settlement-");

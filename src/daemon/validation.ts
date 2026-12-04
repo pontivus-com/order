@@ -177,9 +177,16 @@ const signedGateManifest = async (runtime: CoordinatorRuntime, approval: Approva
 
 const gateRefusal = async (
   runtime: CoordinatorRuntime, run: Run, approval: Approval, stage: ValidationStage,
+  workspace?: string,
 ): Promise<PendingValidationFailure | "RETIRED" | null> => {
   if (runtime.schedulerStopped || !runAcceptsFinalization(runtime, run.id, approval.id)) return "RETIRED";
   try {
+    if (workspace !== undefined && (workspace !== workspacePathForRun(runtime.stateRoot, run.id) ||
+        await proveRepositoryRoot(workspace) !== workspace ||
+        await resolveHeadCommit(workspace) !== approval.baselineCommit)) {
+      throw new TypeError("verification gate workspace is not the exact Run baseline checkout");
+    }
+    if (runtime.schedulerStopped || !runAcceptsFinalization(runtime, run.id, approval.id)) return "RETIRED";
     const fresh = await currentMaterialFresh(runtime, approval);
     if (runtime.schedulerStopped || !runAcceptsFinalization(runtime, run.id, approval.id)) return "RETIRED";
     return fresh ? null : validationFailure(stage, "APPROVAL_STALE", "signed authority changed before verification");
@@ -206,12 +213,9 @@ const runOwnedGate = async (
   manifest: Awaited<ReturnType<typeof signedGateManifest>>, gateId: GateId, workspace: string,
 ) => {
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
-  if (workspace !== workspacePathForRun(runtime.stateRoot, run.id) ||
-      await proveRepositoryRoot(workspace) !== workspace ||
-      await resolveHeadCommit(workspace) !== approval.baselineCommit) {
-    throw new TypeError("verification gate workspace is not the exact Run baseline checkout");
+  if (workspace !== workspacePathForRun(runtime.stateRoot, run.id)) {
+    throw new TypeError("verification gate workspace is not the exact Run checkout");
   }
-  if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
   if (runtime.executionGateAborts.has(run.id)) throw new TypeError("Run already owns a verification process");
   const controller = new AbortController();
   runtime.executionGateAborts.set(run.id, controller);
@@ -241,7 +245,7 @@ export const runCheckpointGate = async (
   const signed = await requireSignedGateTask(runtime, run, approval, task);
   if (!signed.gateIds.includes(gateId)) throw new TypeError("checkpoint is not a signed gate");
   const manifest = await signedGateManifest(runtime, approval);
-  const refusal = await gateRefusal(runtime, run, approval, "V1");
+  const refusal = await gateRefusal(runtime, run, approval, "V1", workspace);
   if (refusal === "RETIRED") return null;
   if (refusal !== null) return refusal;
   const result = await runOwnedGate(runtime, run, approval, manifest, gateId, workspace);
@@ -282,7 +286,7 @@ export const runRequiredGates = async (
   const gateIds = stage === "V5" ? resolveGovernanceGateIds(manifest) : signed.gateIds;
   const evidence: EvidenceRef[] = [];
   for (const [index, gateId] of gateIds.entries()) {
-    const refusal = await gateRefusal(runtime, run, approval, stage);
+    const refusal = await gateRefusal(runtime, run, approval, stage, workspace);
     if (refusal === "RETIRED") return null;
     if (refusal !== null) return [refusal, []];
     const result = await runOwnedGate(runtime, run, approval, manifest, gateId, workspace);
