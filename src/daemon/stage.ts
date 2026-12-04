@@ -64,6 +64,7 @@ import {
   captureCandidate,
   materializeStageInspectionWorkspace,
   readWorkingTreeFile,
+  readWorkingTreeFileIfPresent,
   readProposalBase,
   requireProposalIntentStagingAbsent,
   requireProposalIntentPostimage,
@@ -639,6 +640,13 @@ const persistStageCompletionBatch = async (
   if (!currentMaterial && staleReturnTo === null && outputConformanceFailure === null) {
     throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("stage material changed before conformance settlement"));
   }
+  const sourceCurrentBeforeSettlementBytes = readWorkingTreeFileIfPresent(
+    workItem.repositoryRoot,
+    workItem.sourcePath,
+  );
+  const sourceCurrentBeforeSettlement = sha256(sourceCurrentBeforeSettlementBytes ?? new Uint8Array()) ===
+    workItem.sourceSha256;
+  const sourceReturnTo = sourceCurrentBeforeSettlement ? null : "R1";
   return withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
     if (currentRun.status === "CANCELLED") {
@@ -655,6 +663,15 @@ const persistStageCompletionBatch = async (
         currentRun.contextHash !== run.contextHash) {
       throw new TypeError("stage completion owner changed during the productive turn");
     }
+    const sourceCurrentAtSettlementBytes = readWorkingTreeFileIfPresent(
+      currentWorkItem.repositoryRoot,
+      currentWorkItem.sourcePath,
+    );
+    const sourceCurrentAtSettlement = sha256(sourceCurrentAtSettlementBytes ?? new Uint8Array()) ===
+      currentWorkItem.sourceSha256;
+    const settlementReturnTo = sourceCurrentAtSettlement
+      ? (sourceReturnTo ?? staleReturnTo)
+      : "R1";
     if (outputConformanceFailure === null && producingOutput !== null) {
       const currentBindings = currentStageCompletionArtifacts(runtime, currentWorkItem, completion.stage);
       const currentBinding = currentBindings.find((artifact) => artifact.id === producingOutput!.id);
@@ -670,10 +687,10 @@ const persistStageCompletionBatch = async (
     ).values()];
     const persisted = persistProviderEvents(runtime, currentRun, payloads);
 
-    if (staleReturnTo !== null) {
+    if (settlementReturnTo !== null) {
       const transition = transitionWorkItem(currentWorkItem, {
         tag: "LIFECYCLE_ARTIFACT_CHANGED",
-        owner: staleReturnTo,
+        owner: settlementReturnTo,
       });
       appendRunEvent(runtime, run.id, {
         tag: "CONFORMANCE_FAILED",
