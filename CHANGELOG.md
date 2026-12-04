@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Preserve Markdown editor draft and settlement-required state across lifecycle ArtifactRef refreshes on the existing editor owner. Release impact: patch; target: `release/v0.6.0`.
+- Preserve Markdown editor draft and settlement-required state across lifecycle ArtifactRef refreshes, and synchronize the existing navigation guard with the rendered dirty state. Release impact: patch; target: `release/v0.6.0`.
 - Release state-root custody before direct setup reconfiguration in the installed certification producer. Release impact: patch; target: `release/v0.6.0`.
 - Use the explicit terminal Run predecessor contract for certification retries after provider failure or restart. Release impact: patch; target: `release/v0.6.0`.
 

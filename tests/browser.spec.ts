@@ -6633,7 +6633,9 @@ test("long Source and lifecycle Markdown keep the final line editable, savable, 
     const writeResult = ExpectedHashWriteResultSchema.parse(await response.json());
     expect(writeResult.tag).toBe("UPDATED");
     await expect(page.getByText("Unsaved edits", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("No unsaved edits", { exact: true })).toBeVisible();
     await backToQueue(page);
+    await expect(page.getByRole("alertdialog", { name: "Discard unsaved Markdown?" })).toHaveCount(0);
     await openWorkItem(page, title);
     await selectWorkflowStep(page, tabName);
     const reloaded = await openMarkdownEditor(page, editorName);

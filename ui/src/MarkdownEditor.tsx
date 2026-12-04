@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -123,7 +124,9 @@ export const MarkdownEditor = ({
   const sourceVisible = editing && presentationMode !== "PREVIEW";
   const formattingDisabled = readOnly || saveDisabled || hasConflict || saving || !sourceVisible;
 
-  useEffect(() => {
+  // Keep the owning navigation guard in sync with the rendered dirty state
+  // before the browser can act on a newly clean editor.
+  useLayoutEffect(() => {
     onDirtyChangeRef.current?.(textDirty, loadedSha256);
   }, [textDirty, loadedSha256]);
   useEffect(() => {
