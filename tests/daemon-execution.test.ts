@@ -1630,54 +1630,61 @@ describe("daemon control plane", () => {
         });
       }));
       const running = await authority.canonicalTasksForApproval(runtime, approval);
-      const before = {
-        work:coord.getWorkItem(runtime, work).status,
-        tasks:(await coord.listExecutionTasks(runtime, work)).map(task => task.state),
-        events:runs.map(run => coord.listRunEvents(runtime, run.id).length),
-      };
-      const plan = await authority.signedPlanBytes(runtime, approval);
-      let rolledBack = false;
-      try {
-        sql.withTransaction(database, () => {
-          exec.markTaskState(runtime, tasks[0].id, "BLOCKED");
-          exec.applyExecutionBlockDecision(runtime, approval, plan);
-          throw new Error("commit uncertainty probe");
-        });
-      } catch (error) {
-        if (!(error instanceof Error) || error.message !== "commit uncertainty probe") throw error;
-        rolledBack = true;
-      }
-      const afterRollback = {
-        work:coord.getWorkItem(runtime, work).status,
-        tasks:(await coord.listExecutionTasks(runtime, work)).map(task => task.state),
-        events:runs.map(run => coord.listRunEvents(runtime, run.id).length),
-      };
-      await exec.reviewFailureReaction(runtime, runs[0], approval, running[0],
-        validation.validationFailure("V2", "SCOPE_BREACH", "atomic owner failure"));
-      const settled = {
+      const snapshot = () => ({
         work:{status:coord.getWorkItem(runtime, work).status,stage:coord.getWorkItem(runtime, work).stage},
         tasks:sql.loadTaskStatesForApproval(database, approval.id).map(row => row[1]),
         runs:runs.map(run => [coord.getRun(runtime, run.id).status, coord.getRun(runtime, run.id).terminalClassification]),
         events:runs.map(run => coord.listRunEvents(runtime, run.id).map(value => value.event.tag)),
         activeProviders:runtime.activeProviders.size,
         activeProviderDrains:runtime.activeProviderDrains.size,
-      };
-      const historyBeforeLate = JSON.stringify(settled);
+      });
+      const durableSnapshot = () => JSON.stringify({
+        work:coord.getWorkItem(runtime, work),
+        tasks:sql.loadTaskStatesForApproval(database, approval.id),
+        runs:coord.listRuns(runtime, work),
+        events:coord.listRuns(runtime, work).map(run => coord.listRunEvents(runtime, run.id)),
+        approvals:sql.loadApprovalsForWorkItem(database, work),
+      });
+      const before = snapshot();
+      const durableBefore = durableSnapshot();
+      // Abort the real controlling reaction at its final lifecycle write, after
+      // the event, Run and sibling/task writes have been attempted.
+      database.exec("CREATE TEMP TRIGGER reject_atomic_settlement BEFORE UPDATE OF stage ON workItems WHEN NEW.stage = 'PLAN' BEGIN SELECT RAISE(ABORT, 'atomic settlement fault'); END;");
+      let rolledBack = false;
+      try {
+        await exec.reviewFailureReaction(runtime, runs[0], approval, running[0],
+          validation.validationFailure("V2", "SCOPE_BREACH", "atomic owner failure"));
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.includes("atomic settlement fault")) throw error;
+        rolledBack = true;
+      } finally {
+        database.exec("DROP TRIGGER reject_atomic_settlement");
+      }
+      const afterRollback = snapshot();
+      const rollbackUnchanged = durableSnapshot() === durableBefore;
+      await exec.reviewFailureReaction(runtime, runs[0], approval, running[0],
+        validation.validationFailure("V2", "SCOPE_BREACH", "atomic owner failure"));
+      const settled = snapshot();
+      const historyBeforeLate = durableSnapshot();
       await exec.reviewFailureReaction(runtime, runs[1], approval, running[1],
         validation.validationFailure("V2", "SCOPE_BREACH", "retired owner must refuse"));
-      console.log(JSON.stringify({before,rolledBack,afterRollback,settled,lateUnchanged:historyBeforeLate===JSON.stringify(settled)}));
+      const lateUnchanged = historyBeforeLate === durableSnapshot();
+      console.log(JSON.stringify({before,rolledBack,afterRollback,rollbackUnchanged,settled,lateUnchanged}));
       database.close();
     `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
-      before: {work:string; tasks:string[]; events:number[]};
-      rolledBack: boolean;
-      afterRollback: {work:string; tasks:string[]; events:number[]};
-      settled: {work:{status:string; stage:string}; tasks:string[]; runs:string[][]; events:string[][];
+      before: {work:{status:string; stage:string}; tasks:string[]; runs:(string|null)[][]; events:string[][];
         activeProviders:number; activeProviderDrains:number};
+      rolledBack: boolean;
+      afterRollback: {work:{status:string; stage:string}; tasks:string[]; runs:(string|null)[][]; events:string[][]; activeProviders:number; activeProviderDrains:number};
+      rollbackUnchanged: boolean;
+      settled: {work:{status:string; stage:string}; tasks:string[]; runs:(string|null)[][]; events:string[][]; activeProviders:number; activeProviderDrains:number};
       lateUnchanged: boolean;
     };
-    expect(output.before).toEqual({work:"ACTIVE",tasks:["RUNNING","RUNNING"],events:[0,0]});
+    expect(output.before).toEqual({work:{status:"ACTIVE",stage:"EXECUTION"},tasks:["RUNNING","RUNNING"],
+      runs:[["RUNNING",null],["RUNNING",null]],events:[[],[]],activeProviders:0,activeProviderDrains:0});
     expect(output.rolledBack).toBe(true);
     expect(output.afterRollback).toEqual(output.before);
+    expect(output.rollbackUnchanged).toBe(true);
     expect(output.settled.work).toEqual({status:"ACTIVE",stage:"PLAN"});
     expect(output.settled.tasks).toEqual(["BLOCKED","BLOCKED"]);
     expect(output.settled.runs).toEqual([["BLOCKED","SCOPE_BREACH"],["CANCELLED",null]]);
