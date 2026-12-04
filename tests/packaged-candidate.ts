@@ -298,6 +298,8 @@ export const packageQualificationCandidate = async (
 ): Promise<QualificationPackage> => {
   const variant = assertQualificationVariant(requestedVariant);
   const candidate = validatePrivateQualificationRoot(root, source);
+  if (!existsSync(root)) mkdirSync(root, { mode: 0o700 });
+  validatePrivateQualificationRoot(root, candidate);
   const before = await captureCandidate(candidate);
   const baseline = await resolveHeadCommit(candidate);
   if (before.changedPaths.length !== 0)
