@@ -396,7 +396,8 @@ mkdirSync(join(target, ignored.slice(0, ignored.lastIndexOf("/"))), {
 });
 writeFileSync(join(target, ignored), dependencyMarker + "\n");
 const wrapper = join(harness, "opencode");
-const driveRegistry = join(harness, "opencode", "drive-registry");
+const driveRegistry = join(harness, "drive-registry");
+mkdirSync(driveRegistry, { mode: 0o700 });
 writeFileSync(
   wrapper,
   readFileSync("tests/fixtures/opencode-drive-wrapper.sh"),
@@ -1561,7 +1562,13 @@ const launchRegistered = (value: unknown) => {
         }
       }
       if (claim !== undefined) break;
-      await Bun.sleep(10);
+      const current = RunSchema.array().parse(
+        await json("GET", workPath(run.workItemId) + "/runs"),
+      ).find((value) => value.id === run.id);
+      if (!current || !["PENDING", "RUNNING"].includes(current.status)) {
+        throw new Error("Run stopped before Drive claim: " + JSON.stringify(current) + "\n" + JSON.stringify(await events(run)));
+      }
+      await Bun.sleep(100);
     }
     if (claim === undefined)
       throw new Error("Drive claim was not observed for Run " + run.id);
