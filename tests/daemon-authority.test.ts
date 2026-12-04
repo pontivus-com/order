@@ -13,6 +13,7 @@ import {
   createRepository,
   fixtureManifest,
   fixtureTask,
+  currentV2PlanTemplate,
   multiTaskPlan,
   providerEnvironment,
   runGit,
@@ -1722,6 +1723,121 @@ describe("daemon control plane", () => {
       expect(value.error).not.toBeNull();
       expect(value.preserved).toBe(true);
       expect(value.intent).toBe(false);
+    }
+  });
+
+  it("U2-F02-MANDATORY-QUESTIONS", () => {
+    const task = {
+      id: "T1", objective: "Correct the fixture target from the committed baseline",
+      dependsOn: [], scope: ["src/target.ts"], exclusions: [],
+      acceptanceRefs: ["GW-DOC-CANONICAL-CONTRACTS-V2"], changeSurface: ["src/target.ts"],
+      gateIds: ["test"], authorityRefs: ["GW-DOC-SPECIFICATION-STANDARD-V2"], concernIds: ["shell"],
+    };
+    const plan = currentV2PlanTemplate + "\n```order-tasks\n" +
+      JSON.stringify({ version: 1, tasks: [task] }) + "\n```\n";
+    const keys = {
+      PLAN: ["PLAN-TASK-INDEPENDENT-EXECUTION", "PLAN-TASK-LOCAL-AUTHORITY-SCOPE",
+        "PLAN-TASK-ORDERING-ONLY-DEPENDENCIES", "PLAN-TASK-PHYSICAL-FORECAST-OWNER-BOUNDARY",
+        "PLAN-TASK-INDEPENDENT-VALIDATION-OVERLAP"],
+      R3: ["R3-CONCURRENT-PAIR-ISOLATION", "R3-DEPENDENCY-PREREQUISITE-NO-BYTE-TRANSFER",
+        "R3-COHESIVE-NOT-FRAGMENTED", "R3-RETURN-NOT-REPAIR"],
+    } as const;
+    for (const stage of ["PLAN", "R3"] as const) {
+      const repository = createRepository();
+      const state = tempDir("order-f02-mandatory-" + stage + "-");
+      const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-history"));
+      // Seed only the upstream predecessors; neither tested stage is conformed
+      // or signed off by the fixture. The actual Start produces the request.
+      const seed = seedSignoffScript(repository, state, "", "human", "change-v2", plan);
+      const boundary = '  await conform("' + stage + '", outputs.' + stage + ');';
+      if (seed.split(boundary).length !== 2) throw new Error("predecessor fixture boundary changed");
+      const output = bunEval(`
+        ${seed.split(boundary)[0]}
+        const fs = await import("node:fs");
+        const path = await import("node:path");
+        const contracts = await import("./src/core/contracts.ts");
+        const execution = await import("./src/core/execution.ts");
+        const config = await import("./src/shell/agent-instructions-config.ts");
+        const promptIds = await import("./src/shell/opencode.ts");
+        const stage = ${JSON.stringify(stage)};
+        sql.updateWorkItemLifecycle(database, work, {stage,status:"ACTIVE",outcome:null});
+        const bytes = fs.readFileSync(path.join(repositoryRoot,stagePaths.PLAN));
+        const before = execution.admitSignedTaskBlockForSchema("change-v2",execution.parseSignedTaskBlockFromPlan(bytes));
+        const initial = config.readAgentInstructionsState(runtime.stateRoot);
+        const promptId = stage === "PLAN" ? "plan" : "r3";
+        const marker = "F02 editable method contains no concurrency instructions";
+        const edited = config.writeAgentInstructionsExpected(runtime.stateRoot,initial.sha256,{
+          ...initial.configuration,
+          prompts:initial.configuration.prompts.map(p=>p.id===promptId?{...p,markdown:marker}:p),
+          assignments:initial.configuration.assignments.map(a=>a.kind==="CHANGE"&&a.stage===stage&&a.role==="STAGE"&&!a.qa
+            ? {...a,required:[],conditional:[]} : a),
+        });
+        if (edited===null) throw Error("method Save was not admitted");
+        const run = await coord.startStageRun(runtime,work,"INTERACTIVE");
+        await Promise.all([...runtime.stageTurnTasks.values()]);
+        const events = coord.listRunEvents(runtime,run.id);
+        const current = coord.getRun(runtime,run.id);
+        const started = events.find(e=>e.event.tag==="STAGE_STARTED");
+        if (!started) throw Error("missing start identity");
+        const providerPromptId = promptIds.openCodePromptId(run,started.id);
+        const refs = events.flatMap(e=>runStore.evidenceRefsInPayload(e.event));
+        const ref = name => {
+          const value = refs.find(r=>r.relativePath==="provider/"+providerPromptId+"/"+name);
+          if (!value) throw Error("missing exact provider evidence "+name+"; events="+JSON.stringify(events));
+          return value;
+        };
+        const preparedRef = ref("prepared.json");
+        const prepared = contracts.ProviderPreparedRequestSchema.parse(JSON.parse(new TextDecoder().decode(runStore.readEvidenceRef(runtime,run.id,preparedRef))));
+        const submitted = contracts.ProviderSubmissionSchema.parse(JSON.parse(new TextDecoder().decode(runStore.readEvidenceRef(runtime,run.id,ref("submitted.json")))));
+        const request = runStore.readRequiredTextEvidence(runtime,run.id,prepared.request);
+        const received = fs.readFileSync(path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN),"durable-history-prompt"),"utf8");
+        const binding = runStore.readInstructionBindingRoot(runtime,run,null);
+        const afterBytes = fs.readFileSync(path.join(repositoryRoot,stagePaths.PLAN));
+        const after = execution.admitSignedTaskBlockForSchema("change-v2",execution.parseSignedTaskBlockFromPlan(afterBytes));
+        const observed = await authority.resolveStageContextState(runtime,coord.getWorkItem(runtime,work),stage,false);
+        const planMember = observed.context.artifacts.find(a=>a.id===outputs.PLAN.id);
+        const stateAfter = coord.getWorkItem(runtime,work);
+        const result = {
+          stage:stateAfter.stage, baseline:run.baselineCommit, expectedBaseline:baseline,
+          before,after,unchanged:bytes.equals(afterBytes),
+          providerObserved:events.some(e=>e.event.tag==="AGENT_MESSAGE_FINAL"&&e.event.text==="history captured for inspection"),
+          preparedMatches:prepared.runId===run.id&&prepared.triggeringRunEventId===started.id&&
+            prepared.providerSessionId===current.providerSessionId&&prepared.kind==="PRODUCTIVE"&&
+            submitted.runId===run.id&&submitted.promptId===providerPromptId&&submitted.preparedSha256===preparedRef.sha256&&submitted.status==="CONFIRMED",
+          request,received,marker,methods:binding.methods.map(m=>({stage:m.stage,prompt:m.prompt.markdown,skills:m.skills})),
+          retainedConfig:binding.configurationSha256,editedConfig:edited.sha256,
+          planBound:planMember?.sha256===rt.sha256(bytes),planPath:stagePaths.PLAN,
+          stageCompleted:events.some(e=>e.event.tag==="STAGE_COMPLETED"),
+          conformed:events.some(e=>e.event.tag==="CONFORMANCE_PASSED"),
+        };
+        await coord.cancelRun(runtime,run.id);
+        console.log(JSON.stringify(result));
+        database.close();
+      `, providerEnvironment(binary,state)) as {
+        stage:string; baseline:string; expectedBaseline:string; before:unknown; after:unknown; unchanged:boolean;
+        providerObserved:boolean; preparedMatches:boolean; request:string; received:string; marker:string;
+        methods:unknown[]; retainedConfig:string; editedConfig:string; planBound:boolean; planPath:string;
+        stageCompleted:boolean; conformed:boolean;
+      };
+      expect(output.stage).toBe(stage);
+      expect(output.baseline).toBe(output.expectedBaseline);
+      expect(output.before).toEqual({version:1,tasks:[task]});
+      expect(output.after).toEqual(output.before);
+      expect(output.unchanged).toBe(true);
+      expect(output.providerObserved).toBe(true);
+      expect(output.preparedMatches).toBe(true);
+      expect(output.request).toBe(output.received);
+      expect(output.request).toContain(output.marker);
+      expect(output.methods).toEqual([{stage,prompt:output.marker,skills:[]}]);
+      expect(output.retainedConfig).toBe(output.editedConfig);
+      const questions = output.request.split("\n").filter(line=>line.startsWith("- [" + stage + "-"));
+      expect(questions.map(line=>line.slice(3,line.indexOf("]")))).toEqual([...keys[stage]]);
+      if (stage === "R3") {
+        expect(output.planBound).toBe(true);
+        expect(output.request).toContain("--- "+output.planPath+" [PLAN/P7] ---\n"+plan);
+      }
+      expect(output.stageCompleted).toBe(false);
+      expect(output.conformed).toBe(false);
     }
   });
 

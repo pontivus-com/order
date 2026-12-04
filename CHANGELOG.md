@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Cover code-owned PLAN/R3 decomposition questions in actual prepared and submitted stage prompts after editable method changes. Release impact: patch; target: `release/v0.6.0`.
+
 - Route Settings WorkItem cache invalidation through the canonical query-key owner. Release impact: patch; target: `release/v0.6.0`.
 
 - Preserve Markdown editor draft and settlement-required state across lifecycle ArtifactRef refreshes, synchronize the existing navigation guard with the rendered dirty state, and isolate the directly affected browser fixture and register its exact T07 ownership. Release impact: patch; target: `release/v0.6.0`.
