@@ -1730,43 +1730,70 @@ const launchRegistered = (value: unknown) => {
     renameSync(temp, registrationPath);
     // Observe the actual claim acknowledgement, controller attachment, and
     // Run state rather than hiding an earlier failure behind a request timeout.
-    const handshakeFailure = async (boundary: string): Promise<never> => {
+    const observerAbort = new AbortController();
+    let observedRetry: string | null = null;
+    let observer: Promise<void> | undefined;
+    const handshakeFailure = async (boundary: string, cause?: unknown): Promise<never> => {
       const current = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
         .find(value => value.id === run.id);
       const tracePath = join(dir, "requests.jsonl");
       const trace = existsSync(tracePath) ? readFileSync(tracePath, "utf8").trim().split("\n")
-        .map(line => JSON.parse(line) as unknown) : [];
+        .filter(Boolean).map(line => JSON.parse(line) as unknown) : [];
+      const active = daemon.coordinator.activeProviders.get(run.id);
+      const stderr = active?.server.diagnosticStderr.snapshot();
       throw new Error(boundary + ": " + JSON.stringify({
         run: current, events: await events(run), controllerExit: child?.exitCode,
         registered: existsSync(join(dir, "registration.json")),
         providerStarted: existsSync(join(dir, "provider-started")),
-        attached: existsSync(join(dir, "drive-compatible")), trace,
-      }));
+        attached: existsSync(join(dir, "drive-compatible")), trace, observedRetry,
+        providerStderr: stderr == null ? null : new TextDecoder().decode(stderr),
+      }), { cause });
     };
     const requireLiveHandshake = async () => {
       const current = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
         .find(value => value.id === run.id);
       if (child?.exitCode !== null || current === undefined || !["PENDING", "RUNNING"].includes(current.status))
         await handshakeFailure("registered provider stopped before first request");
+      const active = daemon.coordinator.activeProviders.get(run.id);
+      if (active !== undefined && observer === undefined) {
+        // Independently observe the pinned provider's actual retry error. The
+        // ordinary product activity intentionally exposes only a safe summary.
+        observer = (async () => {
+          for await (const event of active.server.client.event.subscribe({ signal: observerAbort.signal })) {
+            if (event.type === "session.retry.scheduled" && event.data.sessionID === active.sessionId) {
+              observedRetry = active.server.diagnosticStderr.redact(JSON.stringify(event.data.error));
+              return;
+            }
+          }
+        })().catch(error => {
+          if (!observerAbort.signal.aborted)
+            observedRetry = "retry observation failed: " + active.server.diagnosticStderr.redact(String(error));
+        });
+      }
       const tracePath = join(dir, "requests.jsonl");
       if (existsSync(tracePath) && readFileSync(tracePath, "utf8").split("\n").some(line =>
         line.includes('"kind":"unexpected"')))
         await handshakeFailure("controller rejected the first request");
+      if (observedRetry !== null) await handshakeFailure("provider retried before held request");
     };
-    await wait("registered provider claim acknowledgement for " + run.id, async () => {
-      await requireLiveHandshake();
-      return existsSync(join(dir, "provider-started")) ? true : null;
-    }, 60_000).catch(() => handshakeFailure("provider claim acknowledgement missing"));
-    await wait("registered controller attachment for " + run.id, async () => {
-      await requireLiveHandshake();
-      return existsSync(join(dir, "drive-compatible")) ? true : null;
-    }, 60_000).catch(() => handshakeFailure("controller attachment missing"));
-    // The controller holds the first actual received request until the live
-    // provider/session readback is correlated with the persisted Run and claim.
-    await wait("held first request for " + run.id, async () => {
-      await requireLiveHandshake();
-      return existsSync(join(dir, "request-held.json")) ? true : null;
-    }, 60_000).catch(() => handshakeFailure("first productive request was not held"));
+    const awaitBoundary = async (label: string, marker: string) => {
+      try {
+        await wait(label + " for " + run.id, async () => {
+          await requireLiveHandshake();
+          return existsSync(join(dir, marker)) ? true : null;
+        }, 60_000);
+      } catch (cause) {
+        await handshakeFailure(label, cause);
+      }
+    };
+    try {
+      await awaitBoundary("registered provider claim acknowledgement", "provider-started");
+      await awaitBoundary("registered controller attachment", "drive-compatible");
+      await awaitBoundary("first productive request was not held", "request-held.json");
+    } finally {
+      observerAbort.abort();
+      await observer;
+    }
     const active = daemon.coordinator.activeProviders.get(run.id);
     assert(active !== undefined && active.server.workspace === claim.cwd,
       "active provider workspace differs from observed claim");
