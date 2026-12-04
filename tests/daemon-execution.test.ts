@@ -1488,7 +1488,6 @@ describe("daemon control plane", () => {
   it("settles an actual failed signed gate and its controlling validation result atomically", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-gate-settlement-");
-    const workspace = join(tempDir("order-daemon-gate-workspace-"), "candidate");
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
       const exec = await import("./src/daemon/execution.ts");
@@ -1506,7 +1505,7 @@ describe("daemon control plane", () => {
         });
       });
       const runningTask = (await authority.canonicalTasksForApproval(runtime, approval))[0];
-      const workspace = ${JSON.stringify(workspace)};
+      const workspace = exec.workspaceForRun(runtime, run.id);
       await repo.createFreshCheckout(repositoryRoot, workspace, approval.baselineCommit);
       fs.unlinkSync(workspace + "/src/target.ts");
       const result = await validation.runRequiredGates(runtime, run, approval, runningTask, workspace, "V3");

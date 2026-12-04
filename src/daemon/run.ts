@@ -72,6 +72,7 @@ import {
   loadRunEvent,
   loadRunEvents,
   loadRunsForWorkItem,
+  loadWorkItem,
   loadWorkItems,
   nextRunAttempt,
   nextRunEventSequence,
@@ -96,6 +97,8 @@ export const runAcceptsFinalization = (
 ): boolean => {
   const run = getRun(runtime, runId);
   if (run.status !== "RUNNING" || run.executionTaskId === null || run.role === "STAGE") return false;
+  const workItem = loadWorkItem(runtime.database, run.workItemId);
+  if (workItem.stage !== "EXECUTION" || workItem.status !== "ACTIVE") return false;
   const approval = loadCurrentApprovalForWorkItem(runtime.database, run.workItemId);
   if (approval?.id !== approvalId || approval.baselineCommit !== run.baselineCommit) return false;
   return loadRunningExecutionTaskLinks(runtime.database).some(([taskId, ownerApprovalId, workItemId]) =>

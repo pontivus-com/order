@@ -21,7 +21,9 @@ import {
 } from "../shell/project.ts";
 import {
   proveRepositoryRoot,
+  resolveHeadCommit,
 } from "../shell/repository.ts";
+import { workspacePathForRun } from "../shell/runtime.ts";
 import {
   runVerificationGate,
   processSettlementUnproved,
@@ -176,16 +178,39 @@ const signedGateManifest = async (runtime: CoordinatorRuntime, approval: Approva
 const gateRefusal = async (
   runtime: CoordinatorRuntime, run: Run, approval: Approval, stage: ValidationStage,
 ): Promise<PendingValidationFailure | "RETIRED" | null> => {
-  if (!runAcceptsFinalization(runtime, run.id, approval.id)) return "RETIRED";
-  const fresh = await currentMaterialFresh(runtime, approval);
-  if (!runAcceptsFinalization(runtime, run.id, approval.id)) return "RETIRED";
-  return fresh ? null : validationFailure(stage, "APPROVAL_STALE", "signed authority changed before verification");
+  if (runtime.schedulerStopped || !runAcceptsFinalization(runtime, run.id, approval.id)) return "RETIRED";
+  try {
+    const fresh = await currentMaterialFresh(runtime, approval);
+    if (runtime.schedulerStopped || !runAcceptsFinalization(runtime, run.id, approval.id)) return "RETIRED";
+    return fresh ? null : validationFailure(stage, "APPROVAL_STALE", "signed authority changed before verification");
+  } catch (error) {
+    rethrowUnprovedInfrastructureFailure(runtime, error);
+    if (runtime.schedulerStopped || !runAcceptsFinalization(runtime, run.id, approval.id)) return "RETIRED";
+    return validationFailure(stage, "PRECONDITION_FAILED", error instanceof Error ? error.message : String(error));
+  }
+};
+
+const requireSignedGateTask = async (
+  runtime: CoordinatorRuntime, run: Run, approval: Approval, task: ExecutionTask,
+): Promise<ExecutionTask> => {
+  const signed = (await canonicalTasksForApproval(runtime, approval)).find(member => member.id === task.id);
+  if (signed === undefined || signed.approvalId !== approval.id || signed.id !== run.executionTaskId ||
+      signed.state !== "RUNNING" || canonicalJson(signed) !== canonicalJson(task)) {
+    throw new TypeError("verification gate task does not match exact signed membership");
+  }
+  return signed;
 };
 
 const runOwnedGate = async (
   runtime: CoordinatorRuntime, run: Run, approval: Approval,
   manifest: Awaited<ReturnType<typeof signedGateManifest>>, gateId: GateId, workspace: string,
 ) => {
+  if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
+  if (workspace !== workspacePathForRun(runtime.stateRoot, run.id) ||
+      await proveRepositoryRoot(workspace) !== workspace ||
+      await resolveHeadCommit(workspace) !== approval.baselineCommit) {
+    throw new TypeError("verification gate workspace is not the exact Run baseline checkout");
+  }
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
   if (runtime.executionGateAborts.has(run.id)) throw new TypeError("Run already owns a verification process");
   const controller = new AbortController();
@@ -212,6 +237,9 @@ export const runCheckpointGate = async (
 ): Promise<RunEvent | PendingValidationFailure | null> => {
   if (task.approvalId !== approval.id || task.id !== run.executionTaskId ||
       !task.gateIds.includes(gateId)) throw new TypeError("checkpoint is not an admitted signed task gate");
+  if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
+  const signed = await requireSignedGateTask(runtime, run, approval, task);
+  if (!signed.gateIds.includes(gateId)) throw new TypeError("checkpoint is not a signed gate");
   const manifest = await signedGateManifest(runtime, approval);
   const refusal = await gateRefusal(runtime, run, approval, "V1");
   if (refusal === "RETIRED") return null;
@@ -231,7 +259,7 @@ export const runCheckpointGate = async (
   const passed = result.exitCode === 0 && !result.timedOut && !result.cancelled;
   const classification = resolveGovernanceGateIds(manifest).includes(gateId) ? "GOVERNANCE_BREACH" : "TEST_FAILURE";
   return withTransaction(runtime.database, () =>
-    runAcceptsFinalization(runtime, run.id, approval.id)
+    !runtime.schedulerStopped && runAcceptsFinalization(runtime, run.id, approval.id)
       ? appendRunEvent(runtime, run.id, passed
           ? { tag: "GATE_PASSED", gateId, evidence: [ref] }
           : { tag: "GATE_FAILED", gateId, classification, evidence: [ref] })
@@ -248,8 +276,10 @@ export const runRequiredGates = async (
 ): Promise<RunEvent | readonly [PendingValidationFailure, readonly RunEventPayload[]] | null> => {
   if (task.approvalId !== approval.id || task.id !== run.executionTaskId)
     throw new TypeError("required gates lack exact signed task identity");
+  if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
+  const signed = await requireSignedGateTask(runtime, run, approval, task);
   const manifest = await signedGateManifest(runtime, approval);
-  const gateIds = stage === "V5" ? resolveGovernanceGateIds(manifest) : task.gateIds;
+  const gateIds = stage === "V5" ? resolveGovernanceGateIds(manifest) : signed.gateIds;
   const evidence: EvidenceRef[] = [];
   for (const [index, gateId] of gateIds.entries()) {
     const refusal = await gateRefusal(runtime, run, approval, stage);
@@ -267,11 +297,15 @@ export const runRequiredGates = async (
       return [validationFailure(stage, classification, `verification gate failed: ${gateId}`, evidence),
         [{ tag: "GATE_FAILED", gateId, classification, evidence: [ref] }]];
     }
-    if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
-    appendRunEvent(runtime, run.id, { tag: "GATE_PASSED", gateId, evidence: [ref] });
+    const persisted = withTransaction(runtime.database, () =>
+      !runtime.schedulerStopped && runAcceptsFinalization(runtime, run.id, approval.id)
+        ? appendRunEvent(runtime, run.id, { tag: "GATE_PASSED", gateId, evidence: [ref] }) : null);
+    if (persisted === null) return null;
   }
   const final = await gateRefusal(runtime, run, approval, stage);
   if (final === "RETIRED" || runtime.schedulerStopped) return null;
   if (final !== null) return [final, []];
-  return appendValidationPassed(runtime, run.id, stage, evidence);
+  return withTransaction(runtime.database, () =>
+    !runtime.schedulerStopped && runAcceptsFinalization(runtime, run.id, approval.id)
+      ? appendValidationPassed(runtime, run.id, stage, evidence) : null);
 };
