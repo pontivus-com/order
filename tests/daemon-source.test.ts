@@ -21,6 +21,7 @@ describe("daemon control plane", () => {
       const fs = await import("node:fs");
       const rt = await import("./src/shell/runtime.ts");
       const core = await import("./src/core/work-item-source.ts");
+      const fileWrite = await import("./src/shell/file-write.ts");
       const shell = await import("./src/shell/work-item-source.ts");
       const id = rt.newWorkItemId();
       const markdown = core.renderWorkItemSourceMarkdown({
@@ -35,7 +36,12 @@ describe("daemon control plane", () => {
       const stale = shell.replaceWorkItemSourceFile(${JSON.stringify(repository)}, created.path,
         "sha256:" + "0".repeat(64), markdown.replace("publication proof", "stale proof"));
       const current = shell.readWorkItemSource(${JSON.stringify(repository)}, created.path);
-      console.log(JSON.stringify({created, mode, duplicate, stale, currentSha256: current.sha256, bytes: fs.readFileSync(target, "utf8")}));
+      const removalTarget = ${JSON.stringify(repository)} + "/docs/remove-me.md";
+      const removalBytes = "remove me\n";
+      fs.writeFileSync(removalTarget, removalBytes, {mode:0o600});
+      const removal = fileWrite.removeRegularFileExpectedHash(removalTarget, rt.sha256Text(removalBytes));
+      console.log(JSON.stringify({created, mode, duplicate, stale, currentSha256: current.sha256,
+        bytes: fs.readFileSync(target, "utf8"), removal, removalAbsent: !fs.existsSync(removalTarget)}));
     `) as {
       created: { path: string; sha256: string };
       mode: number;
@@ -43,12 +49,16 @@ describe("daemon control plane", () => {
       stale: { tag: string; currentSha256?: string };
       currentSha256: string;
       bytes: string;
+      removal: { tag: string };
+      removalAbsent: boolean;
     };
     expect(output.mode).toBe(0o600);
     expect(output.duplicate).toContain("already exists");
     expect(output.stale).toEqual({tag: "STALE", currentSha256: output.created.sha256});
     expect(output.currentSha256).toBe(output.created.sha256);
     expect(output.bytes).toContain("publication proof");
+    expect(output.removal).toEqual({tag: "REMOVED"});
+    expect(output.removalAbsent).toBe(true);
   });
 
   it("U2-P08-SOURCE-SHELL", () => {

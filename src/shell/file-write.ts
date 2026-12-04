@@ -52,6 +52,14 @@ const uncertainFilePublication = (error: unknown): Error =>
     orderCode: "FILE_PUBLICATION_UNCERTAIN" as const,
   });
 
+const afterPublicationEffect = <T>(effect: () => T): T => {
+  try {
+    return effect();
+  } catch (error) {
+    throw uncertainFilePublication(error);
+  }
+};
+
 export const isFilePublicationUncertain = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "orderCode" in error &&
   error.orderCode === "FILE_PUBLICATION_UNCERTAIN";
@@ -265,7 +273,7 @@ const inspectProposalTemporary = (
     }
     if (remove) {
       unlinkSync(temporary);
-      fsyncParent(target);
+      afterPublicationEffect(() => fsyncParent(target));
     }
   } finally {
     closeSync(descriptor);
@@ -320,10 +328,12 @@ export const settleProposalFilePublication = (
     }
     if (baseSha256 === null) linkSync(temporary, target);
     else renameSync(temporary, target);
-    fsyncParent(target);
-    inspectProposalTemporary(target, temporary, bytes, current.mode, true, true);
+    afterPublicationEffect(() => {
+      fsyncParent(target);
+      inspectProposalTemporary(target, temporary, bytes, current.mode, true, true);
+    });
   }
-  fsyncParent(target);
+  afterPublicationEffect(() => fsyncParent(target));
   const after = observe();
   if (!after.published) throw new TypeError("proposal publication read-back is not the admitted postimage");
   return postimageSha256;

@@ -376,16 +376,24 @@ describe("daemon control plane", () => {
   it("U2-P06-BASELINE-TREE", () => {
     const repository = createRepository();
     const output = bunEval(`
+      const fs = await import("node:fs");
       const repo = await import("./src/shell/repository.ts");
-      const head = await repo.resolveHeadCommit(${JSON.stringify(repository)});
-      const entries = await repo.enumerateCommittedTree(${JSON.stringify(repository)}, head);
+      const root = ${JSON.stringify(repository)};
+      const head = await repo.resolveHeadCommit(root);
+      fs.writeFileSync(root + "/src/target.ts", "working-tree drift\\n");
+      fs.writeFileSync(root + "/docs/live-only.md", "uncommitted\\n");
+      const entries = await repo.enumerateCommittedTree(root, head);
+      const committedTarget = new TextDecoder().decode(await repo.readCommittedFile(root, head, "src/target.ts"));
       let missing = null;
-      try { await repo.enumerateCommittedTree(${JSON.stringify(repository)}, "0".repeat(40)); }
+      try { await repo.enumerateCommittedTree(root, "0".repeat(40)); }
       catch (error) { missing = String(error); }
       console.log(JSON.stringify({
         head,
         paths: entries.map(entry => entry.repositoryPath),
         modes: entries.map(entry => entry.mode),
+        objectIds: entries.map(entry => entry.objectId),
+        frozen: Object.isFrozen(entries) && entries.every(entry => Object.isFrozen(entry)),
+        committedTarget,
         regular: entries.every(entry => entry.type === "blob" && ["100644", "100755"].includes(entry.mode)),
         missing,
       }));
@@ -393,14 +401,29 @@ describe("daemon control plane", () => {
       head: string;
       paths: string[];
       modes: string[];
+      objectIds: string[];
+      frozen: boolean;
+      committedTarget: string;
       regular: boolean;
       missing: string | null;
     };
+    const expectedPaths = [
+      "AGENTS.md",
+      "docs/design.md",
+      "docs/plan.md",
+      "docs/r1.md",
+      "docs/r2.md",
+      "docs/r3.md",
+      "pontivus-order.toml",
+      "src/target.ts",
+    ];
     expect(output.head).toMatch(/^[0-9a-f]{40}$/);
-    expect(output.paths).toEqual([...output.paths].sort());
-    expect(output.paths).toContain("AGENTS.md");
-    expect(output.paths).toContain("pontivus-order.toml");
-    expect(output.modes.length).toBe(output.paths.length);
+    expect(output.paths).toEqual(expectedPaths);
+    expect(output.modes).toEqual(expectedPaths.map(() => "100644"));
+    expect(output.objectIds).toHaveLength(expectedPaths.length);
+    expect(output.objectIds.every(objectId => /^[0-9a-f]{40,64}$/.test(objectId))).toBe(true);
+    expect(output.frozen).toBe(true);
+    expect(output.committedTarget).toBe("original\n");
     expect(output.regular).toBe(true);
     expect(output.missing).toContain("Needed a single revision");
   });
