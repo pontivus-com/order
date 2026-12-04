@@ -25,6 +25,8 @@ import {
   WorkItemDocumentationGitStatusSchema,
   WorkItemDocumentationCommitSchema,
   ProviderDiagnosticRecordSchema,
+  ProviderPreparedRequestSchema,
+  ProviderSubmissionSchema,
   ConnectedRepositoryStateSchema,
   OrderConfigStateSchema,
   OpenCodeModelRefSchema,
@@ -2599,46 +2601,66 @@ try {
             )
             .filter((ref) => ref.relativePath.endsWith("/submitted.json"));
           assert(
-            preparedRefs.length >= 2 && submittedRefs.length >= 2,
-            "productive and repair persisted evidence is incomplete",
+            preparedRefs.length === 2 && submittedRefs.length === 2,
+            "productive and repair require exactly two prepared and confirmed submissions",
           );
           const preparedValue = async (ref: (typeof preparedRefs)[number]) => {
-            const value = await readEvidenceJson(repair.run, ref);
-            const request = EvidenceRefSchema.parse(value.request);
-            await evidenceBytes(repair.run, request);
+            const value = ProviderPreparedRequestSchema.parse(
+              await readEvidenceJson(repair.run, ref),
+            );
+            assert(
+              value.version === 2 &&
+                value.model !== undefined &&
+                (value.modelOrigin === "ASSIGNMENT" || value.modelOrigin === "INHERITED"),
+              "current model certification requires exact v2 retained and admitted model evidence",
+            );
+            const trigger = history.find((event) => event.id === value.triggeringRunEventId);
+            assert(
+              value.runId === repair.run.id &&
+                value.rootRunId === repair.run.id &&
+                value.providerSessionId === repair.run.providerSessionId &&
+                value.bindingSha256 === bound.bindingRef.sha256 &&
+                trigger !== undefined &&
+                trigger.event.tag === "STAGE_STARTED" &&
+                JSON.stringify(value.model) === JSON.stringify(bound.effective.model) &&
+                JSON.stringify(value.admittedModel) === JSON.stringify(bound.effective.model),
+              "prepared request does not belong to the observed retained Run and admission",
+            );
+            await evidenceBytes(repair.run, value.request);
             return {
               relativePath: ref.relativePath,
-              model: OpenCodeModelRefSchema.parse(
-                value.model ?? value.admittedModel,
-              ),
-              origin: String(value.modelOrigin).toLowerCase() as
-                | "assignment"
-                | "inherited",
+              model: value.model,
+              admittedModel: value.admittedModel,
+              origin: value.modelOrigin === "ASSIGNMENT" ? "assignment" as const : "inherited" as const,
               sha256: ref.sha256,
-              request,
-              runId: String(value.runId),
-              rootRunId: String(value.rootRunId),
-              providerSessionId: String(value.providerSessionId),
-              promptId: String(value.promptId),
-              triggeringRunEventId: String(value.triggeringRunEventId),
-              kind: String(value.kind) as "PRODUCTIVE" | "FORMAT_REPAIR",
+              bindingSha256: value.bindingSha256,
+              request: value.request,
+              runId: value.runId,
+              rootRunId: value.rootRunId,
+              providerSessionId: value.providerSessionId,
+              promptId: value.promptId,
+              triggeringRunEventId: value.triggeringRunEventId,
+              kind: value.kind,
             };
           };
+          const preparedRecords = await Promise.all(preparedRefs.map(preparedValue));
+          const prepared = preparedRecords.find((value) => value.kind === "PRODUCTIVE");
+          const retryPrepared = preparedRecords.find((value) => value.kind === "FORMAT_REPAIR");
+          assert(prepared !== undefined && retryPrepared !== undefined,
+            "productive and format-repair records must be distinct");
           const submittedValue = async (
-            ref: (typeof submittedRefs)[number],
             preparedRecord: Awaited<ReturnType<typeof preparedValue>>,
           ) => {
-            const value = z
-              .object({
-                runId: z.string().min(1),
-                promptId: z.string().min(1),
-                status: z.literal("CONFIRMED"),
-                preparedSha256: z.string().min(1),
-              })
-              .passthrough()
-              .parse(await readEvidenceJson(repair.run, ref));
+            const expectedPath = "provider/" + preparedRecord.promptId + "/submitted.json";
+            const ref = submittedRefs.find((value) => value.relativePath === expectedPath);
+            assert(ref !== undefined, "missing exact confirmed submission " + expectedPath);
+            const value = ProviderSubmissionSchema.parse(await readEvidenceJson(repair.run, ref));
             assert(
-              value.preparedSha256 === preparedRecord.sha256,
+              value.version === 2 &&
+                value.status === "CONFIRMED" &&
+                value.runId === preparedRecord.runId &&
+                value.promptId === preparedRecord.promptId &&
+                value.preparedSha256 === preparedRecord.sha256,
               "submitted evidence does not link its exact prepared record",
             );
             return {
@@ -2648,22 +2670,18 @@ try {
               preparedSha256: value.preparedSha256,
               status: value.status,
               runId: value.runId,
-              providerSessionId: String(repair.run.providerSessionId),
+              providerSessionId: preparedRecord.providerSessionId,
               promptId: value.promptId,
             };
           };
-          const prepared = await preparedValue(preparedRefs[0]!);
-          const retryPrepared = await preparedValue(preparedRefs[1]!);
-          const submitted = await submittedValue(submittedRefs[0]!, prepared);
-          const retrySubmitted = await submittedValue(
-            submittedRefs[1]!,
-            retryPrepared,
-          );
+          const submitted = await submittedValue(prepared);
+          const retrySubmitted = await submittedValue(retryPrepared);
           assert(
             retryPrepared.promptId !== prepared.promptId &&
-              retryPrepared.request.relativePath !==
-                prepared.request.relativePath,
-            "format-repair request did not receive its own exact request identity",
+              retryPrepared.request.relativePath !== prepared.request.relativePath &&
+              retryPrepared.request.sha256 !== prepared.request.sha256 &&
+              retryPrepared.triggeringRunEventId === prepared.triggeringRunEventId,
+            "format repair must have distinct request bytes and the same exact triggering event",
           );
           await cancelWaiting(repair.run);
           stopAt("model", {

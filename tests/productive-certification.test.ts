@@ -332,8 +332,10 @@ const preparedEvidenceSchema = z.strictObject({
     .string()
     .regex(/^provider\/[^/]+\/(?:prepared|submitted)\.json$/),
   model: OpenCodeModelRefSchema,
+  admittedModel: OpenCodeModelRefSchema,
   origin: modelOriginSchema,
   sha256: Sha256Schema,
+  bindingSha256: Sha256Schema,
   request: EvidenceRefSchema,
   runId: z.string().min(1),
   rootRunId: z.string().min(1),
@@ -3785,10 +3787,18 @@ describe(mandatoryTitle, () => {
     expect(proof.submitted.relativePath).toMatch(
       /^provider\/[^/]+\/submitted\.json$/,
     );
+    const binding = proof.observed.events.flatMap((event) =>
+      event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" ? event.event.evidence : [],
+    ).filter((ref) => ref.relativePath === "instructions/binding.json");
+    expect(binding).toHaveLength(1);
     for (const row of [proof.prepared, proof.retry.prepared]) {
       expect(row.model).toEqual(proof.retained.model);
+      expect(row.admittedModel).toEqual(proof.retained.model);
       expect(row.origin).toBe(proof.retained.origin);
+      expect(row.bindingSha256).toBe(binding[0]!.sha256);
+      expect(proof.observed.events.find((event) => event.id === row.triggeringRunEventId)?.event.tag).toBe("STAGE_STARTED");
     }
+    expect(proof.retry.prepared.triggeringRunEventId).toBe(proof.prepared.triggeringRunEventId);
     for (const row of [proof.submitted, proof.retry.submitted]) {
       expect(row.model).toEqual(proof.retained.model);
       expect(row.origin).toBe(proof.retained.origin);
