@@ -1306,11 +1306,7 @@ const bindInstructionMethodsForExecutionRun = (
     const method = retained.methods.find(candidate => candidate.kind === kind &&
       candidate.stage === key.stage && candidate.role === role && candidate.qa === qa);
     if (method === undefined) throw new TypeError("retained root has no admitted role method");
-    const qaHistory = loadCandidateReviewEvents(runtime.database, approval.id);
-    const events = history.flatMap(candidate => listRunEvents(runtime, candidate.id));
-    const prior = history.filter(candidate => candidate.role === role &&
-      (qaHistory.length !== 0 && linkedSubmission(candidate, history, events, qaHistory) !== null) === qa);
-    const legacy = method.model === undefined ? legacyReferenceSelection(runtime, approval.id, key, prior) : undefined;
+    const legacy = method.model === undefined ? legacyReferenceSelection(runtime, run, approval.id, key) : undefined;
     recordInstructionBindingReference(runtime, run, {
       workItemId: workItem.id,
       approvalId: approval.id,

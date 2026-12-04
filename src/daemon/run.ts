@@ -407,6 +407,7 @@ export const recordInstructionBindingReference = (
       (reference.version === 2) !== (method.model === undefined)) {
     throw new TypeError("retained instruction reference version or method does not match root");
   }
+  if (reference.version === 2) validateLegacyReferenceSelection(runtime, run, reference);
   const ref = writeRunEvidence(
     runtime,
     run.id,
@@ -589,6 +590,29 @@ export const instructionBindingEvidenceForRun = (
   return { ref: reference.binding, rootRunId: reference.rootRunId };
 };
 
+/** Only canonical productive-turn triggers can identify provider evidence. */
+const isProviderTurnTrigger = (run: Run, event: RunEvent): boolean =>
+  event.runId === run.id && (run.role === "STAGE"
+    ? event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED"
+    : run.role === "REVIEWER"
+      ? event.event.tag === "VALIDATION_PASSED" && event.event.stage === "V3"
+      : (event.event.tag === "OBSERVATION_RECORDED" && event.event.title === "EXECUTION_CONTEXT_READY") ||
+        event.event.tag === "GATE_PASSED" || event.event.tag === "GATE_FAILED");
+
+/** The capture event, not a later citation, owns the evidence reference. */
+const providerCaptureAtPath = (
+  runtime: CoordinatorRuntime, run: Run, history: readonly RunEvent[], path: string,
+) => {
+  const matches = history.flatMap(event => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
+    ? event.event.evidence.filter(ref => ref.relativePath === path).map(ref => ({event, ref}))
+    : []);
+  const linked = evidenceRefAtPath(runtime, run.id, path);
+  if (matches.length !== 1 || linked === null || canonicalJson(linked) !== canonicalJson(matches[0]!.ref)) {
+    throw new TypeError("missing or ambiguous causal provider capture: " + path);
+  }
+  return matches[0]!;
+};
+
 /** Recover actual model evidence from the exact legacy Run, never current settings. */
 const proveLegacyRunModel = (
   runtime: CoordinatorRuntime, run: Run,
@@ -596,41 +620,64 @@ const proveLegacyRunModel = (
   observedLegacyModel?: OpenCodeModelRef,
 ): OpenCodeModelRef => {
   const events = listRunEvents(runtime, run.id);
-  const productiveIds = new Set(events.map(event => openCodePromptId(run, event.id)));
+  const triggers = new Map(events.filter(event => isProviderTurnTrigger(run, event))
+    .map(event => [openCodePromptId(run, event.id), event] as const));
   const claims: OpenCodeModelRef[] = observedLegacyModel === undefined ? [] :
     [OpenCodeModelRefSchema.parse(observedLegacyModel)];
   const refs = events.flatMap(event => evidenceRefsInPayload(event.event));
-  const preparedSessions = new Map<string, string>();
+  const preparedTurns = new Map<string, Readonly<{
+    session: string; sequence: number; admitted: OpenCodeModelRef | null;
+  }>>();
   for (const path of new Set(refs.map(ref => ref.relativePath))) {
     if (!/^provider\/[^/]+\/prepared\.json$/.test(path)) continue;
-    const ref = evidenceRefAtPath(runtime, run.id, path)!;
-    const prepared = parseStrictJson(readEvidenceRef(runtime, run.id, ref), ProviderPreparedRequestSchema);
+    const capture = providerCaptureAtPath(runtime, run, events, path);
+    const prepared = parseStrictJson(readEvidenceRef(runtime, run.id, capture.ref), ProviderPreparedRequestSchema);
     const productiveId = openCodePromptId(run, prepared.triggeringRunEventId);
+    const trigger = triggers.get(productiveId);
     if (prepared.runId !== run.id || prepared.rootRunId !== binding.rootRunId ||
-        prepared.bindingSha256 !== binding.ref.sha256 || !productiveIds.has(productiveId) ||
+        prepared.bindingSha256 !== binding.ref.sha256 || trigger === undefined ||
+        trigger.id !== prepared.triggeringRunEventId || capture.event.sequence <= trigger.sequence ||
         path !== "provider/" + prepared.promptId + "/prepared.json" ||
         prepared.promptId !== (prepared.kind === "PRODUCTIVE" ? productiveId : formatRepairPromptId(productiveId)) ||
         prepared.request.relativePath !== "provider/" + prepared.promptId + "/request.txt") {
       throw new TypeError("legacy prepared evidence has foreign Run or prompt lineage");
     }
-    const request = evidenceRefAtPath(runtime, run.id, prepared.request.relativePath);
-    if (request === null || canonicalJson(request) !== canonicalJson(prepared.request)) {
-      throw new TypeError("legacy prepared request is not linked");
+    const request = providerCaptureAtPath(runtime, run, events, prepared.request.relativePath);
+    if (request.event.id !== capture.event.id || canonicalJson(request.ref) !== canonicalJson(prepared.request)) {
+      throw new TypeError("legacy prepared request is not linked in its capture event");
     }
-    readEvidenceRef(runtime, run.id, request);
-    preparedSessions.set(prepared.promptId, prepared.providerSessionId);
+    readRequiredTextEvidence(runtime, run.id, request.ref);
+    if (prepared.kind === "FORMAT_REPAIR") {
+      const productive = preparedTurns.get(productiveId);
+      const submission = providerCaptureAtPath(runtime, run, events, "provider/" + productiveId + "/submitted.json");
+      const productiveCapture = providerCaptureAtPath(runtime, run, events, "provider/" + productiveId + "/prepared.json");
+      const confirmation = parseStrictJson(readEvidenceRef(runtime, run.id, submission.ref), ProviderSubmissionSchema);
+      if (productive === undefined || productive.session !== prepared.providerSessionId ||
+          submission.event.sequence <= productive.sequence || submission.event.sequence >= capture.event.sequence ||
+          confirmation.runId !== run.id || confirmation.promptId !== productiveId ||
+          confirmation.status !== "CONFIRMED" || confirmation.preparedSha256 !== productiveCapture.ref.sha256 ||
+          evidenceRefAtPath(runtime, run.id, "provider/" + productiveId + "/submission-unconfirmed.json") !== null) {
+        throw new TypeError("legacy format repair has no confirmed productive predecessor");
+      }
+    }
+    preparedTurns.set(prepared.promptId, {session: prepared.providerSessionId,
+      sequence: capture.event.sequence, admitted: prepared.version === 2 ? prepared.admittedModel : null});
     if (prepared.version === 2) claims.push(prepared.admittedModel);
   }
   for (const path of new Set(refs.map(ref => ref.relativePath))) {
     if (!/^provider\/[^/]+\/diagnostic\.json$/.test(path)) continue;
-    const ref = evidenceRefAtPath(runtime, run.id, path)!;
-    const diagnostic = parseStrictJson(readEvidenceRef(runtime, run.id, ref), ProviderDiagnosticRecordSchema);
-    if (path !== "provider/" + diagnostic.promptId + "/diagnostic.json" || !productiveIds.has(diagnostic.promptId)) {
+    const capture = providerCaptureAtPath(runtime, run, events, path);
+    const diagnostic = parseStrictJson(readEvidenceRef(runtime, run.id, capture.ref), ProviderDiagnosticRecordSchema);
+    const trigger = triggers.get(diagnostic.promptId);
+    if (path !== "provider/" + diagnostic.promptId + "/diagnostic.json" || trigger === undefined ||
+        capture.event.sequence <= trigger.sequence) {
       throw new TypeError("legacy diagnostic has foreign prompt lineage");
     }
     if (diagnostic.outcome !== "SUCCEEDED" || diagnostic.failurePhase !== null) continue;
-    const session = preparedSessions.get(diagnostic.promptId) ?? run.providerSessionId;
-    if (session === null || diagnostic.providerSessionId !== session) {
+    const prepared = preparedTurns.get(diagnostic.promptId);
+    const session = prepared?.session ?? run.providerSessionId;
+    if (session === null || diagnostic.providerSessionId !== session ||
+        (prepared !== undefined && capture.event.sequence <= prepared.sequence)) {
       throw new TypeError("legacy successful diagnostic has no exact session proof");
     }
     claims.push(OpenCodeModelRefSchema.parse({providerID: diagnostic.providerId, id: diagnostic.modelId}));
@@ -655,7 +702,10 @@ export const resolveRetainedModelForRun = (
   const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
   if (referenceRef !== null) {
     const reference = parseStrictJson(readEvidenceRef(runtime, run.id, referenceRef), InstructionBindingReferenceSchema);
-    if (reference.version === 2) return {model: reference.model, origin: reference.modelOrigin};
+    if (reference.version === 2) {
+      validateLegacyReferenceSelection(runtime, run, reference);
+      return {model: reference.model, origin: reference.modelOrigin};
+    }
   }
   if (method.model !== undefined && method.modelOrigin !== undefined) {
     return {model: method.model, origin: method.modelOrigin};
@@ -664,24 +714,63 @@ export const resolveRetainedModelForRun = (
     origin: "LEGACY_PROVEN"};
 };
 
-/** New reference to an unbound historical root: reuse actual prior admission, or the default for a new role only. */
-export const legacyReferenceSelection = (
+/** Derive the actual earlier admissions for this task and role/QA method. */
+const priorLegacyRoleModel = (
   runtime: CoordinatorRuntime,
+  run: Run,
   approvalId: ApprovalId,
   key: Readonly<{kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean}>,
-  history: readonly Run[],
-): Readonly<{model: OpenCodeModelRef; modelOrigin: "LEGACY_PROVEN" | "LEGACY_DEFAULT"}> => {
-  const claims = history.map(run => {
-    resolveBoundInstructionMethod(runtime, run, approvalId, key);
-    return proveLegacyRunModel(runtime, run, instructionBindingEvidenceForRun(runtime, run)!);
-  });
-  const first = claims[0];
-  if (first !== undefined) {
-    if (claims.some(claim => canonicalJson(claim) !== canonicalJson(first))) {
+): OpenCodeModelRef | null => {
+  if (originalInstructionApprovalId(runtime, run) !== approvalId ||
+      run.executionTaskId === null || run.role !== key.role || run.stage !== key.stage) {
+    throw new TypeError("legacy model selection has no exact admitted task and role");
+  }
+  const history = loadRunsForExecutionTask(runtime.database, run.executionTaskId)
+    .filter(candidate => candidate.attempt < run.attempt);
+  const events = history.flatMap(candidate => listRunEvents(runtime, candidate.id));
+  const qaHistory = loadCandidateReviewEvents(runtime.database, approvalId);
+  const prior = history.filter(candidate => candidate.role === key.role &&
+    (linkedSubmission(candidate, history, events, qaHistory) !== null) === key.qa)
+    .sort((left, right) => left.attempt - right.attempt);
+  let model: OpenCodeModelRef | null = null;
+  for (const candidate of prior) {
+    resolveBoundInstructionMethod(runtime, candidate, approvalId, key);
+    const referenceRef = evidenceRefAtPath(runtime, candidate.id, INSTRUCTION_BINDING_REFERENCE_PATH);
+    const reference = referenceRef === null ? null : parseStrictJson(
+      readEvidenceRef(runtime, candidate.id, referenceRef), InstructionBindingReferenceSchema);
+    const next = reference?.version === 2 ? reference.model :
+      proveLegacyRunModel(runtime, candidate, instructionBindingEvidenceForRun(runtime, candidate)!);
+    if (reference?.version === 2 &&
+        (reference.modelOrigin !== (model === null ? "LEGACY_DEFAULT" : "LEGACY_PROVEN"))) {
+      throw new TypeError("legacy reference origin does not match prior role admission");
+    }
+    if (model !== null && canonicalJson(model) !== canonicalJson(next)) {
       throw new TypeError("legacy role has conflicting model evidence");
     }
-    return {model: first, modelOrigin: "LEGACY_PROVEN"};
+    model = next;
   }
+  return model;
+};
+
+const validateLegacyReferenceSelection = (
+  runtime: CoordinatorRuntime, run: Run, reference: Extract<InstructionBindingReference, {version: 2}>,
+): void => {
+  const prior = priorLegacyRoleModel(runtime, run, reference.approvalId, reference);
+  if (reference.modelOrigin !== (prior === null ? "LEGACY_DEFAULT" : "LEGACY_PROVEN") ||
+      (prior !== null && canonicalJson(prior) !== canonicalJson(reference.model))) {
+    throw new TypeError("legacy reference selection disagrees with prior role admission");
+  }
+};
+
+/** New reference to an unbound historical root: reuse exact prior admission, or the default for a new role only. */
+export const legacyReferenceSelection = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  approvalId: ApprovalId,
+  key: Readonly<{kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean}>,
+): Readonly<{model: OpenCodeModelRef; modelOrigin: "LEGACY_PROVEN" | "LEGACY_DEFAULT"}> => {
+  const prior = priorLegacyRoleModel(runtime, run, approvalId, key);
+  if (prior !== null) return {model: prior, modelOrigin: "LEGACY_PROVEN"};
   if (runtime.config.model === null) throw new TypeError("new legacy role requires centralized default");
   return {model: runtime.config.model, modelOrigin: "LEGACY_DEFAULT"};
 };
@@ -793,7 +882,7 @@ export const createInvocationEvidenceSink = (
   assertProviderBindingRoot(runtime, run, approvalId, binding);
   const current = getRun(runtime, run.id);
   const trigger = getRunEvent(runtime, triggeringRunEventId);
-  if (trigger.runId !== run.id || current.contextHash !== run.contextHash ||
+  if (!isProviderTurnTrigger(run, trigger) || current.contextHash !== run.contextHash ||
       current.workItemId !== run.workItemId || current.executionTaskId !== run.executionTaskId ||
       current.baselineCommit !== run.baselineCommit || current.role !== run.role ||
       current.stage !== run.stage) {
@@ -920,7 +1009,7 @@ export const readConfirmedProviderTurnEvidence = (
   assertProviderBindingRoot(runtime, run, approvalId, binding);
   const current = getRun(runtime, run.id);
   const trigger = getRunEvent(runtime, triggeringRunEventId);
-  if (trigger.runId !== run.id || current.contextHash !== run.contextHash ||
+  if (!isProviderTurnTrigger(run, trigger) || current.contextHash !== run.contextHash ||
       current.workItemId !== run.workItemId || current.executionTaskId !== run.executionTaskId ||
       current.baselineCommit !== run.baselineCommit || current.role !== run.role ||
       current.stage !== run.stage || current.providerSessionId === null) {
@@ -929,16 +1018,9 @@ export const readConfirmedProviderTurnEvidence = (
   const sessionId = current.providerSessionId;
   const history = listRunEvents(runtime, run.id);
   const captured = (path: string) => {
-    const matches = history.flatMap(event => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
-      ? event.event.evidence.filter(ref => ref.relativePath === path).map(ref => ({event, ref}))
-      : []);
-    if (matches.length !== 1 || matches[0]!.event.sequence <= trigger.sequence) {
-      throw new TypeError("missing or ambiguous causal provider capture: " + path);
-    }
-    const match = matches[0]!;
-    const linked = evidenceRefAtPath(runtime, run.id, path);
-    if (linked === null || canonicalJson(linked) !== canonicalJson(match.ref)) {
-      throw new TypeError("provider capture reference identity changed: " + path);
+    const match = providerCaptureAtPath(runtime, run, history, path);
+    if (match.event.sequence <= trigger.sequence) {
+      throw new TypeError("provider capture precedes its exact trigger: " + path);
     }
     return match;
   };

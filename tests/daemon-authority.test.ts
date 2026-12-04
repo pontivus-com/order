@@ -190,6 +190,10 @@ describe("daemon control plane", () => {
         const key = {kind:"CHANGE",stage:"R1",role:"STAGE",qa:false};
         const resolve = ()=>runs.resolveRetainedModelForRun(runtime,legacy,null,key);
         const noProof = await refused(resolve);
+        const telemetry = runs.appendRunEvent(runtime,legacy.id,{tag:"OBSERVATION_RECORDED",
+          title:"not a productive trigger",detail:"telemetry",evidence:[]});
+        const telemetryRejected = await refused(()=>runs.createInvocationEvidenceSink(runtime,legacy,null,
+          telemetry.id,{ref:legacyRef,rootRunId:legacy.id},selected));
         const historicalPrompt = opencode.openCodePromptId(legacy,legacyStart.id);
         const priorModel = {...model,id:"prior-model"};
         const diagnostic = {
@@ -216,16 +220,16 @@ describe("daemon control plane", () => {
         runs.recordProviderDiagnostics(runtime,legacy.id,{...diagnostic,
           promptId:opencode.openCodePromptId(legacy,conflictTrigger.id),modelId:"conflicting-model"},null);
         const conflictRejected = await refused(resolve);
-        const newRole = runs.legacyReferenceSelection(runtime,
+        const foreignLegacyOwner = await refused(()=>runs.legacyReferenceSelection(runtime,legacy,
           "approval_11111111-1111-4111-8111-111111111111",
-          {kind:"CHANGE",stage:"EXECUTION",role:"REVIEWER",qa:false},[]);
+          {kind:"CHANGE",stage:"EXECUTION",role:"REVIEWER",qa:false}));
         console.log(JSON.stringify({
           mismatchRejected,noSession,wrongSession,wrongPrompt,prematureRepair,wrongApproval,wrongBinding,unchanged,prepared,submission,
           preparedSha:preparedRef.sha256,
           request:new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,prepared.request)),
           productiveText,confirmedPaths:confirmedRefs.map(ref=>ref.relativePath),promptId,repairId,
-          unconfirmedRepair,wrongRequestRejected,wrongTriggerRejected,
-          historical,badV2,duplicateSelection,repairLinked,noProof,legacySelection,persistedLegacy,conflictRejected,newRole,
+          unconfirmedRepair,wrongRequestRejected,wrongTriggerRejected,telemetryRejected,
+          historical,badV2,duplicateSelection,repairLinked,noProof,legacySelection,persistedLegacy,conflictRejected,foreignLegacyOwner,
         }));
       } finally { database.close(); }
     `) as {
@@ -248,6 +252,7 @@ describe("daemon control plane", () => {
       unconfirmedRepair: boolean;
       wrongRequestRejected: boolean;
       wrongTriggerRejected: boolean;
+      telemetryRejected: boolean;
       historical: boolean;
       badV2: boolean;
       duplicateSelection: boolean;
@@ -256,7 +261,7 @@ describe("daemon control plane", () => {
       legacySelection: unknown;
       persistedLegacy: unknown;
       conflictRejected: boolean;
-      newRole: unknown;
+      foreignLegacyOwner: boolean;
     };
     expect(output.mismatchRejected).toBe(true);
     expect(output.noSession).toBe(true);
@@ -282,6 +287,7 @@ describe("daemon control plane", () => {
     expect(output.unconfirmedRepair).toBe(true);
     expect(output.wrongRequestRejected).toBe(true);
     expect(output.wrongTriggerRejected).toBe(true);
+    expect(output.telemetryRejected).toBe(true);
     expect(output.historical).toBe(true);
     expect(output.badV2).toBe(false);
     expect(output.duplicateSelection).toBe(false);
@@ -291,7 +297,7 @@ describe("daemon control plane", () => {
     expect(output.legacySelection).toEqual(prior);
     expect(output.persistedLegacy).toEqual(prior);
     expect(output.conflictRejected).toBe(true);
-    expect(output.newRole).toEqual({model,modelOrigin:"LEGACY_DEFAULT"});
+    expect(output.foreignLegacyOwner).toBe(true);
   });
 
   it("projects retained model readiness by explicit STAGE continuation, not null task identity", () => {
