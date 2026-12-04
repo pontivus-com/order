@@ -79,8 +79,15 @@ const commit = "a".repeat(40);
 const hash = `sha256:${"a".repeat(64)}`;
 const stamp = "2026-11-14T00:00:00.000Z";
 const reachedAll = new Set<WorkItem["stage"]>([
-  "IDEA", "R1", "R2", "DESIGN", "PLAN", "R3",
-  "AWAITING_SIGNOFF", "EXECUTION", "COMPLETE",
+  "IDEA",
+  "R1",
+  "R2",
+  "DESIGN",
+  "PLAN",
+  "R3",
+  "AWAITING_SIGNOFF",
+  "EXECUTION",
+  "COMPLETE",
 ]);
 
 const workItem = (
@@ -197,25 +204,40 @@ const executionRun = (
 
 type MaterialFixtureInput = Omit<
   Parameters<typeof resolveWorkflowMaterial>[0],
-  "currentStageRunId" | "currentAttention" | "stageInteraction" | "executionOwner"
-> & Readonly<{
-  currentStageRunId?: Run["id"] | null;
-  currentAttention?: Parameters<typeof resolveWorkflowMaterial>[0]["currentAttention"];
-  stageInteraction?: Parameters<typeof resolveWorkflowMaterial>[0]["stageInteraction"];
-  executionOwner?: Parameters<typeof resolveWorkflowMaterial>[0]["executionOwner"];
-  unresolvedInputRunId?: Run["id"] | null;
-}>;
+  | "currentStageRunId"
+  | "currentAttention"
+  | "stageInteraction"
+  | "executionOwner"
+> &
+  Readonly<{
+    currentStageRunId?: Run["id"] | null;
+    currentAttention?: Parameters<
+      typeof resolveWorkflowMaterial
+    >[0]["currentAttention"];
+    stageInteraction?: Parameters<
+      typeof resolveWorkflowMaterial
+    >[0]["stageInteraction"];
+    executionOwner?: Parameters<
+      typeof resolveWorkflowMaterial
+    >[0]["executionOwner"];
+    unresolvedInputRunId?: Run["id"] | null;
+  }>;
 
 const resolveFixtureMaterial = (
   input: MaterialFixtureInput,
 ): WorkflowMaterial => {
-  const currentRun = [...input.runs]
-    .filter((run) => run.role === "STAGE" && run.stage === input.workItem.stage)
-    .sort((left, right) =>
-      left.attempt - right.attempt ||
-      left.startedAt.localeCompare(right.startedAt) ||
-      left.id.localeCompare(right.id))
-    .at(-1) ?? null;
+  const currentRun =
+    [...input.runs]
+      .filter(
+        (run) => run.role === "STAGE" && run.stage === input.workItem.stage,
+      )
+      .sort(
+        (left, right) =>
+          left.attempt - right.attempt ||
+          left.startedAt.localeCompare(right.startedAt) ||
+          left.id.localeCompare(right.id),
+      )
+      .at(-1) ?? null;
 
   let stageInteraction = input.stageInteraction ?? null;
   let currentAttention = input.currentAttention ?? "ORDINARY";
@@ -268,7 +290,8 @@ const resolveFixtureMaterial = (
     ...input,
     currentStageRunId: input.currentStageRunId ?? currentRun?.id ?? null,
     currentStageRunActive:
-      currentRun?.status === "RUNNING" || currentRun?.status === "WAITING_FOR_INPUT",
+      currentRun?.status === "RUNNING" ||
+      currentRun?.status === "WAITING_FOR_INPUT",
     currentAttention,
     stageInteraction,
     executionOwner,
@@ -277,25 +300,51 @@ const resolveFixtureMaterial = (
 
 describe("IA32 execution feedback", () => {
   it("humanizes recorded terminal classification without fabricating a failure event", () => {
-    expect(runTerminalClassificationLabel("PRECONDITION_FAILED")).toBe("An execution prerequisite failed.");
-    expect(runTerminalClassificationLabel("PROVIDER_FAILURE")).toBe("The agent provider failed.");
-    expect(runTerminalClassificationLabel("COORDINATOR_INTERRUPTED")).toBe("The implementation attempt was interrupted.");
-    expect(runTerminalClassificationLabel(null)).toContain("no matching terminal failure reason");
+    expect(runTerminalClassificationLabel("PRECONDITION_FAILED")).toBe(
+      "An execution prerequisite failed.",
+    );
+    expect(runTerminalClassificationLabel("PROVIDER_FAILURE")).toBe(
+      "The agent provider failed.",
+    );
+    expect(runTerminalClassificationLabel("COORDINATOR_INTERRUPTED")).toBe(
+      "The implementation attempt was interrupted.",
+    );
+    expect(runTerminalClassificationLabel(null)).toContain(
+      "no matching terminal failure reason",
+    );
   });
 });
 
 describe("workflow presentation policy", () => {
   it("scopes source diagnostics by project with only the exact duplicate ID exception", () => {
     const id = WorkItemSchema.shape.id.parse("work_" + uuidA);
-    const selected = { id, projectId: "alpha", sourcePath: "docs/work-items/item.md" };
-    const base = { projectId: "alpha", path: selected.sourcePath, workItemId: null, code: "INVALID_SOURCE" as const, detail: "diagnostic" };
+    const selected = {
+      id,
+      projectId: "alpha",
+      sourcePath: "docs/work-items/item.md",
+    };
+    const base = {
+      projectId: "alpha",
+      path: selected.sourcePath,
+      workItemId: null,
+      code: "INVALID_SOURCE" as const,
+      detail: "diagnostic",
+    };
     const diagnostics = [
       base,
       { ...base, projectId: "beta" },
       { ...base, projectId: "beta", workItemId: id },
-      { ...base, projectId: "beta", workItemId: id, code: "DUPLICATE_WORK_ITEM_ID" as const },
+      {
+        ...base,
+        projectId: "beta",
+        workItemId: id,
+        code: "DUPLICATE_WORK_ITEM_ID" as const,
+      },
     ];
-    expect(sourceDiagnosticsForWorkItem(selected, diagnostics)).toEqual([diagnostics[0], diagnostics[3]]);
+    expect(sourceDiagnosticsForWorkItem(selected, diagnostics)).toEqual([
+      diagnostics[0],
+      diagnostics[3],
+    ]);
   });
 
   it("U2-C10.02 unsent activity input retains exact identity and only explicitly linked attempts can rebind", () => {
@@ -305,43 +354,95 @@ describe("workflow presentation policy", () => {
     const independent = stageRun("R1", "RUNNING", 4, uuidE);
     const otherStage = stageRun("R2", "RUNNING", 4, uuidF);
     const draft = {
-      workItemId: original.workItemId, stage: original.stage, runId: original.id,
-      requestEventId: null, text: "Unsent review clarification", sending: false,
+      workItemId: original.workItemId,
+      stage: original.stage,
+      runId: original.id,
+      requestEventId: null,
+      text: "Unsent review clarification",
+      sending: false,
     };
-    const start = (run: Run, predecessor: Run, suffix: string) => RunEventSchema.parse({
-      id: `event_${suffix}`, runId: run.id, sequence: 1, occurredAt: stamp,
-      event: { tag: "STAGE_STARTED", stage: run.stage, mode: run.mode,
-        contextHash: run.contextHash, continuedFromRunId: predecessor.id },
-    });
-    const events = [start(linked, original, uuidG), start(current, linked, uuidH)];
+    const start = (run: Run, predecessor: Run, suffix: string) =>
+      RunEventSchema.parse({
+        id: `event_${suffix}`,
+        runId: run.id,
+        sequence: 1,
+        occurredAt: stamp,
+        event: {
+          tag: "STAGE_STARTED",
+          stage: run.stage,
+          mode: run.mode,
+          contextHash: run.contextHash,
+          continuedFromRunId: predecessor.id,
+        },
+      });
+    const events = [
+      start(linked, original, uuidG),
+      start(current, linked, uuidH),
+    ];
     const runs = [original, linked, current, independent, otherStage];
     expect(activityDraftMatches(draft, original, null)).toBe(true);
     expect(activityDraftMatches(draft, original, `event_${uuidI}`)).toBe(false);
     expect(activityDraftMatches(draft, current, null)).toBe(false);
     expect(activityDraftCanRebind(draft, current, runs, events)).toBe(true);
     expect(activityDraftCanRebind(draft, original, runs, events)).toBe(true);
-    expect(activityDraftCanRebind(draft, current, runs, events.slice(1))).toBe(false);
-    expect(activityDraftCanRebind(draft, independent, runs, events)).toBe(false);
+    expect(activityDraftCanRebind(draft, current, runs, events.slice(1))).toBe(
+      false,
+    );
+    expect(activityDraftCanRebind(draft, independent, runs, events)).toBe(
+      false,
+    );
     expect(activityDraftCanRebind(draft, otherStage, runs, events)).toBe(false);
-    expect(activityDraftCanRebind(draft, current, runs, [...events, start(current, original, uuidI)])).toBe(false);
+    expect(
+      activityDraftCanRebind(draft, current, runs, [
+        ...events,
+        start(current, original, uuidI),
+      ]),
+    ).toBe(false);
     expect(draft.text).toBe("Unsent review clarification");
   });
 
   it("binds Context to exact ArtifactRef identity rather than same-path bytes or a foreign WorkItem", () => {
     const item = workItem("PLAN");
     const historical = artifact("PLAN", uuidB);
-    const current = ArtifactRefSchema.parse({ ...historical, id: "artifact_" + uuidC,
-      gitCommit: null, sha256: "sha256:" + "b".repeat(64) });
-    const foreign = ArtifactRefSchema.parse({ ...historical, workItemId: "work_" + uuidD });
-    const reported = { path: current.repositoryPath, sha256: current.sha256, artifactId: current.id };
-    const id = selectedContextArtifactId({ kind: "STAGE_DOCUMENT", artifactId: historical.id }, reported);
+    const current = ArtifactRefSchema.parse({
+      ...historical,
+      id: "artifact_" + uuidC,
+      gitCommit: null,
+      sha256: "sha256:" + "b".repeat(64),
+    });
+    const foreign = ArtifactRefSchema.parse({
+      ...historical,
+      workItemId: "work_" + uuidD,
+    });
+    const reported = {
+      path: current.repositoryPath,
+      sha256: current.sha256,
+      artifactId: current.id,
+    };
+    const id = selectedContextArtifactId(
+      { kind: "STAGE_DOCUMENT", artifactId: historical.id },
+      reported,
+    );
     expect(id).toBe(historical.id);
-    expect(resolveContextArtifact(item.id, id, [foreign, current, historical])).toEqual(historical);
+    expect(
+      resolveContextArtifact(item.id, id, [foreign, current, historical]),
+    ).toEqual(historical);
     expect(resolveContextArtifact(item.id, id, [current, foreign])).toBeNull();
-    expect(selectedContextArtifactId({ kind: "SOURCE_DOCUMENT" }, reported)).toBeNull();
-    expect(selectedContextArtifactId({ kind: "APPROVAL_PACKAGE", artifactId: current.id }, reported)).toBe(current.id);
-    expect(selectedContextArtifactId({ kind: "APPROVAL_PACKAGE" }, reported)).toBeNull();
-    expect(selectedContextArtifactId({ kind: "APPROVAL_PACKAGE" }, null)).toBeNull();
+    expect(
+      selectedContextArtifactId({ kind: "SOURCE_DOCUMENT" }, reported),
+    ).toBeNull();
+    expect(
+      selectedContextArtifactId(
+        { kind: "APPROVAL_PACKAGE", artifactId: current.id },
+        reported,
+      ),
+    ).toBe(current.id);
+    expect(
+      selectedContextArtifactId({ kind: "APPROVAL_PACKAGE" }, reported),
+    ).toBeNull();
+    expect(
+      selectedContextArtifactId({ kind: "APPROVAL_PACKAGE" }, null),
+    ).toBeNull();
   });
 
   it("keeps workflow semantics independent of theme selection", () => {
@@ -349,38 +450,70 @@ describe("workflow presentation policy", () => {
       new URL("../ui/src/workbench-presentation.ts", import.meta.url),
       "utf8",
     );
-    expect(presentation).not.toMatch(/data-theme|prefers-color-scheme|colorScheme|localStorage/);
+    expect(presentation).not.toMatch(
+      /data-theme|prefers-color-scheme|colorScheme|localStorage/,
+    );
   });
   it("binds Approval identity to its exact parent and selected child", () => {
-    const first: WorkflowMaterial = { kind: "APPROVAL_PACKAGE", approvalId: `approval_${uuidA}` };
-    const second: WorkflowMaterial = { kind: "APPROVAL_PACKAGE", approvalId: `approval_${uuidB}` };
-    expect(workflowMaterialIdentity(first)).not.toBe(workflowMaterialIdentity(second));
-    expect(workflowMaterialIdentity({ ...first, artifactId: `artifact_${uuidC}` }))
-      .not.toBe(workflowMaterialIdentity(first));
-    expect(workflowMaterialIdentity({ ...first, taskId: `task_${uuidD}` }))
-      .not.toBe(workflowMaterialIdentity(first));
-    expect(workflowMaterialIdentity({kind:"APPROVAL_PACKAGE",packageHash:hash}))
-      .not.toBe(workflowMaterialIdentity(first));
+    const first: WorkflowMaterial = {
+      kind: "APPROVAL_PACKAGE",
+      approvalId: `approval_${uuidA}`,
+    };
+    const second: WorkflowMaterial = {
+      kind: "APPROVAL_PACKAGE",
+      approvalId: `approval_${uuidB}`,
+    };
+    expect(workflowMaterialIdentity(first)).not.toBe(
+      workflowMaterialIdentity(second),
+    );
+    expect(
+      workflowMaterialIdentity({ ...first, artifactId: `artifact_${uuidC}` }),
+    ).not.toBe(workflowMaterialIdentity(first));
+    expect(
+      workflowMaterialIdentity({ ...first, taskId: `task_${uuidD}` }),
+    ).not.toBe(workflowMaterialIdentity(first));
+    expect(
+      workflowMaterialIdentity({ kind: "APPROVAL_PACKAGE", packageHash: hash }),
+    ).not.toBe(workflowMaterialIdentity(first));
   });
 
   it("preserves prospective package and child identity on a superseding observation", () => {
-    const first = bindProspectiveApprovalSelection({ kind: "APPROVAL_PACKAGE" }, hash);
+    const first = bindProspectiveApprovalSelection(
+      { kind: "APPROVAL_PACKAGE" },
+      hash,
+    );
     const detail = { ...first, taskId: "T1" };
     const replacementHash = `sha256:${"b".repeat(64)}`;
-    expect(bindProspectiveApprovalSelection(detail, replacementHash)).toEqual(detail);
+    expect(bindProspectiveApprovalSelection(detail, replacementHash)).toEqual(
+      detail,
+    );
     expect(prospectiveApprovalIsSuperseded(detail, replacementHash)).toBe(true);
     expect(prospectiveApprovalIsSuperseded(detail, hash)).toBe(false);
     expect(bindProspectiveApprovalSelection(detail, null)).toEqual(detail);
-    const replacement = bindProspectiveApprovalSelection({ kind: "APPROVAL_PACKAGE" }, replacementHash);
-    expect(replacement).toEqual({ kind: "APPROVAL_PACKAGE", packageHash: replacementHash });
-    expect(prospectiveApprovalIsSuperseded(replacement, replacementHash)).toBe(false);
+    const replacement = bindProspectiveApprovalSelection(
+      { kind: "APPROVAL_PACKAGE" },
+      replacementHash,
+    );
+    expect(replacement).toEqual({
+      kind: "APPROVAL_PACKAGE",
+      packageHash: replacementHash,
+    });
+    expect(prospectiveApprovalIsSuperseded(replacement, replacementHash)).toBe(
+      false,
+    );
   });
 
   it("admits reviewed documents only from a closure containing the exact R3 root", () => {
     const root = artifact("R3", uuidB);
     const plan = artifact("PLAN", uuidC);
-    const competing = ArtifactRefSchema.parse({ ...root, id: "artifact_" + uuidD });
-    const foreign = ArtifactRefSchema.parse({ ...plan, workItemId: "work_" + uuidE });
+    const competing = ArtifactRefSchema.parse({
+      ...root,
+      id: "artifact_" + uuidD,
+    });
+    const foreign = ArtifactRefSchema.parse({
+      ...plan,
+      workItemId: "work_" + uuidE,
+    });
     expect(exactReadinessPackageDocuments(root, [root, plan])).toEqual([plan]);
     expect(exactReadinessPackageDocuments(root, [competing, plan])).toBeNull();
     expect(exactReadinessPackageDocuments(root, [root, foreign])).toBeNull();
@@ -389,29 +522,74 @@ describe("workflow presentation policy", () => {
   });
 
   it("uses explicit canonical product labels and typed Readiness outcomes", () => {
-    expect(stageCompletionProductLabel({stage:"R1",outcome:"CONFIRMED"})).toBe("Research confirmed the work request");
-    expect(stageCompletionProductLabel({stage:"R1",outcome:"DISPROVEN"})).toBe("Research disproved the work request");
-    expect(stageCompletionProductLabel({stage:"R1",outcome:"DUPLICATE"})).toBe("Duplicate work identified");
-    expect(stageCompletionProductLabel({stage:"R1",outcome:"ALREADY_SATISFIED"})).toBe("Work already satisfied");
-    expect(stageCompletionProductLabel({stage:"R1",outcome:"INVESTIGATION_COMPLETE"})).toBe("Investigation complete");
-    expect(stageCompletionProductLabel({stage:"R1",outcome:"AUDIT_COMPLETE"})).toBe("Audit complete");
-    expect(stageCompletionProductLabel({stage:"R2",outcome:"ACCEPTED"})).toBe("Requirements accepted");
-    expect(stageCompletionProductLabel({stage:"DESIGN",outcome:"ACCEPTED"})).toBe("Solution design accepted");
-    expect(stageCompletionProductLabel({stage:"PLAN",outcome:"ACCEPTED"})).toBe("Implementation plan accepted");
-    expect(stageCompletionProductLabel({stage:"R3",outcome:"READY_FOR_SIGNOFF"})).toBe("Ready for sign-off");
+    expect(
+      stageCompletionProductLabel({ stage: "R1", outcome: "CONFIRMED" }),
+    ).toBe("Research confirmed the work request");
+    expect(
+      stageCompletionProductLabel({ stage: "R1", outcome: "DISPROVEN" }),
+    ).toBe("Research disproved the work request");
+    expect(
+      stageCompletionProductLabel({ stage: "R1", outcome: "DUPLICATE" }),
+    ).toBe("Duplicate work identified");
+    expect(
+      stageCompletionProductLabel({
+        stage: "R1",
+        outcome: "ALREADY_SATISFIED",
+      }),
+    ).toBe("Work already satisfied");
+    expect(
+      stageCompletionProductLabel({
+        stage: "R1",
+        outcome: "INVESTIGATION_COMPLETE",
+      }),
+    ).toBe("Investigation complete");
+    expect(
+      stageCompletionProductLabel({ stage: "R1", outcome: "AUDIT_COMPLETE" }),
+    ).toBe("Audit complete");
+    expect(
+      stageCompletionProductLabel({ stage: "R2", outcome: "ACCEPTED" }),
+    ).toBe("Requirements accepted");
+    expect(
+      stageCompletionProductLabel({ stage: "DESIGN", outcome: "ACCEPTED" }),
+    ).toBe("Solution design accepted");
+    expect(
+      stageCompletionProductLabel({ stage: "PLAN", outcome: "ACCEPTED" }),
+    ).toBe("Implementation plan accepted");
+    expect(
+      stageCompletionProductLabel({
+        stage: "R3",
+        outcome: "READY_FOR_SIGNOFF",
+      }),
+    ).toBe("Ready for sign-off");
     expect(workOutcomeProductLabel(null)).toBe("Complete");
     expect(workOutcomeProductLabel("DISPROVEN")).toBe("Disproven");
     expect(workOutcomeProductLabel("DUPLICATE")).toBe("Duplicate");
-    expect(workOutcomeProductLabel("ALREADY_SATISFIED")).toBe("Already satisfied");
-    expect(workOutcomeProductLabel("INVESTIGATION_COMPLETE")).toBe("Investigation complete");
+    expect(workOutcomeProductLabel("ALREADY_SATISFIED")).toBe(
+      "Already satisfied",
+    );
+    expect(workOutcomeProductLabel("INVESTIGATION_COMPLETE")).toBe(
+      "Investigation complete",
+    );
     expect(workOutcomeProductLabel("AUDIT_COMPLETE")).toBe("Audit complete");
-    expect(workOutcomeProductLabel("CANDIDATE_DONE")).toBe("Verified candidate");
+    expect(workOutcomeProductLabel("CANDIDATE_DONE")).toBe(
+      "Verified candidate",
+    );
 
-    expect(readinessOutcomeLabel("READY_FOR_SIGNOFF")).toBe("Ready for sign-off");
-    expect(readinessOutcomeLabel("RETURN_TO_RESEARCH")).toBe("Return to Research");
-    expect(readinessOutcomeLabel("RETURN_TO_REQUIREMENTS")).toBe("Return to Requirements");
-    expect(readinessOutcomeLabel("RETURN_TO_DESIGN")).toBe("Return to Solution design");
-    expect(readinessOutcomeLabel("RETURN_TO_PLAN")).toBe("Return to Implementation plan");
+    expect(readinessOutcomeLabel("READY_FOR_SIGNOFF")).toBe(
+      "Ready for sign-off",
+    );
+    expect(readinessOutcomeLabel("RETURN_TO_RESEARCH")).toBe(
+      "Return to Research",
+    );
+    expect(readinessOutcomeLabel("RETURN_TO_REQUIREMENTS")).toBe(
+      "Return to Requirements",
+    );
+    expect(readinessOutcomeLabel("RETURN_TO_DESIGN")).toBe(
+      "Return to Solution design",
+    );
+    expect(readinessOutcomeLabel("RETURN_TO_PLAN")).toBe(
+      "Return to Implementation plan",
+    );
   });
   it("projects current, historical and unreached workflow steps", () => {
     const current = workItem("PLAN");
@@ -424,29 +602,34 @@ describe("workflow presentation policy", () => {
   it("shows an unreached persisted lifecycle draft without fabricating reach", () => {
     const plan = artifact("PLAN", uuidB);
     const reached = new Set<WorkItem["stage"]>(["IDEA", "R1", "R2", "DESIGN"]);
-    expect(resolveFixtureMaterial({
-      reachedStages: reached,
-      workItem: workItem("DESIGN"),
-      selectedStep: "PLAN",
-      runs: [],
-      artifacts: [plan],
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reached,
+        workItem: workItem("DESIGN"),
+        selectedStep: "PLAN",
+        runs: [],
+        artifacts: [plan],
+      }),
+    ).toEqual({
       kind: "STAGE_DOCUMENT",
       artifactId: plan.id,
     });
-    expect(workflowStepState(workItem("DESIGN"), reached, "PLAN"))
-      .toBe("UNREACHED");
+    expect(workflowStepState(workItem("DESIGN"), reached, "PLAN")).toBe(
+      "UNREACHED",
+    );
   });
 
   it("keeps an unreached lifecycle step empty when no repository draft exists", () => {
     const reached = new Set<WorkItem["stage"]>(["IDEA", "R1", "R2", "DESIGN"]);
-    expect(resolveFixtureMaterial({
-      reachedStages: reached,
-      workItem: workItem("DESIGN"),
-      selectedStep: "PLAN",
-      runs: [],
-      artifacts: [],
-    })).toEqual({ kind: "UNREACHED" });
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reached,
+        workItem: workItem("DESIGN"),
+        selectedStep: "PLAN",
+        runs: [],
+        artifacts: [],
+      }),
+    ).toEqual({ kind: "UNREACHED" });
   });
 
   it("resolves current pre-signoff material by the canonical priority", () => {
@@ -473,22 +656,26 @@ describe("workflow presentation policy", () => {
       kind: "STAGE_RUN",
       runId: failed.id,
     });
-    expect(resolveFixtureMaterial({
-      ...base,
-      runs: [waiting, running],
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        ...base,
+        runs: [waiting, running],
+      }),
+    ).toEqual({
       kind: "STAGE_RUN",
       runId: waiting.id,
     });
-    expect(resolveFixtureMaterial({
-      ...base,
-      runs: [waiting],
-      unresolvedInputRunId: null,
-      pendingProposal: {
-        runId: waiting.id,
-        eventId: proposal.eventId,
-      },
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        ...base,
+        runs: [waiting],
+        unresolvedInputRunId: null,
+        pendingProposal: {
+          runId: waiting.id,
+          eventId: proposal.eventId,
+        },
+      }),
+    ).toEqual({
       kind: "PROPOSAL",
       runId: waiting.id,
       eventId: proposal.eventId,
@@ -497,41 +684,49 @@ describe("workflow presentation policy", () => {
       runId: running.id,
       eventId: proposal.eventId,
     };
-    expect(resolveFixtureMaterial({
-      ...base,
-      runs: [running],
-      unresolvedInputRunId: null,
-      pendingProposal: runningProposal,
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        ...base,
+        runs: [running],
+        unresolvedInputRunId: null,
+        pendingProposal: runningProposal,
+      }),
+    ).toEqual({
       kind: "PROPOSAL",
       runId: runningProposal.runId,
       eventId: runningProposal.eventId,
     });
-    expect(resolveFixtureMaterial({
-      ...base,
-      runs: [running],
-      unresolvedInputRunId: null,
-      pendingProposal: null,
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        ...base,
+        runs: [running],
+        unresolvedInputRunId: null,
+        pendingProposal: null,
+      }),
+    ).toEqual({
       kind: "STAGE_RUN",
       runId: running.id,
     });
-    expect(resolveFixtureMaterial({
-      ...base,
-      runs: [],
-      unresolvedInputRunId: null,
-      pendingProposal: null,
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        ...base,
+        runs: [],
+        unresolvedInputRunId: null,
+        pendingProposal: null,
+      }),
+    ).toEqual({
       kind: "STAGE_DOCUMENT",
       artifactId: research.id,
     });
-    expect(resolveFixtureMaterial({
-      ...base,
-      runs: [],
-      artifacts: [],
-      unresolvedInputRunId: null,
-      pendingProposal: null,
-    })).toEqual({ kind: "STEP_STATE" });
+    expect(
+      resolveFixtureMaterial({
+        ...base,
+        runs: [],
+        artifacts: [],
+        unresolvedInputRunId: null,
+        pendingProposal: null,
+      }),
+    ).toEqual({ kind: "STEP_STATE" });
   });
 
   it("defaults historical pre-signoff steps to their governed artifact, then latest Run", () => {
@@ -540,24 +735,28 @@ describe("workflow presentation policy", () => {
     const oldRun = stageRun("R1", "COMPLETED", 1, uuidC);
     const newerRun = stageRun("R1", "COMPLETED", 2, uuidD);
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: current,
-      selectedStep: "R1",
-      runs: [newerRun, oldRun],
-      artifacts: [research],
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: current,
+        selectedStep: "R1",
+        runs: [newerRun, oldRun],
+        artifacts: [research],
+      }),
+    ).toEqual({
       kind: "STAGE_DOCUMENT",
       artifactId: research.id,
     });
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: current,
-      selectedStep: "R1",
-      runs: [newerRun, oldRun],
-      artifacts: [],
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: current,
+        selectedStep: "R1",
+        runs: [newerRun, oldRun],
+        artifacts: [],
+      }),
+    ).toEqual({
       kind: "STAGE_RUN",
       runId: newerRun.id,
     });
@@ -566,7 +765,10 @@ describe("workflow presentation policy", () => {
   it("preserves explicit historical inspection across current attention categories", () => {
     const current = stageRun("PLAN", "WAITING_FOR_INPUT", 2, uuidB);
     const historical = stageRun("PLAN", "COMPLETED", 1, uuidC);
-    const historicalSelection = { kind: "STAGE_RUN", runId: historical.id } as const;
+    const historicalSelection = {
+      kind: "STAGE_RUN",
+      runId: historical.id,
+    } as const;
     const base = {
       reachedStages: reachedAll,
       workItem: workItem("PLAN"),
@@ -583,100 +785,132 @@ describe("workflow presentation policy", () => {
       "RECOVERY",
       "MUTATION_CONFLICT",
     ] as const) {
-      expect(resolveFixtureMaterial({
-        ...base,
-        currentAttention,
-        stageInteraction:
-          currentAttention === "REQUIRED_INPUT"
-            ? { tag: "REQUIRED_INPUT", requestEventId: `event_${uuidI}` }
-            : { tag: "OPEN" },
-        pendingProposal:
-          currentAttention === "PROPOSAL_DECISION"
-            ? { runId: current.id, eventId: `event_${uuidF}` }
-            : null,
-      })).toEqual(historicalSelection);
+      expect(
+        resolveFixtureMaterial({
+          ...base,
+          currentAttention,
+          stageInteraction:
+            currentAttention === "REQUIRED_INPUT"
+              ? { tag: "REQUIRED_INPUT", requestEventId: `event_${uuidI}` }
+              : { tag: "OPEN" },
+          pendingProposal:
+            currentAttention === "PROPOSAL_DECISION"
+              ? { runId: current.id, eventId: `event_${uuidF}` }
+              : null,
+        }),
+      ).toEqual(historicalSelection);
     }
   });
 
   it("resolves Readiness, Approval, Implementation and Complete without generic modes", () => {
     const pending = stageRun("R3", "RUNNING", 1, uuidB);
-    const proposal = {runId:pending.id,eventId:`event_${uuidC}` as const};
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("R3"),
-      selectedStep: "R3",
-      runs: [pending],
-      artifacts: [],
-      stageInteraction: {tag:"OPEN"},
-      pendingProposal: proposal,
-    })).toEqual({kind:"PROPOSAL",...proposal});
+    const proposal = { runId: pending.id, eventId: `event_${uuidC}` as const };
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("R3"),
+        selectedStep: "R3",
+        runs: [pending],
+        artifacts: [],
+        stageInteraction: { tag: "OPEN" },
+        pendingProposal: proposal,
+      }),
+    ).toEqual({ kind: "PROPOSAL", ...proposal });
     const blocked = stageRun("R3", "BLOCKED", 1, uuidB);
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("R3"),
-      selectedStep: "R3",
-      runs: [blocked],
-      artifacts: [],
-    })).toEqual({ kind: "STAGE_RUN", runId: blocked.id });
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("R3"),
+        selectedStep: "R3",
+        runs: [blocked],
+        artifacts: [],
+      }),
+    ).toEqual({ kind: "STAGE_RUN", runId: blocked.id });
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("R3"),
-      selectedStep: "R3",
-      runs: [],
-      artifacts: [],
-    })).toEqual({ kind: "READINESS_REVIEW" });
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("R3"),
+        selectedStep: "R3",
+        runs: [],
+        artifacts: [],
+      }),
+    ).toEqual({ kind: "READINESS_REVIEW" });
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("AWAITING_SIGNOFF"),
-      selectedStep: "AWAITING_SIGNOFF",
-      runs: [],
-      artifacts: [],
-      approvalPackageAvailable: true,
-    })).toEqual({ kind: "APPROVAL_PACKAGE" });
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("AWAITING_SIGNOFF"),
+        selectedStep: "AWAITING_SIGNOFF",
+        runs: [],
+        artifacts: [],
+        approvalPackageAvailable: true,
+      }),
+    ).toEqual({ kind: "APPROVAL_PACKAGE" });
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("PLAN"),
-      selectedStep: "AWAITING_SIGNOFF",
-      runs: [],
-      artifacts: [],
-      approvalPackageAvailable: false,
-    })).toEqual({ kind: "APPROVAL_PACKAGE" });
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("PLAN"),
+        selectedStep: "AWAITING_SIGNOFF",
+        runs: [],
+        artifacts: [],
+        approvalPackageAvailable: false,
+      }),
+    ).toEqual({ kind: "APPROVAL_PACKAGE" });
 
     const executionTask = task(uuidC, "RUNNING");
     const run = executionRun(executionTask, "RUNNING", uuidD);
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("EXECUTION"),
-      selectedStep: "EXECUTION",
-      runs: [run],
-      artifacts: [],
-      tasks: [executionTask],
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("EXECUTION"),
+        selectedStep: "EXECUTION",
+        runs: [run],
+        artifacts: [],
+        tasks: [executionTask],
+      }),
+    ).toEqual({
       kind: "EXECUTION_TASK",
       taskId: executionTask.id,
       runId: run.id,
     });
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("COMPLETE", "CANDIDATE_DONE"),
-      selectedStep: "COMPLETE",
-      runs: [],
-      artifacts: [],
-    })).toEqual({ kind: "TERMINAL_RESULT" });
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("COMPLETE", "CANDIDATE_DONE"),
+        selectedStep: "COMPLETE",
+        runs: [],
+        artifacts: [],
+      }),
+    ).toEqual({ kind: "TERMINAL_RESULT" });
   });
 
   it("retains an explicit historical execution selection while its signed task bytes are unavailable", () => {
-    const selected = {kind:"EXECUTION_TASK",approvalId:"approval_"+uuidB,
-      taskId:"task_"+uuidC,runId:null} as const;
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll, workItem:workItem("EXECUTION"), selectedStep:"EXECUTION",
-      runs:[],artifacts:[],tasks:[],explicitSelection:selected,
-    })).toEqual(selected);
-    expect(workflowMaterialIdentity(selected)).not.toBe(workflowMaterialIdentity({...selected,approvalId:"approval_"+uuidD}));
+    const selected = {
+      kind: "EXECUTION_TASK",
+      approvalId: "approval_" + uuidB,
+      taskId: "task_" + uuidC,
+      runId: null,
+    } as const;
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("EXECUTION"),
+        selectedStep: "EXECUTION",
+        runs: [],
+        artifacts: [],
+        tasks: [],
+        explicitSelection: selected,
+      }),
+    ).toEqual(selected);
+    expect(workflowMaterialIdentity(selected)).not.toBe(
+      workflowMaterialIdentity({
+        ...selected,
+        approvalId: "approval_" + uuidD,
+      }),
+    );
   });
 
   it("treats a missing execution-owner task as transport convergence only", () => {
@@ -697,49 +931,60 @@ describe("workflow presentation policy", () => {
       tasks: [],
     };
 
-    expect(resolveWorkflowMaterial({
-      ...input,
-      currentAttention: "CONVERGING",
-    })).toEqual({ kind: "STEP_STATE" });
+    expect(
+      resolveWorkflowMaterial({
+        ...input,
+        currentAttention: "CONVERGING",
+      }),
+    ).toEqual({ kind: "STEP_STATE" });
 
-    expect(() => resolveWorkflowMaterial({
-      ...input,
-      currentAttention: "ORDINARY",
-    })).toThrow(/execution owner must identify a loaded ExecutionTask/);
+    expect(() =>
+      resolveWorkflowMaterial({
+        ...input,
+        currentAttention: "ORDINARY",
+      }),
+    ).toThrow(/execution owner must identify a loaded ExecutionTask/);
   });
 
   it("keeps an active current STAGE Run stable during transport convergence", () => {
     const plan = artifact("PLAN", uuidB);
     const running = stageRun("PLAN", "RUNNING", 1, uuidC);
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("PLAN"),
-      selectedStep: "PLAN",
-      runs: [running],
-      artifacts: [plan],
-      currentAttention: "CONVERGING",
-      stageInteraction: null,
-    })).toEqual({ kind: "STAGE_RUN", runId: running.id });
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("PLAN"),
+        selectedStep: "PLAN",
+        runs: [running],
+        artifacts: [plan],
+        currentAttention: "CONVERGING",
+        stageInteraction: null,
+      }),
+    ).toEqual({ kind: "STAGE_RUN", runId: running.id });
   });
 
   it("keeps canonical lifecycle document material stable during transport convergence", () => {
     const plan = artifact("PLAN", uuidB);
     const completed = stageRun("PLAN", "COMPLETED", 1, uuidC);
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("PLAN"),
-      selectedStep: "PLAN",
-      runs: [completed],
-      artifacts: [plan],
-      currentAttention: "CONVERGING",
-      stageInteraction: { tag: "CLOSED" },
-    })).toEqual({ kind: "STAGE_DOCUMENT", artifactId: plan.id });
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("PLAN"),
+        selectedStep: "PLAN",
+        runs: [completed],
+        artifacts: [plan],
+        currentAttention: "CONVERGING",
+        stageInteraction: { tag: "CLOSED" },
+      }),
+    ).toEqual({ kind: "STAGE_DOCUMENT", artifactId: plan.id });
   });
 
   it("U2-C10.02-DIRTY-DOCUMENT-IDENTITY", () => {
     const plan = artifact("PLAN", uuidB);
     const refreshed = artifact("PLAN", uuidC);
-    const explicit: WorkflowMaterial = {kind:"STAGE_DOCUMENT",artifactId:plan.id};
+    const explicit: WorkflowMaterial = {
+      kind: "STAGE_DOCUMENT",
+      artifactId: plan.id,
+    };
     const input = {
       reachedStages: reachedAll,
       workItem: workItem("PLAN"),
@@ -749,10 +994,19 @@ describe("workflow presentation policy", () => {
       explicitSelection: explicit,
       currentAttention: "CONVERGING" as const,
     };
-    expect(resolveFixtureMaterial({...input,dirtyDocument:true})).toEqual(explicit);
-    expect(resolveFixtureMaterial({...input,dirtyDocument:false})).toEqual({kind:"STEP_STATE"});
-    expect(resolveFixtureMaterial({...input,dirtyDocument:true,artifacts:[refreshed]}))
-      .toEqual({kind:"STAGE_DOCUMENT",artifactId:refreshed.id});
+    expect(resolveFixtureMaterial({ ...input, dirtyDocument: true })).toEqual(
+      explicit,
+    );
+    expect(resolveFixtureMaterial({ ...input, dirtyDocument: false })).toEqual({
+      kind: "STEP_STATE",
+    });
+    expect(
+      resolveFixtureMaterial({
+        ...input,
+        dirtyDocument: true,
+        artifacts: [refreshed],
+      }),
+    ).toEqual({ kind: "STAGE_DOCUMENT", artifactId: refreshed.id });
   });
 
   it("preserves available explicit selection independently of current attention", () => {
@@ -764,50 +1018,57 @@ describe("workflow presentation policy", () => {
       artifactId: research.id,
     };
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("R1"),
-      selectedStep: "R1",
-      runs: [running],
-      artifacts: [research],
-      explicitSelection: explicit,
-      dirtyDocument: false,
-    })).toEqual(explicit);
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("R1"),
+        selectedStep: "R1",
+        runs: [running],
+        artifacts: [research],
+        explicitSelection: explicit,
+        dirtyDocument: false,
+      }),
+    ).toEqual(explicit);
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("R1"),
-      selectedStep: "R1",
-      runs: [failed],
-      artifacts: [research],
-      explicitSelection: explicit,
-      dirtyDocument: false,
-    })).toEqual(explicit);
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("R1"),
+        selectedStep: "R1",
+        runs: [failed],
+        artifacts: [research],
+        explicitSelection: explicit,
+        dirtyDocument: false,
+      }),
+    ).toEqual(explicit);
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("R1"),
-      selectedStep: "R1",
-      runs: [failed],
-      artifacts: [research],
-      explicitSelection: explicit,
-      dirtyDocument: true,
-    })).toEqual(explicit);
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("R1"),
+        selectedStep: "R1",
+        runs: [failed],
+        artifacts: [research],
+        explicitSelection: explicit,
+        dirtyDocument: true,
+      }),
+    ).toEqual(explicit);
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("R1"),
-      selectedStep: "R1",
-      runs: [running],
-      artifacts: [],
-      explicitSelection: explicit,
-      dirtyDocument: true,
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("R1"),
+        selectedStep: "R1",
+        runs: [running],
+        artifacts: [],
+        explicitSelection: explicit,
+        dirtyDocument: true,
+      }),
+    ).toEqual({
       kind: "STAGE_RUN",
       runId: running.id,
     });
   });
-
 
   it("keeps explicit proposal inspection valid independently of default proposal priority", () => {
     const running = stageRun("PLAN", "RUNNING", 1, uuidB);
@@ -817,43 +1078,49 @@ describe("workflow presentation policy", () => {
       eventId: `event_${uuidC}`,
     };
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("PLAN"),
-      selectedStep: "PLAN",
-      runs: [running],
-      artifacts: [],
-      pendingProposal: null,
-      explicitSelection: explicit,
-    })).toEqual(explicit);
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("PLAN"),
+        selectedStep: "PLAN",
+        runs: [running],
+        artifacts: [],
+        pendingProposal: null,
+        explicitSelection: explicit,
+      }),
+    ).toEqual(explicit);
   });
 
   it("keeps explicit historical inspection while current attention remains independently owned", () => {
     const selectedAttempt = stageRun("PLAN", "FAILED", 2, uuidB);
     const currentBlocker = stageRun("PLAN", "BLOCKED", 4, uuidC);
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("PLAN"),
-      selectedStep: "PLAN",
-      runs: [selectedAttempt, currentBlocker],
-      artifacts: [],
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("PLAN"),
+        selectedStep: "PLAN",
+        runs: [selectedAttempt, currentBlocker],
+        artifacts: [],
+      }),
+    ).toEqual({
       kind: "STAGE_RUN",
       runId: currentBlocker.id,
     });
 
-    expect(resolveFixtureMaterial({
-      reachedStages: reachedAll,
-      workItem: workItem("PLAN"),
-      selectedStep: "PLAN",
-      runs: [selectedAttempt, currentBlocker],
-      artifacts: [],
-      explicitSelection: {
-        kind: "STAGE_RUN",
-        runId: selectedAttempt.id,
-      },
-    })).toEqual({
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: reachedAll,
+        workItem: workItem("PLAN"),
+        selectedStep: "PLAN",
+        runs: [selectedAttempt, currentBlocker],
+        artifacts: [],
+        explicitSelection: {
+          kind: "STAGE_RUN",
+          runId: selectedAttempt.id,
+        },
+      }),
+    ).toEqual({
       kind: "STAGE_RUN",
       runId: selectedAttempt.id,
     });
@@ -903,19 +1170,22 @@ describe("workflow presentation policy", () => {
       },
     });
 
-    expect(pendingProposalForEvents([proposalA, disposedA, proposalB]))
-      .toEqual({ runId: proposalB.runId, eventId: proposalB.id });
+    expect(pendingProposalForEvents([proposalA, disposedA, proposalB])).toEqual(
+      { runId: proposalB.runId, eventId: proposalB.id },
+    );
     expect(pendingProposalForEvents([proposalA, disposedA])).toBeNull();
   });
 
   it("returns an explicit unreached material without mutating lifecycle meaning", () => {
-    expect(resolveFixtureMaterial({
-      reachedStages: new Set<WorkItem["stage"]>(["IDEA", "R1"]),
-      workItem: workItem("R1"),
-      selectedStep: "PLAN",
-      runs: [],
-      artifacts: [],
-    })).toEqual({ kind: "UNREACHED" });
+    expect(
+      resolveFixtureMaterial({
+        reachedStages: new Set<WorkItem["stage"]>(["IDEA", "R1"]),
+        workItem: workItem("R1"),
+        selectedStep: "PLAN",
+        runs: [],
+        artifacts: [],
+      }),
+    ).toEqual({ kind: "UNREACHED" });
   });
 });
 
@@ -931,11 +1201,33 @@ describe("RunEvent presentation planes", () => {
 
   it("projects one chronology into conversation, activity and workflow without duplication", () => {
     const events = [
-      event(1, { tag: "AGENT_MESSAGE_FINAL", text: "Ready for your reply", evidence: [] }),
-      event(2, { tag: "HUMAN_INPUT_RECEIVED", requestEventId: null, text: "Continue" }),
-      event(3, { tag: "AGENT_ACTIVITY_RECORDED", category: "READING", summary: "Reading repository material", resource: null }),
-      event(4, { tag: "OBSERVATION_RECORDED", title: "Observed", detail: "System evidence", evidence: [] }),
-      event(5, { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which constraint applies?" }),
+      event(1, {
+        tag: "AGENT_MESSAGE_FINAL",
+        text: "Ready for your reply",
+        evidence: [],
+      }),
+      event(2, {
+        tag: "HUMAN_INPUT_RECEIVED",
+        requestEventId: null,
+        text: "Continue",
+      }),
+      event(3, {
+        tag: "AGENT_ACTIVITY_RECORDED",
+        category: "READING",
+        summary: "Reading repository material",
+        resource: null,
+      }),
+      event(4, {
+        tag: "OBSERVATION_RECORDED",
+        title: "Observed",
+        detail: "System evidence",
+        evidence: [],
+      }),
+      event(5, {
+        tag: "HUMAN_INPUT_REQUESTED",
+        category: "INFORMATION",
+        question: "Which constraint applies?",
+      }),
     ];
 
     expect(events.map(runEventPlane)).toEqual([
@@ -945,15 +1237,21 @@ describe("RunEvent presentation planes", () => {
       "WORKFLOW",
       "CONVERSATION",
     ]);
-    expect(conversationRunEvents(events).map((item) => item.sequence)).toEqual([1, 2, 5]);
-    expect(agentActivityRunEvents(events).map((item) => item.sequence)).toEqual([3]);
+    expect(conversationRunEvents(events).map((item) => item.sequence)).toEqual([
+      1, 2, 5,
+    ]);
+    expect(agentActivityRunEvents(events).map((item) => item.sequence)).toEqual(
+      [3],
+    );
     expect(workflowRunEvents(events).map((item) => item.sequence)).toEqual([4]);
   });
 });
 
 describe("Run presentation", () => {
   it("labels every canonical Run status", () => {
-    expect(RunStatusSchema.options.map((status) => runStatusLabel(status))).toEqual([
+    expect(
+      RunStatusSchema.options.map((status) => runStatusLabel(status)),
+    ).toEqual([
       "Running",
       "Waiting for you",
       "Completed",
@@ -966,19 +1264,37 @@ describe("Run presentation", () => {
   it("renders every current RunEvent tag through the production projection", () => {
     const eventId = `event_${uuidB}`;
     const artifactId = `artifact_${uuidC}`;
-    const evidence = [{
-      relativePath: "evidence.txt",
-      sha256: hash,
-      mediaType: "text/plain",
-    }];
+    const evidence = [
+      {
+        relativePath: "evidence.txt",
+        sha256: hash,
+        mediaType: "text/plain",
+      },
+    ];
     const validationIds = [
-      uuidB, uuidC, uuidD, uuidE, uuidF, uuidG, uuidH, uuidI,
+      uuidB,
+      uuidC,
+      uuidD,
+      uuidE,
+      uuidF,
+      uuidG,
+      uuidH,
+      uuidI,
     ].map((value) => `event_${value}`);
 
     const payloads: readonly RunEventPayload[] = [
-      { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash },
+      {
+        tag: "STAGE_STARTED",
+        stage: "R1",
+        mode: "INTERACTIVE",
+        contextHash: hash,
+      },
       { tag: "AGENT_MESSAGE_FINAL", text: "Done", evidence },
-      { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Clarify?" },
+      {
+        tag: "HUMAN_INPUT_REQUESTED",
+        category: "INFORMATION",
+        question: "Clarify?",
+      },
       { tag: "HUMAN_INPUT_RECEIVED", requestEventId: eventId, text: "Answer" },
       {
         tag: "ARTIFACT_PROPOSAL_CREATED",
@@ -986,7 +1302,8 @@ describe("Run presentation", () => {
         baseSha256: null,
         role: "R1",
         authorityLayer: "P1",
-        unifiedDiff: "--- a/docs/r1.md\n+++ b/docs/r1.md\n@@ -1 +1 @@\n-old\n+new\n",
+        unifiedDiff:
+          "--- a/docs/r1.md\n+++ b/docs/r1.md\n@@ -1 +1 @@\n-old\n+new\n",
         rationale: "Update research",
       },
       { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: eventId },
@@ -1121,13 +1438,18 @@ describe("Run presentation", () => {
       expect(presentation.detail.length).toBeGreaterThan(0);
     }
     expect(
-      presentations.find(([tag]) => tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED")?.[1].label,
+      presentations.find(
+        ([tag]) => tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+      )?.[1].label,
     ).toBe("Document adoption in progress");
     expect(
-      presentations.find(([tag]) => tag === "PROVIDER_DIAGNOSTICS_RECORDED")?.[1].label,
+      presentations.find(
+        ([tag]) => tag === "PROVIDER_DIAGNOSTICS_RECORDED",
+      )?.[1].label,
     ).toBe("Technical diagnostics available");
     expect(
-      presentations.find(([tag]) => tag === "PRODUCTIVE_INVOCATION_FAILED")?.[1].label,
+      presentations.find(([tag]) => tag === "PRODUCTIVE_INVOCATION_FAILED")?.[1]
+        .label,
     ).toBe("Agent setup blocked");
     expect(
       presentations.find(([tag]) => tag === "PROVIDER_FAILED")?.[1].label,
@@ -1142,66 +1464,263 @@ describe("Run presentation", () => {
   });
 });
 
-
 describe("verified candidate evidence projection", () => {
   it("uses only the final approval's exact candidate state and validation references", () => {
     const historical = task(uuidC, "CANDIDATE_DONE");
-    const current = ExecutionTaskSchema.parse({ ...task(uuidD, "CANDIDATE_DONE"), approvalId: "approval_" + uuidE });
-    const builder = RunSchema.parse({ ...executionRun(current, "COMPLETED", uuidF), terminalClassification: "CANDIDATE_DONE" });
-    const event = (run: Run, sequence: number, identity: number, payload: RunEventPayload) =>
-      RunEventSchema.parse({ id: "event_00000000-0000-4000-8000-" + String(identity).padStart(12, "0"), runId: run.id, sequence, occurredAt: stamp, event: payload });
-    const state = event(builder, 1, 1, { tag: "CANDIDATE_STATE_RECORDED", patch: { relativePath: "candidate.patch", sha256: hash, mediaType: "text/x-diff" }, changedPaths: ["ui/src/WorkItemWorkspace.tsx"] });
-    const approval = ApprovalSchema.parse({id: current.approvalId, workItemId: builder.workItemId, baselineCommit: commit,
-      packageHash:hash, planArtifactRefId:"artifact_"+uuidA,r3ArtifactRefId:"artifact_"+uuidB,
-      sourceSha256:hash,approvedBy:"test",approvedAt:stamp});
-    const reviewer = RunSchema.parse({ ...executionRun(current, "COMPLETED", uuidG), attempt:2, role: "REVIEWER", triggerEventId: state.id, terminalClassification: "CANDIDATE_DONE" });
-    const independentReview = event(reviewer, 1, 12, {tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[]});
-    const validations = (["V0","V1","V2","V3","V4","V5","V6","V7"] as const).map((stage, i) => event(reviewer, i + 2, i + 2, { tag: "VALIDATION_PASSED", stage, evidence: [] }));
-    const record = event(reviewer, 10, 10, { tag: "CANDIDATE_RECORDED", candidateStateEventId: state.id, validationEventIds: validations.map((v) => v.id) });
+    const current = ExecutionTaskSchema.parse({
+      ...task(uuidD, "CANDIDATE_DONE"),
+      approvalId: "approval_" + uuidE,
+    });
+    const builder = RunSchema.parse({
+      ...executionRun(current, "COMPLETED", uuidF),
+      terminalClassification: "CANDIDATE_DONE",
+    });
+    const event = (
+      run: Run,
+      sequence: number,
+      identity: number,
+      payload: RunEventPayload,
+    ) =>
+      RunEventSchema.parse({
+        id:
+          "event_00000000-0000-4000-8000-" + String(identity).padStart(12, "0"),
+        runId: run.id,
+        sequence,
+        occurredAt: stamp,
+        event: payload,
+      });
+    const state = event(builder, 1, 1, {
+      tag: "CANDIDATE_STATE_RECORDED",
+      patch: {
+        relativePath: "candidate.patch",
+        sha256: hash,
+        mediaType: "text/x-diff",
+      },
+      changedPaths: ["ui/src/WorkItemWorkspace.tsx"],
+    });
+    const approval = ApprovalSchema.parse({
+      id: current.approvalId,
+      workItemId: builder.workItemId,
+      baselineCommit: commit,
+      packageHash: hash,
+      planArtifactRefId: "artifact_" + uuidA,
+      r3ArtifactRefId: "artifact_" + uuidB,
+      sourceSha256: hash,
+      approvedBy: "test",
+      approvedAt: stamp,
+    });
+    const reviewer = RunSchema.parse({
+      ...executionRun(current, "COMPLETED", uuidG),
+      attempt: 2,
+      role: "REVIEWER",
+      triggerEventId: state.id,
+      terminalClassification: "CANDIDATE_DONE",
+    });
+    const independentReview = event(reviewer, 1, 12, {
+      tag: "REVIEW_PASSED",
+      minimumChange: "MINIMUM_SUFFICIENT",
+      minimumChangeSummary: null,
+      evidence: [],
+    });
+    const validations = (
+      ["V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7"] as const
+    ).map((stage, i) =>
+      event(reviewer, i + 2, i + 2, {
+        tag: "VALIDATION_PASSED",
+        stage,
+        evidence: [],
+      }),
+    );
+    const record = event(reviewer, 10, 10, {
+      tag: "CANDIDATE_RECORDED",
+      candidateStateEventId: state.id,
+      validationEventIds: validations.map((v) => v.id),
+    });
     const oldRun = executionRun(historical, "FAILED", uuidH);
-    const oldEvent = event(oldRun, 1, 11, { tag: "PROVIDER_FAILED", detail: "Unrelated failed attempt", evidence: [] });
+    const oldEvent = event(oldRun, 1, 11, {
+      tag: "PROVIDER_FAILED",
+      detail: "Unrelated failed attempt",
+      evidence: [],
+    });
     const all = [state, independentReview, ...validations, record, oldEvent];
     expect(latestApprovalTasks([historical, current])).toEqual([current]);
-    expect(verifiedCandidateProofEvents(approval,[historical, current], [builder, reviewer, oldRun], all,[])).toEqual([state, ...validations]);
-    for(const missing of [validations[2]!,record,independentReview]){
-      expect(verifiedCandidateProofEvents(approval,[current],[builder,reviewer],all.filter(v=>v.id!==missing.id),[])).toBeNull();
+    expect(
+      verifiedCandidateProofEvents(
+        approval,
+        [historical, current],
+        [builder, reviewer, oldRun],
+        all,
+        [],
+      ),
+    ).toEqual([state, ...validations]);
+    for (const missing of [validations[2]!, record, independentReview]) {
+      expect(
+        verifiedCandidateProofEvents(
+          approval,
+          [current],
+          [builder, reviewer],
+          all.filter((v) => v.id !== missing.id),
+          [],
+        ),
+      ).toBeNull();
     }
-    const second=ExecutionTaskSchema.parse({...current,id:"task_"+uuidH,planTaskId:"T2"});
-    expect(verifiedCandidateProofEvents(approval,[current,second],[builder,reviewer],all,[])).toBeNull();
-    const foreign=RunSchema.parse({...reviewer,baselineCommit:"b".repeat(40)});
-    expect(verifiedCandidateProofEvents(approval,[current],[builder,foreign],all,[])).toBeNull();
-    const noOp=ExecutionTaskSchema.parse({...second,state:"ALREADY_SATISFIED"});
-    const noOpRun=RunSchema.parse({...executionRun(noOp,"COMPLETED",uuidI),terminalClassification:"ALREADY_SATISFIED"});
-    const noOpProof=event(noOpRun,1,13,{tag:"TASK_ALREADY_SATISFIED",summary:"exact no-op"});
-    expect(verifiedCandidateProofEvents(approval,[current,noOp],[builder,reviewer,noOpRun],[...all,noOpProof],[])).toEqual([state,...validations,noOpProof]);
-    expect(verifiedCandidateProofEvents(approval,[noOp],[noOpRun],[noOpProof],[])).toEqual([noOpProof]);
-    expect(verifiedCandidateProofEvents(approval,[noOp],[noOpRun],[],[])).toBeNull();
-    expect(verifiedCandidateProofEvents(approval,[noOp],[noOpRun],[noOpProof,noOpProof],[])).toBeNull();
-    expect(verifiedCandidateProofEvents(approval,[noOp],[noOpRun],[noOpProof],[CandidateReviewEventSchema.parse({
-      id:"review_"+uuidA,approvalId:approval.id,sequence:1,occurredAt:stamp,actor:null,event:{tag:"OPENED",candidateHash:hash},
-    })])).toBeNull();
-    expect(verifiedCandidateProofEvents(approval,[current,noOp],[builder,reviewer,noOpRun],all,[])).toBeNull();
+    const second = ExecutionTaskSchema.parse({
+      ...current,
+      id: "task_" + uuidH,
+      planTaskId: "T2",
+    });
+    expect(
+      verifiedCandidateProofEvents(
+        approval,
+        [current, second],
+        [builder, reviewer],
+        all,
+        [],
+      ),
+    ).toBeNull();
+    const foreign = RunSchema.parse({
+      ...reviewer,
+      baselineCommit: "b".repeat(40),
+    });
+    expect(
+      verifiedCandidateProofEvents(
+        approval,
+        [current],
+        [builder, foreign],
+        all,
+        [],
+      ),
+    ).toBeNull();
+    const noOp = ExecutionTaskSchema.parse({
+      ...second,
+      state: "ALREADY_SATISFIED",
+    });
+    const noOpRun = RunSchema.parse({
+      ...executionRun(noOp, "COMPLETED", uuidI),
+      terminalClassification: "ALREADY_SATISFIED",
+    });
+    const noOpProof = event(noOpRun, 1, 13, {
+      tag: "TASK_ALREADY_SATISFIED",
+      summary: "exact no-op",
+    });
+    expect(
+      verifiedCandidateProofEvents(
+        approval,
+        [current, noOp],
+        [builder, reviewer, noOpRun],
+        [...all, noOpProof],
+        [],
+      ),
+    ).toEqual([state, ...validations, noOpProof]);
+    expect(
+      verifiedCandidateProofEvents(
+        approval,
+        [noOp],
+        [noOpRun],
+        [noOpProof],
+        [],
+      ),
+    ).toEqual([noOpProof]);
+    expect(
+      verifiedCandidateProofEvents(approval, [noOp], [noOpRun], [], []),
+    ).toBeNull();
+    expect(
+      verifiedCandidateProofEvents(
+        approval,
+        [noOp],
+        [noOpRun],
+        [noOpProof, noOpProof],
+        [],
+      ),
+    ).toBeNull();
+    expect(
+      verifiedCandidateProofEvents(
+        approval,
+        [noOp],
+        [noOpRun],
+        [noOpProof],
+        [
+          CandidateReviewEventSchema.parse({
+            id: "review_" + uuidA,
+            approvalId: approval.id,
+            sequence: 1,
+            occurredAt: stamp,
+            actor: null,
+            event: { tag: "OPENED", candidateHash: hash },
+          }),
+        ],
+      ),
+    ).toBeNull();
+    expect(
+      verifiedCandidateProofEvents(
+        approval,
+        [current, noOp],
+        [builder, reviewer, noOpRun],
+        all,
+        [],
+      ),
+    ).toBeNull();
   });
 });
 
 describe("exact Acceptance history selection", () => {
   it("does not substitute historical history when the required current Approval is loading or unavailable", () => {
     const approval = ApprovalSchema.parse({
-      id: "approval_"+uuidA, workItemId: "work_"+uuidA, baselineCommit: commit,
-      packageHash: hash, planArtifactRefId: "artifact_"+uuidA, r3ArtifactRefId: "artifact_"+uuidB,
-      sourceSha256: hash, approvedBy: "operator", approvedAt: stamp,
+      id: "approval_" + uuidA,
+      workItemId: "work_" + uuidA,
+      baselineCommit: commit,
+      packageHash: hash,
+      planArtifactRefId: "artifact_" + uuidA,
+      r3ArtifactRefId: "artifact_" + uuidB,
+      sourceSha256: hash,
+      approvedBy: "operator",
+      approvedAt: stamp,
     });
-    const old = ApprovalSchema.parse({...approval,id:"approval_"+uuidB});
+    const old = ApprovalSchema.parse({ ...approval, id: "approval_" + uuidB });
     const opened = CandidateReviewEventSchema.parse({
-      id:"review_"+uuidA,approvalId:old.id,sequence:1,occurredAt:stamp,actor:null,
-      event:{tag:"OPENED",candidateHash:hash},
+      id: "review_" + uuidA,
+      approvalId: old.id,
+      sequence: 1,
+      occurredAt: stamp,
+      actor: null,
+      event: { tag: "OPENED", candidateHash: hash },
     });
-    const current = {kind:"ACCEPTANCE_REVIEW"} as const;
-    expect(resolveAcceptanceSelection(current,[old,approval],[opened],approval,true).approval?.id).toBe(approval.id);
-    expect(resolveAcceptanceSelection(current,[old,approval],[opened],approval,true).round).toBeUndefined();
-    expect(resolveAcceptanceSelection(current,[old,approval],[opened],null,true).approval).toBeNull();
-    expect(resolveAcceptanceSelection({...current,approvalId:old.id},[old,approval],[opened],approval,true).round?.id).toBe(opened.id);
-    expect(resolveAcceptanceSelection(current,[old,approval],[opened],null).approval?.id).toBe(old.id);
+    const current = { kind: "ACCEPTANCE_REVIEW" } as const;
+    expect(
+      resolveAcceptanceSelection(
+        current,
+        [old, approval],
+        [opened],
+        approval,
+        true,
+      ).approval?.id,
+    ).toBe(approval.id);
+    expect(
+      resolveAcceptanceSelection(
+        current,
+        [old, approval],
+        [opened],
+        approval,
+        true,
+      ).round,
+    ).toBeUndefined();
+    expect(
+      resolveAcceptanceSelection(current, [old, approval], [opened], null, true)
+        .approval,
+    ).toBeNull();
+    expect(
+      resolveAcceptanceSelection(
+        { ...current, approvalId: old.id },
+        [old, approval],
+        [opened],
+        approval,
+        true,
+      ).round?.id,
+    ).toBe(opened.id);
+    expect(
+      resolveAcceptanceSelection(current, [old, approval], [opened], null)
+        .approval?.id,
+    ).toBe(old.id);
   });
 });
 
@@ -1211,7 +1730,11 @@ describe("SD-02C structural change presentation", () => {
     if (text.length === 0) return [];
     const result: MarkdownStructuralBlock[] = [];
     const tree = markdownLanguage.parser.parse(text);
-    for (let node = tree.topNode.firstChild; node !== null; node = node.nextSibling) {
+    for (
+      let node = tree.topNode.firstChild;
+      node !== null;
+      node = node.nextSibling
+    ) {
       result.push({ from: node.from, to: node.to, type: node.type.name });
     }
     return result;
@@ -1221,7 +1744,9 @@ describe("SD-02C structural change presentation", () => {
   const joined = (segments: readonly ProposalChangeSegment[]) =>
     segments.map((segment) => segment.text).join("");
   const shape = (segments: readonly ProposalChangeSegment[]) =>
-    segments.map((segment) => (segment.structural ? "STRUCT:" : "TEXT:") + segment.text);
+    segments.map(
+      (segment) => (segment.structural ? "STRUCT:" : "TEXT:") + segment.text,
+    );
 
   it("preserves every run byte and order while splitting only at complete block boundaries", () => {
     const runs: readonly ProposalChangeRun[] = [
@@ -1229,14 +1754,21 @@ describe("SD-02C structural change presentation", () => {
       { kind: "removed", text: "Intro paragraph.\n" },
       { kind: "added", text: "Intro paragraph revised.\n" },
       { kind: "context", text: "\n## Steps\n\nStep one.\nStep two.\n" },
-      { kind: "added", text: "Step three.\n\n| a | b |\n| - | - |\n\n<div>unsafe</div>\n\n[ref]: https://x.test\n" },
+      {
+        kind: "added",
+        text: "Step three.\n\n| a | b |\n| - | - |\n\n<div>unsafe</div>\n\n[ref]: https://x.test\n",
+      },
     ];
     const segments = classify(runs);
     expect(segments).toHaveLength(runs.length);
     runs.forEach((run, index) => {
       expect(joined(segments[index]!)).toBe(run.text);
-      expect(segments[index]!.every((segment) => segment.kind === run.kind)).toBe(true);
-      expect(segments[index]!.every((segment) => segment.text.length > 0)).toBe(true);
+      expect(
+        segments[index]!.every((segment) => segment.kind === run.kind),
+      ).toBe(true);
+      expect(segments[index]!.every((segment) => segment.text.length > 0)).toBe(
+        true,
+      );
     });
     expect(segments.map(joined).join("")).toBe(
       runs.map((run) => run.text).join(""),
@@ -1249,7 +1781,10 @@ describe("SD-02C structural change presentation", () => {
       { kind: "removed", text: "Intro paragraph.\n" },
       { kind: "added", text: "Intro paragraph revised.\n" },
       { kind: "context", text: "\n## Steps\n\n" },
-      { kind: "added", text: "Step three.\n\n| a | b |\n| - | - |\n\n<div>unsafe</div>\n\n[ref]: https://x.test\n" },
+      {
+        kind: "added",
+        text: "Step three.\n\n| a | b |\n| - | - |\n\n<div>unsafe</div>\n\n[ref]: https://x.test\n",
+      },
     ]);
     expect(shape(segments[0]!)).toEqual(["STRUCT:# Plan\n\n"]);
     expect(shape(segments[1]!)).toEqual(["STRUCT:Intro paragraph.\n"]);
@@ -1266,17 +1801,24 @@ describe("SD-02C structural change presentation", () => {
   it("keeps HTML comments and footnote definitions exact instead of interpreting them", () => {
     const runs: readonly ProposalChangeRun[] = [
       { kind: "context", text: "# Plan\n\n" },
-      { kind: "added", text: "Body.\n\n<!-- hidden comment -->\n\n[^note]: hidden footnote\n" },
+      {
+        kind: "added",
+        text: "Body.\n\n<!-- hidden comment -->\n\n[^note]: hidden footnote\n",
+      },
     ];
     const segments = classify(runs);
-    expect(segments.map(joined).join("")).toBe(runs.map((run) => run.text).join(""));
+    expect(segments.map(joined).join("")).toBe(
+      runs.map((run) => run.text).join(""),
+    );
     expect(joined(segments[1]!)).toBe(runs[1]!.text);
     for (const segment of segments[1]!) {
       expect(segment.kind).toBe("added");
       if (segment.structural) expect(segment.text).not.toMatch(/<!--|\[\^/);
     }
-    const fallback = segments[1]!.filter((segment) => !segment.structural)
-      .map((segment) => segment.text).join("");
+    const fallback = segments[1]!
+      .filter((segment) => !segment.structural)
+      .map((segment) => segment.text)
+      .join("");
     expect(fallback).toContain("<!-- hidden comment -->");
     expect(fallback).toContain("[^note]: hidden footnote");
   });
@@ -1301,9 +1843,15 @@ describe("SD-02C structural change presentation", () => {
       { kind: "added", text: "Step three.\n" },
     ]);
     expect(shape(segments[0]!)).toEqual(["STRUCT:# Plan\n\n"]);
-    expect(segments[1]!.filter((segment) => segment.structural).map((segment) => segment.text))
-      .toEqual(["\n## Steps\n\n"]);
-    expect(segments[1]!.at(-1)).toMatchObject({ structural: false, text: "Step one.\nStep two.\n" });
+    expect(
+      segments[1]!
+        .filter((segment) => segment.structural)
+        .map((segment) => segment.text),
+    ).toEqual(["\n## Steps\n\n"]);
+    expect(segments[1]!.at(-1)).toMatchObject({
+      structural: false,
+      text: "Step one.\nStep two.\n",
+    });
   });
 
   it("preserves exact bytes for CRLF and a missing final newline", () => {
@@ -1358,13 +1906,14 @@ describe("Run instruction inspection", () => {
   const diagnostic = (
     sequence: number,
     evidence: readonly ReturnType<typeof ref>[],
-  ) => RunEventSchema.parse({
-    id: `event_00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
-    runId,
-    sequence,
-    occurredAt: stamp,
-    event: { tag: "PROVIDER_DIAGNOSTICS_RECORDED", evidence },
-  });
+  ) =>
+    RunEventSchema.parse({
+      id: `event_00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
+      runId,
+      sequence,
+      occurredAt: stamp,
+      event: { tag: "PROVIDER_DIAGNOSTICS_RECORDED", evidence },
+    });
   const encoded = (value: unknown): Uint8Array =>
     new TextEncoder().encode(JSON.stringify(value) + "\n");
 
@@ -1381,21 +1930,46 @@ describe("Run instruction inspection", () => {
     legacyTriggerEventId: null,
     methods: [
       {
-        kind: "CHANGE", stage: "R1", role: "STAGE", qa: false,
-        model: { providerID: "simulation", id: "order-sim-model" }, modelOrigin: "INHERITED",
-        prompt: { id: "change-r1", sha256: hash, markdown: "# Change research\n" },
+        kind: "CHANGE",
+        stage: "R1",
+        role: "STAGE",
+        qa: false,
+        model: { providerID: "simulation", id: "order-sim-model" },
+        modelOrigin: "INHERITED",
+        prompt: {
+          id: "change-r1",
+          sha256: hash,
+          markdown: "# Change research\n",
+        },
         skills: [
-          { id: "research", sha256: hash, markdown: "# Research\n", selection: "REQUIRED", matches: [] },
           {
-            id: "backend", sha256: hash, markdown: "# Backend\n", selection: "CONDITIONAL",
+            id: "research",
+            sha256: hash,
+            markdown: "# Research\n",
+            selection: "REQUIRED",
+            matches: [],
+          },
+          {
+            id: "backend",
+            sha256: hash,
+            markdown: "# Backend\n",
+            selection: "CONDITIONAL",
             matches: [{ projectId: "order", concernId: "daemon" }],
           },
         ],
       },
       {
-        kind: "CHANGE", stage: "R1", role: "STAGE", qa: true,
-        model: { providerID: "simulation", id: "order-sim-model" }, modelOrigin: "ASSIGNMENT",
-        prompt: { id: "audit-r1", sha256: hash, markdown: "# Audit research\n" },
+        kind: "CHANGE",
+        stage: "R1",
+        role: "STAGE",
+        qa: true,
+        model: { providerID: "simulation", id: "order-sim-model" },
+        modelOrigin: "ASSIGNMENT",
+        prompt: {
+          id: "audit-r1",
+          sha256: hash,
+          markdown: "# Audit research\n",
+        },
         skills: [],
       },
     ],
@@ -1424,13 +1998,19 @@ describe("Run instruction inspection", () => {
     kind: "PRODUCTIVE",
     rootRunId,
     bindingSha256: hash,
-    model: { providerID: "simulation", id: "order-sim-model" }, modelOrigin: "INHERITED",
+    model: { providerID: "simulation", id: "order-sim-model" },
+    modelOrigin: "INHERITED",
     request: ref("provider/prompt-1/request.txt"),
   } as const;
 
   const submission = {
-    version: 1, runId, promptId: "prompt-1", status: "CONFIRMED", preparedSha256: hash,
-    model: { providerID: "simulation", id: "order-sim-model" }, modelOrigin: "INHERITED",
+    version: 1,
+    runId,
+    promptId: "prompt-1",
+    status: "CONFIRMED",
+    preparedSha256: hash,
+    model: { providerID: "simulation", id: "order-sim-model" },
+    modelOrigin: "INHERITED",
   } as const;
 
   it("classifies only linked provider-diagnostic references and deduplicates by exact path", () => {
@@ -1450,76 +2030,162 @@ describe("Run instruction inspection", () => {
         runId,
         sequence: 4,
         occurredAt: stamp,
-        event: { tag: "AGENT_MESSAGE_FINAL", text: "Reply", evidence: [ref("not-instruction.txt")] },
+        event: {
+          tag: "AGENT_MESSAGE_FINAL",
+          text: "Reply",
+          evidence: [ref("not-instruction.txt")],
+        },
       }),
     ];
     const evidence = runInstructionEvidence(events);
     expect(evidence.binding?.relativePath).toBe("instructions/binding.json");
-    expect(evidence.bindingReference?.relativePath).toBe("instructions/binding-reference.json");
-    expect(evidence.prepared.map((item) => item.relativePath))
-      .toEqual(["provider/prompt-1/prepared.json"]);
-    expect(evidence.submitted.map((item) => item.relativePath))
-      .toEqual(["provider/prompt-1/submitted.json"]);
-    expect(evidence.unconfirmed.map((item) => item.relativePath))
-      .toEqual(["provider/prompt-2/submission-unconfirmed.json"]);
-    expect(evidence.requests.map((item) => item.relativePath))
-      .toEqual(["provider/prompt-1/request.txt"]);
-    expect(evidence.native.map((item) => item.relativePath))
-      .toEqual(["provider/prompt-1/native-capabilities.json"]);
+    expect(evidence.bindingReference?.relativePath).toBe(
+      "instructions/binding-reference.json",
+    );
+    expect(evidence.prepared.map((item) => item.relativePath)).toEqual([
+      "provider/prompt-1/prepared.json",
+    ]);
+    expect(evidence.submitted.map((item) => item.relativePath)).toEqual([
+      "provider/prompt-1/submitted.json",
+    ]);
+    expect(evidence.unconfirmed.map((item) => item.relativePath)).toEqual([
+      "provider/prompt-2/submission-unconfirmed.json",
+    ]);
+    expect(evidence.requests.map((item) => item.relativePath)).toEqual([
+      "provider/prompt-1/request.txt",
+    ]);
+    expect(evidence.native.map((item) => item.relativePath)).toEqual([
+      "provider/prompt-1/native-capabilities.json",
+    ]);
     expect(instructionPromptIds(evidence)).toEqual(["prompt-1", "prompt-2"]);
   });
 
   it("parses exact binding and turn bytes and rejects corrupt or wrong-version evidence", () => {
     expect(parseInstructionBindingEvidence(encoded(binding))).toEqual(binding);
-    expect(parseInstructionBindingReferenceEvidence(encoded(reference))).toEqual(reference);
+    expect(
+      parseInstructionBindingReferenceEvidence(encoded(reference)),
+    ).toEqual(reference);
     expect(parsePreparedRequestEvidence(encoded(prepared))).toEqual(prepared);
-    expect(parseProviderSubmissionEvidence(encoded(submission))).toEqual(submission);
-    expect(parseInstructionBindingEvidence(new TextEncoder().encode("not json"))).toBeNull();
-    expect(parseInstructionBindingEvidence(encoded({ ...binding, version: 2 }))).toEqual({ ...binding, version: 2 });
-    expect(parseInstructionBindingEvidence(encoded({ ...binding, version: 3 }))).toBeNull();
-    expect(readBindingModelSelections(encoded({ ...binding, version: 2 }))).toEqual([
+    expect(parseProviderSubmissionEvidence(encoded(submission))).toEqual(
+      submission,
+    );
+    expect(
+      parseInstructionBindingEvidence(new TextEncoder().encode("not json")),
+    ).toBeNull();
+    expect(
+      parseInstructionBindingEvidence(encoded({ ...binding, version: 2 })),
+    ).toEqual({ ...binding, version: 2 });
+    expect(
+      parseInstructionBindingEvidence(encoded({ ...binding, version: 3 })),
+    ).toBeNull();
+    expect(
+      readBindingModelSelections(encoded({ ...binding, version: 2 })),
+    ).toEqual([
       { model: binding.methods[0].model, origin: "INHERITED" },
       { model: binding.methods[1].model, origin: "ASSIGNMENT" },
     ]);
-    expect(readBindingModelSelections(encoded({ ...binding, methods: [{ ...binding.methods[0], effectiveModel: prepared.model }] }))).toEqual([]);
-    expect(readTurnModelSelection(encoded({ ...prepared, version: 2, admittedModel: prepared.model })))
-      .toEqual({ model: prepared.model, origin: "INHERITED" });
-    expect(readTurnModelSelection(encoded({ ...prepared, effectiveModel: prepared.model }))).toBeNull();
-    expect(readTurnModelSelection(encoded({ ...prepared, version: 2, admittedModel: { ...prepared.model, id: "different" } }))).toBeNull();
-    expect(parseProviderSubmissionEvidence(encoded({ ...submission, status: "MAYBE" }))).toBeNull();
-    expect(validInstructionBindingRoot(
-      parseInstructionBindingEvidence(encoded(binding))!,
-      { id: rootRunId, workItemId, executionTaskId: null, baselineCommit: commit },
-    )).toBe(true);
-    expect(validInstructionBindingRoot(
-      parseInstructionBindingEvidence(encoded(binding))!,
-      { id: runId, workItemId, executionTaskId: null, baselineCommit: commit },
-    )).toBe(false);
-    expect(validInstructionBindingReference(
-      parseInstructionBindingReferenceEvidence(encoded(reference))!,
-      { id: runId, workItemId, executionTaskId },
-    )).toBe(true);
-    expect(validInstructionBindingReference(
-      parseInstructionBindingReferenceEvidence(encoded(reference))!,
-      { id: rootRunId, workItemId, executionTaskId },
-    )).toBe(false);
+    expect(
+      readBindingModelSelections(
+        encoded({
+          ...binding,
+          methods: [{ ...binding.methods[0], effectiveModel: prepared.model }],
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      readTurnModelSelection(
+        encoded({ ...prepared, version: 2, admittedModel: prepared.model }),
+      ),
+    ).toEqual({ model: prepared.model, origin: "INHERITED" });
+    expect(
+      readTurnModelSelection(
+        encoded({ ...prepared, effectiveModel: prepared.model }),
+      ),
+    ).toBeNull();
+    expect(
+      readTurnModelSelection(
+        encoded({
+          ...prepared,
+          version: 2,
+          admittedModel: { ...prepared.model, id: "different" },
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      parseProviderSubmissionEvidence(
+        encoded({ ...submission, status: "MAYBE" }),
+      ),
+    ).toBeNull();
+    expect(
+      validInstructionBindingRoot(
+        parseInstructionBindingEvidence(encoded(binding))!,
+        {
+          id: rootRunId,
+          workItemId,
+          executionTaskId: null,
+          baselineCommit: commit,
+        },
+      ),
+    ).toBe(true);
+    expect(
+      validInstructionBindingRoot(
+        parseInstructionBindingEvidence(encoded(binding))!,
+        {
+          id: runId,
+          workItemId,
+          executionTaskId: null,
+          baselineCommit: commit,
+        },
+      ),
+    ).toBe(false);
+    expect(
+      validInstructionBindingReference(
+        parseInstructionBindingReferenceEvidence(encoded(reference))!,
+        { id: runId, workItemId, executionTaskId },
+      ),
+    ).toBe(true);
+    expect(
+      validInstructionBindingReference(
+        parseInstructionBindingReferenceEvidence(encoded(reference))!,
+        { id: rootRunId, workItemId, executionTaskId },
+      ),
+    ).toBe(false);
   });
 
   it("matches only known method components and labels skills by selection reason", () => {
     const parsed = parseInstructionBindingEvidence(encoded(binding))!;
-    expect(boundInstructionMethods(parsed.methods, {
-      kind: "CHANGE", stage: "R1", role: "STAGE", qa: false,
-    })).toHaveLength(1);
-    expect(boundInstructionMethods(parsed.methods, {
-      kind: "CHANGE", stage: "R1", role: "STAGE", qa: null,
-    })).toHaveLength(2);
-    expect(boundInstructionMethods(parsed.methods, {
-      kind: null, stage: "DESIGN", role: null, qa: null,
-    })).toEqual([]);
-    expect(boundMethodKeyLabel(parsed.methods[0]!)).toBe("CHANGE · R1 · STAGE · Ordinary");
+    expect(
+      boundInstructionMethods(parsed.methods, {
+        kind: "CHANGE",
+        stage: "R1",
+        role: "STAGE",
+        qa: false,
+      }),
+    ).toHaveLength(1);
+    expect(
+      boundInstructionMethods(parsed.methods, {
+        kind: "CHANGE",
+        stage: "R1",
+        role: "STAGE",
+        qa: null,
+      }),
+    ).toHaveLength(2);
+    expect(
+      boundInstructionMethods(parsed.methods, {
+        kind: null,
+        stage: "DESIGN",
+        role: null,
+        qa: null,
+      }),
+    ).toEqual([]);
+    expect(boundMethodKeyLabel(parsed.methods[0]!)).toBe(
+      "CHANGE · R1 · STAGE · Ordinary",
+    );
     const [required, conditional] = parsed.methods[0]!.skills;
     expect(boundSkillSelectionLabel(required!)).toBe("Required");
-    expect(boundSkillSelectionLabel(conditional!)).toBe("Conditional · order/daemon");
+    expect(boundSkillSelectionLabel(conditional!)).toBe(
+      "Conditional · order/daemon",
+    );
     expect(providerSubmissionLabel(null)).toBe("Unrecorded");
     expect(providerSubmissionLabel("UNCONFIRMED")).toBe("Unconfirmed");
     expect(providerSubmissionLabel("CONFIRMED")).toBe("Confirmed");

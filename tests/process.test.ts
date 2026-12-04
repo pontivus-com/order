@@ -1,5 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -91,7 +99,11 @@ describe("process shell", () => {
       console.log(JSON.stringify({cancelled:result.cancelled,timedOut:result.timedOut,
         spawned:fs.existsSync(${JSON.stringify(marker)})}));
     `);
-    expect(output).toEqual({cancelled:true,timedOut:false,spawned:false});
+    expect(output).toEqual({
+      cancelled: true,
+      timedOut: false,
+      spawned: false,
+    });
   });
 
   it("uses the same group cleanup path for explicit cancellation", () => {
@@ -171,8 +183,18 @@ describe("process shell", () => {
         cancelled: result.cancelled,
         groupDrained,
       }));
-    `) as { exitCode: number; timedOut: boolean; cancelled: boolean; groupDrained: boolean };
-    expect(output).toEqual({ exitCode: 0, timedOut: false, cancelled: false, groupDrained: true });
+    `) as {
+      exitCode: number;
+      timedOut: boolean;
+      cancelled: boolean;
+      groupDrained: boolean;
+    };
+    expect(output).toEqual({
+      exitCode: 0,
+      timedOut: false,
+      cancelled: false,
+      groupDrained: true,
+    });
   });
 
   it("U2-P06-DIRECT-CUSTODY retains ownership when terminal process settlement cannot be proved", () => {
@@ -180,7 +202,13 @@ describe("process shell", () => {
     const root = join(fixture, "state");
     const binary = join(fixture, "opencode");
     const pidFile = join(fixture, "login.pid");
-    writeFileSync(binary, '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "opencode v2.2.6\\n"; exit 0; fi\nprintf "%s" "$$" > ' + JSON.stringify(pidFile) + '\nexit 0\n', { mode: 0o700 });
+    writeFileSync(
+      binary,
+      '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "opencode v2.4.4\\n"; exit 0; fi\nprintf "%s" "$$" > ' +
+        JSON.stringify(pidFile) +
+        "\nexit 0\n",
+      { mode: 0o700 },
+    );
     const output = bunEval(`
       const fs = await import("node:fs");
       const p = await import("./src/shell/process.ts");
@@ -219,11 +247,19 @@ describe("process shell", () => {
       const drained = JSON.parse(fs.readFileSync(recordPath, "utf8")).state === "DRAINED";
       console.log(JSON.stringify({ refused, owned, duplicateRefused, groupDrained, drained }));
     `);
-    expect(output).toEqual({ refused: true, owned: true, duplicateRefused: true, groupDrained: true, drained: true });
+    expect(output).toEqual({
+      refused: true,
+      owned: true,
+      duplicateRefused: true,
+      groupDrained: true,
+      drained: true,
+    });
   });
 
   it("U2-P06-STATE-ROOT-CLAIM", async () => {
-    expect(spawnSync("bun", ["--version"], { encoding: "utf8" }).stdout.trim()).toBe("1.4.4");
+    expect(
+      spawnSync("bun", ["--version"], { encoding: "utf8" }).stdout.trim(),
+    ).toBe("1.4.4");
     const root = tempDir("order-state-root-claim-");
     const otherRoot = tempDir("order-state-root-other-");
     const ready = join(root, "ready");
@@ -263,45 +299,79 @@ describe("process shell", () => {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let holderStderr = "";
-    holder.stderr?.on("data", (chunk) => { holderStderr += String(chunk); });
-    const holderExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+    holder.stderr?.on("data", (chunk) => {
+      holderStderr += String(chunk);
+    });
+    const holderExit = new Promise<{
+      code: number | null;
+      signal: NodeJS.Signals | null;
+    }>((resolve) => {
       holder.once("exit", (code, signal) => resolve({ code, signal }));
     });
     try {
       for (let index = 0; index < 120 && !existsSync(ready); index += 1) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      if (!existsSync(ready)) throw new Error("custody holder did not become ready: " + holderStderr);
+      if (!existsSync(ready))
+        throw new Error("custody holder did not become ready: " + holderStderr);
 
       const observed = JSON.parse(readFileSync(ready, "utf8"));
-      expect(observed).toEqual({ duplicateRefused: true, contention: 75, inherited: false });
+      expect(observed).toEqual({
+        duplicateRefused: true,
+        contention: 75,
+        inherited: false,
+      });
       {
-        const sameRoot = spawnSync("bun", ["--eval", `
+        const sameRoot = spawnSync(
+          "bun",
+          [
+            "--eval",
+            `
           const r = await import("./src/shell/runtime.ts");
           r.claimStateRootCustody(${JSON.stringify(root)});
-        `], { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } });
+        `,
+          ],
+          { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } },
+        );
         expect(sameRoot.status).not.toBe(0);
 
-        const differentRoot = spawnSync("bun", ["--eval", `
+        const differentRoot = spawnSync(
+          "bun",
+          [
+            "--eval",
+            `
           const r = await import("./src/shell/runtime.ts");
           const root = ${JSON.stringify(otherRoot)};
           r.claimStateRootCustody(root);
           await r.settleStateRootCustody(root);
-        `], { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } });
+        `,
+          ],
+          { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } },
+        );
         expect(differentRoot.status).toBe(0);
 
         writeFileSync(release, "release");
         const settled = await holderExit;
         expect(settled.code).toBe(0);
-        expect(JSON.parse(readFileSync(join(root, "invocation-custody.json"), "utf8")).state)
-          .toBe("DRAINED");
+        expect(
+          JSON.parse(
+            readFileSync(join(root, "invocation-custody.json"), "utf8"),
+          ).state,
+        ).toBe("DRAINED");
 
-        const reacquired = spawnSync("bun", ["--eval", `
+        const reacquired = spawnSync(
+          "bun",
+          [
+            "--eval",
+            `
           const r = await import("./src/shell/runtime.ts");
           const root = ${JSON.stringify(root)};
           r.claimStateRootCustody(root);
           await r.settleStateRootCustody(root);
-        `], { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } });
+        `,
+          ],
+          { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } },
+        );
         expect(reacquired.status).toBe(0);
       }
     } finally {

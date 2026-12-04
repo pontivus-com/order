@@ -2740,7 +2740,7 @@ After mutation it refreshes and proves the exact new label.
 
 ### 33.5a Remove account
 
-The pinned OpenCode 2.2.6 credential contract supports credential removal by credential id. Order exposes that capability only through the already-safe OAuth account projection.
+The pinned OpenCode 2.4.4 credential contract supports credential removal by credential id. Order exposes that capability only through the already-safe OAuth account projection.
 
 ```ts
 const RemoveOpenCodeAccountSchema = z.strictObject({

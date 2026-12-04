@@ -37,7 +37,7 @@ describe("daemon control plane", () => {
         "sha256:" + "0".repeat(64), markdown.replace("publication proof", "stale proof"));
       const current = shell.readWorkItemSource(${JSON.stringify(repository)}, created.path);
       const removalTarget = ${JSON.stringify(repository)} + "/docs/remove-me.md";
-      const removalBytes = "remove me\n";
+      const removalBytes = ${JSON.stringify("remove me\n")};
       fs.writeFileSync(removalTarget, removalBytes, {mode:0o600});
       const removal = fileWrite.removeRegularFileExpectedHash(removalTarget, rt.sha256Text(removalBytes));
       console.log(JSON.stringify({created, mode, duplicate, stale, currentSha256: current.sha256,
@@ -54,10 +54,13 @@ describe("daemon control plane", () => {
     };
     expect(output.mode).toBe(0o600);
     expect(output.duplicate).toContain("already exists");
-    expect(output.stale).toEqual({tag: "STALE", currentSha256: output.created.sha256});
+    expect(output.stale).toEqual({
+      tag: "STALE",
+      currentSha256: output.created.sha256,
+    });
     expect(output.currentSha256).toBe(output.created.sha256);
     expect(output.bytes).toContain("publication proof");
-    expect(output.removal).toEqual({tag: "REMOVED"});
+    expect(output.removal).toEqual({ tag: "REMOVED" });
     expect(output.removalAbsent).toBe(true);
   });
 
@@ -151,13 +154,15 @@ describe("daemon control plane", () => {
         unrelatedBytesRetained:fs.readFileSync(unrelatedPath,"utf8").includes("# Changed outside selected root"),
       }));
       db.close();
-    `) as Record<string,unknown>;
+    `) as Record<string, unknown>;
     expect(output.isolated).toBe(true);
     expect(output.attention).toEqual(["WORKITEM_ROOT_INVALID"]);
     expect(String(output.stale)).toContain("manifest");
     expect(output.foreign).not.toBeNull();
     expect(output.surplus).toBe(false);
-    expect(String(output.mixed)).toContain("persisted WorkItem source paths disagree");
+    expect(String(output.mixed)).toContain(
+      "persisted WorkItem source paths disagree",
+    );
     expect(output.recovered).toBeNull();
     expect(output.repeated).toBeNull();
     expect(output.cleared).toBe(true);
@@ -170,11 +175,17 @@ describe("daemon control plane", () => {
     const originalRepository = createRepository("original");
     const reclassifiedRepository = createRepository("reclassified");
     const state = tempDir("order-daemon-r1-reclassification-");
-    const workItemRoot = join(originalRepository, "docs", "order", "work-items");
+    const workItemRoot = join(
+      originalRepository,
+      "docs",
+      "order",
+      "work-items",
+    );
     mkdirSync(workItemRoot, { recursive: true });
     const binary = createFakeOpenCode("fix");
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const sourceCore = await import("./src/core/work-item-source.ts");
       const sourceShell = await import("./src/shell/work-item-source.ts");
       const sql = await import("./src/shell/sqlite.ts");
@@ -230,7 +241,9 @@ describe("daemon control plane", () => {
         runCount: coord.listRuns(runtime, created.id).length,
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       codes: string[];
       projectId: string;
       repositoryRoot: string;
@@ -252,13 +265,15 @@ describe("daemon control plane", () => {
     ["audit-v2", "ALREADY_SATISFIED"],
     ["audit-v2", "DUPLICATE"],
     ["investigation-v2", "ALREADY_SATISFIED"],
-  ] as const)("enforces same-project %s %s lineage and delivery-only remediation", (parentSchemaId, parentOutcome) => {
-    const repository = createRepository();
-    const state = tempDir("order-daemon-remediation-");
-    const workItemRoot = join(repository, "docs", "order", "work-items");
-    mkdirSync(workItemRoot, { recursive: true });
+  ] as const)(
+    "enforces same-project %s %s lineage and delivery-only remediation",
+    (parentSchemaId, parentOutcome) => {
+      const repository = createRepository();
+      const state = tempDir("order-daemon-remediation-");
+      const workItemRoot = join(repository, "docs", "order", "work-items");
+      mkdirSync(workItemRoot, { recursive: true });
 
-    const output = bunEval(`
+      const output = bunEval(`
       const sql = await import("./src/shell/sqlite.ts");
       const sourceCore = await import("./src/core/work-item-source.ts");
       const sourceShell = await import("./src/shell/work-item-source.ts");
@@ -349,17 +364,18 @@ describe("daemon control plane", () => {
       }));
       database.close();
     `) as {
-      childParent: string | null;
-      childSchema: string;
-      invalidChildRejected: boolean;
-      selfCodes: string[];
-    };
+        childParent: string | null;
+        childSchema: string;
+        invalidChildRejected: boolean;
+        selfCodes: string[];
+      };
 
-    expect(output.childParent).toMatch(/^work_/);
-    expect(output.childSchema).toBe("change-v1");
-    expect(output.invalidChildRejected).toBe(true);
-    expect(output.selfCodes).toContain("INVALID_SOURCE");
-  });
+      expect(output.childParent).toMatch(/^work_/);
+      expect(output.childSchema).toBe("change-v1");
+      expect(output.invalidChildRejected).toBe(true);
+      expect(output.selfCodes).toContain("INVALID_SOURCE");
+    },
+  );
 
   it("U2-P03-MUTATION-CONSUMERS", () => {
     const repository = createRepository();
@@ -407,8 +423,22 @@ describe("daemon control plane", () => {
         console.log(JSON.stringify({refused,independent:independent.tag,committed:committed.gitCommit!==head,title:title.tag,archived:archived.archived,
           claimsReleased:runtime.repositoryPathMutations.size===0&&runtime.operatorMutations.size===0}));
       } finally { database.close(); }
-    `) as {refused:string[];independent:string;committed:boolean;title:string;archived:boolean;claimsReleased:boolean};
-    expect(output).toEqual({refused:Array(5).fill("REPOSITORY_MUTATION_IN_PROGRESS"),independent:"UPDATED",committed:true,title:"UPDATED",archived:true,claimsReleased:true});
+    `) as {
+      refused: string[];
+      independent: string;
+      committed: boolean;
+      title: string;
+      archived: boolean;
+      claimsReleased: boolean;
+    };
+    expect(output).toEqual({
+      refused: Array(5).fill("REPOSITORY_MUTATION_IN_PROGRESS"),
+      independent: "UPDATED",
+      committed: true,
+      title: "UPDATED",
+      archived: true,
+      claimsReleased: true,
+    });
   });
 
   it("persists source and archive-marker changes through exact documentation Git commands", () => {
@@ -493,33 +523,51 @@ describe("daemon control plane", () => {
       }));
       database.close();
     `) as {
-      sourceStatus: { blockers: string[]; paths: Array<{ repositoryPath: string; state: string }> };
+      sourceStatus: {
+        blockers: string[];
+        paths: Array<{ repositoryPath: string; state: string }>;
+      };
       sourceCommit: { repositoryPaths: string[]; gitCommit: string };
-      archiveStatus: { paths: Array<{ repositoryPath: string; state: string }> };
+      archiveStatus: {
+        paths: Array<{ repositoryPath: string; state: string }>;
+      };
       archiveCommit: { repositoryPaths: string[] };
-      restoreStatus: { paths: Array<{ repositoryPath: string; state: string }> };
+      restoreStatus: {
+        paths: Array<{ repositoryPath: string; state: string }>;
+      };
       restoreCommit: { repositoryPaths: string[] };
       finalStatus: { paths: Array<{ repositoryPath: string; state: string }> };
     };
 
     expect(output.sourceStatus.blockers).toEqual([]);
     expect(output.sourceStatus.paths).toEqual([
-      expect.objectContaining({ state: "UNTRACKED", repositoryPath: expect.stringMatching(/work-request\.md$/) }),
+      expect.objectContaining({
+        state: "UNTRACKED",
+        repositoryPath: expect.stringMatching(/work-request\.md$/),
+      }),
     ]);
     expect(output.sourceCommit.repositoryPaths).toHaveLength(1);
     expect(output.archiveStatus.paths).toContainEqual(
-      expect.objectContaining({ state: "UNTRACKED", repositoryPath: expect.stringMatching(/\.order-archived$/) }),
+      expect.objectContaining({
+        state: "UNTRACKED",
+        repositoryPath: expect.stringMatching(/\.order-archived$/),
+      }),
     );
     expect(output.archiveCommit.repositoryPaths).toContainEqual(
       expect.stringMatching(/\.order-archived$/),
     );
     expect(output.restoreStatus.paths).toContainEqual(
-      expect.objectContaining({ state: "DELETED", repositoryPath: expect.stringMatching(/\.order-archived$/) }),
+      expect.objectContaining({
+        state: "DELETED",
+        repositoryPath: expect.stringMatching(/\.order-archived$/),
+      }),
     );
     expect(output.restoreCommit.repositoryPaths).toContainEqual(
       expect.stringMatching(/\.order-archived$/),
     );
-    expect(output.finalStatus.paths.every((path) => path.state === "MATCHES_HEAD")).toBe(true);
+    expect(
+      output.finalStatus.paths.every((path) => path.state === "MATCHES_HEAD"),
+    ).toBe(true);
   });
 
   it("edits the canonical title and archives/restores without lifecycle mutation", () => {
@@ -587,13 +635,32 @@ describe("daemon control plane", () => {
       database.close();
     `) as {
       titleWrite: { tag: string; sha256: string };
-      renamed: { title: string; stage: string; status: string; outcome: string | null };
-      beforeArchiveLifecycle: { stage: string; status: string; outcome: string | null };
-      archived: { archived: boolean; stage: string; status: string; outcome: string | null };
+      renamed: {
+        title: string;
+        stage: string;
+        status: string;
+        outcome: string | null;
+      };
+      beforeArchiveLifecycle: {
+        stage: string;
+        status: string;
+        outcome: string | null;
+      };
+      archived: {
+        archived: boolean;
+        stage: string;
+        status: string;
+        outcome: string | null;
+      };
       defaultQueue: string[];
       allQueue: string[];
       marker: boolean;
-      restored: { archived: boolean; stage: string; status: string; outcome: string | null };
+      restored: {
+        archived: boolean;
+        stage: string;
+        status: string;
+        outcome: string | null;
+      };
     };
 
     expect(output.titleWrite.tag).toBe("UPDATED");
@@ -998,7 +1065,9 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-resume-source-freshness-");
 
-    const output = bunEval(seedSignoffScript(repository, state) + `
+    const output = bunEval(
+      seedSignoffScript(repository, state) +
+        `
       sql.updateWorkItemLifecycle(database, work, {
         stage: "PLAN",
         status: "ACTIVE",
@@ -1065,7 +1134,8 @@ describe("daemon control plane", () => {
         afterRecovery: coord.getWorkItem(runtime, work),
       }));
       database.close();
-    `) as {
+    `,
+    ) as {
       rejected: boolean;
       beforeRecovery: {
         workItem: { stage: string; status: string };
@@ -1077,18 +1147,26 @@ describe("daemon control plane", () => {
     };
 
     expect(output.rejected).toBe(true);
-    expect(output.beforeRecovery.workItem).toMatchObject({ stage: "PLAN", status: "ACTIVE" });
+    expect(output.beforeRecovery.workItem).toMatchObject({
+      stage: "PLAN",
+      status: "ACTIVE",
+    });
     expect(output.beforeRecovery.runStatus).toBe("WAITING_FOR_INPUT");
     expect(output.beforeRecovery.receivedCount).toBe(0);
     expect(output.beforeRecovery.conformanceFailures).toBe(0);
-    expect(output.afterRecovery).toMatchObject({ stage: "R1", status: "ACTIVE" });
+    expect(output.afterRecovery).toMatchObject({
+      stage: "R1",
+      status: "ACTIVE",
+    });
   });
 
   it("rejects a resumed STAGE session after a clean source HEAD advance", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-stage-head-freshness-");
 
-    const output = bunEval(seedSignoffScript(repository, state) + `
+    const output = bunEval(
+      seedSignoffScript(repository, state) +
+        `
       const stageOwner = await import("./src/daemon/stage.ts");
       sql.updateWorkItemLifecycle(database, work, {
         stage: "PLAN",
@@ -1150,7 +1228,8 @@ describe("daemon control plane", () => {
         activeProvider: runtime.activeProviders.has(waiting.id),
       }));
       database.close();
-    `) as {
+    `,
+    ) as {
       status: string;
       classification: string | null;
       productiveFailures: Array<{ classification: string; detail: string }>;
@@ -1163,7 +1242,9 @@ describe("daemon control plane", () => {
     expect(output.productiveFailures).toEqual([
       expect.objectContaining({
         classification: "PRECONDITION_FAILED",
-        detail: expect.stringContaining("source HEAD no longer equals the Run baseline"),
+        detail: expect.stringContaining(
+          "source HEAD no longer equals the Run baseline",
+        ),
       }),
     ]);
     expect(output.providerFailures).toBe(0);
@@ -1174,7 +1255,9 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-source-stale-");
 
-    const output = bunEval(seedSignoffScript(repository, state) + `
+    const output = bunEval(
+      seedSignoffScript(repository, state) +
+        `
       const before = await authority.approvalFreshness(runtime, approval);
       const current = coord.getWorkItem(runtime, work);
       const currentSource = sourceShell.readWorkItemSource(runtime.config.repositoryRoots[0], current.sourcePath);
@@ -1196,7 +1279,8 @@ describe("daemon control plane", () => {
         taskStates: tasks.map((task) => task.state),
       }));
       database.close();
-    `) as {
+    `,
+    ) as {
       before: { fresh: boolean; changedOwners: string[] };
       write: { tag: string };
       after: { fresh: boolean; changedOwners: string[] };
@@ -1210,7 +1294,9 @@ describe("daemon control plane", () => {
     expect(output.after).toEqual({ fresh: false, changedOwners: ["R1"] });
     expect(output.stage).toBe("R1");
     expect(output.status).toBe("ACTIVE");
-    expect(output.taskStates.every((stateValue) => stateValue === "BLOCKED")).toBe(true);
+    expect(
+      output.taskStates.every((stateValue) => stateValue === "BLOCKED"),
+    ).toBe(true);
   });
 
   it("converges created and discovered sources through the same registered WorkItem semantics", () => {
@@ -1461,7 +1547,9 @@ describe("daemon control plane", () => {
       database.close();
     `) as { codes: string[]; count: number };
 
-    expect(output.codes.filter((code) => code === "DUPLICATE_WORK_ITEM_ID")).toHaveLength(2);
+    expect(
+      output.codes.filter((code) => code === "DUPLICATE_WORK_ITEM_ID"),
+    ).toHaveLength(2);
     expect(output.count).toBe(0);
   });
 });

@@ -18,10 +18,11 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-stale-context-start-");
 
-    const output = bunEval(seedSignoffScript(
-      repository,
-      state,
-      `
+    const output = bunEval(
+      seedSignoffScript(
+        repository,
+        state,
+        `
         const fs = await import("node:fs");
         sql.updateWorkItemLifecycle(database, work, {
           stage: "PLAN",
@@ -59,14 +60,17 @@ describe("daemon control plane", () => {
         database.close();
         process.exit(0);
       `,
-    )) as {
+      ),
+    ) as {
       error: string | null;
       before: { stage: string; status: string; outcome: string | null };
       after: { stage: string; status: string; outcome: string | null };
       runCountUnchanged: boolean;
     };
 
-    expect(output.error).toMatch(/upstream conformance is missing or stale: DESIGN/);
+    expect(output.error).toMatch(
+      /upstream conformance is missing or stale: DESIGN/,
+    );
     expect(output.after).toEqual(output.before);
     expect(output.after).toEqual({
       stage: "PLAN",
@@ -80,10 +84,11 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-stale-context-input-");
 
-    const output = bunEval(seedSignoffScript(
-      repository,
-      state,
-      `
+    const output = bunEval(
+      seedSignoffScript(
+        repository,
+        state,
+        `
         const fs = await import("node:fs");
         sql.updateWorkItemLifecycle(database, work, {
           stage: "PLAN",
@@ -162,7 +167,8 @@ describe("daemon control plane", () => {
         database.close();
         process.exit(0);
       `,
-    )) as {
+      ),
+    ) as {
       error: string | null;
       before: { stage: string; status: string; outcome: string | null };
       after: { stage: string; status: string; outcome: string | null };
@@ -175,15 +181,21 @@ describe("daemon control plane", () => {
     // SD-03F/§37.3: manual authority edits restart the Run through the existing
     // freshness rules. The stale context is a classified precondition failure
     // of the waiting Run, never an accepted answer to a stale question.
-    expect(output.error).toMatch(/upstream conformance is missing or stale: DESIGN/);
+    expect(output.error).toMatch(
+      /upstream conformance is missing or stale: DESIGN/,
+    );
     expect(output.after).toEqual(output.before);
     expect(output.runStatus).toBe("FAILED");
     expect(output.classification).toBe("PRECONDITION_FAILED");
-    expect(output.failures).toEqual([expect.objectContaining({
-      tag: "PRODUCTIVE_INVOCATION_FAILED",
-      classification: "PRECONDITION_FAILED",
-      detail: expect.stringContaining("upstream conformance is missing or stale: DESIGN"),
-    })]);
+    expect(output.failures).toEqual([
+      expect.objectContaining({
+        tag: "PRODUCTIVE_INVOCATION_FAILED",
+        classification: "PRECONDITION_FAILED",
+        detail: expect.stringContaining(
+          "upstream conformance is missing or stale: DESIGN",
+        ),
+      }),
+    ]);
     expect(output.receivedCount).toBe(0);
   });
 
@@ -192,7 +204,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-start-start-");
     const binary = createFakeOpenCode("fix");
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
@@ -233,14 +246,22 @@ describe("daemon control plane", () => {
         runCount: runs.length,
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       states: string[];
       rejected: string[];
       runCount: number;
     };
 
-    expect(output.states.filter((state) => state === "fulfilled")).toHaveLength(1);
-    expect(output.states.filter((state) => state === "rejected")).toHaveLength(1);
+    expect(output.states.filter((state) => state === "fulfilled")).toHaveLength(
+      1,
+    );
+    expect(output.states.filter((state) => state === "rejected")).toHaveLength(
+      1,
+    );
+    expect(output.rejected).toHaveLength(1);
+    expect(output.rejected[0]).toContain("WORKITEM_MUTATION_IN_PROGRESS");
     expect(output.runCount).toBe(1);
   });
 
@@ -249,7 +270,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-save-start-");
     const binary = createFakeOpenCode("fix");
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
@@ -291,7 +313,9 @@ describe("daemon control plane", () => {
         body: saved.bodyMarkdown,
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       states: string[];
       current: { stage: string; status: string };
       runCount: number;
@@ -301,7 +325,9 @@ describe("daemon control plane", () => {
     expect(output.states).toEqual(["fulfilled", "rejected"]);
     expect(output.current).toEqual({ stage: "IDEA", status: "ACTIVE" });
     expect(output.runCount).toBe(0);
-    expect(output.body).toContain("Saved before Start wins the mutation guard.");
+    expect(output.body).toContain(
+      "Saved before Start wins the mutation guard.",
+    );
   });
 
   it("serializes duplicate human input to one accepted response", () => {
@@ -310,7 +336,8 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode("stage-delay");
     const providerRelease = join(binary, "..", "provider-release");
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
@@ -388,13 +415,19 @@ describe("daemon control plane", () => {
         ),
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       states: string[];
       received: (string | null)[];
     };
 
-    expect(output.states.filter((state) => state === "fulfilled")).toHaveLength(1);
-    expect(output.states.filter((state) => state === "rejected")).toHaveLength(1);
+    expect(output.states.filter((state) => state === "fulfilled")).toHaveLength(
+      1,
+    );
+    expect(output.states.filter((state) => state === "rejected")).toHaveLength(
+      1,
+    );
     expect(output.received).toEqual(["first answer"]);
   });
 
@@ -404,7 +437,8 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode("stage-delay");
     const providerRelease = join(binary, "..", "provider-release");
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
@@ -479,7 +513,9 @@ describe("daemon control plane", () => {
         beforeCleanupStatus: beforeCleanup.status,
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       states: string[];
       receivedCount: number;
       beforeCleanupStatus: string;
@@ -561,6 +597,8 @@ describe("daemon control plane", () => {
       } catch (error) {
         pendingError = error instanceof Error ? error.message : String(error);
       }
+      const beforeDisposition = coord.listRunEvents(runtime, run.id)
+        .filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED").length;
       runStore.appendRunEvent(runtime, run.id, {
         tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
         proposalEventId: proposal.id,
@@ -568,11 +606,16 @@ describe("daemon control plane", () => {
         adoptedArtifactRefId: null,
       });
       const cancelled = await coord.cancelRun(runtime, run.id);
-      console.log(JSON.stringify({ pendingError, finalStatus: cancelled.status }));
+      console.log(JSON.stringify({ pendingError, beforeDisposition, finalStatus: cancelled.status }));
       database.close();
-    `) as { pendingError: string; finalStatus: string };
+    `) as {
+      pendingError: string;
+      beforeDisposition: number;
+      finalStatus: string;
+    };
 
     expect(output.pendingError).toContain("proposal owns attention");
+    expect(output.beforeDisposition).toBe(0);
     expect(output.finalStatus).toBe("CANCELLED");
   });
 
@@ -645,7 +688,8 @@ describe("daemon control plane", () => {
     const providerStarted = join(binary, "..", "provider-started");
     const providerRelease = join(binary, "..", "provider-release");
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
@@ -694,7 +738,9 @@ describe("daemon control plane", () => {
         completions,
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       cancelled: string;
       finalRun: string;
       finalWorkItem: { stage: string; status: string };
@@ -810,8 +856,12 @@ describe("daemon control plane", () => {
       stage: string;
     };
 
-    expect(output.rejectError).toMatch(/proposal role must equal owning Run stage/);
-    expect(output.adoptError).toMatch(/proposal role must equal owning Run stage/);
+    expect(output.rejectError).toMatch(
+      /proposal role must equal owning Run stage/,
+    );
+    expect(output.adoptError).toMatch(
+      /proposal role must equal owning Run stage/,
+    );
     expect(output.dispositions).toBe(0);
     expect(output.adoptionRequests).toBe(0);
     expect(output.stage).toBe("R1");
@@ -949,10 +999,11 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-signoff-source-race-");
 
-    const output = bunEval(seedSignoffScript(
-      repository,
-      state,
-      `
+    const output = bunEval(
+      seedSignoffScript(
+        repository,
+        state,
+        `
         const currentSource = await coord.getWorkItemSource(runtime, work);
         const proposedBody = currentSource.bodyMarkdown.replace(
           "## Current context\\\\n",
@@ -984,7 +1035,8 @@ describe("daemon control plane", () => {
         database.close();
         process.exit(0);
       `,
-    )) as {
+      ),
+    ) as {
       states: string[];
       finalWorkItem: { stage: string; status: string };
       sourceUnchanged: boolean;
@@ -1002,10 +1054,11 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-authority-reconcile-race-");
 
-    const output = bunEval(seedSignoffScript(
-      repository,
-      state,
-      `
+    const output = bunEval(
+      seedSignoffScript(
+        repository,
+        state,
+        `
         const fs = await import("node:fs");
         fs.writeFileSync(
           repositoryRoot + "/docs/plan.md",
@@ -1027,7 +1080,8 @@ describe("daemon control plane", () => {
         database.close();
         process.exit(0);
       `,
-    )) as {
+      ),
+    ) as {
       states: string[];
       finalWorkItem: {
         stage: string;
@@ -1048,10 +1102,11 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-resume-active-run-");
 
-    const output = bunEval(seedSignoffScript(
-      repository,
-      state,
-      `
+    const output = bunEval(
+      seedSignoffScript(
+        repository,
+        state,
+        `
         sql.updateWorkItemLifecycle(database, work, {
           stage: "PLAN",
           status: "BLOCKED",
@@ -1093,7 +1148,8 @@ describe("daemon control plane", () => {
         database.close();
         process.exit(0);
       `,
-    )) as {
+      ),
+    ) as {
       error: string | null;
       finalWorkItem: { stage: string; status: string };
       runStatus: string;

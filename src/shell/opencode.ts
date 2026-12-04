@@ -54,35 +54,31 @@ import {
   type ManagedProcess,
   type TerminalProcessResult,
 } from "./process.ts";
-import { nowIsoDateTime, secureTokenHex, sha256, sha256TextHex } from "./runtime.ts";
+import {
+  nowIsoDateTime,
+  secureTokenHex,
+  sha256,
+  sha256TextHex,
+} from "./runtime.ts";
 
-const openCodeVersion = "2.2.6";
+const openCodeVersion = "2.4.4";
 const openCodeVersionOutput = `opencode v${openCodeVersion}`;
-// Order supports the 2.x provider line at or above the recorded minimum. The
-// installed productive binary tracks the current upstream 2.4.x release; an
-// exact-equality probe would reject the version operators actually run.
+// The installed productive binary and generated client are one exact audited
+// OpenCode release; a version family or newer binary is not admissible.
 type OpenCodeSemver = readonly [number, number, number];
-const minimumOpenCodeVersion: OpenCodeSemver = [2, 2, 6];
+const minimumOpenCodeVersion: OpenCodeSemver = [2, 4, 4];
 const parseOpenCodeVersion = (value: string): OpenCodeSemver | null => {
   const match = /^(?:opencode v)?(\d+)\.(\d+)\.(\d+)$/.exec(value.trim());
   return match === null
     ? null
     : [Number(match[1]), Number(match[2]), Number(match[3])];
 };
-const openCodeVersionAtLeast = (
-  candidate: OpenCodeSemver,
-  minimum: OpenCodeSemver,
-): boolean =>
-  candidate[0] !== minimum[0]
-    ? candidate[0] > minimum[0]
-    : candidate[1] !== minimum[1]
-      ? candidate[1] > minimum[1]
-      : candidate[2] >= minimum[2];
 const supportedOpenCodeVersion = (value: string): boolean => {
   const parsed = parseOpenCodeVersion(value);
-  return parsed !== null &&
-    parsed[0] === minimumOpenCodeVersion[0] &&
-    openCodeVersionAtLeast(parsed, minimumOpenCodeVersion);
+  return (
+    parsed !== null &&
+    parsed.every((part, index) => part === minimumOpenCodeVersion[index])
+  );
 };
 const startupTimeoutMillis = 60_000;
 const productiveTurnTimeoutMillis = 3_600_000;
@@ -91,9 +87,12 @@ const postInterruptPollMillis = 5_000;
 const diagnosticStderrHeadBytes = 8 * 1024;
 const diagnosticStderrTailBytes = 8 * 1024;
 const diagnosticLineCharacterLimit = 16 * 1024;
-const diagnosticTruncationMarker = new TextEncoder().encode("\n...[stderr truncated]...\n");
+const diagnosticTruncationMarker = new TextEncoder().encode(
+  "\n...[stderr truncated]...\n",
+);
 const diagnosticEncoder = new TextEncoder();
-const sensitiveEnvironmentName = /(?:TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL|AUTH)/i;
+const sensitiveEnvironmentName =
+  /(?:TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL|AUTH)/i;
 
 const runtimeEnvironmentNames = [
   "PATH",
@@ -123,7 +122,11 @@ export type OpenCodeServer = Readonly<{
   diagnosticStderr: DiagnosticStderrCapture;
   startupDeadline: number;
   // Exact permissions and session identity returned by shared admission.
-  binding: Readonly<{ sessionId: string; permissions: readonly PermissionRule[]; mcpServerNames: readonly string[] }> | null;
+  binding: Readonly<{
+    sessionId: string;
+    permissions: readonly PermissionRule[];
+    mcpServerNames: readonly string[];
+  }> | null;
 }>;
 
 /** Origin of an effective instruction model selection retained for a Run (D06.2). */
@@ -152,17 +155,20 @@ const requireSelectedInstructionModel = (
 ): VerifiedInstructionModel | null => {
   if (value === undefined || value === null) return null;
   const model = OpenCodeModelRefSchema.parse(value.model);
-  const origin = ModelSelectionOriginSchema.parse(value.modelOrigin ?? value.origin);
-  if (value.modelOrigin !== undefined && value.origin !== undefined && value.modelOrigin !== value.origin) {
+  const origin = ModelSelectionOriginSchema.parse(
+    value.modelOrigin ?? value.origin,
+  );
+  if (
+    value.modelOrigin !== undefined &&
+    value.origin !== undefined &&
+    value.modelOrigin !== value.origin
+  ) {
     throw new TypeError("retained instruction model origins disagree");
   }
   return Object.freeze({ model, modelOrigin: origin });
 };
 
-const concatBytes = (
-  left: Uint8Array,
-  right: Uint8Array,
-): Uint8Array => {
+const concatBytes = (left: Uint8Array, right: Uint8Array): Uint8Array => {
   const result = new Uint8Array(left.byteLength + right.byteLength);
   result.set(left);
   result.set(right, left.byteLength);
@@ -173,18 +179,19 @@ const knownDiagnosticSecrets = (
   sourceEnvironment: NodeJS.ProcessEnv,
   password: string,
 ): readonly string[] =>
-  [...new Set([
-    password,
-    basicAuthorization(password),
-    ...Object.entries(sourceEnvironment)
-      .flatMap(([name, value]) =>
+  [
+    ...new Set([
+      password,
+      basicAuthorization(password),
+      ...Object.entries(sourceEnvironment).flatMap(([name, value]) =>
         sensitiveEnvironmentName.test(name) &&
         value !== undefined &&
         value.length > 0
           ? [value]
-          : []
+          : [],
       ),
-  ])].filter((value) => value.length > 0);
+    ]),
+  ].filter((value) => value.length > 0);
 
 const redactDiagnosticText = (
   text: string,
@@ -195,7 +202,7 @@ const redactDiagnosticText = (
     .map((line) =>
       secrets.some((secret) => line.includes(secret))
         ? "[REDACTED SECRET LINE]"
-        : line
+        : line,
     )
     .join("\n");
 
@@ -225,7 +232,10 @@ const createDiagnosticStderrCapture = (
     const chunk = diagnosticEncoder.encode(redacted + "\n");
     if (!truncated) {
       const combined = concatBytes(complete, chunk);
-      if (combined.byteLength <= diagnosticStderrHeadBytes + diagnosticStderrTailBytes) {
+      if (
+        combined.byteLength <=
+        diagnosticStderrHeadBytes + diagnosticStderrTailBytes
+      ) {
         complete = combined;
         return;
       }
@@ -257,7 +267,8 @@ const sleep = (milliseconds: number): Promise<void> =>
   new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
 
 const requireAbsoluteStateRoot = (stateRoot: string): string => {
-  if (!isAbsolute(stateRoot)) throw new TypeError("OpenCode state root must be absolute");
+  if (!isAbsolute(stateRoot))
+    throw new TypeError("OpenCode state root must be absolute");
   return stateRoot;
 };
 
@@ -272,7 +283,9 @@ export const resolveOpenCodeBinary = (
   environment: NodeJS.ProcessEnv = process.env,
 ): string => {
   const value = environment.PONTIVUS_ORDER_OPENCODE_BIN;
-  return value === undefined ? "opencode" : requireNonEmpty("PONTIVUS_ORDER_OPENCODE_BIN", value);
+  return value === undefined
+    ? "opencode"
+    : requireNonEmpty("PONTIVUS_ORDER_OPENCODE_BIN", value);
 };
 
 const copyRuntimeEnvironment = (
@@ -286,7 +299,9 @@ const copyRuntimeEnvironment = (
   return result;
 };
 
-const prepareOpenCodeState = (stateRoot: string): Readonly<{
+const prepareOpenCodeState = (
+  stateRoot: string,
+): Readonly<{
   home: string;
   config: string;
   data: string;
@@ -317,8 +332,14 @@ export const buildOpenCodeEnvironment = (
   inlineConfig?: string,
 ): Readonly<Record<string, string>> => {
   const paths = prepareOpenCodeState(stateRoot);
-  const home = processPrivateRoot === undefined ? paths.home : join(processPrivateRoot, "home");
-  const config = processPrivateRoot === undefined ? paths.config : join(processPrivateRoot, "config");
+  const home =
+    processPrivateRoot === undefined
+      ? paths.home
+      : join(processPrivateRoot, "home");
+  const config =
+    processPrivateRoot === undefined
+      ? paths.config
+      : join(processPrivateRoot, "config");
   if (processPrivateRoot !== undefined) {
     mkdirSync(home, { recursive: true, mode: 0o700 });
     mkdirSync(config, { recursive: true, mode: 0o700 });
@@ -335,8 +356,12 @@ export const buildOpenCodeEnvironment = (
     OPENCODE_DISABLE_CLAUDE_CODE: "1",
     OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1",
     OPENCODE_DISABLE_AUTOUPDATE: "1",
-    ...(processPrivateRoot === undefined ? {} : { OPENCODE_CONFIG_DIR: config }),
-    ...(inlineConfig === undefined ? {} : { OPENCODE_CONFIG_CONTENT: inlineConfig }),
+    ...(processPrivateRoot === undefined
+      ? {}
+      : { OPENCODE_CONFIG_DIR: config }),
+    ...(inlineConfig === undefined
+      ? {}
+      : { OPENCODE_CONFIG_CONTENT: inlineConfig }),
     ...(password === undefined ? {} : { OPENCODE_PASSWORD: password }),
   };
 };
@@ -344,25 +369,25 @@ export const buildOpenCodeEnvironment = (
 export const productiveOpenCodeConfig = (
   role: RunRole,
   referenceRoots: readonly string[],
-): string => canonicalJson(
-  role === "STAGE"
-    ? {
-        references: Object.fromEntries(
-          [...referenceRoots].sort().map((path, index) => [
-            `order-reference-${String(index + 1).padStart(3, "0")}`,
-            {
-              path,
-              description: "Order STAGE external reference; non-authoritative read-only evidence.",
-            },
-          ]),
-        ),
-      }
-    : {},
-);
+): string =>
+  canonicalJson(
+    role === "STAGE"
+      ? {
+          references: Object.fromEntries(
+            [...referenceRoots].sort().map((path, index) => [
+              `order-reference-${String(index + 1).padStart(3, "0")}`,
+              {
+                path,
+                description:
+                  "Order STAGE external reference; non-authoritative read-only evidence.",
+              },
+            ]),
+          ),
+        }
+      : {},
+  );
 
-export const assertNoOpenCodeSystemConfig = (
-  path = "/etc/opencode",
-): void => {
+export const assertNoOpenCodeSystemConfig = (path = "/etc/opencode"): void => {
   if (existsSync(path)) {
     throw new TypeError(`OpenCode system configuration exists at ${path}`);
   }
@@ -382,7 +407,7 @@ export const assertOpenCodeBinaryVersion = async (
   }
   if (!supportedOpenCodeVersion(decodeText(result.stdout))) {
     throw new TypeError(
-      `OpenCode binary must be a supported 2.x release at or above ${openCodeVersion}`,
+      `OpenCode binary must be exact version ${openCodeVersion}`,
     );
   }
 };
@@ -391,7 +416,9 @@ const basicAuthorization = (password: string): string =>
   `Basic ${Buffer.from(`opencode:${password}`, "utf8").toString("base64")}`;
 
 const parseLoopbackEndpoint = (line: string): string | null => {
-  const match = /^server listening on (http:\/\/127\.0\.0\.1:[0-9]+)$/.exec(line);
+  const match = /^server listening on (http:\/\/127\.0\.0\.1:[0-9]+)$/.exec(
+    line,
+  );
   const endpoint = match?.[1];
   if (endpoint === undefined) return null;
   const url = new URL(endpoint);
@@ -437,7 +464,9 @@ const consumeTextStream = async (
       if (!value) continue;
       total += value.byteLength;
       if (total > processOutputLimitBytes) {
-        throw new TypeError("OpenCode output exceeded the bounded process-output limit");
+        throw new TypeError(
+          "OpenCode output exceeded the bounded process-output limit",
+        );
       }
       pending += decoder.decode(value, { stream: true });
       while (true) {
@@ -490,21 +519,25 @@ const startOutputDrain = (
     }
     void child.terminate().catch(() => undefined);
   };
-  void stdout.then(
-    () => {
-      if (!settled) fail(new TypeError("OpenCode stdout closed before readiness"));
-    },
-    fail,
-  );
+  void stdout.then(() => {
+    if (!settled)
+      fail(new TypeError("OpenCode stdout closed before readiness"));
+  }, fail);
   void stderr.catch(fail);
   void child.exited.then((exitCode) => {
-    if (!settled) fail(new TypeError(`OpenCode exited before readiness with code ${exitCode}`));
+    if (!settled)
+      fail(
+        new TypeError(`OpenCode exited before readiness with code ${exitCode}`),
+      );
   });
 
   return { endpoint };
 };
 
-const withDeadlineSignal = (deadline: number, maximumMillis: number): AbortSignal => {
+const withDeadlineSignal = (
+  deadline: number,
+  maximumMillis: number,
+): AbortSignal => {
   const remaining = Math.max(1, deadline - Date.now());
   return AbortSignal.timeout(Math.min(remaining, maximumMillis));
 };
@@ -521,17 +554,23 @@ const waitForServerInfo = async (
       });
       if (!supportedOpenCodeVersion(info.version)) {
         throw new TypeError(
-          `OpenCode server version ${info.version} is not a supported 2.x release at or above ${openCodeVersion}`,
+          `OpenCode server version ${info.version} is not exact version ${openCodeVersion}`,
         );
       }
       return;
     } catch (error) {
       lastError = error;
-      if (error instanceof TypeError && error.message.includes("is not a supported 2.x release")) throw error;
+      if (
+        error instanceof TypeError &&
+        error.message.includes("is not a supported 2.x release")
+      )
+        throw error;
       await sleep(100);
     }
   }
-  throw new TypeError("OpenCode server readiness timed out", { cause: lastError });
+  throw new TypeError("OpenCode server readiness timed out", {
+    cause: lastError,
+  });
 };
 
 const requireConfiguredModel = async (
@@ -547,13 +586,21 @@ const requireConfiguredModel = async (
   for (;;) {
     const result = await client.model.list(
       { location: { directory: workspace } },
-      { signal: withDeadlineSignal(deadline, Math.max(1, deadline - Date.now())) },
+      {
+        signal: withDeadlineSignal(
+          deadline,
+          Math.max(1, deadline - Date.now()),
+        ),
+      },
     );
-    if (result.data.some((candidate) =>
-      candidate.enabled &&
-      candidate.providerID === model.providerID &&
-      candidate.id === model.id
-    )) {
+    if (
+      result.data.some(
+        (candidate) =>
+          candidate.enabled &&
+          candidate.providerID === model.providerID &&
+          candidate.id === model.id,
+      )
+    ) {
       return;
     }
     if (Date.now() >= deadline) {
@@ -579,7 +626,12 @@ const awaitPluginReadiness = async (
     try {
       const plugins = await client.plugin.list(
         { location: { directory: workspace } },
-        { signal: withDeadlineSignal(deadline, Math.max(1, deadline - Date.now())) },
+        {
+          signal: withDeadlineSignal(
+            deadline,
+            Math.max(1, deadline - Date.now()),
+          ),
+        },
       );
       if (plugins.data.length > 0) return;
     } catch {
@@ -615,7 +667,13 @@ export const providerControlFetch = (
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> => {
-  const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input);
+  const url = new URL(
+    input instanceof Request
+      ? input.url
+      : input instanceof URL
+        ? input.href
+        : input,
+  );
   if (url.pathname === "/api/event") return globalThis.fetch(input, init);
   const headers = providerControlRequestHeaders(
     url.pathname,
@@ -635,9 +693,10 @@ const startOpenCodeProviderProcess = async (
   const password = secureTokenHex();
   const persistentRoot = join(requireAbsoluteStateRoot(stateRoot), "opencode");
   mkdirSync(persistentRoot, { recursive: true, mode: 0o700 });
-  const processRoot = productiveConfig === undefined
-    ? undefined
-    : mkdtempSync(join(persistentRoot, "productive-"));
+  const processRoot =
+    productiveConfig === undefined
+      ? undefined
+      : mkdtempSync(join(persistentRoot, "productive-"));
   const environment = buildOpenCodeEnvironment(
     stateRoot,
     sourceEnvironment,
@@ -687,7 +746,8 @@ const startOpenCodeProviderProcess = async (
     if (processRoot === undefined) {
       return { client, process: child, workspace, deadline, diagnosticStderr };
     }
-    const cleanup = (): void => rmSync(processRoot, { recursive: true, force: true });
+    const cleanup = (): void =>
+      rmSync(processRoot, { recursive: true, force: true });
     const process: ManagedProcess = {
       ...child,
       terminate: async () => {
@@ -701,9 +761,13 @@ const startOpenCodeProviderProcess = async (
     try {
       await child.terminate();
     } catch (settlement) {
-      throw new AggregateError([error, settlement], "OpenCode startup and process settlement failed");
+      throw new AggregateError(
+        [error, settlement],
+        "OpenCode startup and process settlement failed",
+      );
     }
-    if (processRoot !== undefined) rmSync(processRoot, { recursive: true, force: true });
+    if (processRoot !== undefined)
+      rmSync(processRoot, { recursive: true, force: true });
     throw error;
   }
 };
@@ -727,7 +791,11 @@ export type OpenCodeAccountOAuthStatus = Readonly<
 >;
 
 const accountControlWorkspace = (stateRoot: string): string => {
-  const workspace = join(requireAbsoluteStateRoot(stateRoot), "opencode", "account-control");
+  const workspace = join(
+    requireAbsoluteStateRoot(stateRoot),
+    "opencode",
+    "account-control",
+  );
   mkdirSync(workspace, { recursive: true, mode: 0o700 });
   return workspace;
 };
@@ -740,15 +808,23 @@ const waitForOpenCodeLocationIntegration = async (
     try {
       const result = await control.client.integration.list(
         { location: { directory: control.workspace } },
-        { signal: withDeadlineSignal(
-          control.deadline,
-          Math.max(1, control.deadline - Date.now()),
-        ) },
+        {
+          signal: withDeadlineSignal(
+            control.deadline,
+            Math.max(1, control.deadline - Date.now()),
+          ),
+        },
       );
-      if (result.data.some((integration) => integration.id === openCodeAccountIntegrationId)) {
+      if (
+        result.data.some(
+          (integration) => integration.id === openCodeAccountIntegrationId,
+        )
+      ) {
         return;
       }
-      lastError = new TypeError("OpenCode account integration is not registered yet");
+      lastError = new TypeError(
+        "OpenCode account integration is not registered yet",
+      );
     } catch (error) {
       lastError = error;
     }
@@ -775,7 +851,10 @@ export const startOpenCodeAccountControl = async (
     try {
       await control.process.terminate();
     } catch (settlement) {
-      throw new AggregateError([error, settlement], "OpenCode account startup and process settlement failed");
+      throw new AggregateError(
+        [error, settlement],
+        "OpenCode account startup and process settlement failed",
+      );
     }
     throw error;
   }
@@ -788,7 +867,9 @@ export const stopOpenCodeAccountControl = async (
 };
 
 const accountStatus = (
-  status: Readonly<{ status: "needs_auth"; message: string; url?: string }> | undefined,
+  status:
+    | Readonly<{ status: "needs_auth"; message: string; url?: string }>
+    | undefined,
 ): OpenCodeAccount["status"] =>
   status === undefined
     ? { status: "READY" }
@@ -802,39 +883,56 @@ export const listOpenCodeAccounts = async (
   control: OpenCodeProviderProcess,
   signal?: AbortSignal,
 ): Promise<readonly OpenCodeAccount[]> => {
-  const result = await control.client.integration.get({
-    integrationID: openCodeAccountIntegrationId,
-    location: { directory: control.workspace },
-  }, signal === undefined ? undefined : { signal });
+  const result = await control.client.integration.get(
+    {
+      integrationID: openCodeAccountIntegrationId,
+      location: { directory: control.workspace },
+    },
+    signal === undefined ? undefined : { signal },
+  );
   const first = result.data.connections[0];
   const activeCredentialId = first?.type === "credential" ? first.id : null;
   return result.data.connections
     .flatMap((connection) => {
-      if (connection.type !== "credential" || connection.method !== "oauth") return [];
-      return [OpenCodeAccountSchema.parse({
-        id: OpenCodeAccountIdSchema.parse(connection.id),
-        label: connection.label,
-        active: connection.id === activeCredentialId,
-        status: accountStatus(connection.status),
-      })];
+      if (connection.type !== "credential" || connection.method !== "oauth")
+        return [];
+      return [
+        OpenCodeAccountSchema.parse({
+          id: OpenCodeAccountIdSchema.parse(connection.id),
+          label: connection.label,
+          active: connection.id === activeCredentialId,
+          status: accountStatus(connection.status),
+        }),
+      ];
     })
-    .sort((left, right) =>
-      Number(right.active) - Number(left.active) ||
-      left.label.localeCompare(right.label) ||
-      left.id.localeCompare(right.id)
+    .sort(
+      (left, right) =>
+        Number(right.active) - Number(left.active) ||
+        left.label.localeCompare(right.label) ||
+        left.id.localeCompare(right.id),
     );
 };
 
-export const usableActiveOpenCodeAccount = (accounts: readonly OpenCodeAccount[]): OpenCodeAccount | undefined =>
-  accounts.find(account => account.active && account.status.status === "READY");
+export const usableActiveOpenCodeAccount = (
+  accounts: readonly OpenCodeAccount[],
+): OpenCodeAccount | undefined =>
+  accounts.find(
+    (account) => account.active && account.status.status === "READY",
+  );
 
 export const observeSavedOpenCodeAccounts = async (
   stateRoot: string,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
 ): Promise<readonly OpenCodeAccount[]> => {
-  const control = await startOpenCodeAccountControl(stateRoot, sourceEnvironment);
+  const control = await startOpenCodeAccountControl(
+    stateRoot,
+    sourceEnvironment,
+  );
   try {
-    return await listOpenCodeAccounts(control, withDeadlineSignal(control.deadline, startupTimeoutMillis));
+    return await listOpenCodeAccounts(
+      control,
+      withDeadlineSignal(control.deadline, startupTimeoutMillis),
+    );
   } finally {
     await stopOpenCodeAccountControl(control);
   }
@@ -873,7 +971,9 @@ const requireDefaultConsoleAuthorizationUrl = (value: string): string => {
   const candidate = new URL(value);
   const expected = new URL(openCodeConsoleDefaultEndpoint);
   if (candidate.protocol !== "https:" || candidate.origin !== expected.origin) {
-    throw new TypeError("OpenCode account authorization URL is not the pinned Console origin");
+    throw new TypeError(
+      "OpenCode account authorization URL is not the pinned Console origin",
+    );
   }
   return candidate.href;
 };
@@ -892,7 +992,9 @@ export const startOpenCodeAccountOAuth = async (
     providerAttemptId: result.data.attemptID,
     authorizationUrl: requireDefaultConsoleAuthorizationUrl(result.data.url),
     instructions: result.data.instructions,
-    expiresAt: IsoDateTimeSchema.parse(new Date(result.data.time.expires).toISOString()),
+    expiresAt: IsoDateTimeSchema.parse(
+      new Date(result.data.time.expires).toISOString(),
+    ),
   };
 };
 
@@ -933,24 +1035,44 @@ export const listAvailableOpenCodeModels = async (
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
 ): Promise<readonly OpenCodeModelRef[]> => {
   // Model discovery is installation-owned control, not productive project work.
-  const provider = await startOpenCodeAccountControl(stateRoot, sourceEnvironment);
+  const provider = await startOpenCodeAccountControl(
+    stateRoot,
+    sourceEnvironment,
+  );
   try {
-    const result = await provider.client.model.list(
-      { location: { directory: provider.workspace } },
-      { signal: withDeadlineSignal(provider.deadline, Math.max(1, provider.deadline - Date.now())) },
-    );
-    const models = new Map<string, OpenCodeModelRef>();
-    for (const candidate of result.data) {
-      if (!candidate.enabled) continue;
-      const model = OpenCodeModelRefSchema.parse({
-        providerID: candidate.providerID,
-        id: candidate.id,
-      });
-      models.set(model.providerID + "\0" + model.id, model);
+    // OpenCode 2.4.4 publishes the configured provider catalog after the
+    // account-control server becomes location-ready. Keep exact availability
+    // validation, but do not mistake that bounded startup window for an empty
+    // catalog.
+    const catalogDeadline = Math.min(provider.deadline, Date.now() + 10_000);
+    for (;;) {
+      const result = await provider.client.model.list(
+        { location: { directory: provider.workspace } },
+        {
+          signal: withDeadlineSignal(
+            provider.deadline,
+            Math.max(1, provider.deadline - Date.now()),
+          ),
+        },
+      );
+      const models = new Map<string, OpenCodeModelRef>();
+      for (const candidate of result.data) {
+        if (!candidate.enabled) continue;
+        const model = OpenCodeModelRefSchema.parse({
+          providerID: candidate.providerID,
+          id: candidate.id,
+        });
+        models.set(model.providerID + "\0" + model.id, model);
+      }
+      if (models.size > 0 || Date.now() >= catalogDeadline) {
+        return [...models.values()].sort((left, right) =>
+          (left.providerID + "/" + left.id).localeCompare(
+            right.providerID + "/" + right.id,
+          ),
+        );
+      }
+      await sleep(100);
     }
-    return [...models.values()].sort((left, right) =>
-      (left.providerID + "/" + left.id).localeCompare(right.providerID + "/" + right.id)
-    );
   } finally {
     await stopOpenCodeAccountControl(provider);
   }
@@ -991,7 +1113,10 @@ export const startOpenCodeServer = async (
     try {
       await provider.process.terminate();
     } catch (settlement) {
-      throw new AggregateError([error, settlement], "OpenCode server startup and process settlement failed");
+      throw new AggregateError(
+        [error, settlement],
+        "OpenCode server startup and process settlement failed",
+      );
     }
     throw error;
   }
@@ -1037,7 +1162,9 @@ export const openCodePermissionRules = (
   symlinkPaths: readonly RepositoryPath[] = [],
 ): readonly PermissionRule[] => {
   if (role !== "STAGE" && task === null) {
-    throw new TypeError("post-signoff OpenCode permissions require an ExecutionTask");
+    throw new TypeError(
+      "post-signoff OpenCode permissions require an ExecutionTask",
+    );
   }
 
   const rules: PermissionRule[] = [
@@ -1061,11 +1188,15 @@ export const openCodePermissionRules = (
 
   if (role === "BUILDER" || role === "REMEDIATOR") {
     if (task === null) {
-      throw new TypeError("mutating OpenCode permissions require an ExecutionTask");
+      throw new TypeError(
+        "mutating OpenCode permissions require an ExecutionTask",
+      );
     }
-    const scopeResources = [...new Set(
-      task.scope.map((pattern) => repositoryScopeCapabilityResource(pattern)),
-    )].sort();
+    const scopeResources = [
+      ...new Set(
+        task.scope.map((pattern) => repositoryScopeCapabilityResource(pattern)),
+      ),
+    ].sort();
     for (const resource of scopeResources) {
       rules.push({ action: "edit", resource, effect: "allow" });
     }
@@ -1089,10 +1220,19 @@ export const openCodePermissionRules = (
   for (const skillId of [...new Set(skillIds)].sort()) {
     rules.push({ action: "skill", resource: skillId, effect: "allow" });
   }
-  const namespaces = [...new Set(mcpServerNames)].map(normalizeOpenCodeMcpNamespace).sort();
+  const namespaces = [...new Set(mcpServerNames)]
+    .map(normalizeOpenCodeMcpNamespace)
+    .sort();
   for (let i = 0; i < namespaces.length; i++) {
     const namespace = namespaces[i]!;
-    if (namespace.length === 0 || namespaces.slice(i+1).some(other => other === namespace || other.startsWith(namespace + "_"))) {
+    if (
+      namespace.length === 0 ||
+      namespaces
+        .slice(i + 1)
+        .some(
+          (other) => other === namespace || other.startsWith(namespace + "_"),
+        )
+    ) {
       throw new TypeError("ambiguous OpenCode MCP action namespace");
     }
     rules.push({
@@ -1119,29 +1259,44 @@ export const assertAgentInstructionsResolved = async (
   const actual = new Set(instructions);
   const resolved = new Map<RepositoryPath, ArtifactRef>();
   for (const artifact of resolvedArtifacts) {
-    if (artifact.orderSource !== undefined || artifact.authorityLayer !== "P1" ||
-        !repositoryPathNamesAgentInstruction(artifact.repositoryPath)) continue;
+    if (
+      artifact.orderSource !== undefined ||
+      artifact.authorityLayer !== "P1" ||
+      !repositoryPathNamesAgentInstruction(artifact.repositoryPath)
+    )
+      continue;
     if (resolved.has(artifact.repositoryPath))
-      throw new TypeError("ambiguous resolved P1 repository instruction: " + artifact.repositoryPath);
+      throw new TypeError(
+        "ambiguous resolved P1 repository instruction: " +
+          artifact.repositoryPath,
+      );
     resolved.set(artifact.repositoryPath, artifact);
   }
   for (const path of instructions) {
     const artifact = resolved.get(path);
     if (artifact === undefined) {
-      throw new TypeError(`repository instruction is not resolved material P1 authority: ${path}`);
+      throw new TypeError(
+        `repository instruction is not resolved material P1 authority: ${path}`,
+      );
     }
     if (sha256(readWorkingTreeFile(workspace, path)) !== artifact.sha256) {
-      throw new TypeError(`repository instruction bytes do not match resolved P1 authority: ${path}`);
+      throw new TypeError(
+        `repository instruction bytes do not match resolved P1 authority: ${path}`,
+      );
     }
   }
   for (const path of resolved.keys()) {
     if (!actual.has(path)) {
-      throw new TypeError(`resolved P1 repository instruction is absent from admitted workspace: ${path}`);
+      throw new TypeError(
+        `resolved P1 repository instruction is absent from admitted workspace: ${path}`,
+      );
     }
   }
   for (const path of task?.changeSurface ?? []) {
     if (repositoryPathNamesAgentInstruction(path)) {
-      throw new TypeError(`ExecutionTask changeSurface contains signed repository instruction: ${path}`);
+      throw new TypeError(
+        `ExecutionTask changeSurface contains signed repository instruction: ${path}`,
+      );
     }
   }
 };
@@ -1155,10 +1310,14 @@ const requireSessionBinding = (
     session.model?.providerID !== model.providerID ||
     session.model.id !== model.id
   ) {
-    throw new TypeError("OpenCode session did not retain the exact configured model");
+    throw new TypeError(
+      "OpenCode session did not retain the exact configured model",
+    );
   }
   if (!samePermissions(session.permissions, permissions)) {
-    throw new TypeError("OpenCode session did not retain the exact permission profile");
+    throw new TypeError(
+      "OpenCode session did not retain the exact permission profile",
+    );
   }
   return { providerID: session.model.providerID, id: session.model.id };
 };
@@ -1174,9 +1333,13 @@ export const readAdmittedSessionModel = async (
     throw new TypeError("legacy model readback has no exact admitted session");
   }
   const timeout = AbortSignal.timeout(startupTimeoutMillis);
-  const signal = cancellationSignal === undefined ? timeout : AbortSignal.any([timeout, cancellationSignal]);
-  const observed = await server.client.session.get({sessionID}, {signal});
-  if (observed.id !== sessionID) throw new TypeError("legacy model readback belongs to another session");
+  const signal =
+    cancellationSignal === undefined
+      ? timeout
+      : AbortSignal.any([timeout, cancellationSignal]);
+  const observed = await server.client.session.get({ sessionID }, { signal });
+  if (observed.id !== sessionID)
+    throw new TypeError("legacy model readback belongs to another session");
   return requireSessionBinding(observed, server.model, binding.permissions);
 };
 
@@ -1185,9 +1348,10 @@ type ProductiveInvocationClassification = Extract<
   "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED"
 >;
 
-type ProductiveInvocationError = TypeError & Readonly<{
-  productiveInvocationClassification: ProductiveInvocationClassification;
-}>;
+type ProductiveInvocationError = TypeError &
+  Readonly<{
+    productiveInvocationClassification: ProductiveInvocationClassification;
+  }>;
 
 export const productiveInvocationFailure = (
   classification: ProductiveInvocationClassification,
@@ -1203,45 +1367,58 @@ export const productiveInvocationFailureClassification = (
 ): ProductiveInvocationClassification | null =>
   error instanceof TypeError &&
   "productiveInvocationClassification" in error &&
-  (
-    (error as { productiveInvocationClassification?: unknown }).productiveInvocationClassification ===
-      "PRECONDITION_FAILED" ||
-    (error as { productiveInvocationClassification?: unknown }).productiveInvocationClassification ===
-      "ENVIRONMENT_BLOCKED"
-  )
+  ((error as { productiveInvocationClassification?: unknown })
+    .productiveInvocationClassification === "PRECONDITION_FAILED" ||
+    (error as { productiveInvocationClassification?: unknown })
+      .productiveInvocationClassification === "ENVIRONMENT_BLOCKED")
     ? (error as ProductiveInvocationError).productiveInvocationClassification
     : null;
 
 const productiveIntegrationAdmission = async (
   server: OpenCodeServer,
-): Promise<Readonly<{
-  trustedAccountId: OpenCodeAccountId;
-  skillIds: readonly string[];
-  mcpServerNames: readonly string[];
-}>> => {
+): Promise<
+  Readonly<{
+    trustedAccountId: OpenCodeAccountId;
+    skillIds: readonly string[];
+    mcpServerNames: readonly string[];
+  }>
+> => {
   const deadline = server.startupDeadline;
   const signal = withDeadlineSignal(deadline, startupTimeoutMillis);
   await awaitPluginReadiness(server.client, server.workspace, deadline);
-  const accounts = await listOpenCodeAccounts({
-    client: server.client,
-    process: server.process,
-    workspace: server.workspace,
-    deadline,
-    diagnosticStderr: server.diagnosticStderr,
-  }, signal);
+  const accounts = await listOpenCodeAccounts(
+    {
+      client: server.client,
+      process: server.process,
+      workspace: server.workspace,
+      deadline,
+      diagnosticStderr: server.diagnosticStderr,
+    },
+    signal,
+  );
   const active = usableActiveOpenCodeAccount(accounts);
   if (active === undefined) {
     throw productiveInvocationFailure(
       "ENVIRONMENT_BLOCKED",
-      new TypeError("productive OpenCode admission requires a usable active Console account"),
+      new TypeError(
+        "productive OpenCode admission requires a usable active Console account",
+      ),
     );
   }
-  const skills = await server.client.skill.list({ location: { directory: server.workspace } }, { signal });
-  const mcps = await server.client.mcp.list({ location: { directory: server.workspace } }, { signal });
+  const skills = await server.client.skill.list(
+    { location: { directory: server.workspace } },
+    { signal },
+  );
+  const mcps = await server.client.mcp.list(
+    { location: { directory: server.workspace } },
+    { signal },
+  );
   return {
     trustedAccountId: active.id,
     skillIds: [...new Set(skills.data.map((skill) => skill.id))].sort(),
-    mcpServerNames: [...new Set(mcps.data.map((serverInfo) => serverInfo.name))].sort(),
+    mcpServerNames: [
+      ...new Set(mcps.data.map((serverInfo) => serverInfo.name)),
+    ].sort(),
   };
 };
 
@@ -1249,19 +1426,34 @@ const createBoundOpenCodeSession = async (
   server: OpenCodeServer,
   permissions: readonly PermissionRule[],
 ): Promise<string> => {
-  const signal = withDeadlineSignal(server.startupDeadline, startupTimeoutMillis);
-  const created = await server.client.session.create({
-    location: { directory: server.workspace },
-  }, { signal });
-  await server.client.session.switchModel({
-    sessionID: created.id,
-    model: server.model,
-  }, { signal });
-  await server.client.session.update({
-    sessionID: created.id,
-    permissions,
-  }, { signal });
-  const rebound = await server.client.session.get({ sessionID: created.id }, { signal });
+  const signal = withDeadlineSignal(
+    server.startupDeadline,
+    startupTimeoutMillis,
+  );
+  const created = await server.client.session.create(
+    {
+      location: { directory: server.workspace },
+    },
+    { signal },
+  );
+  await server.client.session.switchModel(
+    {
+      sessionID: created.id,
+      model: server.model,
+    },
+    { signal },
+  );
+  await server.client.session.update(
+    {
+      sessionID: created.id,
+      permissions,
+    },
+    { signal },
+  );
+  const rebound = await server.client.session.get(
+    { sessionID: created.id },
+    { signal },
+  );
   requireSessionBinding(rebound, server.model, permissions);
   return created.id;
 };
@@ -1282,7 +1474,9 @@ const resolveAdmittedModel = (
     retainedModel !== null &&
     canonicalJson(retainedModel.model) !== canonicalJson(requestedModel)
   ) {
-    throw new TypeError("productive OpenCode model does not match the retained instruction binding");
+    throw new TypeError(
+      "productive OpenCode model does not match the retained instruction binding",
+    );
   }
   return retainedModel?.model ?? requestedModel;
 };
@@ -1348,8 +1542,13 @@ export const admitProductiveOpenCode = async (
     return {
       server: {
         ...server,
-        binding: Object.freeze({sessionId, permissions: Object.freeze(permissions.map(rule=>Object.freeze({...rule}))),
-          mcpServerNames: Object.freeze([...integration.mcpServerNames])}),
+        binding: Object.freeze({
+          sessionId,
+          permissions: Object.freeze(
+            permissions.map((rule) => Object.freeze({ ...rule })),
+          ),
+          mcpServerNames: Object.freeze([...integration.mcpServerNames]),
+        }),
       },
       sessionId,
       trustedAccountId: integration.trustedAccountId,
@@ -1380,18 +1579,18 @@ export const formatRepairPromptId = (productivePromptId: string): string =>
 const idleAdvanced = (
   current: number | undefined,
   prior: number | undefined,
-): boolean =>
-  current !== undefined && (prior === undefined || current > prior);
+): boolean => current !== undefined && (prior === undefined || current > prior);
 
 type ProviderFailurePhase = Exclude<
   ProviderDiagnosticRecord["failurePhase"],
   null
 >;
 
-type ProviderTurnFailure = TypeError & Readonly<{
-  providerOutcome: ProviderTurnOutcome;
-  providerFailurePhase: ProviderFailurePhase;
-}>;
+type ProviderTurnFailure = TypeError &
+  Readonly<{
+    providerOutcome: ProviderTurnOutcome;
+    providerFailurePhase: ProviderFailurePhase;
+  }>;
 
 const providerTurnFailure = (
   providerOutcome: ProviderTurnOutcome,
@@ -1399,15 +1598,18 @@ const providerTurnFailure = (
   error: unknown,
 ): ProviderTurnFailure => {
   const message = error instanceof Error ? error.message : String(error);
-  return Object.assign(new TypeError(message.length === 0 ? "OpenCode provider turn failed" : message), {
-    providerOutcome,
-    providerFailurePhase,
-  });
+  return Object.assign(
+    new TypeError(
+      message.length === 0 ? "OpenCode provider turn failed" : message,
+    ),
+    {
+      providerOutcome,
+      providerFailurePhase,
+    },
+  );
 };
 
-const isProviderTurnFailure = (
-  error: unknown,
-): error is ProviderTurnFailure =>
+const isProviderTurnFailure = (error: unknown): error is ProviderTurnFailure =>
   error instanceof TypeError &&
   "providerOutcome" in error &&
   ProviderTurnOutcomeSchema.safeParse(error.providerOutcome).success &&
@@ -1436,19 +1638,29 @@ const pollForTerminal = async (
     cancellationSignal?.throwIfAborted();
     let session: SessionInfo;
     try {
-      session = await client.session.get({ sessionID }, { signal: cancellationSignal });
+      session = await client.session.get(
+        { sessionID },
+        { signal: cancellationSignal },
+      );
     } catch (error) {
       throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
     }
-    if (idleAdvanced(session.time.idle, priorIdle) && session.outcome !== undefined) {
+    if (
+      idleAdvanced(session.time.idle, priorIdle) &&
+      session.outcome !== undefined
+    ) {
       return session;
     }
-    await sleep(Math.min(terminalPollMillis, Math.max(1, deadline - Date.now())));
+    await sleep(
+      Math.min(terminalPollMillis, Math.max(1, deadline - Date.now())),
+    );
   }
   throw providerTurnFailure(
     "TIMEOUT",
     "COMPLETION",
-    new TypeError("OpenCode productive turn did not reach a terminal projection"),
+    new TypeError(
+      "OpenCode productive turn did not reach a terminal projection",
+    ),
   );
 };
 
@@ -1467,14 +1679,22 @@ const promptWithReconciliation = async (
   const assertSubmission = (): void => {
     beforeSubmission?.();
     if (cancellationSignal?.aborted) {
-      throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
+      throw providerTurnFailure(
+        "INTERRUPTED",
+        "ADMISSION",
+        cancellationSignal.reason,
+      );
     }
   };
   // Check before evidence capture and again synchronously before transport.
   assertSubmission();
   if (onCapture !== undefined) {
     await onCapture({
-      phase: "PREPARED", promptId, kind, providerSessionId: sessionID, text,
+      phase: "PREPARED",
+      promptId,
+      kind,
+      providerSessionId: sessionID,
+      text,
       admittedModel,
       model: selectedModel?.model,
       modelOrigin: selectedModel?.modelOrigin,
@@ -1482,28 +1702,38 @@ const promptWithReconciliation = async (
   }
   assertSubmission();
   try {
-    await client.session.prompt({ sessionID, id: promptId, text }, { signal: cancellationSignal });
+    await client.session.prompt(
+      { sessionID, id: promptId, text },
+      { signal: cancellationSignal },
+    );
   } catch {
     try {
       assertSubmission();
-      await client.session.prompt({ sessionID, id: promptId, text }, { signal: cancellationSignal });
+      await client.session.prompt(
+        { sessionID, id: promptId, text },
+        { signal: cancellationSignal },
+      );
     } catch (error) {
       // The first attempt was sent but its outcome is unproved. Retain that
       // evidence even if retirement now forbids the deterministic resend.
-      if (onCapture !== undefined) await onCapture({
-        phase: "UNCONFIRMED", promptId,
-        model: selectedModel?.model,
-        modelOrigin: selectedModel?.modelOrigin,
-      });
+      if (onCapture !== undefined)
+        await onCapture({
+          phase: "UNCONFIRMED",
+          promptId,
+          model: selectedModel?.model,
+          modelOrigin: selectedModel?.modelOrigin,
+        });
       if (isProviderTurnFailure(error)) throw error;
       throw providerTurnFailure("TRANSPORT_ERROR", "ADMISSION", error);
     }
   }
-  if (onCapture !== undefined) await onCapture({
-    phase: "CONFIRMED", promptId,
-    model: selectedModel?.model,
-    modelOrigin: selectedModel?.modelOrigin,
-  });
+  if (onCapture !== undefined)
+    await onCapture({
+      phase: "CONFIRMED",
+      promptId,
+      model: selectedModel?.model,
+      modelOrigin: selectedModel?.modelOrigin,
+    });
 };
 
 const completedAssistantText = (
@@ -1514,14 +1744,18 @@ const completedAssistantText = (
     (message) => message.type === "user" && message.id === promptId,
   );
   if (promptIndex === -1) {
-    throw new TypeError("OpenCode final context does not contain the admitted prompt");
+    throw new TypeError(
+      "OpenCode final context does not contain the admitted prompt",
+    );
   }
 
   const assistant = [...context.slice(promptIndex + 1)]
     .reverse()
     .find((message) => message.type === "assistant");
   if (assistant === undefined) {
-    throw new TypeError("OpenCode final context does not contain a completed assistant message");
+    throw new TypeError(
+      "OpenCode final context does not contain a completed assistant message",
+    );
   }
 
   const text = assistant.content
@@ -1529,7 +1763,9 @@ const completedAssistantText = (
     .map((part) => part.text)
     .join("");
   if (text.length === 0) {
-    throw new TypeError("OpenCode completed assistant message has no text content");
+    throw new TypeError(
+      "OpenCode completed assistant message has no text content",
+    );
   }
   return text;
 };
@@ -1539,7 +1775,9 @@ const parseProviderJsonArray = (text: string): readonly unknown[] => {
   try {
     parsed = JSON.parse(text);
   } catch (error) {
-    throw new SyntaxError("OpenCode assistant output is not JSON", { cause: error });
+    throw new SyntaxError("OpenCode assistant output is not JSON", {
+      cause: error,
+    });
   }
   if (!Array.isArray(parsed)) {
     throw new SyntaxError("OpenCode assistant output is not a JSON array");
@@ -1550,7 +1788,9 @@ const parseProviderJsonArray = (text: string): readonly unknown[] => {
 const parseCanonicalProviderEvents = (
   text: string,
 ): readonly RunEventPayload[] =>
-  parseProviderJsonArray(text).map((value) => RunEventPayloadSchema.parse(value));
+  parseProviderJsonArray(text).map((value) =>
+    RunEventPayloadSchema.parse(value),
+  );
 
 const validateProviderAdmission = (
   role: RunRole,
@@ -1558,7 +1798,9 @@ const validateProviderAdmission = (
 ): readonly RunEventPayload[] => {
   for (const event of events) {
     if (!providerEventIsAdmitted(role, event)) {
-      throw new TypeError(`OpenCode emitted an event not admitted for role ${role}: ${event.tag}`);
+      throw new TypeError(
+        `OpenCode emitted an event not admitted for role ${role}: ${event.tag}`,
+      );
     }
   }
   return events;
@@ -1581,16 +1823,16 @@ const providerOutputContract = (role: RunRole): string =>
         ].join(" ")
       : "",
     `Canonical role-specific RunEventPayload JSON Schema: ${providerEventJsonSchemaTextForRole(role)}`,
-  ].filter((value) => value.length > 0).join("\n");
+  ]
+    .filter((value) => value.length > 0)
+    .join("\n");
 
 type AgentActivityEvent = Extract<
   RunEventPayload,
   { tag: "AGENT_ACTIVITY_RECORDED" }
 >;
 
-type AgentActivitySink = (
-  activity: AgentActivityEvent,
-) => void | Promise<void>;
+type AgentActivitySink = (activity: AgentActivityEvent) => void | Promise<void>;
 
 /**
  * Order-owned capture at the final session.prompt transport boundary (D05.4a).
@@ -1618,9 +1860,7 @@ export type ProviderInvocationCapture = (
       },
 ) => void | Promise<void>;
 
-const activityForToolName = (
-  name: string,
-): AgentActivityEvent | null => {
+const activityForToolName = (name: string): AgentActivityEvent | null => {
   const normalized = name.toLowerCase();
   const category =
     normalized === "read" || normalized.includes("read")
@@ -1642,10 +1882,13 @@ const activityForToolName = (
             : null;
   if (category === null) return null;
   const summary =
-    category === "READING" ? "Reading repository material"
-    : category === "SEARCHING" ? "Searching repository material"
-    : category === "EDITING" ? "Editing candidate files"
-    : "Running repository checks";
+    category === "READING"
+      ? "Reading repository material"
+      : category === "SEARCHING"
+        ? "Searching repository material"
+        : category === "EDITING"
+          ? "Editing candidate files"
+          : "Running repository checks";
   return {
     tag: "AGENT_ACTIVITY_RECORDED",
     category,
@@ -1787,23 +2030,30 @@ const runPromptToText = async (
 ): Promise<string> => {
   let before: SessionInfo;
   try {
-    before = await client.session.get({ sessionID }, { signal: cancellationSignal });
+    before = await client.session.get(
+      { sessionID },
+      { signal: cancellationSignal },
+    );
   } catch (error) {
     throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
   }
 
   let observedModel: OpenCodeModelRef;
   try {
-    if (before.id !== sessionID) throw new TypeError("OpenCode readback belongs to another session");
-    observedModel = requireSessionBinding(before, expectedModel, expectedPermissions);
+    if (before.id !== sessionID)
+      throw new TypeError("OpenCode readback belongs to another session");
+    observedModel = requireSessionBinding(
+      before,
+      expectedModel,
+      expectedPermissions,
+    );
   } catch (error) {
     throw providerTurnFailure("FAILED", "ADMISSION", error);
   }
 
   const deadline = Date.now() + timeoutMillis;
-  const activityController = onActivity === undefined
-    ? null
-    : new AbortController();
+  const activityController =
+    onActivity === undefined ? null : new AbortController();
   if (activityController !== null && onActivity !== undefined) {
     void consumeLiveActivity(
       client,
@@ -1836,11 +2086,17 @@ const runPromptToText = async (
         cancellationSignal,
       );
     } catch (error) {
-      if (!isProviderTurnFailure(error) || error.providerOutcome !== "TIMEOUT") {
+      if (
+        !isProviderTurnFailure(error) ||
+        error.providerOutcome !== "TIMEOUT"
+      ) {
         throw error;
       }
       try {
-        await client.session.interrupt({ sessionID, resume: false }, { signal: cancellationSignal });
+        await client.session.interrupt(
+          { sessionID, resume: false },
+          { signal: cancellationSignal },
+        );
       } catch {
         // The timeout remains the governing failure if interruption cannot be confirmed.
       }
@@ -1860,13 +2116,18 @@ const runPromptToText = async (
       throw providerTurnFailure(
         terminal.outcome === "interrupted" ? "INTERRUPTED" : "FAILED",
         "PROVIDER",
-        new TypeError(`OpenCode productive turn ended with outcome ${terminal.outcome}`),
+        new TypeError(
+          `OpenCode productive turn ended with outcome ${terminal.outcome}`,
+        ),
       );
     }
 
     let context: readonly SessionMessageInfo[];
     try {
-      context = await client.session.context({ sessionID }, { signal: cancellationSignal });
+      context = await client.session.context(
+        { sessionID },
+        { signal: cancellationSignal },
+      );
     } catch (error) {
       throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
     }
@@ -1912,7 +2173,11 @@ export const runOpenCodeTurn = async (
   assertAdmittedOwner?: () => void,
   cancellationSignal?: AbortSignal,
 ): Promise<readonly RunEventPayload[]> => {
-  const requiredPermissions = openCodePermissionRules(role, task, referenceRoots);
+  const requiredPermissions = openCodePermissionRules(
+    role,
+    task,
+    referenceRoots,
+  );
   const promptId = openCodePromptId(run, triggeringRunEventId);
   const startedAt = nowIsoDateTime();
   server.diagnosticStderr.reset();
@@ -1920,7 +2185,8 @@ export const runOpenCodeTurn = async (
   // D06.2/D06.3: daemon invocations carry the retained effective selection.
   // The separately admitted direct shell caller uses its exact server binding.
   const retainedModel = requireSelectedInstructionModel(selectedModel);
-  const admittedModel = retainedModel === null ? server.model : retainedModel.model;
+  const admittedModel =
+    retainedModel === null ? server.model : retainedModel.model;
   const assertOwner = (): void => {
     assertTransportOwner(server, sessionID, admittedModel);
     try {
@@ -1940,19 +2206,36 @@ export const runOpenCodeTurn = async (
     // Provider readback must equal the immutable envelope admitted for this
     // session; an unexpectedly broadened live profile is not a restoration source.
     const binding = server.binding;
-    if (binding === null || binding.sessionId !== sessionID ||
-        requiredPermissions.some(rule =>
-          !binding.permissions.some(actual => canonicalJson(actual) === canonicalJson(rule)))) {
-      throw providerTurnFailure("FAILED", "ADMISSION", new TypeError("OpenCode session has no matching admitted permissions"));
+    if (
+      binding === null ||
+      binding.sessionId !== sessionID ||
+      requiredPermissions.some(
+        (rule) =>
+          !binding.permissions.some(
+            (actual) => canonicalJson(actual) === canonicalJson(rule),
+          ),
+      )
+    ) {
+      throw providerTurnFailure(
+        "FAILED",
+        "ADMISSION",
+        new TypeError("OpenCode session has no matching admitted permissions"),
+      );
     }
     const productivePermissions = binding.permissions;
     assertOwner();
     try {
-      const observed = await server.client.mcp.list({ location: { directory: server.workspace } },
-        { signal: AbortSignal.timeout(startupTimeoutMillis) });
-      const names = [...new Set(observed.data.map(value => value.name))].sort();
+      const observed = await server.client.mcp.list(
+        { location: { directory: server.workspace } },
+        { signal: AbortSignal.timeout(startupTimeoutMillis) },
+      );
+      const names = [
+        ...new Set(observed.data.map((value) => value.name)),
+      ].sort();
       if (canonicalJson(names) !== canonicalJson(binding.mcpServerNames)) {
-        throw new TypeError("OpenCode MCP server names changed after admission");
+        throw new TypeError(
+          "OpenCode MCP server names changed after admission",
+        );
       }
       if (retainedModel !== null) {
         // Prove the retained selection is actually available on the admitted
@@ -1971,8 +2254,14 @@ export const runOpenCodeTurn = async (
           { signal: AbortSignal.timeout(startupTimeoutMillis) },
         );
       }
-      requireSessionBinding(await server.client.session.get({sessionID},
-        { signal: AbortSignal.timeout(startupTimeoutMillis) }), admittedModel, productivePermissions);
+      requireSessionBinding(
+        await server.client.session.get(
+          { sessionID },
+          { signal: AbortSignal.timeout(startupTimeoutMillis) },
+        ),
+        admittedModel,
+        productivePermissions,
+      );
     } catch (error) {
       await stopOpenCodeServer(server).catch(() => undefined);
       throw providerTurnFailure("FAILED", "ADMISSION", error);
@@ -2004,7 +2293,11 @@ export const runOpenCodeTurn = async (
           sessionID,
           permissions: [denyAllRule()],
         });
-        requireSessionBinding(await server.client.session.get({sessionID}), admittedModel, [denyAllRule()]);
+        requireSessionBinding(
+          await server.client.session.get({ sessionID }),
+          admittedModel,
+          [denyAllRule()],
+        );
         assertOwner();
       } catch (error) {
         throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
@@ -2075,9 +2368,8 @@ export const runOpenCodeTurn = async (
   }
 
   const endedAt = nowIsoDateTime();
-  const safeFailureMessage = failure === null
-    ? null
-    : server.diagnosticStderr.redact(failure.message);
+  const safeFailureMessage =
+    failure === null ? null : server.diagnosticStderr.redact(failure.message);
   const diagnostic = ProviderDiagnosticRecordSchema.parse({
     providerId: admittedModel.providerID,
     modelId: admittedModel.id,
@@ -2093,10 +2385,7 @@ export const runOpenCodeTurn = async (
   });
 
   await sleep(0);
-  await onDiagnostics(
-    diagnostic,
-    server.diagnosticStderr.snapshot(),
-  );
+  await onDiagnostics(diagnostic, server.diagnosticStderr.snapshot());
 
   if (failure !== null) {
     throw new TypeError(
@@ -2106,7 +2395,9 @@ export const runOpenCodeTurn = async (
     );
   }
   if (events === null) {
-    throw new TypeError("OpenCode provider turn completed without canonical events");
+    throw new TypeError(
+      "OpenCode provider turn completed without canonical events",
+    );
   }
   return events;
 };

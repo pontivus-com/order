@@ -12,6 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import {
+  caseEvidenceFields,
+  evidenceScopeFields,
+  scopeForCase,
+} from "./required-case-inventory.ts";
+import { qualificationVariants } from "./packaged-candidate.ts";
 
 const root = process.cwd();
 const read = (path: string): string => readFileSync(join(root, path), "utf8");
@@ -60,7 +66,10 @@ describe("Order cross-boundary certification", () => {
     const server = read("src/daemon/server.ts");
     expect(server).toContain('parts[5] === "start"');
     const tickRouteStart = server.indexOf('pathname === "/api/tick"');
-    const browserMutationAuth = server.indexOf("requireBrowserMutation", tickRouteStart);
+    const browserMutationAuth = server.indexOf(
+      "requireBrowserMutation",
+      tickRouteStart,
+    );
     expect(tickRouteStart).toBeGreaterThanOrEqual(0);
     expect(browserMutationAuth).toBeGreaterThan(tickRouteStart);
     const tickRoute = server.slice(tickRouteStart, browserMutationAuth);
@@ -73,7 +82,9 @@ describe("Order cross-boundary certification", () => {
     expect(http).not.toContain("export const tick");
 
     const executionUi = read("ui/src/ExecutionWorkspace.tsx");
-    expect(executionUi).toMatch(/api\.startExecutionTask\(\s*workItem\.id,\s*taskId\s*\)/);
+    expect(executionUi).toMatch(
+      /api\.startExecutionTask\(\s*workItem\.id,\s*taskId\s*\)/,
+    );
     expect(executionUi).toContain('label="Start selected task"');
     expect(executionUi).not.toContain("Run next implementation step");
     expect(executionUi).not.toContain("api.tick");
@@ -83,7 +94,9 @@ describe("Order cross-boundary certification", () => {
       stage.indexOf("const stagePrompt"),
       stage.indexOf("const persistAndReactStageBatch"),
     );
-    expect(stagePrompt).not.toContain("Return only a JSON array of canonical provider-emittable RunEventPayload values for STAGE role.");
+    expect(stagePrompt).not.toContain(
+      "Return only a JSON array of canonical provider-emittable RunEventPayload values for STAGE role.",
+    );
     expect(stage).toContain("recordStageProviderBatchAdmissionDiagnostic");
     expect(stage).toContain("Agent result could not be accepted");
 
@@ -94,7 +107,9 @@ describe("Order cross-boundary certification", () => {
     expect(opencode).not.toContain("ChatToolCalls");
 
     const presentation = read("ui/src/workbench-presentation.ts");
-    expect(presentation).toContain('export type RunEventPlane = "CONVERSATION" | "ACTIVITY" | "WORKFLOW"');
+    expect(presentation).toContain(
+      'export type RunEventPlane = "CONVERSATION" | "ACTIVITY" | "WORKFLOW"',
+    );
     expect(presentation).toContain("conversationRunEvents");
     expect(presentation).toContain("agentActivityRunEvents");
     expect(presentation).toContain("workflowRunEvents");
@@ -113,19 +128,25 @@ describe("Order cross-boundary certification", () => {
     expect(activity).toContain("conversationRunEvents(events)");
     expect(activity).toContain("agentActivityRunEvents(events)");
     expect(activity).toContain("workflowRunEvents(events)");
-    expect(activity).toContain("stageRunCancellationIsAdmitted(selectedRun, events)");
+    expect(activity).toContain(
+      "stageRunCancellationIsAdmitted(selectedRun, events)",
+    );
 
     const composer = read("ui/src/ActivityComposer.tsx");
     expect(composer).not.toContain("Answer the question above");
     expect(composer).not.toContain("Continue current work");
-    expect(composer).toContain('placeholder={required ? "Answer and continue" : "Send a message"}');
+    expect(composer).toContain(
+      'placeholder={required ? "Answer and continue" : "Send a message"}',
+    );
     expect(composer).not.toContain("pending.event.question");
 
     const timeline = read("ui/src/RunEventTimeline.tsx");
     expect(timeline).toContain("workflowRunEvents(events)");
 
     const workspace = read("ui/src/WorkItemWorkspace.tsx");
-    expect(workspace).toContain("activeRunOwnsAuthoring = runs.some(runIsActive)");
+    expect(workspace).toContain(
+      "activeRunOwnsAuthoring = runs.some(runIsActive)",
+    );
     expect(workspace).toContain("deriveMaterialPresentationState(");
     expect(workspace).toContain("artifactHasCurrentStageConformance(");
 
@@ -137,7 +158,9 @@ describe("Order cross-boundary certification", () => {
     expect(queue).not.toContain("Copy work item id");
     expect(queue).not.toContain("navigator.clipboard");
     expect(queue).toContain('label="New work item"');
-    expect(queue).toContain('label={refreshPending ? "Refreshing…" : "Refresh sources"}');
+    expect(queue).toContain(
+      'label={refreshPending ? "Refreshing…" : "Refresh sources"}',
+    );
     expect(queue).toContain('from "@astryxdesign/core/TextInput"');
     expect(queue).toContain('data-testid="workbench-search"');
     expect(queue).not.toContain("WorkbenchToolbarSearch");
@@ -145,21 +168,27 @@ describe("Order cross-boundary certification", () => {
     expect(queue).toContain("<WorkbenchSurface");
     const applicationShell = read("ui/src/app.tsx");
     expect(applicationShell).not.toContain('data-testid="source-diagnostics"');
-    expect(applicationShell).not.toContain('className="order-queue-commandbar"');
+    expect(applicationShell).not.toContain(
+      'className="order-queue-commandbar"',
+    );
     const context = read("ui/src/WorkItemContext.tsx");
     expect(context).toContain('label:"WorkItem id"');
     expect(context).toContain("value:<code>{workItem.id}</code>");
 
     const terminal = read("ui/src/TerminalResult.tsx");
     expect(terminal).toContain("<WorkbenchResult");
-    expect(read("ui/src/primitives/WorkbenchResult.tsx")).toContain('data-testid="final-governed-outcome"');
+    expect(read("ui/src/primitives/WorkbenchResult.tsx")).toContain(
+      'data-testid="final-governed-outcome"',
+    );
   });
 
   it("proves V-07 activity extraction remains bounded, secret-blind, and observational", () => {
     const contracts = read("src/core/contracts.ts");
     expect(contracts).toContain("AgentActivitySummarySchema");
     expect(contracts).toContain(".max(160)");
-    expect(contracts).toContain("const AgentActivityResourceSchema = RepositoryPathSchema");
+    expect(contracts).toContain(
+      "const AgentActivityResourceSchema = RepositoryPathSchema",
+    );
 
     const run = read("src/daemon/run.ts");
     const recorder = run.slice(
@@ -207,8 +236,12 @@ describe("Order cross-boundary certification", () => {
     const prompt = openCode.slice(promptStart, promptEnd);
     expect(prompt).toContain("consumeLiveActivity(");
     expect(prompt).toContain(".catch(() => undefined)");
-    expect(prompt).toContain("context = await client.session.context({ sessionID })");
-    expect(prompt).toContain("await recordTerminalContextActivity(context, promptId, onActivity)");
+    expect(prompt).toContain(
+      "context = await client.session.context({ sessionID })",
+    );
+    expect(prompt).toContain(
+      "await recordTerminalContextActivity(context, promptId, onActivity)",
+    );
   });
 
   it("keeps the exact locked package and runtime pins with no convenience dependency expansion", () => {
@@ -225,7 +258,7 @@ describe("Order cross-boundary certification", () => {
       "@codemirror/language": "6.13.1",
       "@codemirror/state": "6.7.6",
       "@lezer/highlight": "1.2.5",
-      "@opencode/client": "2.4.3",
+      "@opencode/client": "2.4.4",
       "@stylexjs/stylex": "0.19.1",
       "@tanstack/react-query": "5.105.0",
       codemirror: "6.0.2",
@@ -315,10 +348,12 @@ describe("Order cross-boundary certification", () => {
     expect(theme).not.toContain(".gw-");
 
     const walk = (directory: string): string[] =>
-      readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
-        const relative = directory + "/" + entry.name;
-        return entry.isDirectory() ? walk(relative) : [relative];
-      });
+      readdirSync(join(root, directory), { withFileTypes: true }).flatMap(
+        (entry) => {
+          const relative = directory + "/" + entry.name;
+          return entry.isDirectory() ? walk(relative) : [relative];
+        },
+      );
     const productiveFiles = [
       "README.md",
       "AGENTS.md",
@@ -329,18 +364,25 @@ describe("Order cross-boundary certification", () => {
       ...walk("ui").filter((path) => /\.(?:ts|tsx|css)$/.test(path)),
     ];
     const legacyHits = productiveFiles.flatMap((path) =>
-      read(path).split("\n").flatMap((line, index) =>
-        /Gateweft|gateweft|GATEWEFT/.test(line)
-          ? [{ path, line: index + 1, text: line }]
-          : []),
+      read(path)
+        .split("\n")
+        .flatMap((line, index) =>
+          /Gateweft|gateweft|GATEWEFT/.test(line)
+            ? [{ path, line: index + 1, text: line }]
+            : [],
+        ),
     );
     expect(
-      legacyHits.filter(({ path }) =>
-        path !== "README.md" &&
-        path !== "src/installer.ts" &&
-        path !== "src/shell/project.ts"),
+      legacyHits.filter(
+        ({ path }) =>
+          path !== "README.md" &&
+          path !== "src/installer.ts" &&
+          path !== "src/shell/project.ts",
+      ),
     ).toEqual([]);
-    expect(read("src/installer.ts")).toContain("migrateLegacyGateweftInstallation");
+    expect(read("src/installer.ts")).toContain(
+      "migrateLegacyGateweftInstallation",
+    );
     expect(read("src/installer.ts")).toContain('"gateweft.service"');
     expect(read("src/installer.ts")).toContain('"gateweft.sqlite3"');
     expect(read("src/shell/project.ts")).toContain('"gateweft.toml"');
@@ -374,12 +416,18 @@ describe("Order cross-boundary certification", () => {
     expect(vite).not.toContain("@vitejs/plugin-react");
 
     const styles = read("ui/src/styles.css");
-    expect(styles).toContain("@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;");
+    expect(styles).toContain(
+      "@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;",
+    );
     expect(styles).toContain('@import "tailwindcss/theme.css" layer(theme);');
     expect(styles).toContain('@import "@astryxdesign/core/reset.css";');
     expect(styles).toContain('@import "@astryxdesign/core/astryx.css";');
-    expect(styles).toContain('@import "@astryxdesign/theme-neutral/theme.css";');
-    expect(styles).toContain('@import "tailwindcss/utilities.css" layer(utilities);');
+    expect(styles).toContain(
+      '@import "@astryxdesign/theme-neutral/theme.css";',
+    );
+    expect(styles).toContain(
+      '@import "tailwindcss/utilities.css" layer(utilities);',
+    );
     expect(styles).not.toContain("pontivus-workbench.css");
     expect(styles).not.toContain("tailwind-theme.css");
 
@@ -391,7 +439,6 @@ describe("Order cross-boundary certification", () => {
     expect(app).toContain("neutralTheme");
     expect(app).toContain("mode={themePreference}");
     expect(app).not.toContain("applyThemePreference");
-
   });
 
   it("keeps the local semantic UI boundary narrow and Astryx-backed", () => {
@@ -435,7 +482,9 @@ describe("Order cross-boundary certification", () => {
       "workbench-responsive.ts",
     ]);
 
-    const source = names.map((name) => read("ui/src/primitives/" + name)).join("\n");
+    const source = names
+      .map((name) => read("ui/src/primitives/" + name))
+      .join("\n");
     expect(source).toContain("@astryxdesign/core");
     expect(source).not.toContain("@plugin/");
     expect(source).not.toContain("@radix-ui/");
@@ -479,7 +528,9 @@ describe("Order cross-boundary certification", () => {
     expect(toolbar).not.toContain("end:");
     expect(toolbar).not.toContain('className="order-toolbar"');
     expect(application).toContain("<WorkbenchToolbar");
-    expect(application).not.toContain('className="order-application-orientation"');
+    expect(application).not.toContain(
+      'className="order-application-orientation"',
+    );
     expect(application).not.toContain('className="order-brand"');
     expect(application).not.toContain('className="order-theme-control"');
     expect(workItemShell).toContain("<Layout");
@@ -488,8 +539,12 @@ describe("Order cross-boundary certification", () => {
     expect(responsive).toContain('"(min-width: 800px)"');
     expect(appShell).not.toContain("matchMedia");
     expect(workItemShell).not.toContain("matchMedia");
-    expect(read("ui/src/primitives/WorkbenchMasterDetail.tsx")).not.toContain("matchMedia");
-    expect(read("ui/src/primitives/WorkbenchSettingsLayout.tsx")).not.toContain("matchMedia");
+    expect(read("ui/src/primitives/WorkbenchMasterDetail.tsx")).not.toContain(
+      "matchMedia",
+    );
+    expect(read("ui/src/primitives/WorkbenchSettingsLayout.tsx")).not.toContain(
+      "matchMedia",
+    );
 
     const theme = read("ui/src/theme.css");
     expect(theme).toContain("--color-background-body: #FFFFFF");
@@ -503,10 +558,15 @@ describe("Order cross-boundary certification", () => {
     expect(theme).not.toContain("!important");
     expect(theme).not.toContain("[data-testid=");
     expect(theme).toContain(".order-workbench-toolbar {");
-    const toolbarRule = theme.match(/\.order-workbench-toolbar\s*\{([^}]*)\}/)?.[1] ?? "";
-    expect(toolbarRule).toContain("background: var(--color-background-surface)");
+    const toolbarRule =
+      theme.match(/\.order-workbench-toolbar\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(toolbarRule).toContain(
+      "background: var(--color-background-surface)",
+    );
     expect(toolbarRule).toContain("color: var(--color-text-primary)");
-    expect(toolbarRule).toContain("border-bottom: 1px solid var(--color-border-emphasized)");
+    expect(toolbarRule).toContain(
+      "border-bottom: 1px solid var(--color-border-emphasized)",
+    );
     expect(theme).not.toContain('.order-workbench-toolbar [role="radio"]');
     expect(theme).toContain(".order-workbench-destination {");
     expect(theme).not.toContain(".order-toolbar {");
@@ -521,7 +581,8 @@ describe("Order cross-boundary certification", () => {
     expect(toolbar).toContain('from "@astryxdesign/core/DropdownMenu"');
     expect(toolbar).not.toContain('from "@astryxdesign/core/Selector"');
     expect(theme).not.toContain(".order-workbench-project-context");
-    const kindRule = theme.match(/\.order-workitem-kind\s*\{([^}]*)\}/)?.[1] ?? "";
+    const kindRule =
+      theme.match(/\.order-workitem-kind\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(kindRule).not.toContain("--radius-full");
     expect(kindRule).not.toContain("background:");
     expect(theme).toContain(".order-workbench-account-label");
@@ -534,8 +595,12 @@ describe("Order cross-boundary certification", () => {
     expect(attention).not.toContain("status?:");
     expect(attention).not.toContain("blocker?:");
     expect(attention).not.toContain("Current attention:");
-    expect(existsSync(join(root, "ui", "src", "WorkflowStepFrame.tsx"))).toBe(false);
-    expect(existsSync(join(root, "ui", "src", "WorkflowMaterialSelector.tsx"))).toBe(false);
+    expect(existsSync(join(root, "ui", "src", "WorkflowStepFrame.tsx"))).toBe(
+      false,
+    );
+    expect(
+      existsSync(join(root, "ui", "src", "WorkflowMaterialSelector.tsx")),
+    ).toBe(false);
     expect(theme).not.toContain(".order-workbench-attention[data-tone=");
 
     const dialoguePrimitive = read("ui/src/primitives/WorkbenchDialogue.tsx");
@@ -545,15 +610,21 @@ describe("Order cross-boundary certification", () => {
     expect(theme).not.toContain("order-workbench-dialogue-header");
     expect(theme).not.toContain("order-workbench-dialogue-technical");
 
-    const confirmationPrimitive = read("ui/src/primitives/WorkbenchConfirmation.tsx");
-    expect(confirmationPrimitive).toContain('WorkbenchConfirmationKind = "safety" | "destructive"');
+    const confirmationPrimitive = read(
+      "ui/src/primitives/WorkbenchConfirmation.tsx",
+    );
+    expect(confirmationPrimitive).toContain(
+      'WorkbenchConfirmationKind = "safety" | "destructive"',
+    );
     expect(confirmationPrimitive).toContain("<Dialog");
     expect(confirmationPrimitive).toContain("<AlertDialog");
     expect(confirmationPrimitive).not.toContain("actionTone");
     expect(confirmationPrimitive).not.toContain("cancelLabel");
 
     const taskPanel = read("ui/src/primitives/WorkbenchTaskPanel.tsx");
-    expect(taskPanel).toContain('import { WorkbenchForm } from "./WorkbenchForm.tsx";');
+    expect(taskPanel).toContain(
+      'import { WorkbenchForm } from "./WorkbenchForm.tsx";',
+    );
     expect(taskPanel).toContain("order-workbench-task-panel-header");
     expect(taskPanel).toContain("order-workbench-task-panel-body");
     expect(taskPanel).toContain("order-workbench-task-panel-footer");
@@ -568,7 +639,9 @@ describe("Order cross-boundary certification", () => {
     expect(reviewPrimitive).toContain("WorkbenchReviewVerdict");
     expect(reviewPrimitive).toContain("WorkbenchReviewSection");
     expect(reviewPrimitive).toContain("verdict: WorkbenchReviewVerdictProps");
-    expect(reviewPrimitive).toContain("sections: readonly WorkbenchReviewSectionProps[]");
+    expect(reviewPrimitive).toContain(
+      "sections: readonly WorkbenchReviewSectionProps[]",
+    );
     expect(reviewPrimitive).not.toContain("body: ReactNode");
     expect(reviewPrimitive).not.toContain("technicalDetails");
     expect(reviewPrimitive).not.toContain("WorkbenchDisclosure");
@@ -640,22 +713,30 @@ describe("Order cross-boundary certification", () => {
     const appSource = read("ui/src/app.tsx");
     expect(appSource).toContain("footer={");
     expect(appSource).toContain('type="submit"');
-    expect(theme).not.toContain("--pontivus-plugin-panel-inspector-width-standard: 26.25rem");
-    expect(theme.split("/* 2. Order-only structural/readability roles. */")[1]).not.toMatch(/#[0-9A-Fa-f]{3,8}\b/);
+    expect(theme).not.toContain(
+      "--pontivus-plugin-panel-inspector-width-standard: 26.25rem",
+    );
+    expect(
+      theme.split("/* 2. Order-only structural/readability roles. */")[1],
+    ).not.toMatch(/#[0-9A-Fa-f]{3,8}\b/);
 
     const styles = read("ui/src/styles.css");
     expect(styles).not.toMatch(/\.order-[A-Za-z0-9_-]+/);
     expect(styles).toContain("var(--color-background-body)");
     expect(styles).toContain("var(--color-text-primary)");
 
-    const media = [...theme.matchAll(/@media\s*\(([^)]+)\)/g)].map((match) => match[1]).sort();
+    const media = [...theme.matchAll(/@media\s*\(([^)]+)\)/g)]
+      .map((match) => match[1])
+      .sort();
     expect(media).toEqual([
       "max-width: 1279px",
       "max-width: 799px",
       "prefers-color-scheme: dark",
     ]);
 
-    const renderers = readdirSync(join(root, "ui", "src"), { withFileTypes: true })
+    const renderers = readdirSync(join(root, "ui", "src"), {
+      withFileTypes: true,
+    })
       .filter((entry) => entry.isFile() && entry.name.endsWith(".tsx"))
       .map((entry) => entry.name)
       .sort();
@@ -698,33 +779,45 @@ describe("Order cross-boundary certification", () => {
       rendererAuthorityStart,
       rendererAuthorityEnd,
     );
-    const canonicalRendererNames = [...new Set(
-      [...rendererAuthority.matchAll(/`([^`]+\.tsx)`/g)]
-        .map((match) => match[1]!)
-        .map((name) => name.slice(name.lastIndexOf("/") + 1))
-        .filter((name) => name !== "*.tsx" && name !== "main.tsx"),
-    )].sort();
+    const canonicalRendererNames = [
+      ...new Set(
+        [...rendererAuthority.matchAll(/`([^`]+\.tsx)`/g)]
+          .map((match) => match[1]!)
+          .map((name) => name.slice(name.lastIndexOf("/") + 1))
+          .filter((name) => name !== "*.tsx" && name !== "main.tsx"),
+      ),
+    ].sort();
     const productionRenderers = renderers.filter((name) => name !== "main.tsx");
     expect(canonicalRendererNames).toContain("ActivityComposer.tsx");
     // Target renderer authority includes the one signed prospective Acceptance owner.
     // Current runtime may omit that owner only before the atomic stage cutover.
-    const nativeAcceptanceStage = read("src/core/contracts.ts").split("export const WorkStatusSchema")[0].includes('"AWAITING_ACCEPTANCE"');
+    const nativeAcceptanceStage = read("src/core/contracts.ts")
+      .split("export const WorkStatusSchema")[0]
+      .includes('"AWAITING_ACCEPTANCE"');
     expect(canonicalRendererNames).toContain("AcceptanceWorkspace.tsx");
-    expect(canonicalRendererNames.filter((name) => nativeAcceptanceStage || name !== "AcceptanceWorkspace.tsx")).toEqual(productionRenderers);
-    expect(productionRenderers.includes("AcceptanceWorkspace.tsx")).toBe(nativeAcceptanceStage);
+    expect(
+      canonicalRendererNames.filter(
+        (name) => nativeAcceptanceStage || name !== "AcceptanceWorkspace.tsx",
+      ),
+    ).toEqual(productionRenderers);
+    expect(productionRenderers.includes("AcceptanceWorkspace.tsx")).toBe(
+      nativeAcceptanceStage,
+    );
 
     const unclassified = (
       names: readonly string[],
       classifications: readonly string[],
     ): readonly string[] =>
-      names.filter((name) =>
-        name !== "main.tsx" && !classifications.includes(name)
+      names.filter(
+        (name) => name !== "main.tsx" && !classifications.includes(name),
       );
     expect(unclassified(renderers, canonicalRendererNames)).toEqual([]);
-    expect(unclassified(
-      [...renderers, "UnclassifiedFixture.tsx"],
-      canonicalRendererNames,
-    )).toEqual(["UnclassifiedFixture.tsx"]);
+    expect(
+      unclassified(
+        [...renderers, "UnclassifiedFixture.tsx"],
+        canonicalRendererNames,
+      ),
+    ).toEqual(["UnclassifiedFixture.tsx"]);
 
     const bootstrap = new Set(["main.tsx"]);
     const rendererSource = renderers
@@ -748,10 +841,7 @@ describe("Order cross-boundary certification", () => {
     }
     expect(rendererSource).not.toContain("@astryxdesign/core/Badge");
 
-    for (const adapter of [
-      "WorkItemIdentityRow.tsx",
-      "WorkflowRail.tsx",
-    ]) {
+    for (const adapter of ["WorkItemIdentityRow.tsx", "WorkflowRail.tsx"]) {
       expect(existsSync(join(root, "ui", "src", adapter))).toBe(true);
     }
     for (const removed of [
@@ -775,15 +865,11 @@ describe("Order cross-boundary certification", () => {
       renderers
         .filter((name) => name !== "main.tsx")
         .filter((name) =>
-          read("ui/src/" + name).includes(
-            './primitives/' + primitive + '.tsx',
-          )
+          read("ui/src/" + name).includes("./primitives/" + primitive + ".tsx"),
         )
         .sort();
 
-    expect(consumersOf("WorkbenchAppShell")).toEqual([
-      "app.tsx",
-    ]);
+    expect(consumersOf("WorkbenchAppShell")).toEqual(["app.tsx"]);
     expect(consumersOf("WorkbenchWorkItemShell")).toEqual([
       "WorkItemWorkspace.tsx",
     ]);
@@ -808,11 +894,11 @@ describe("Order cross-boundary certification", () => {
     expect(consumersOf("WorkbenchReviewVerdict")).toEqual([]);
     expect(consumersOf("WorkbenchSelector")).toEqual([]);
     expect(
-      existsSync(join(root, "ui", "src", "primitives", "WorkbenchSelector.tsx")),
+      existsSync(
+        join(root, "ui", "src", "primitives", "WorkbenchSelector.tsx"),
+      ),
     ).toBe(false);
-    expect(consumersOf("WorkbenchDialogue")).toEqual([
-      "ActivityWorkspace.tsx",
-    ]);
+    expect(consumersOf("WorkbenchDialogue")).toEqual(["ActivityWorkspace.tsx"]);
     expect(consumersOf("WorkbenchConfirmation")).toEqual([
       "AcceptanceWorkspace.tsx",
       "AgentInstructionsSettings.tsx",
@@ -825,9 +911,7 @@ describe("Order cross-boundary certification", () => {
     expect(consumersOf("WorkbenchContextPanel")).toEqual([
       "WorkItemContext.tsx",
     ]);
-    expect(consumersOf("WorkbenchDocument")).toEqual([
-      "DocumentWorkspace.tsx",
-    ]);
+    expect(consumersOf("WorkbenchDocument")).toEqual(["DocumentWorkspace.tsx"]);
     expect(consumersOf("WorkbenchSection")).toEqual([
       "AgentInstructionsSettings.tsx",
       "ExecutionWorkspace.tsx",
@@ -866,9 +950,7 @@ describe("Order cross-boundary certification", () => {
       "AgentInstructionsSettings.tsx",
       "ExecutionWorkspace.tsx",
     ]);
-    expect(consumersOf("WorkbenchRail")).toEqual([
-      "WorkflowRail.tsx",
-    ]);
+    expect(consumersOf("WorkbenchRail")).toEqual(["WorkflowRail.tsx"]);
     expect(consumersOf("WorkbenchResourceList")).toEqual([
       "AcceptanceWorkspace.tsx",
       "ExecutionWorkspace.tsx",
@@ -939,41 +1021,88 @@ describe("Order cross-boundary certification", () => {
       "ExecutionWorkspace.tsx",
       "RunEventTimeline.tsx",
     ]);
-    expect(consumersOf("WorkbenchToolbar")).toEqual([
-      "app.tsx",
-    ]);
+    expect(consumersOf("WorkbenchToolbar")).toEqual(["app.tsx"]);
     expect(consumersOf("WorkbenchUtilityLink")).toEqual([
       "SettingsWorkspace.tsx",
     ]);
   });
 
-  it("rejects non-owning attention and outer-frame substitution of canonical primary compositions",()=>{
+  it("rejects non-owning attention and outer-frame substitution of canonical primary compositions", () => {
     // The §8.17 production renderer and consumer inventory above is exhaustive.
     // These are the additional semantic constraints on those existing owners,
     // not a parallel renderer registry. Runtime tests exercise the selected branch.
-    const attentionViolation=(source:string)=>/<WorkbenchAttention\b|\battention\s*=/.test(source);
-    const directReviewViolation=(source:string)=>/<WorkbenchSurface\b|<WorkbenchAttention\b|\battention\s*=|\bbody\s*=/.test(source);
-    const nestedPrimaryViolation=(source:string)=>/<Workbench(?:Review|Document|Dialogue|Result)\b[\s\S]*?<Workbench(?:Review|Document|Dialogue|Result)\b/.test(source);
-    const reviewBodyEscape=(source:string)=>/\bbody\??\s*:\s*ReactNode|\bchildren\??\s*:\s*ReactNode/.test(source);
-    for(const owner of ["WorkItemQueue","EvidenceViewer","TerminalResult"]){
-      expect(attentionViolation(read("ui/src/"+owner+".tsx")),owner).toBe(false);
+    const attentionViolation = (source: string) =>
+      /<WorkbenchAttention\b|\battention\s*=/.test(source);
+    const directReviewViolation = (source: string) =>
+      /<WorkbenchSurface\b|<WorkbenchAttention\b|\battention\s*=|\bbody\s*=/.test(
+        source,
+      );
+    const nestedPrimaryViolation = (source: string) =>
+      /<Workbench(?:Review|Document|Dialogue|Result)\b[\s\S]*?<Workbench(?:Review|Document|Dialogue|Result)\b/.test(
+        source,
+      );
+    const reviewBodyEscape = (source: string) =>
+      /\bbody\??\s*:\s*ReactNode|\bchildren\??\s*:\s*ReactNode/.test(source);
+    for (const owner of ["WorkItemQueue", "EvidenceViewer", "TerminalResult"]) {
+      expect(attentionViolation(read("ui/src/" + owner + ".tsx")), owner).toBe(
+        false,
+      );
     }
-    for(const owner of ["ProposalReview","ReadinessWorkspace","SignoffReview","AcceptanceWorkspace"]){
-      const source=read("ui/src/"+owner+".tsx");
+    for (const owner of [
+      "ProposalReview",
+      "ReadinessWorkspace",
+      "SignoffReview",
+      "AcceptanceWorkspace",
+    ]) {
+      const source = read("ui/src/" + owner + ".tsx");
       // Acceptance's TaskPanel legitimately owns a body prop, never Review.
-      expect(directReviewViolation(source.replace(/<WorkbenchTaskPanel\b[\s\S]*?\/>/g,"")),owner).toBe(false);
-      expect(nestedPrimaryViolation(source),owner).toBe(false);
+      expect(
+        directReviewViolation(
+          source.replace(/<WorkbenchTaskPanel\b[\s\S]*?\/>/g, ""),
+        ),
+        owner,
+      ).toBe(false);
+      expect(nestedPrimaryViolation(source), owner).toBe(false);
     }
-    expect(reviewBodyEscape(read("ui/src/primitives/WorkbenchReview.tsx"))).toBe(false);
-    for(const owner of ["WorkItemQueue","EvidenceViewer","TerminalResult"]){
-      expect(attentionViolation("return <WorkbenchSurface attention={<WorkbenchAttention title='x'/>} material={<p/>}/>;"),owner).toBe(true);
+    expect(
+      reviewBodyEscape(read("ui/src/primitives/WorkbenchReview.tsx")),
+    ).toBe(false);
+    for (const owner of ["WorkItemQueue", "EvidenceViewer", "TerminalResult"]) {
+      expect(
+        attentionViolation(
+          "return <WorkbenchSurface attention={<WorkbenchAttention title='x'/>} material={<p/>}/>;",
+        ),
+        owner,
+      ).toBe(true);
     }
-    for(const owner of ["ProposalReview","ReadinessWorkspace","SignoffReview"]){
-      expect(directReviewViolation("return <WorkbenchSurface material={<WorkbenchReview verdict={v} sections={s}/>}/>;"),owner).toBe(true);
-      expect(directReviewViolation("return <WorkbenchReview verdict={v} sections={s}/>;"),owner).toBe(false);
+    for (const owner of [
+      "ProposalReview",
+      "ReadinessWorkspace",
+      "SignoffReview",
+    ]) {
+      expect(
+        directReviewViolation(
+          "return <WorkbenchSurface material={<WorkbenchReview verdict={v} sections={s}/>}/>;",
+        ),
+        owner,
+      ).toBe(true);
+      expect(
+        directReviewViolation(
+          "return <WorkbenchReview verdict={v} sections={s}/>;",
+        ),
+        owner,
+      ).toBe(false);
     }
-    expect(nestedPrimaryViolation("return <WorkbenchReview sections={[{content:<WorkbenchDocument title='x'/>}]}/>;")).toBe(true);
-    expect(nestedPrimaryViolation("return <WorkbenchReview sections={[{content:<WorkbenchResourceList items={rows}/>}]}/>;")).toBe(false);
+    expect(
+      nestedPrimaryViolation(
+        "return <WorkbenchReview sections={[{content:<WorkbenchDocument title='x'/>}]}/>;",
+      ),
+    ).toBe(true);
+    expect(
+      nestedPrimaryViolation(
+        "return <WorkbenchReview sections={[{content:<WorkbenchResourceList items={rows}/>}]}/>;",
+      ),
+    ).toBe(false);
     expect(reviewBodyEscape("type Props = {body?: ReactNode}")).toBe(true);
   });
 
@@ -1013,10 +1142,18 @@ describe("Order cross-boundary certification", () => {
     expect(readiness).toContain("requiredInputOwnsAttention ||");
     expect(readiness).toContain('material.kind === "EVIDENCE"');
     expect(readiness).toContain('material.kind === "SUPPORTING_DOCUMENT"');
-    expect(readiness).toContain('title: beforeReview ? "Package documents before review" : "Package documents"');
-    expect(readiness).toContain('const beforeReview = workItem.stage === "R3" && latestRun === null');
-    expect(readiness).toContain("exactReadinessPackageDocuments(readinessArtifact, prospectiveClosureQuery.data)");
-    expect(readiness).toContain("exactReadinessPackageDocuments(readinessArtifact, signedClosureQuery.data)");
+    expect(readiness).toContain(
+      'title: beforeReview ? "Package documents before review" : "Package documents"',
+    );
+    expect(readiness).toContain(
+      'const beforeReview = workItem.stage === "R3" && latestRun === null',
+    );
+    expect(readiness).toContain(
+      "exactReadinessPackageDocuments(readinessArtifact, prospectiveClosureQuery.data)",
+    );
+    expect(readiness).toContain(
+      "exactReadinessPackageDocuments(readinessArtifact, signedClosureQuery.data)",
+    );
     expect(readiness).toContain('title="Exact reviewed package unavailable"');
     expect(readiness).toContain('title: "Readiness attempts"');
     expect(readiness).not.toContain("order-review-readiness-");
@@ -1036,20 +1173,23 @@ describe("Order cross-boundary certification", () => {
     expect(proposalReview).not.toContain("order-proposal-diff");
     expect(proposalReview).not.toContain("order-proposal-facts");
     expect(documentChangeView).toContain("Proposed document");
-    expect(documentChangeView).toContain('data-testid="document-change-region"');
-    expect(documentChangeView).toContain('data-change={run.kind}');
-    expect(documentChangeView).toContain('run.text');
-    expect(documentChangeView).not.toContain('applyUnifiedDiff');
-    expect(proposalReview).toContain('interpretMarkdownProposal');
+    expect(documentChangeView).toContain(
+      'data-testid="document-change-region"',
+    );
+    expect(documentChangeView).toContain("data-change={run.kind}");
+    expect(documentChangeView).toContain("run.text");
+    expect(documentChangeView).not.toContain("applyUnifiedDiff");
+    expect(proposalReview).toContain("interpretMarkdownProposal");
     expect(proposalReview).toContain('interpretation?.kind !== "success"');
     expect(documentChangeView).toContain('label="View exact diff"');
     expect(documentChangeView).toContain("<CodeBlock");
-    expect(documentChangeView.indexOf("order-document-change-content"))
-      .toBeLessThan(documentChangeView.indexOf('label="View exact diff"'));
+    expect(
+      documentChangeView.indexOf("order-document-change-content"),
+    ).toBeLessThan(documentChangeView.indexOf('label="View exact diff"'));
 
     const proposal = read("ui/src/PreSignoffStageWorkspace.tsx");
     expect(proposal).toContain('if (material.kind === "PROPOSAL") return <>');
-    expect(proposal).toContain('{primary}');
+    expect(proposal).toContain("{primary}");
     expect(proposal).toContain("documentAttention?: ReactNode");
     expect(proposal).toContain("historicalReturn?: ReactNode");
     expect(proposal).toContain("stateNotice?: ReactNode");
@@ -1066,17 +1206,17 @@ describe("Order cross-boundary certification", () => {
 
     const approval = read("ui/src/SignoffReview.tsx");
     expect(approval).toContain("WorkbenchReview");
-    expect((approval.match(/<WorkbenchReview\b/g) ?? [])).toHaveLength(1);
+    expect(approval.match(/<WorkbenchReview\b/g) ?? []).toHaveLength(1);
     expect(approval).toContain("WorkbenchFacts");
     expect(approval).not.toContain("iconOnly");
     expect(approval).toContain('title: "Scope and boundaries"');
     expect(approval).toContain('title: "Acceptance and authority"');
     expect(approval).toContain("WorkbenchResourceList");
     expect(approval).toContain("packageStale?: boolean");
+    expect(approval).toContain("historicalArtifact={selectedArtifact}");
     expect(approval).toContain(
-      'historicalArtifact={selectedArtifact}',
+      "embeddedReadOnly={packageStale || packageSuperseded}",
     );
-    expect(approval).toContain("embeddedReadOnly={packageStale || packageSuperseded}");
     expect(approval).toContain('label="Back to Approval"');
     expect(approval).not.toContain("order-review-approval-");
     expect(approval).not.toContain("MetadataList");
@@ -1089,7 +1229,9 @@ describe("Order cross-boundary certification", () => {
     expect(approval).not.toContain('label="Open ');
 
     const workspace = read("ui/src/WorkItemWorkspace.tsx");
-    expect(workspace).toContain("packageStale={selectedApproval === null && packageStaleOwner !== null}");
+    expect(workspace).toContain(
+      "packageStale={selectedApproval === null && packageStaleOwner !== null}",
+    );
     expect(workspace).toContain(
       "artifacts={supersededProspective ? supersededArtifacts : selectedApproval !== null ? selectedApprovalArtifactsQuery.data ?? [] : prospectiveArtifactsQuery.data ?? []}",
     );
@@ -1099,7 +1241,9 @@ describe("Order cross-boundary certification", () => {
     const documentWorkspace = read("ui/src/DocumentWorkspace.tsx");
     expect(documentWorkspace).toContain("historicalArtifact?: ArtifactRef");
     expect(documentWorkspace).toContain("historicalArtifact ??");
-    expect(documentWorkspace).toContain("enabled: historicalArtifact === undefined");
+    expect(documentWorkspace).toContain(
+      "enabled: historicalArtifact === undefined",
+    );
 
     const execution = read("ui/src/ExecutionWorkspace.tsx");
     expect(execution).toContain("WorkbenchMasterDetail");
@@ -1108,13 +1252,19 @@ describe("Order cross-boundary certification", () => {
     expect(execution).toContain('label: "Approved tasks"');
     expect(execution).toContain("items: tasks.flatMap");
     expect(execution).not.toContain('className="order-implementation-master"');
-    expect(execution).not.toContain('className="order-implementation-master-attempts"');
-    expect(execution).not.toContain('className="order-implementation-attempts"');
+    expect(execution).not.toContain(
+      'className="order-implementation-master-attempts"',
+    );
+    expect(execution).not.toContain(
+      'className="order-implementation-attempts"',
+    );
     expect(execution).toContain('className="order-implementation-detail"');
     expect(execution).toContain("<WorkbenchFacts");
     expect(execution).toContain("<WorkbenchSection");
     expect(execution).not.toContain('className="order-implementation-scope"');
-    expect(execution).toContain("terminalExecutionFailureEvent(latestSelectedTaskRun, runEvents)");
+    expect(execution).toContain(
+      "terminalExecutionFailureEvent(latestSelectedTaskRun, runEvents)",
+    );
     expect(execution).toContain("executionTaskRuns(task.id, runs)");
     expect(execution).not.toContain('className="order-implementation-heading"');
     expect(execution).toContain('label="Signed task details"');
@@ -1150,16 +1300,22 @@ describe("Order cross-boundary certification", () => {
     const rail = read("ui/src/primitives/WorkbenchRail.tsx");
     expect(rail).toContain("order-workbench-process-marker");
     expect(rail).toContain('reached ? "✓" : item.markerSymbol ?? index + 1');
-    expect(rail).toContain('data-tone={reached ? "success" : item.statusTone ?? "neutral"}');
+    expect(rail).toContain(
+      'data-tone={reached ? "success" : item.statusTone ?? "neutral"}',
+    );
     expect(rail).toContain("Previously reached (not a validation verdict)");
-    expect(rail).toContain('aria-current={item.state === "current" ? "step" : undefined}');
+    expect(rail).toContain(
+      'aria-current={item.state === "current" ? "step" : undefined}',
+    );
     expect(rail).toContain("aria-pressed={item.selected}");
     expect(rail).toContain('hidden={item.state !== "current"}');
     expect(execution).toContain('label="Task overview"');
     expect(execution).toContain('label: "Task validation boundary"');
 
     expect(documentWorkspace).not.toContain("RequirementsAuthorityFacts");
-    expect(documentWorkspace).not.toContain('aria-label="Requirements authority"');
+    expect(documentWorkspace).not.toContain(
+      'aria-label="Requirements authority"',
+    );
     expect(documentWorkspace).not.toContain("artifact.authorityLayer");
 
     const workItemContext = read("ui/src/WorkItemContext.tsx");
@@ -1170,7 +1326,9 @@ describe("Order cross-boundary certification", () => {
     const markdownEditor = read("ui/src/MarkdownEditor.tsx");
     expect(markdownEditor).not.toContain("WorkbenchSectionHeader");
     expect(markdownEditor).not.toContain("order-markdown-document-view-header");
-    expect(markdownEditor).not.toContain("order-markdown-document-view-actions");
+    expect(markdownEditor).not.toContain(
+      "order-markdown-document-view-actions",
+    );
     expect(markdownEditor).not.toContain("WorkbenchDisclosure");
     expect(markdownEditor).not.toContain('label="Technical details"');
     expect(markdownEditor).toContain("toolbarAccessory?: ReactNode");
@@ -1194,8 +1352,11 @@ describe("Order cross-boundary certification", () => {
     expect(documentPrimitive).toContain("WorkbenchDisclosure");
     expect(documentPrimitive).not.toContain("facts?: ReactNode");
     expect(documentPrimitive).toContain("content: ReactNode");
-    expect(documentPrimitive.indexOf("order-workbench-document-content"))
-      .toBeLessThan(documentPrimitive.indexOf("order-workbench-document-details"));
+    expect(
+      documentPrimitive.indexOf("order-workbench-document-content"),
+    ).toBeLessThan(
+      documentPrimitive.indexOf("order-workbench-document-details"),
+    );
 
     const table = read("ui/src/primitives/WorkbenchTable.tsx");
     expect(table).toContain('overflowWrap: "normal"');
@@ -1218,7 +1379,9 @@ describe("Order cross-boundary certification", () => {
     ];
     const sectionOffsets = sectionMarkers.map((value) => theme.indexOf(value));
     expect(sectionOffsets.every((offset) => offset >= 0)).toBe(true);
-    expect(sectionOffsets).toEqual([...sectionOffsets].sort((left, right) => left - right));
+    expect(sectionOffsets).toEqual(
+      [...sectionOffsets].sort((left, right) => left - right),
+    );
 
     const primitiveSection = theme.slice(sectionOffsets[2], sectionOffsets[3]);
     const specialistSection = theme.slice(sectionOffsets[3], sectionOffsets[4]);
@@ -1271,7 +1434,9 @@ describe("Order cross-boundary certification", () => {
     }
 
     const presentationCss = theme.slice(sectionOffsets[2]);
-    const rawLengths = [...presentationCss.matchAll(/\b\d+(?:\.\d+)?(?:px|rem)\b/g)]
+    const rawLengths = [
+      ...presentationCss.matchAll(/\b\d+(?:\.\d+)?(?:px|rem)\b/g),
+    ]
       .map((match) => match[0])
       .filter((value) => !["1px", "799px", "1279px"].includes(value));
     expect(rawLengths).toEqual([]);
@@ -1280,24 +1445,38 @@ describe("Order cross-boundary certification", () => {
     expect(presentationCss).not.toContain("box-shadow:");
     expect(theme.slice(sectionOffsets[1])).not.toContain("!important");
 
-    const documentViewRule = theme.match(/\.order-markdown-document-view\s*\{([^}]*)\}/)?.[1] ?? "";
-    expect(documentViewRule).not.toMatch(/(?:^|\s)(?:background|border|border-radius)\s*:/);
-    const markdownEditorRule = theme.match(/\.order-markdown-editor\s*\{([^}]*)\}/)?.[1] ?? "";
-    const sourcePaneRule = theme.match(/\.order-editor-source-pane,[\s\S]*?\{([^}]*)\}/)?.[1] ?? "";
+    const documentViewRule =
+      theme.match(/\.order-markdown-document-view\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(documentViewRule).not.toMatch(
+      /(?:^|\s)(?:background|border|border-radius)\s*:/,
+    );
+    const markdownEditorRule =
+      theme.match(/\.order-markdown-editor\s*\{([^}]*)\}/)?.[1] ?? "";
+    const sourcePaneRule =
+      theme.match(/\.order-editor-source-pane,[\s\S]*?\{([^}]*)\}/)?.[1] ?? "";
     expect(markdownEditorRule).not.toContain("border-radius");
     expect(sourcePaneRule).not.toContain("border-radius");
-    const reviewRule = theme.match(/\.order-workbench-review\s*\{([^}]*)\}/)?.[1] ?? "";
-    expect(reviewRule).not.toMatch(/(?:^|\s)(?:background|border|border-radius)\s*:/);
+    const reviewRule =
+      theme.match(/\.order-workbench-review\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(reviewRule).not.toMatch(
+      /(?:^|\s)(?:background|border|border-radius)\s*:/,
+    );
 
-    const editorRule = theme.match(/\.order-markdown-editor\s*\{([^}]*)\}/)?.[1] ?? "";
-    expect(editorRule).toContain("grid-template-rows: auto auto minmax(0, 1fr);");
+    const editorRule =
+      theme.match(/\.order-markdown-editor\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(editorRule).toContain(
+      "grid-template-rows: auto auto minmax(0, 1fr);",
+    );
 
     const formattingToolbarRule =
       theme.match(/\.order-markdown-format-toolbar\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(formattingToolbarRule).toContain("display: flex;");
     expect(formattingToolbarRule).toContain("flex-wrap: nowrap;");
 
-    const editorPaneRule = theme.match(/\.order-editor-source-pane,\s*\n\.order-editor-preview-pane\s*\{([^}]*)\}/)?.[1] ?? "";
+    const editorPaneRule =
+      theme.match(
+        /\.order-editor-source-pane,\s*\n\.order-editor-preview-pane\s*\{([^}]*)\}/,
+      )?.[1] ?? "";
     expect(editorPaneRule).toContain("min-width: 0;");
     expect(editorPaneRule).toContain("min-height: 0;");
     expect(editorPaneRule).toContain("overflow: hidden;");
@@ -1314,12 +1493,10 @@ describe("Order cross-boundary certification", () => {
       [...selectorCounts.entries()].filter(([, count]) => count > 1),
     ).toEqual([]);
 
-    const cssFiles = (
-      directory: string,
-      prefix = "",
-    ): readonly string[] =>
+    const cssFiles = (directory: string, prefix = ""): readonly string[] =>
       readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-        const relative = prefix.length === 0 ? entry.name : prefix + "/" + entry.name;
+        const relative =
+          prefix.length === 0 ? entry.name : prefix + "/" + entry.name;
         const absolute = join(directory, entry.name);
         if (entry.isDirectory()) return cssFiles(absolute, relative);
         return entry.isFile() && entry.name.endsWith(".css") ? [relative] : [];
@@ -1360,10 +1537,12 @@ describe("Order cross-boundary certification", () => {
 
   it("certifies canonical Workbench workflow-state ownership and observational reads", () => {
     const walk = (directory: string): string[] =>
-      readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
-        const relative = directory + "/" + entry.name;
-        return entry.isDirectory() ? walk(relative) : [relative];
-      });
+      readdirSync(join(root, directory), { withFileTypes: true }).flatMap(
+        (entry) => {
+          const relative = directory + "/" + entry.name;
+          return entry.isDirectory() ? walk(relative) : [relative];
+        },
+      );
     const production = [
       ...walk("src/core"),
       ...walk("src/daemon"),
@@ -1389,45 +1568,80 @@ describe("Order cross-boundary certification", () => {
     ]) {
       expect(lifecycle).toContain("export const " + owner);
     }
-    expect(production).not.toMatch(/\b(?:type|interface|class)\s+WorkflowState\b/);
+    expect(production).not.toMatch(
+      /\b(?:type|interface|class)\s+WorkflowState\b/,
+    );
     expect(production).not.toMatch(/z\.[A-Za-z]+\([^)]*WorkflowState/);
 
     expect(lifecycle).toContain('"RECONCILE_AUTHORITY"');
     expect(lifecycle).toContain("validationBoundaryFromEvents");
     expect(lifecycle).toContain('run.role === "REMEDIATOR"');
-    expect(lifecycle).toContain("REMEDIATOR trigger must identify VALIDATION_FAILED");
-    expect(lifecycle).toContain("trigger must belong to an earlier Run of the current ExecutionTask and baseline");
+    expect(lifecycle).toContain(
+      "REMEDIATOR trigger must identify VALIDATION_FAILED",
+    );
+    expect(lifecycle).toContain(
+      "trigger must belong to an earlier Run of the current ExecutionTask and baseline",
+    );
     expect(lifecycle).toContain("causalRun(trigger)");
-    expect(lifecycle).toContain("predecessor.baselineCommit !== run.baselineCommit");
+    expect(lifecycle).toContain(
+      "predecessor.baselineCommit !== run.baselineCommit",
+    );
     expect(lifecycle).toContain("predecessor.workItemId !== run.workItemId");
     expect(lifecycle).toContain("predecessor.attempt >= run.attempt");
     expect(lifecycle).toContain('run.role === "REVIEWER"');
-    expect(lifecycle).toContain("REVIEWER trigger must identify CANDIDATE_STATE_RECORDED");
-    expect(lifecycle).toContain("REVIEWER trigger must identify CANDIDATE_STATE_RECORDED from the current task builder or remediator");
-    expect(lifecycle).toContain("QA reviewer requires exact REVIEW_STARTED admission");
-    expect(lifecycle).toContain("candidateFindingDispositions(priorHistory,rounds,tasks,runs,events)");
-    expect(lifecycle).not.toContain("candidateRun.triggerEventId === run.triggerEventId");
+    expect(lifecycle).toContain(
+      "REVIEWER trigger must identify CANDIDATE_STATE_RECORDED",
+    );
+    expect(lifecycle).toContain(
+      "REVIEWER trigger must identify CANDIDATE_STATE_RECORDED from the current task builder or remediator",
+    );
+    expect(lifecycle).toContain(
+      "QA reviewer requires exact REVIEW_STARTED admission",
+    );
+    expect(lifecycle).toContain(
+      "candidateFindingDispositions(priorHistory,rounds,tasks,runs,events)",
+    );
+    expect(lifecycle).not.toContain(
+      "candidateRun.triggerEventId === run.triggerEventId",
+    );
     expect(lifecycle).toContain("causalRun(candidateEvent)");
-    expect(lifecycle).toContain("return validationBoundaryFromEvents(runEvents)");
-    expect(lifecycle).toContain("event.stage !== validationOrder[expectedIndex]");
+    expect(lifecycle).toContain(
+      "return validationBoundaryFromEvents(runEvents)",
+    );
+    expect(lifecycle).toContain(
+      "event.stage !== validationOrder[expectedIndex]",
+    );
     expect(lifecycle).not.toContain("export const sourceChangeLifecycleState");
     expect(lifecycle).toContain("proposal has duplicate disposition");
-    expect(lifecycle).toContain("rejected proposal cannot have adoption intent");
-    expect(lifecycle).toContain("adopted proposal requires durable adoption intent");
-    expect(lifecycle.indexOf('if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";'))
-      .toBeLessThan(lifecycle.indexOf('if (input.recovery.tag !== "NONE") return "RECOVERY";'));
+    expect(lifecycle).toContain(
+      "rejected proposal cannot have adoption intent",
+    );
+    expect(lifecycle).toContain(
+      "adopted proposal requires durable adoption intent",
+    );
+    expect(
+      lifecycle.indexOf(
+        'if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";',
+      ),
+    ).toBeLessThan(
+      lifecycle.indexOf(
+        'if (input.recovery.tag !== "NONE") return "RECOVERY";',
+      ),
+    );
     const coherencePolicy = lifecycle.slice(
       lifecycle.indexOf("export const deriveObservationCoherence"),
       lifecycle.indexOf("export const deriveCurrentAttention"),
     );
-    expect(coherencePolicy).toContain('run.stage !== workItem.stage');
+    expect(coherencePolicy).toContain("run.stage !== workItem.stage");
     expect(coherencePolicy).toContain('task.state !== "RUNNING"');
     expect(coherencePolicy).toContain('task.state === "BLOCKED"');
     expect(coherencePolicy).toContain('workItem.status === "BLOCKED"');
     const contracts = read("src/core/contracts.ts");
     expect(contracts).toContain("UpstreamReturnStageSchema");
     expect(contracts).toContain("ReconcileWorkItemAuthoritySchema");
-    expect(contracts).toContain("staleAuthorityOwner: UpstreamReturnStageSchema.nullable()");
+    expect(contracts).toContain(
+      "staleAuthorityOwner: UpstreamReturnStageSchema.nullable()",
+    );
 
     const presentation = read("ui/src/workbench-presentation.ts");
     expect(presentation).toContain("reachStateForStage");
@@ -1444,9 +1658,13 @@ describe("Order cross-boundary certification", () => {
     expect(materialPolicy).toContain("input.stageInteraction");
     expect(materialPolicy).toContain("input.executionOwner");
     expect(materialPolicy).toContain('input.currentAttention === "CONVERGING"');
-    expect(materialPolicy).toContain("execution owner must identify a loaded ExecutionTask");
+    expect(materialPolicy).toContain(
+      "execution owner must identify a loaded ExecutionTask",
+    );
     expect(materialPolicy).not.toMatch(/\.status\s*===/);
-    expect(materialPolicy).not.toMatch(/\.state\s*===\s*["'](?:RUNNING|BLOCKED)["']/);
+    expect(materialPolicy).not.toMatch(
+      /\.state\s*===\s*["'](?:RUNNING|BLOCKED)["']/,
+    );
 
     const rail = read("ui/src/WorkflowRail.tsx");
     expect(rail).toContain("WorkflowRailItem");
@@ -1462,7 +1680,9 @@ describe("Order cross-boundary certification", () => {
 
     const http = read("ui/src/http.ts");
     expect(http).toContain("export const isCurrentStateConflict");
-    expect(http).toContain('error.orderError.code === "CURRENT_STATE_CONFLICT"');
+    expect(http).toContain(
+      'error.orderError.code === "CURRENT_STATE_CONFLICT"',
+    );
 
     const queryKeys = read("ui/src/query-keys.ts");
     expect(queryKeys).toContain("workbenchMutationInvalidationKeys");
@@ -1474,10 +1694,16 @@ describe("Order cross-boundary certification", () => {
     expect(workspace).toContain("deriveCurrentAttention");
     expect(workspace).toContain("deriveValidationBoundary");
     expect(workspace).toContain("api.getCurrentApproval(workItem.id)");
-    expect(workspace).toContain("tasksQuery.data.filter((task) => task.approvalId === currentApproval.id)");
+    expect(workspace).toContain(
+      "tasksQuery.data.filter((task) => task.approvalId === currentApproval.id)",
+    );
     expect(workspace).not.toContain("latestApprovalTasks(tasks)");
-    expect(workspace).toContain('workItem.stage === "EXECUTION" ? coherenceTasks : []');
-    expect(workspace).toContain("deriveObservationCoherence(\n    workItem,\n    runs,\n    allRunEvents,\n    coherenceTasks");
+    expect(workspace).toContain(
+      'workItem.stage === "EXECUTION" ? coherenceTasks : []',
+    );
+    expect(workspace).toContain(
+      "deriveObservationCoherence(\n    workItem,\n    runs,\n    allRunEvents,\n    coherenceTasks",
+    );
     expect(workspace).toContain("executionObservationPending");
     expect(workspace).toContain("executionEventsPending");
     expect(workspace).toContain("currentExecutionObservationRequired");
@@ -1485,7 +1711,9 @@ describe("Order cross-boundary certification", () => {
     expect(workspace).toContain("currentExecutionTasks");
     expect(workspace).toContain('workItem.stage === "EXECUTION" &&');
     expect(workspace).toContain("executionEventsPending");
-    expect(workspace).toContain("validationBoundary={executionApprovalId === currentApproval?.id ? validationBoundary : null}");
+    expect(workspace).toContain(
+      "validationBoundary={executionApprovalId === currentApproval?.id ? validationBoundary : null}",
+    );
     expect(workspace).toContain("mutationConflict,");
     expect(workspace).not.toContain("mutationConflict: false");
     expect(workspace).toContain("api.isCurrentStateConflict(error)");
@@ -1493,42 +1721,74 @@ describe("Order cross-boundary certification", () => {
     expect(workspace).toMatch(
       /currentAttention === "MUTATION_CONFLICT"[\s\S]*title: "Workflow state changed during the action"/,
     );
-    expect(workspace).not.toContain('case "MUTATION_CONFLICT": return "error" as const;');
+    expect(workspace).not.toContain(
+      'case "MUTATION_CONFLICT": return "error" as const;',
+    );
     expect(workspace).toContain("mutationConflictWorkItemUpdatedAt");
-    expect(workspace).toContain("selectedWorkItemUpdatedAt !== mutationConflictWorkItemUpdatedAt.current");
+    expect(workspace).toContain(
+      "selectedWorkItemUpdatedAt !== mutationConflictWorkItemUpdatedAt.current",
+    );
     expect(workspace).toContain("currentObservationError === null");
     expect(workspace).toContain("selectedWorkItemError");
-    expect(workspace).toContain("mutationConflictObservation.current = observationVersion");
+    expect(workspace).toContain(
+      "mutationConflictObservation.current = observationVersion",
+    );
     expect(workspace).toContain("Workflow state changed during the action");
     expect(workspace).toContain("onMutationError={reportMutationError}");
     expect(workspace).toContain("deriveWorkflowRail");
     expect(workspace).toContain('currentAttention === "CONVERGING"');
-    expect(workspace).toContain("currentStageRunId: currentStageRun?.id ?? null");
+    expect(workspace).toContain(
+      "currentStageRunId: currentStageRun?.id ?? null",
+    );
     expect(workspace).toContain("currentAttention,");
     expect(workspace).toContain("stageInteraction: currentStageInteraction");
     expect(workspace).toContain("executionOwner,");
 
     expect(workspace).toContain("api.getWorkItemSource(workItem.id)");
-    expect(workspace).toContain("sourceQuery.data.sha256 !== workItem.sourceSha256");
+    expect(workspace).toContain(
+      "sourceQuery.data.sha256 !== workItem.sourceSha256",
+    );
     expect(workspace).toContain("sourceAuthorityRequiresReconciliation");
-    expect(workspace).toContain('currentness.tag === "STALE" && !activeRunOwnsAuthoring');
-    expect(workspace).toMatch(/recovery\.tag === "RECONCILE_AUTHORITY"[\s\S]*!runs\.some\(runIsActive\)/);
+    expect(workspace).toContain(
+      'currentness.tag === "STALE" && !activeRunOwnsAuthoring',
+    );
+    expect(workspace).toMatch(
+      /recovery\.tag === "RECONCILE_AUTHORITY"[\s\S]*!runs\.some\(runIsActive\)/,
+    );
     expect(workspace).toContain('orderError.code === "STALE_AUTHORITY"');
     expect(workspace).toContain("orderError.staleAuthorityOwner");
     expect(workspace).toContain("api.reconcileWorkItemAuthority");
     expect(workspace).toContain("onError: invalidate");
-    expect(workspace).not.toContain('if (selectedStepState === "HISTORICAL") return "Approved"');
-    expect(workspace).not.toMatch(/message\.(?:match|includes)|parse.*message/i);
+    expect(workspace).not.toContain(
+      'if (selectedStepState === "HISTORICAL") return "Approved"',
+    );
+    expect(workspace).not.toMatch(
+      /message\.(?:match|includes)|parse.*message/i,
+    );
     expect(workspace).toContain("signoffPackageQuery.isFetching");
-    expect(workspace).toContain("api.listExecutionTasks(workItem.id, currentApproval.id)");
-    expect(workspace).toContain("api.listExecutionTasks(workItem.id, inspectionApprovalId)");
+    expect(workspace).toContain(
+      "api.listExecutionTasks(workItem.id, currentApproval.id)",
+    );
+    expect(workspace).toContain(
+      "api.listExecutionTasks(workItem.id, inspectionApprovalId)",
+    );
     expect(workspace).toContain("api.listArtifacts(workItem.id)");
-    expect(workspace).toContain("packageValue={supersededProspective ? supersededPackage : selectedApproval === null && workItem.stage === \"AWAITING_SIGNOFF\" ? signoffPackageQuery.data ?? null : null}");
+    expect(workspace).toContain(
+      'packageValue={supersededProspective ? supersededPackage : selectedApproval === null && workItem.stage === "AWAITING_SIGNOFF" ? signoffPackageQuery.data ?? null : null}',
+    );
     expect(workspace).toContain("packageSuperseded={supersededProspective}");
-    expect(workspace).toContain("workbenchQueryKeys.observedSignoffPackage(workItem.id, supersededHash)");
-    expect(workspace).toContain("workbenchQueryKeys.signoffPackageArtifacts(workItem.id, supersededHash)");
-    expect(workspace).toContain("artifacts={supersededProspective ? supersededArtifacts : selectedApproval !== null ? selectedApprovalArtifactsQuery.data ?? [] : prospectiveArtifactsQuery.data ?? []}");
-    expect(workspace).toContain("tasks={selectedApproval === null ? [] : inspectionTasks}");
+    expect(workspace).toContain(
+      "workbenchQueryKeys.observedSignoffPackage(workItem.id, supersededHash)",
+    );
+    expect(workspace).toContain(
+      "workbenchQueryKeys.signoffPackageArtifacts(workItem.id, supersededHash)",
+    );
+    expect(workspace).toContain(
+      "artifacts={supersededProspective ? supersededArtifacts : selectedApproval !== null ? selectedApprovalArtifactsQuery.data ?? [] : prospectiveArtifactsQuery.data ?? []}",
+    );
+    expect(workspace).toContain(
+      "tasks={selectedApproval === null ? [] : inspectionTasks}",
+    );
     expect(workspace).toContain("runs={runs}");
     expect(workspace).toContain("artifacts={allArtifacts}");
 
@@ -1539,7 +1799,9 @@ describe("Order cross-boundary certification", () => {
     expect(signoffReview).not.toContain("api.listLifecycleArtifacts(");
     expect(signoffReview).not.toContain("api.listExecutionTasks(");
     expect(signoffReview).not.toContain("workbenchQueryKeys.signoffPackage(");
-    expect(signoffReview).not.toContain("workbenchQueryKeys.lifecycleArtifacts(");
+    expect(signoffReview).not.toContain(
+      "workbenchQueryKeys.lifecycleArtifacts(",
+    );
     expect(signoffReview).not.toContain("workbenchQueryKeys.tasks(");
 
     const documents = read("ui/src/DocumentWorkspace.tsx");
@@ -1579,7 +1841,9 @@ describe("Order cross-boundary certification", () => {
     expect(execution).toContain("tasks: readonly ExecutionTask[]");
     expect(execution).toContain("runs: readonly Run[]");
     expect(execution).toContain("artifacts: readonly ArtifactRef[]");
-    expect(execution).toContain("validationBoundary: ValidationBoundary | null");
+    expect(execution).toContain(
+      "validationBoundary: ValidationBoundary | null",
+    );
     expect(execution).not.toContain("api.listExecutionTasks(");
     expect(execution).not.toContain("api.listRuns(");
     expect(execution).not.toContain("api.listArtifacts(");
@@ -1588,32 +1852,45 @@ describe("Order cross-boundary certification", () => {
     expect(execution).not.toContain("workbenchQueryKeys.artifacts(");
     expect(execution).toContain('scope: "Current" | "Recorded"');
     expect(execution).toContain('scope + " boundary: updating"');
-    expect(execution).toContain('currentOwnerTask?.id === selectedTask.id');
+    expect(execution).toContain("currentOwnerTask?.id === selectedTask.id");
     expect(execution).toContain('selectedTask.state === "CANDIDATE_DONE"');
     expect(execution).toContain('selectedTask.state === "ALREADY_SATISFIED"');
     expect(execution).toContain('label: "Task validation boundary"');
-    const attemptValidation = execution.slice(execution.indexOf("const ValidationSummary ="), execution.indexOf("const ValidationSummary =") + execution.slice(execution.indexOf("const ValidationSummary =")).indexOf("\n};") + 3);
+    const attemptValidation = execution.slice(
+      execution.indexOf("const ValidationSummary ="),
+      execution.indexOf("const ValidationSummary =") +
+        execution
+          .slice(execution.indexOf("const ValidationSummary ="))
+          .indexOf("\n};") +
+        3,
+    );
     expect(attemptValidation).toContain("latestValidationEvent(events, stage)");
     expect(attemptValidation).not.toContain("ValidationBoundary");
     expect(attemptValidation).not.toContain("validationBoundaryLabel");
-    expect(activity.indexOf("const cancel = useMutation(")).toBeGreaterThanOrEqual(0);
-    expect(activity.indexOf("const cancel = useMutation(")).toBeLessThan(activity.indexOf("if (selectedRun === null) return"));
+    expect(
+      activity.indexOf("const cancel = useMutation("),
+    ).toBeGreaterThanOrEqual(0);
+    expect(activity.indexOf("const cancel = useMutation(")).toBeLessThan(
+      activity.indexOf("if (selectedRun === null) return"),
+    );
     expect(execution).not.toContain("deriveValidationBoundary");
     expect(execution).toContain("deriveExecutionOwner");
     expect(execution).toContain("currentOwnerTask");
     expect(execution).toContain("latestSelectedTaskRun");
-    expect(execution).not.toContain(
-      'selectedTask?.state==="BLOCKED"',
-    );
+    expect(execution).not.toContain('selectedTask?.state==="BLOCKED"');
 
     const coordinator = read("src/daemon/coordinator.ts");
-    expect(coordinator).toContain("WorkItem cannot resume while a Run is active");
+    expect(coordinator).toContain(
+      "WorkItem cannot resume while a Run is active",
+    );
     expect(coordinator).toContain("a Run became active before Resume commit");
     const cancelPolicy = coordinator.slice(
       coordinator.indexOf("const cancelRunUnlocked"),
       coordinator.indexOf("export const cancelRun"),
     );
-    expect(cancelPolicy).toContain("Run stopped being cancellable before Cancel commit");
+    expect(cancelPolicy).toContain(
+      "Run stopped being cancellable before Cancel commit",
+    );
     expect(cancelPolicy).not.toContain("return current");
 
     const runtime = read("src/daemon/runtime.ts");
@@ -1644,8 +1921,12 @@ describe("Order cross-boundary certification", () => {
     expect(inputPolicy).toContain("contextState.staleStage");
     expect(inputPolicy).not.toContain("updateWorkItemLifecycle");
     expect(stageDaemon).toContain("requireCurrentProposalDecision");
-    expect(stageDaemon).toContain("proposal decision requires an OPEN current STAGE Run");
-    expect(stageDaemon).toContain("lifecycle proposal role must equal owning Run stage");
+    expect(stageDaemon).toContain(
+      "proposal decision requires an OPEN current STAGE Run",
+    );
+    expect(stageDaemon).toContain(
+      "lifecycle proposal role must equal owning Run stage",
+    );
 
     const authority = read("src/daemon/authority.ts");
     const lifecycleRead = authority.slice(
@@ -1693,7 +1974,9 @@ describe("Order cross-boundary certification", () => {
     const sourceShell = read("src/shell/work-item-source.ts");
     const lifecycle = read("src/core/lifecycle.ts");
 
-    expect(contracts).toMatch(/OrderConfigSchema = z\.strictObject\(\{\s*version: z\.literal\(4\)/);
+    expect(contracts).toMatch(
+      /OrderConfigSchema = z\.strictObject\(\{\s*version: z\.literal\(4\)/,
+    );
     expect(contracts).toContain("LegacyOrderConfigV3Schema");
     expect(contracts).toContain("LegacyOrderConfigV2Schema");
     const productiveConfig = contracts.slice(
@@ -1764,7 +2047,9 @@ describe("Order cross-boundary certification", () => {
     ]) {
       expect(openCode).toContain(mechanic);
     }
-    expect(openCode.match(/client\.session\.create\s*\(/g) ?? []).toHaveLength(1);
+    expect(openCode.match(/client\.session\.create\s*\(/g) ?? []).toHaveLength(
+      1,
+    );
     expect(openCode).not.toContain("session.instruction");
 
     expect(run).toContain("failRunForProductiveInvocation");
@@ -1791,7 +2076,10 @@ describe("Order cross-boundary certification", () => {
     const fileFsync = writer.indexOf("fsyncSync(descriptor)", writeBytes);
     const rename = writer.indexOf("renameSync(temporary, target)");
     const directoryFsync = writer.indexOf("fsyncParent(target)", rename);
-    const readBack = writer.indexOf("verifyRegularTarget(target).bytes", directoryFsync);
+    const readBack = writer.indexOf(
+      "verifyRegularTarget(target).bytes",
+      directoryFsync,
+    );
     expect(createTemp).toBeGreaterThanOrEqual(0);
     expect(writeBytes).toBeGreaterThanOrEqual(0);
     expect(fileFsync).toBeGreaterThan(writeBytes);
@@ -1819,11 +2107,15 @@ describe("Order cross-boundary certification", () => {
 
     expect(contracts).toContain("OpenCodeAccountStateSchema");
     expect(contracts).toContain("OpenCodeAccountLoginAttemptSchema");
-    expect(contracts).not.toMatch(/OpenCodeAccount[^\n]*(?:token|secret|credentialValue)/i);
+    expect(contracts).not.toMatch(
+      /OpenCodeAccount[^\n]*(?:token|secret|credentialValue)/i,
+    );
 
     expect(openCode).toContain('openCodeAccountIntegrationId = "opencode"');
     expect(openCode).toContain('openCodeAccountMethodId = "device"');
-    expect(openCode).toContain('openCodeConsoleDefaultEndpoint = "https://opencode.ai/console"');
+    expect(openCode).toContain(
+      'openCodeConsoleDefaultEndpoint = "https://opencode.ai/console"',
+    );
     expect(openCode).toContain("client.integration.get");
     expect(openCode).not.toContain("client.credential.list");
     expect(openCode).toContain("client.credential.activate");
@@ -1834,7 +2126,9 @@ describe("Order cross-boundary certification", () => {
     expect(openCode).toContain("client.integration.oauth.cancel");
     expect(openCode).toContain('"account-control"');
 
-    expect(account).toContain('run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"');
+    expect(account).toContain(
+      'run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"',
+    );
     expect(account).toContain("runtime.openCodeAccountMutationActive");
     expect(account).toContain("runtime.openCodeAccountLogin");
     expect(account).toContain("expectedActiveAccountId");
@@ -1901,9 +2195,13 @@ describe("Order cross-boundary certification", () => {
     const run = read("src/daemon/run.ts");
     const sqlite = read("src/shell/sqlite.ts");
 
-    expect(documentWorkspace).toContain("api.getWorkItemDocumentationGitStatus");
+    expect(documentWorkspace).toContain(
+      "api.getWorkItemDocumentationGitStatus",
+    );
     expect(documentWorkspace).toContain("api.commitWorkItemDocumentation");
-    expect(documentWorkspace).not.toMatch(/spawnSync|execFile|git\s+(?:add|commit|status)/);
+    expect(documentWorkspace).not.toMatch(
+      /spawnSync|execFile|git\s+(?:add|commit|status)/,
+    );
 
     expect(accountControl).toContain("useQuery");
     expect(accountControl).not.toContain("useMutation");
@@ -1961,9 +2259,7 @@ describe("Order cross-boundary certification", () => {
     expect(preSignoff).toContain(
       "mutationsDisabled={authoringMutationsDisabled}",
     );
-    expect(preSignoff).toContain(
-      "mutationsDisabled={mutationsDisabled}",
-    );
+    expect(preSignoff).toContain("mutationsDisabled={mutationsDisabled}");
   });
 
   it("keeps workflow material navigation interaction-specific instead of generic", () => {
@@ -2026,20 +2322,20 @@ describe("Order cross-boundary certification", () => {
 
     for (const required of [
       'const nodeVersion = "26.13.0"',
-      'const openCodeVersion = "2.2.6"',
+      'const openCodeVersion = "2.4.4"',
       '@opencode/cli@" + openCodeVersion',
       '[bun, "ci"]',
       '"node_modules/vite/bin/vite.js"',
-      'runInstallerGuidedSetup(',
-      'createdProjectManifests',
-      'prepareOrderDatabaseForInstall',
+      "runInstallerGuidedSetup(",
+      "createdProjectManifests",
+      "prepareOrderDatabaseForInstall",
       '"systemctl", "--user", "show", "--property=ActiveState", "--value", unit',
       '"systemctl", "--user", "daemon-reload"',
       '"systemctl", "--user", "enable", "pontivus-order.service"',
       '"systemctl", "--user", "restart", "pontivus-order.service"',
       '[launcher, "status"]',
-      'Order installed successfully.',
-      'Order updated successfully.',
+      "Order installed successfully.",
+      "Order updated successfully.",
     ]) {
       expect(installer).toContain(required);
     }
@@ -2049,13 +2345,23 @@ describe("Order cross-boundary certification", () => {
 
     expect(bootstrap).toContain('elif [ ! -f "$sourceRoot/RELEASE.json" ]');
     expect(bootstrap).toContain('"$sourceRoot/RELEASE.json"');
-    expect(installer).toContain('type InstallerSourceKind = "GIT_CHECKOUT" | "RELEASE_BUNDLE"');
+    expect(installer).toContain(
+      'type InstallerSourceKind = "GIT_CHECKOUT" | "RELEASE_BUNDLE"',
+    );
     expect(installer).toContain('return "RELEASE_BUNDLE"');
-    expect(installer).toContain("release bundle version does not match package.json");
+    expect(installer).toContain(
+      "release bundle version does not match package.json",
+    );
     expect(installer).toContain('sourceKind === "GIT_CHECKOUT"');
-    expect(installer).toContain("release bundle lost certified dist/index.html during installation");
-    expect(read("scripts/package-release.ts")).toContain('cpSync("dist", join(orderRoot, "dist"), { recursive: true })');
-    expect(read("scripts/package-release.ts")).toContain('join(orderRoot, "RELEASE.json")');
+    expect(installer).toContain(
+      "release bundle lost certified dist/index.html during installation",
+    );
+    expect(read("scripts/package-release.ts")).toContain(
+      'cpSync("dist", join(orderRoot, "dist"), { recursive: true })',
+    );
+    expect(read("scripts/package-release.ts")).toContain(
+      'join(orderRoot, "RELEASE.json")',
+    );
 
     const manifest = read("pontivus-order.toml");
     expect(manifest).toContain('"install.sh"');
@@ -2074,7 +2380,9 @@ describe("Order cross-boundary certification", () => {
     expect(config).toContain("baseURL,");
     expect(config).not.toContain("webServer:");
     expect(read("tests/browser-fixture.ts")).toContain("base.extend");
-    expect(read("tests/browser-fixture.ts")).toContain("{ auto: true, timeout: 210_000 }");
+    expect(read("tests/browser-fixture.ts")).toContain(
+      "{ auto: true, timeout: 210_000 }",
+    );
 
     const readme = read("README.md");
     for (const required of [
@@ -2107,7 +2415,9 @@ describe("Order cross-boundary certification", () => {
       expect(readme).toContain(required);
     }
     expect(readme).not.toContain("export PONTIVUS_ORDER_OPENCODE_MODEL");
-    expect(readme).not.toContain("Host-native daemon autostart/process supervision is outside v1");
+    expect(readme).not.toContain(
+      "Host-native daemon autostart/process supervision is outside v1",
+    );
   });
   it("locks the authority-bound 0.6.0 visual comparison corpus and removes superseded UI paths", () => {
     const expectedReferences = [
@@ -2116,7 +2426,9 @@ describe("Order cross-boundary certification", () => {
       "reference-manifest.json",
     ].sort();
 
-    const references = readdirSync(join(root, "docs/references/workbench-ui")).sort();
+    const references = readdirSync(
+      join(root, "docs/references/workbench-ui"),
+    ).sort();
     expect(references).toEqual(expectedReferences);
     expect(references.some((name) => name.endsWith(".svg"))).toBe(false);
 
@@ -2127,12 +2439,16 @@ describe("Order cross-boundary certification", () => {
       surfaces?: readonly { id?: string }[];
     };
     expect(referenceManifest.semanticAuthority).toBe(false);
-    const surfaceIds = (referenceManifest.surfaces ?? []).map((row) => row.id ?? "");
+    const surfaceIds = (referenceManifest.surfaces ?? []).map(
+      (row) => row.id ?? "",
+    );
     expect(surfaceIds).toHaveLength(38);
     expect(new Set(surfaceIds).size).toBe(38);
     expect(surfaceIds).toContain("SURF-STEP-ACCEPTANCE-001");
 
-    const referenceAtlas = read("docs/references/workbench-ui/reference-atlas.html");
+    const referenceAtlas = read(
+      "docs/references/workbench-ui/reference-atlas.html",
+    );
     for (const surfaceId of surfaceIds) {
       expect(referenceAtlas).toContain('data-surf="' + surfaceId + '"');
     }
@@ -2152,14 +2468,20 @@ describe("Order cross-boundary certification", () => {
     for (const surfaceId of documentReferenceIds) {
       const fixture = referenceLine(surfaceId);
       const documentOffset = fixture.indexOf('<article class="document">');
-      const detailsOffset = fixture.indexOf('<details class="documentdetails">');
+      const detailsOffset = fixture.indexOf(
+        '<details class="documentdetails">',
+      );
       expect(documentOffset).toBeGreaterThanOrEqual(0);
       expect(detailsOffset).toBeGreaterThan(documentOffset);
       expect(fixture).not.toContain('<details class="documentdetails" open');
-      expect(fixture.slice(0, documentOffset)).not.toContain('<dl class="facts">');
+      expect(fixture.slice(0, documentOffset)).not.toContain(
+        '<dl class="facts">',
+      );
     }
     for (const surfaceId of ["SURF-STEP-WR-001", "SURF-MAT-SOURCE-001"]) {
-      expect(referenceLine(surfaceId)).toContain("<summary>Work request context</summary>");
+      expect(referenceLine(surfaceId)).toContain(
+        "<summary>Work request context</summary>",
+      );
     }
     for (const surfaceId of [
       "SURF-STEP-DESIGN-001",
@@ -2167,18 +2489,26 @@ describe("Order cross-boundary certification", () => {
       "SURF-MAT-DOC-001",
       "SURF-MAT-DOC-RO-001",
     ]) {
-      expect(referenceLine(surfaceId)).toContain("<summary>Document location</summary>");
+      expect(referenceLine(surfaceId)).toContain(
+        "<summary>Document location</summary>",
+      );
     }
-    expect(referenceLine("SURF-MAT-DOC-RO-001")).not.toContain("editor-controls");
+    expect(referenceLine("SURF-MAT-DOC-RO-001")).not.toContain(
+      "editor-controls",
+    );
 
     const referenceReadme = read("docs/references/workbench-ui/README.md");
     expect(referenceReadme).toContain("active derived comparison evidence");
-    expect(referenceReadme).toContain("Git history is the only retained provenance for the superseded 0.5.0 SVG pack");
+    expect(referenceReadme).toContain(
+      "Git history is the only retained provenance for the superseded 0.5.0 SVG pack",
+    );
     expect(referenceReadme).toContain("must never fabricate");
     const browserEvidence = read("tests/browser.spec.ts");
     expect(browserEvidence).toContain("reference-manifest.json");
     expect(browserEvidence).toContain("reference-atlas.html");
-    expect(browserEvidence).not.toMatch(/docs\/references\/workbench-ui\/[^"'\`]+\.svg/);
+    expect(browserEvidence).not.toMatch(
+      /docs\/references\/workbench-ui\/[^"'\`]+\.svg/,
+    );
 
     const workflows = readdirSync(join(root, ".github/workflows"))
       .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
@@ -2186,12 +2516,19 @@ describe("Order cross-boundary certification", () => {
     expect(workflows).toEqual(["ci.yml", "release.yml"]);
 
     const walkUi = (directory: string): string[] =>
-      readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
-        const relative = directory + "/" + entry.name;
-        return entry.isDirectory() ? walkUi(relative) : [relative];
-      });
+      readdirSync(join(root, directory), { withFileTypes: true }).flatMap(
+        (entry) => {
+          const relative = directory + "/" + entry.name;
+          return entry.isDirectory() ? walkUi(relative) : [relative];
+        },
+      );
     const uiSource = walkUi("ui/src")
-      .filter((path) => path.endsWith(".ts") || path.endsWith(".tsx") || path.endsWith(".css"))
+      .filter(
+        (path) =>
+          path.endsWith(".ts") ||
+          path.endsWith(".tsx") ||
+          path.endsWith(".css"),
+      )
       .map(read)
       .join("\n");
 
@@ -2206,18 +2543,35 @@ describe("Order cross-boundary certification", () => {
   });
 
   it("keeps the publishable current tree free of private-source provenance and temporary verification scaffolding", () => {
-    const textExtensions = new Set([".css", ".html", ".json", ".md", ".sh", ".toml", ".ts", ".tsx", ".yaml", ".yml"]);
+    const textExtensions = new Set([
+      ".css",
+      ".html",
+      ".json",
+      ".md",
+      ".sh",
+      ".toml",
+      ".ts",
+      ".tsx",
+      ".yaml",
+      ".yml",
+    ]);
     const extension = (path: string): string => {
       const index = path.lastIndexOf(".");
       return index === -1 ? "" : path.slice(index);
     };
     const walkText = (directory: string): string[] =>
-      readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
-        if ([".git", "dist", "node_modules"].includes(entry.name)) return [];
-        const relative = directory === "." ? entry.name : directory + "/" + entry.name;
-        if (entry.isDirectory()) return walkText(relative);
-        return textExtensions.has(extension(relative)) || [".bun-version", ".node-version"].includes(relative) ? [relative] : [];
-      });
+      readdirSync(join(root, directory), { withFileTypes: true }).flatMap(
+        (entry) => {
+          if ([".git", "dist", "node_modules"].includes(entry.name)) return [];
+          const relative =
+            directory === "." ? entry.name : directory + "/" + entry.name;
+          if (entry.isDirectory()) return walkText(relative);
+          return textExtensions.has(extension(relative)) ||
+            [".bun-version", ".node-version"].includes(relative)
+            ? [relative]
+            : [];
+        },
+      );
 
     const forbidden = [
       [["rps", "treef"].join(""), ["pontivus", "awb"].join("-")].join("/"),
@@ -2241,32 +2595,53 @@ describe("Order cross-boundary certification", () => {
 
     const leaks = walkText(".").flatMap((path) => {
       const body = read(path);
-      return forbidden.flatMap((marker) => body.includes(marker) ? [{ path, marker }] : []);
+      return forbidden.flatMap((marker) =>
+        body.includes(marker) ? [{ path, marker }] : [],
+      );
     });
 
     expect(leaks).toEqual([]);
-    expect(existsSync(join(root, ".github/workflows/temp-order-cutover-verification.yml"))).toBe(false);
-    expect(existsSync(join(root, ".github/workflows/temp-order-public-cutover-audit.yml"))).toBe(false);
+    expect(
+      existsSync(
+        join(root, ".github/workflows/temp-order-cutover-verification.yml"),
+      ),
+    ).toBe(false);
+    expect(
+      existsSync(
+        join(root, ".github/workflows/temp-order-public-cutover-audit.yml"),
+      ),
+    ).toBe(false);
   });
-
-
 });
-
 
 describe("0.6.0 Wave 1 authority-governance certification", () => {
   it("certifies schema-pinned material authority through the production STAGE path", () => {
-    const repository = mkdtempSync(join(tmpdir(), "order-cert-authority-repo-"));
+    const repository = mkdtempSync(
+      join(tmpdir(), "order-cert-authority-repo-"),
+    );
     const state = mkdtempSync(join(tmpdir(), "order-cert-authority-state-"));
     try {
       mkdirSync(join(repository, "docs"), { recursive: true });
       mkdirSync(join(repository, "src"), { recursive: true });
       writeFileSync(join(repository, "AGENTS.md"), "# agent authority\n");
-      writeFileSync(join(repository, "docs", "principles.md"), "# principles\n");
+      writeFileSync(
+        join(repository, "docs", "principles.md"),
+        "# principles\n",
+      );
       writeFileSync(join(repository, "docs", "product-a.md"), "# product A\n");
       writeFileSync(join(repository, "docs", "product-b.md"), "# product B\n");
-      writeFileSync(join(repository, "docs", "work-lifecycle.md"), "# work lifecycle\n");
-      writeFileSync(join(repository, "docs", "lifecycle-context-current.md"), "# lifecycle context current\n");
-      writeFileSync(join(repository, "docs", "lifecycle-context-v1.md"), "# lifecycle context v1\n");
+      writeFileSync(
+        join(repository, "docs", "work-lifecycle.md"),
+        "# work lifecycle\n",
+      );
+      writeFileSync(
+        join(repository, "docs", "lifecycle-context-current.md"),
+        "# lifecycle context current\n",
+      );
+      writeFileSync(
+        join(repository, "docs", "lifecycle-context-v1.md"),
+        "# lifecycle context v1\n",
+      );
       writeFileSync(
         join(repository, "pontivus-order.toml"),
         `version = 1
@@ -2498,15 +2873,25 @@ materialRefs = []
         },
       });
       if (result.status !== 0) {
-        throw new Error(`production authority certification failed: ${result.stderr}`);
+        throw new Error(
+          `production authority certification failed: ${result.stderr}`,
+        );
       }
       const output = JSON.parse(result.stdout.trim()) as {
         p2: { layer: string; sources: string[]; precedence: string[] };
         p3: { layer: string; sources: string[]; precedence: string[] };
         materialP2: string[];
         retainedP2: string[];
-        currentMaterialP3: { layer: string; sources: string[]; precedence: string[] };
-        retainedMaterialP3: { layer: string; sources: string[]; precedence: string[] };
+        currentMaterialP3: {
+          layer: string;
+          sources: string[];
+          precedence: string[];
+        };
+        retainedMaterialP3: {
+          layer: string;
+          sources: string[];
+          precedence: string[];
+        };
         currentP3: string[];
         retainedP3: string[];
         currentP3Bindings: Array<{
@@ -2552,7 +2937,10 @@ materialRefs = []
           "docs/work-lifecycle.md",
         ],
       });
-      expect(output.materialP2).toEqual(["docs/product-b.md", "docs/product-a.md"]);
+      expect(output.materialP2).toEqual([
+        "docs/product-b.md",
+        "docs/product-a.md",
+      ]);
       expect(output.retainedP2).toEqual([]);
       // Project p3 declarations remain reachable for governance, but they are
       // not materialized: mandatory Order pins resolve from the installed
@@ -2567,11 +2955,12 @@ materialRefs = []
         sources: [],
         precedence: [],
       });
-      const bindings = (
-        value: typeof output.currentP3Bindings,
-      ) => value.map(({ repositoryPath, ref, ownerVersion }) => ({
-        repositoryPath, ref, ownerVersion,
-      }));
+      const bindings = (value: typeof output.currentP3Bindings) =>
+        value.map(({ repositoryPath, ref, ownerVersion }) => ({
+          repositoryPath,
+          ref,
+          ownerVersion,
+        }));
       expect(bindings(output.currentP3Bindings)).toEqual([
         {
           repositoryPath: "docs/requirements/lifecycle-context.v2.md",
@@ -2616,21 +3005,32 @@ materialRefs = []
         "docs/requirements/lifecycle-context.md",
         "docs/requirements/work-lifecycle.v1.md",
       ]);
-      expect(output.currentP3Bindings.every((value) =>
-        value.ref !== null &&
-        value.ownerVersion !== null &&
-        /^[0-9a-f]{40}$/.test(value.gitCommit ?? "")
-      )).toBe(true);
-      expect(output.retainedP3Bindings.every((value) =>
-        value.ref !== null &&
-        value.ownerVersion !== null &&
-        /^[0-9a-f]{40}$/.test(value.gitCommit ?? "")
-      )).toBe(true);
-      expect(new Set(
-        [...output.currentP3Bindings, ...output.retainedP3Bindings]
-          .map((value) => value.gitCommit),
-      ).size).toBe(1);
-      expect(output.currentP3).not.toContain("docs/lifecycle-context-current.md");
+      expect(
+        output.currentP3Bindings.every(
+          (value) =>
+            value.ref !== null &&
+            value.ownerVersion !== null &&
+            /^[0-9a-f]{40}$/.test(value.gitCommit ?? ""),
+        ),
+      ).toBe(true);
+      expect(
+        output.retainedP3Bindings.every(
+          (value) =>
+            value.ref !== null &&
+            value.ownerVersion !== null &&
+            /^[0-9a-f]{40}$/.test(value.gitCommit ?? ""),
+        ),
+      ).toBe(true);
+      expect(
+        new Set(
+          [...output.currentP3Bindings, ...output.retainedP3Bindings].map(
+            (value) => value.gitCommit,
+          ),
+        ).size,
+      ).toBe(1);
+      expect(output.currentP3).not.toContain(
+        "docs/lifecycle-context-current.md",
+      );
       expect(output.retainedP3).not.toContain("docs/lifecycle-context-v1.md");
       // The material authority projection carries only project-sourced
       // material; no project GW-DOC-* binding substitutes for a catalog pin.
@@ -2681,7 +3081,9 @@ materialRefs = []
       authority.indexOf("export type StageContextResolution"),
     );
     expect(stageAuthority).toContain("resolveAuthoritySources");
-    expect(stageAuthority).toContain("resolveProjectAuthority(manifest, sources,");
+    expect(stageAuthority).toContain(
+      "resolveProjectAuthority(manifest, sources,",
+    );
     expect(stageAuthority).toContain("orderSource.ref");
     const materiality = authority.slice(
       authority.indexOf("const applicableAuthorityPaths"),
@@ -2731,7 +3133,9 @@ describe("0.6.0 composed closure certification", () => {
     expect(create).not.toContain("storeWorkItem(");
 
     const execution = read("src/core/execution.ts");
-    expect(execution.match(/SignedTaskBlockSchema\.parse/g) ?? []).toHaveLength(1);
+    expect(execution.match(/SignedTaskBlockSchema\.parse/g) ?? []).toHaveLength(
+      1,
+    );
     expect(execution).toContain("admitSignedTaskBlockForSchema");
 
     const governance = read("src/core/governance.ts");
@@ -2743,21 +3147,43 @@ describe("0.6.0 composed closure certification", () => {
     expect(lifecycle).not.toContain("durableDecisionStore");
 
     const setup = read("src/shell/setup.ts");
-    expect(setup).not.toContain("allowLegacyUpdate && configured === null && !reconfigure");
+    expect(setup).not.toContain(
+      "allowLegacyUpdate && configured === null && !reconfigure",
+    );
     expect(setup).toContain("publication !== undefined && established");
-    expect(setup).toContain("readInstallerConfigForUpgrade(stateRoot, publication.snapshot)");
-    expect(setup).toContain("writeOrderConfig(stateRoot, retained, publication)");
-    expect(setup.indexOf("publication !== undefined && established")).toBeLessThan(setup.indexOf("const models = await observeModels()"));
+    expect(setup).toContain(
+      "readInstallerConfigForUpgrade(stateRoot, publication.snapshot)",
+    );
+    expect(setup).toContain(
+      "writeOrderConfig(stateRoot, retained, publication)",
+    );
+    expect(
+      setup.indexOf("publication !== undefined && established"),
+    ).toBeLessThan(setup.indexOf("const models = await observeModels()"));
     const installer = read("src/installer.ts");
-    expect(installer).toContain("await confirmInstallationHistory(historyRoot, question)");
-    expect(installer).toContain("if (!established) await configuredSetup.setupModule.requireFreshInstallerReadiness");
-    expect(installer.indexOf("requireFreshInstallerReadiness(runtimeEnvironment(locations))")).toBeLessThan(installer.indexOf("rename(temporaryMarker, marker)"));
-    expect(installer.indexOf("rename(temporaryMarker, marker)")).toBeLessThan(installer.indexOf("// Never roll back a committed installation because finalization failed."));
+    expect(installer).toContain(
+      "await confirmInstallationHistory(historyRoot, question)",
+    );
+    expect(installer).toContain(
+      "if (!established) await configuredSetup.setupModule.requireFreshInstallerReadiness",
+    );
+    expect(
+      installer.indexOf(
+        "requireFreshInstallerReadiness(runtimeEnvironment(locations))",
+      ),
+    ).toBeLessThan(installer.indexOf("rename(temporaryMarker, marker)"));
+    expect(installer.indexOf("rename(temporaryMarker, marker)")).toBeLessThan(
+      installer.indexOf(
+        "// Never roll back a committed installation because finalization failed.",
+      ),
+    );
     expect(setup).toContain("setup in browser Settings.");
 
     const presentation = read("ui/src/workbench-presentation.ts");
     expect(presentation).toContain("workOutcomeProductLabel");
-    expect(presentation).not.toMatch(/data-theme|prefers-color-scheme|colorScheme/);
+    expect(presentation).not.toMatch(
+      /data-theme|prefers-color-scheme|colorScheme/,
+    );
 
     const daemonExecution = read("src/daemon/execution.ts");
     const validation = read("src/daemon/validation.ts");
@@ -2781,12 +3207,20 @@ describe("0.6.0 Wave 4 Workbench and product-language certification", () => {
     const readme = read("README.md");
 
     expect(workspace).toContain("canonicalCurrentMaterialIdentity");
-    expect(workspace).toContain("materialIdentity !== canonicalCurrentMaterialIdentity");
+    expect(workspace).toContain(
+      "materialIdentity !== canonicalCurrentMaterialIdentity",
+    );
     expect(workspace).toContain('label={"Return to " + workflow.label}');
 
-    expect(workspace).toContain("focusedRequiredInputEventId, setFocusedRequiredInputEventId");
-    expect(workspace).toContain("onRequiredInputFocused={setFocusedRequiredInputEventId}");
-    expect(composer).toContain('pending?.event.tag === "HUMAN_INPUT_REQUESTED"');
+    expect(workspace).toContain(
+      "focusedRequiredInputEventId, setFocusedRequiredInputEventId",
+    );
+    expect(workspace).toContain(
+      "onRequiredInputFocused={setFocusedRequiredInputEventId}",
+    );
+    expect(composer).toContain(
+      'pending?.event.tag === "HUMAN_INPUT_REQUESTED"',
+    );
     expect(composer).toContain("requestId === focusedRequiredInputEventId");
     expect(composer).toContain("onRequiredInputFocused(requestId)");
     expect(composer).not.toContain("focusedRequestEventId.current");
@@ -2807,27 +3241,43 @@ describe("0.6.0 Wave 4 Workbench and product-language certification", () => {
     expect(preSignoff).toContain("<WorkbenchSection");
     expect(preSignoff).toContain('title="Related material"');
     expect(preSignoff).not.toContain('aria-label="Related workflow material"');
-    expect(preSignoff).not.toContain('aria-label="Supporting workflow material"');
+    expect(preSignoff).not.toContain(
+      'aria-label="Supporting workflow material"',
+    );
 
     expect(readiness).toContain("onOpenProposalReview={onOpenProposalReview}");
-    expect(workspace).toMatch(/<ReadinessWorkspace\b[\s\S]*?onOpenProposalReview=\{openProposalReview\}[\s\S]*?\/>/);
-    expect(readiness).toContain("admittedStageCompletion(workItem.id, selectedRun, runEvents)");
+    expect(workspace).toMatch(
+      /<ReadinessWorkspace\b[\s\S]*?onOpenProposalReview=\{openProposalReview\}[\s\S]*?\/>/,
+    );
+    expect(readiness).toContain(
+      "admittedStageCompletion(workItem.id, selectedRun, runEvents)",
+    );
     expect(readiness).toContain("artifact.id === completion.artifactRefIds[0]");
     expect(readiness).toContain("readinessContentQuery.isSuccess");
     expect(readiness).toContain("readinessOutcomeLabel(outcome)");
     expect(readiness).toContain("WorkbenchReview");
     expect(readiness).toContain("verdict={{");
-    expect(readiness).not.toContain("Derived from governed readiness-review material when present");
+    expect(readiness).not.toContain(
+      "Derived from governed readiness-review material when present",
+    );
     expect(approval).toContain("WorkbenchReview");
     expect(approval).toContain('label: "Ready for sign-off"');
     expect(approval).not.toContain('data-testid="approval-readiness-summary"');
     expect(approval).not.toContain("WorkbenchDisclosure");
     expect(approval).toContain('title: "Package documents"');
-    expect(approval).toContain('title: packageSuperseded ? "Historical proposed tasks" : currentApproval ? "Signed tasks" : "Approved tasks"');
-    expect(approval).toContain('const currentApproval = !packageSuperseded && workItem.stage === "AWAITING_SIGNOFF"');
-    expect(approval).toContain("if (packageSuperseded || packageValue === null || packageStale");
+    expect(approval).toContain(
+      'title: packageSuperseded ? "Historical proposed tasks" : currentApproval ? "Signed tasks" : "Approved tasks"',
+    );
+    expect(approval).toContain(
+      'const currentApproval = !packageSuperseded && workItem.stage === "AWAITING_SIGNOFF"',
+    );
+    expect(approval).toContain(
+      "if (packageSuperseded || packageValue === null || packageStale",
+    );
     expect(approval).toContain("currentApproval &&");
-    expect(approval).toContain('label: "Inspected package is no longer current"');
+    expect(approval).toContain(
+      'label: "Inspected package is no longer current"',
+    );
     expect(approval).not.toContain('aria-label="Package material"');
     expect(readiness).not.toContain("embeddedReadOnly");
     expect(readiness).not.toContain("READY_FOR_SIGNOFF");
@@ -2839,7 +3289,9 @@ describe("0.6.0 Wave 4 Workbench and product-language certification", () => {
     expect(settings).toContain('aria-label="Settings diagnostics"');
     expect(settings).not.toContain("WorkbenchDisclosure");
     expect(settings).not.toContain('label="Technical details"');
-    expect(settings).not.toContain('data-testid="repository-technical-details"');
+    expect(settings).not.toContain(
+      'data-testid="repository-technical-details"',
+    );
     expect(settings).not.toContain("order-settings-workspace");
     expect(settings).not.toContain("order-settings-page-heading");
     expect(settings).not.toContain("order-settings-navigation");
@@ -2851,15 +3303,23 @@ describe("0.6.0 Wave 4 Workbench and product-language certification", () => {
     expect(accountSettings).not.toContain("order-settings-task-surface");
     expect(accountSettings).not.toContain("<code>{account.id}</code>");
     expect(accountSettings).toContain("removing.label");
-    expect(accountSettings).toContain("Repository selection and model configuration are unchanged.");
+    expect(accountSettings).toContain(
+      "Repository selection and model configuration are unchanged.",
+    );
 
     expect(presentation).toContain("export const workOutcomeProductLabel");
-    expect(presentation).toContain('case "CANDIDATE_DONE": return "Verified candidate"');
+    expect(presentation).toContain(
+      'case "CANDIDATE_DONE": return "Verified candidate"',
+    );
     expect(terminal).toContain("workOutcomeProductLabel(workItem.outcome)");
     expect(terminal).toContain("<WorkbenchResult");
     expect(terminal).not.toContain('className="order-terminal-result"');
-    expect(read("ui/src/primitives/WorkbenchResult.tsx")).toContain('data-testid="final-governed-outcome"');
-    expect(terminal).toContain('data-testid={candidateDone ? "candidate-result-material" : "no-op-result-material"}');
+    expect(read("ui/src/primitives/WorkbenchResult.tsx")).toContain(
+      'data-testid="final-governed-outcome"',
+    );
+    expect(terminal).toContain(
+      'data-testid={candidateDone ? "candidate-result-material" : "no-op-result-material"}',
+    );
     expect(terminal).toContain("verifiedCandidateProofEvents");
     expect(terminal).toContain('event.event.tag !== "TASK_ALREADY_SATISFIED"');
     expect(terminal).not.toContain("WorkbenchAttention");
@@ -2868,10 +3328,14 @@ describe("0.6.0 Wave 4 Workbench and product-language certification", () => {
     expect(terminal).not.toContain("Terminal outcome");
     expect(terminal).not.toContain("order-result-material-root");
     expect(terminal).not.toContain("candidate.proof.relativePath} label=");
-    expect(terminal).not.toContain('attention={');
-    expect(terminal).not.toContain('candidate.eventTag.replaceAll');
-    expect(readme).toContain("Every WorkItem ends at a governed **verified result**");
-    expect(readme).toContain("Explicit operator-triggered WorkItem documentation Git commits remain a governed documentation capability");
+    expect(terminal).not.toContain("attention={");
+    expect(terminal).not.toContain("candidate.eventTag.replaceAll");
+    expect(readme).toContain(
+      "Every WorkItem ends at a governed **verified result**",
+    );
+    expect(readme).toContain(
+      "Explicit operator-triggered WorkItem documentation Git commits remain a governed documentation capability",
+    );
   });
 });
 
@@ -2883,21 +3347,31 @@ describe("0.6.0 Wave 3 source and queue ownership certification", () => {
       source.indexOf("const activeRunExists"),
     );
     expect(source).toContain("const planNewSource =");
-    expect(source).toContain('planNewSource(source, project, "DISCOVERED", archived)');
-    expect(create).toContain('planNewSource(source, project, "CREATED", false)');
+    expect(source).toContain(
+      'planNewSource(source, project, "DISCOVERED", archived)',
+    );
+    expect(create).toContain(
+      'planNewSource(source, project, "CREATED", false)',
+    );
     expect(create).toContain("applyPlan(runtime, plan)");
     expect(create).not.toContain("storeWorkItem(");
 
     const app = read("ui/src/app.tsx");
     const queue = read("ui/src/WorkItemQueue.tsx");
-    expect(app).toContain("showArchived ? archivedWorkItemsQuery.data ?? workItems : workItems");
-    expect(app).toContain("queueDataset.filter((item) => item.projectId === queueProjectId)");
+    expect(app).toContain(
+      "showArchived ? archivedWorkItemsQuery.data ?? workItems : workItems",
+    );
+    expect(app).toContain(
+      "queueDataset.filter((item) => item.projectId === queueProjectId)",
+    );
     expect(queue).not.toContain("useQuery(");
     expect(queue).not.toContain("listWorkItemsIncludingArchived");
 
     const createWorkItem = read("ui/src/CreateWorkItem.tsx");
     expect(createWorkItem).toContain('label="Concerns"');
-    expect(createWorkItem).toContain('data-testid="linked-remediation-project"');
+    expect(createWorkItem).toContain(
+      'data-testid="linked-remediation-project"',
+    );
 
     const documents = read("ui/src/DocumentWorkspace.tsx");
     expect(documents).toContain("api.getWorkItemDocumentationGitStatus");
@@ -2921,8 +3395,12 @@ describe("0.6.0 Wave 2 contract certification", () => {
     const authority = read("src/daemon/authority.ts");
 
     expect(execution).toContain("export const admitSignedTaskBlockForSchema");
-    expect(execution).toContain('schemaId !== "change-v2" && schemaId !== "defect-v2"');
-    expect(execution.match(/SignedTaskBlockSchema\.parse/g) ?? []).toHaveLength(1);
+    expect(execution).toContain(
+      'schemaId !== "change-v2" && schemaId !== "defect-v2"',
+    );
+    expect(execution.match(/SignedTaskBlockSchema\.parse/g) ?? []).toHaveLength(
+      1,
+    );
 
     const signedSchema = contracts.slice(
       contracts.indexOf("const SignedTaskDefinitionSchema"),
@@ -2931,17 +3409,21 @@ describe("0.6.0 Wave 2 contract certification", () => {
     expect(signedSchema).not.toContain(".min(1");
     expect(signedSchema).not.toContain(".trim()");
     expect(stage).toContain("admitSignedTaskBlockForSchema(");
-    expect(stage).toContain("Current v2 Change/Defect task admission also requires at least one task.");
+    expect(stage).toContain(
+      "Current v2 Change/Defect task admission also requires at least one task.",
+    );
     expect(authority).toContain("const block = admitSignedTaskBlockForSchema(");
-    expect(authority).toContain("const taskBlock = await validateTaskDefinitions(");
+    expect(authority).toContain(
+      "const taskBlock = await validateTaskDefinitions(",
+    );
 
     const approvalSchema = contracts.slice(
       contracts.indexOf("export const ApprovalSchema"),
       contracts.indexOf("export type Approval ="),
     );
     expect(approvalSchema).toContain(".trim()");
-    expect(approvalSchema).toContain('approvedBy must be non-empty');
-    expect(approvalSchema).toContain('approvedBy must not contain NUL');
+    expect(approvalSchema).toContain("approvedBy must be non-empty");
+    expect(approvalSchema).toContain("approvedBy must not contain NUL");
   });
 });
 
@@ -2955,7 +3437,9 @@ describe("A06 execution-foundation certification", () => {
     expect(contracts).toContain('z.literal("GATE_CHECKPOINT_REQUESTED")');
     expect(coreExecution).toContain('"GATE_CHECKPOINT_REQUESTED"');
     expect(coreExecution).toContain("builderCheckpointRequestForTurn");
-    expect(coreExecution).toContain("checkpoint request must be the terminal turn action");
+    expect(coreExecution).toContain(
+      "checkpoint request must be the terminal turn action",
+    );
 
     expect(validation).not.toContain("outside signed changeSurface");
     expect(validation).toContain("forecastVariancePaths");
@@ -2965,11 +3449,15 @@ describe("A06 execution-foundation certification", () => {
     expect(daemonExecution).toContain("GATE_CHECKPOINT_REQUESTED");
     expect(daemonExecution).toContain("runCheckpointGate(");
     expect(daemonExecution).toContain("Coordinator checkpoint result:");
-    expect(daemonExecution).toContain("resolveVerificationGate(manifest, checkpointRequest.gateId)");
+    expect(daemonExecution).toContain(
+      "resolveVerificationGate(manifest, checkpointRequest.gateId)",
+    );
     expect(daemonExecution).toContain("checkpointCapture.changedPaths");
     expect(daemonExecution).toContain('"SCOPE_BREACH"');
     expect(daemonExecution).toContain("validation/v6-change-surface.json");
-    expect(daemonExecution).toContain('reviewPass.event.minimumChange === "CHANGE_BLOAT"');
+    expect(daemonExecution).toContain(
+      'reviewPass.event.minimumChange === "CHANGE_BLOAT"',
+    );
     expect(daemonExecution).toContain('"V6",');
     expect(daemonExecution).toContain('"CHANGE_BLOAT",');
 
@@ -2989,21 +3477,22 @@ describe("A06 execution-foundation certification", () => {
   });
 });
 
-
 describe("public release delivery certification", () => {
   it("keeps one package-derived version owner and retained PR/release automation", () => {
     const packageJson = JSON.parse(read("package.json")) as {
       version: string;
       scripts: Record<string, string>;
     };
-    expect(packageJson.version).toMatch(/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/);
+    expect(packageJson.version).toMatch(
+      /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/,
+    );
     expect(packageJson.scripts).toEqual({
       "verify:release": "bun scripts/verify-release.ts",
       "package:release": "bun scripts/package-release.ts",
     });
 
     const version = read("src/version.ts");
-    expect(version).toContain('../package.json');
+    expect(version).toContain("../package.json");
     expect(version).toContain("orderVersion");
 
     const cli = read("src/cli.ts");
@@ -3020,22 +3509,45 @@ describe("public release delivery certification", () => {
     expect(ci).toContain("name: verify");
     expect(ci).toContain("scripts/verify-release.ts --mode pr");
     expect(ci).toContain("name: diagnostic current-state rendered evidence");
-    expect(ci).toContain("rendered-diagnostic-current-state-${{ steps.diagnostic_candidate.outputs.sha }}");
-    expect(ci).toContain('PONTIVUS_ORDER_RENDERED_EVIDENCE_KIND: "diagnostic_current_state"');
-    expect(ci.indexOf("name: diagnostic current-state rendered evidence"))
-      .toBeLessThan(ci.indexOf("name: browser"));
+    expect(ci).toContain(
+      "rendered-diagnostic-current-state-${{ steps.diagnostic_candidate.outputs.sha }}",
+    );
+    expect(ci).toContain(
+      'PONTIVUS_ORDER_RENDERED_EVIDENCE_KIND: "diagnostic_current_state"',
+    );
+    expect(
+      ci.indexOf("name: diagnostic current-state rendered evidence"),
+    ).toBeLessThan(ci.indexOf("name: browser"));
     expect(ci).toContain("name: bounded IA27/IA28 rendered evidence");
-    expect(ci).toContain("rendered-evidence-ia27-ia28-${{ steps.bounded_candidate.outputs.sha }}");
+    expect(ci).toContain(
+      "rendered-evidence-ia27-ia28-${{ steps.bounded_candidate.outputs.sha }}",
+    );
     expect(ci).toContain('--grep "rendered acceptance phase 1"');
-    expect(ci).toContain('PONTIVUS_ORDER_RENDERED_ACCEPTANCE_LABEL: "IA27/IA28 bounded evidence"');
-    expect(ci.indexOf("name: bounded IA27/IA28 rendered evidence"))
-      .toBeLessThan(ci.indexOf("name: browser"));
+    expect(ci).toContain(
+      'PONTIVUS_ORDER_RENDERED_ACCEPTANCE_LABEL: "IA27/IA28 bounded evidence"',
+    );
+    expect(
+      ci.indexOf("name: bounded IA27/IA28 rendered evidence"),
+    ).toBeLessThan(ci.indexOf("name: browser"));
     expect(ci).toContain("name: rendered acceptance IA26");
-    expect(ci).toContain("rendered-acceptance-ia26-${{ steps.rendered_candidate.outputs.sha }}");
+    expect(ci).toContain(
+      "rendered-acceptance-ia26-${{ steps.rendered_candidate.outputs.sha }}",
+    );
     expect(ci).toContain('--grep "rendered acceptance"');
-    expect(ci.indexOf("name: browser"))
-      .toBeLessThan(ci.indexOf("name: rendered acceptance IA26"));
-    const signedPhases = ["IA27_28", "IA29", "IA31", "IA30", "IA32", "IA38", "IA33", "IA34", "IA39"];
+    expect(ci.indexOf("name: browser")).toBeLessThan(
+      ci.indexOf("name: rendered acceptance IA26"),
+    );
+    const signedPhases = [
+      "IA27_28",
+      "IA29",
+      "IA31",
+      "IA30",
+      "IA32",
+      "IA38",
+      "IA33",
+      "IA34",
+      "IA39",
+    ];
     let previous = ci.indexOf("name: Install Playwright Chromium");
     for (const phase of signedPhases) {
       const capture = ci.indexOf("name: signed rendered " + phase + "\n");
@@ -3043,90 +3555,149 @@ describe("public release delivery certification", () => {
       expect(capture).toBeGreaterThan(previous);
       expect(upload).toBeGreaterThan(capture);
       const captureStep = ci.slice(capture, upload);
-      expect(captureStep).toContain('PONTIVUS_ORDER_SIGNED_RENDERED_PHASE: "' + phase + '"');
+      expect(captureStep).toContain(
+        'PONTIVUS_ORDER_SIGNED_RENDERED_PHASE: "' + phase + '"',
+      );
       expect(captureStep).toContain("continue-on-error: true");
       expect(captureStep).toContain("exit-status.json");
-      expect(captureStep).toContain(phase === "IA27_28" ?
-        '--grep "rendered acceptance phase 1"' : '--grep "rendered acceptance IA26 captures downstream Workbench"');
-      const uploadStep = ci.slice(upload, ci.indexOf("\n      - name:", upload));
+      expect(captureStep).toContain(
+        phase === "IA27_28"
+          ? '--grep "rendered acceptance phase 1"'
+          : '--grep "rendered acceptance IA26 captures downstream Workbench"',
+      );
+      const uploadStep = ci.slice(
+        upload,
+        ci.indexOf("\n      - name:", upload),
+      );
       expect(uploadStep).toContain("!cancelled()");
       expect(uploadStep).toContain("continue-on-error: true");
       expect(uploadStep).toContain("rendered-signed-" + phase.toLowerCase());
       previous = upload;
     }
-    expect(previous).toBeLessThan(ci.indexOf("name: Validate current-state diagnostic completeness"));
-    expect(ci.indexOf("name: Upload bounded IA27/IA28 evidence"))
-      .toBeLessThan(ci.indexOf("name: Validate current-state diagnostic completeness"));
-    expect(ci.indexOf("name: Require all independently published signed phase evidence"))
-      .toBeGreaterThan(ci.indexOf("name: Upload rendered acceptance IA26"));
+    expect(previous).toBeLessThan(
+      ci.indexOf("name: Validate current-state diagnostic completeness"),
+    );
+    expect(ci.indexOf("name: Upload bounded IA27/IA28 evidence")).toBeLessThan(
+      ci.indexOf("name: Validate current-state diagnostic completeness"),
+    );
+    expect(
+      ci.indexOf(
+        "name: Require all independently published signed phase evidence",
+      ),
+    ).toBeGreaterThan(ci.indexOf("name: Upload rendered acceptance IA26"));
     expect(ci).not.toContain("PONTIVUS_ORDER_HUX_PRIORITY_ONLY");
     const browser = read("tests/browser.spec.ts");
     expect(browser).toContain("signedRenderedPhases.find");
-    expect(browser).toContain('signedRenderedPhase !== null ? signedRenderedPhase === phase');
+    expect(browser).toContain(
+      "signedRenderedPhase !== null ? signedRenderedPhase === phase",
+    );
     expect(browser).toContain("validateSignedPhaseEvidence(entries)");
     expect(browser).toContain("exact phase SURF coverage");
     expect(browser).toContain("exact phase capture identities");
     expect(browser).toContain("exact native Acceptance state coverage");
-    expect(browser).toContain("validateNativeAcceptanceEvidence(allEntries, true)");
+    expect(browser).toContain(
+      "validateNativeAcceptanceEvidence(allEntries, true)",
+    );
     expect(ci).toContain("diagnostic surface coverage must be 38");
-    expect(browser).toContain('type ReferenceViewportClass = "wide" | "medium" | "narrow"');
-    expect(browser).toContain('viewport.width >= 1280 ? "wide" : viewport.width >= 800 ? "medium" : "narrow"');
+    expect(browser).toContain(
+      'type ReferenceViewportClass = "wide" | "medium" | "narrow"',
+    );
+    expect(browser).toContain(
+      'viewport.width >= 1280 ? "wide" : viewport.width >= 800 ? "medium" : "narrow"',
+    );
     expect(browser).toContain("const mediumComparisonSources");
-    expect(browser).toContain("validateSurfaceViewportCoverage(entries, owned)");
-    expect(browser).toContain("validateSurfaceViewportCoverage(allEntries, requiredSurfaces)");
+    expect(browser).toContain(
+      "validateSurfaceViewportCoverage(entries, owned)",
+    );
+    expect(browser).toContain(
+      "validateSurfaceViewportCoverage(allEntries, requiredSurfaces)",
+    );
     expect(browser).toContain("narrowComparisonId(entry.id)");
-    expect(browser).toContain("Object.values(signedPhaseOwnedSurfaces).flat().sort()");
+    expect(browser).toContain(
+      "Object.values(signedPhaseOwnedSurfaces).flat().sort()",
+    );
     expect(browser).toContain("stateCaptureScopes");
     expect(browser).toContain("matching toolbar reference");
-    expect(browser).toContain("surface + \" same-scope comparison\"");
-    expect(browser).toContain("surface + \" medium reference PNG\"");
-    expect(browser).toContain("await referencePage.setViewportSize(entry.viewport)");
+    expect(browser).toContain('surface + " same-scope comparison"');
+    expect(browser).toContain('surface + " medium reference PNG"');
+    expect(browser).toContain(
+      "await referencePage.setViewportSize(entry.viewport)",
+    );
     const context = read("ui/src/WorkItemContext.tsx");
     expect(context).toContain("resolveContextArtifact(workItem.id,artifactId");
-    expect(context).not.toContain("artifact.repositoryPath===selectedDocumentPath");
+    expect(context).not.toContain(
+      "artifact.repositoryPath===selectedDocumentPath",
+    );
     expect(browser).not.toContain("huxPriorityCaptureIds");
     expect(
       [...ci.matchAll(/^\s*uses:\s*(\S+)\s*$/gm)].map((match) => match[1]),
-    ).toEqual(Array.from({ length: signedPhases.length + 4 },
-      () => "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"));
+    ).toEqual(
+      Array.from(
+        { length: signedPhases.length + 4 },
+        () =>
+          "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      ),
+    );
     expect(ci).toContain("name: Upload required certification evidence");
 
     expect(release).toContain("name: Release");
-    expect(release).toContain("scripts/verify-release.ts --mode release-commit");
+    expect(release).toContain(
+      "scripts/verify-release.ts --mode release-commit",
+    );
     expect(release).toContain("pontivus-order.tar.gz.sha256");
     expect(release).toContain("git tag -a");
     expect(release).toContain("/releases/");
     expect(release).toContain(".github/release-retries/**");
-    expect(release).toContain('mapfile -t retry_files');
+    expect(release).toContain("mapfile -t retry_files");
     expect(release).toContain('target_sha="$(tr -d');
-    expect(release).toContain('release_retry=false');
-    expect(release).toContain('release_retry=true');
-    expect(release).toContain('echo "TARGET_SHA=${target_sha}" >> "${GITHUB_ENV}"');
-    expect(release).toContain('echo "RELEASE_RETRY=${release_retry}" >> "${GITHUB_ENV}"');
+    expect(release).toContain("release_retry=false");
+    expect(release).toContain("release_retry=true");
+    expect(release).toContain(
+      'echo "TARGET_SHA=${target_sha}" >> "${GITHUB_ENV}"',
+    );
+    expect(release).toContain(
+      'echo "RELEASE_RETRY=${release_retry}" >> "${GITHUB_ENV}"',
+    );
     expect(release).toContain('"${RELEASE_RETRY}" != "true"');
     expect(release).toContain('test "$(git rev-parse HEAD)" = "${target_sha}"');
-    expect(release).toContain('git merge-base --is-ancestor "${target_sha}" refs/remotes/origin/master');
-    expect(release).not.toContain('test "$(git rev-parse refs/remotes/origin/master)" = "${TARGET_SHA}"');
-    expect(release).toContain('Accept: application/octet-stream');
+    expect(release).toContain(
+      'git merge-base --is-ancestor "${target_sha}" refs/remotes/origin/master',
+    );
+    expect(release).not.toContain(
+      'test "$(git rev-parse refs/remotes/origin/master)" = "${TARGET_SHA}"',
+    );
+    expect(release).toContain("Accept: application/octet-stream");
     expect(release).toContain('cmp -s "release/${asset}" "${existing_asset}"');
     // Release provisioning is raw git/curl; the only admitted action is the
     // pinned certification-evidence upload, and it must be exactly that one.
     expect(
       [...release.matchAll(/^\s*uses:\s*(\S+)\s*$/gm)].map((match) => match[1]),
-    ).toEqual(["actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"]);
+    ).toEqual([
+      "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+    ]);
 
     const browserHarness = read("tests/e2e-server.ts");
-    expect(browserHarness).toContain('providerID: "opencode", id: "glm-5.3-flash-free"');
+    expect(browserHarness).toContain(
+      'providerID: "opencode", id: "glm-5.3-flash-free"',
+    );
     expect(browserHarness).not.toContain('id: "gpt-5.6"');
-    expect(read("tests/browser.spec.ts")).not.toContain('page.route(\n    "**/api/runs/');
+    expect(read("tests/browser.spec.ts")).not.toContain(
+      'page.route(\n    "**/api/runs/',
+    );
 
     expect(read("scripts/verify-release.ts")).toContain(
       "ordinary work PRs must not change package.json.version",
     );
     expect(read("scripts/verify-release.ts")).toContain("spawnSync(");
-    expect(read("scripts/verify-release.ts")).toContain('["ls-remote", "--exit-code", "--tags", "origin"');
-    expect(read("scripts/verify-release.ts")).toContain("published versions cannot be replaced");
-    expect(read("scripts/verify-release.ts")).toContain("unpublished same-version release replacement");
+    expect(read("scripts/verify-release.ts")).toContain(
+      '["ls-remote", "--exit-code", "--tags", "origin"',
+    );
+    expect(read("scripts/verify-release.ts")).toContain(
+      "published versions cannot be replaced",
+    );
+    expect(read("scripts/verify-release.ts")).toContain(
+      "unpublished same-version release replacement",
+    );
     expect(read("scripts/package-release.ts")).toContain('"RELEASE.json"');
     expect(read("CHANGELOG.md")).toContain("## [Unreleased]");
   });
@@ -3192,5 +3763,43 @@ describe("public release delivery certification", () => {
       expect(suites.browser).toContain(required);
     }
   });
+});
 
+describe("case-local matched-control certification", () => {
+  it("dispatches matched controls without admitting the omnibus lifecycle scope", () => {
+    for (const id of [
+      "PV-CONTEXT",
+      "PV-METHODS",
+      "PV-CAPACITY",
+      "PV-QUALIFICATION",
+    ]) {
+      expect(scopeForCase(id), id).toBe("matched-control");
+    }
+    expect(evidenceScopeFields["matched-control"]).toEqual([
+      "candidate",
+      "readiness",
+      "setupExit",
+      "ignoredStillExists",
+      "matchedControl",
+    ]);
+    expect(caseEvidenceFields["PV-CONTEXT"]).toEqual(
+      evidenceScopeFields["matched-control"],
+    );
+    expect(caseEvidenceFields["PV-METHODS"]).toEqual(
+      evidenceScopeFields["matched-control"],
+    );
+    expect(caseEvidenceFields["PV-CAPACITY"]).toEqual(
+      evidenceScopeFields["matched-control"],
+    );
+    expect(caseEvidenceFields["PV-QUALIFICATION"]).toEqual(
+      evidenceScopeFields["matched-control"],
+    );
+    expect(qualificationVariants).toEqual(["S4", "S1", "A1"]);
+    const packaging = read("tests/packaged-candidate.ts");
+    expect(packaging).toContain("Candidate/control identity is carried");
+    expect(packaging).toContain(
+      "qualification candidate/control identity is inconsistent",
+    );
+    expect(packaging).toContain("rmSync(checkout,{recursive:true,force:true})");
+  });
 });

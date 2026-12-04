@@ -1,8 +1,4 @@
-import {
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -45,7 +41,8 @@ const addStageCompletionRationale = (binary: string): string => {
     source = source.replace(from, to);
     applied += 1;
   }
-  if (applied === 0) throw new Error("stage completion rationale fixture patch did not apply");
+  if (applied === 0)
+    throw new Error("stage completion rationale fixture patch did not apply");
   writeFileSync(binary, source);
   return binary;
 };
@@ -91,16 +88,30 @@ describe("daemon control plane", () => {
           itemUnchanged: JSON.stringify(coord.getWorkItem(observed, work)) === before,
           runsUnchanged: JSON.stringify(coord.listRuns(observed, work)) === beforeRuns }));
       } finally { reopened.close(); }
-    `) as { refusal: string; tokenCreated: boolean; finalCustody: string; itemUnchanged: boolean; runsUnchanged: boolean };
-    expect(output.refusal).toContain("approval closure does not match the signed package hash");
-    expect(output).toMatchObject({ tokenCreated: false, finalCustody: "DRAINED", itemUnchanged: true, runsUnchanged: true });
+    `) as {
+      refusal: string;
+      tokenCreated: boolean;
+      finalCustody: string;
+      itemUnchanged: boolean;
+      runsUnchanged: boolean;
+    };
+    expect(output.refusal).toContain(
+      "approval closure does not match the signed package hash",
+    );
+    expect(output).toMatchObject({
+      tokenCreated: false,
+      finalCustody: "DRAINED",
+      itemUnchanged: true,
+      runsUnchanged: true,
+    });
   });
 
   it("U2-P06-FOREGROUND-LOSS refuses same-boot restart before any recovery effect", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-foreground-loss-");
     ensureFixtureDist();
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const custody = await import("./src/shell/runtime.ts");
       custody.claimStateRootCustody(${JSON.stringify(state)});
       ${seedSignoffScript(repository, state)}
@@ -174,12 +185,24 @@ describe("daemon control plane", () => {
         if(child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");
         await child.exited;
       }
-    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
-      competingRefused:boolean;refusal:string;unchanged:boolean;retained:string;runCount:number;custody:string;
+    `,
+      providerEnvironment(createFakeOpenCode("fix"), state),
+    ) as {
+      competingRefused: boolean;
+      refusal: string;
+      unchanged: boolean;
+      retained: string;
+      runCount: number;
+      custody: string;
     };
     expect(output.competingRefused).toBe(true);
     expect(output.refusal).toContain("unproved same-boot owner");
-    expect(output).toMatchObject({unchanged:true,retained:"RUNNING",runCount:1,custody:"OWNED"});
+    expect(output).toMatchObject({
+      unchanged: true,
+      retained: "RUNNING",
+      runCount: 1,
+      custody: "OWNED",
+    });
   });
 
   it("U2-P06-SHUTDOWN-CUSTODY drains admitted HTTP operations before releasing state ownership", () => {
@@ -236,19 +259,31 @@ describe("daemon control plane", () => {
         await response.catch(() => undefined);
         await (stopping ?? daemon.stop());
       }
-    `) as { during: { stopped: boolean; custody: string; databaseOpen: boolean }; rejected: number; admittedStatus: number; databaseClosed: boolean; after: string };
+    `) as {
+      during: { stopped: boolean; custody: string; databaseOpen: boolean };
+      rejected: number;
+      admittedStatus: number;
+      databaseClosed: boolean;
+      after: string;
+    };
     expect(output).toEqual({
       during: { stopped: false, custody: "OWNED", databaseOpen: true },
-      rejected: 503, admittedStatus: 200, databaseClosed: true, after: "DRAINED",
+      rejected: 503,
+      admittedStatus: 200,
+      databaseClosed: true,
+      after: "DRAINED",
     });
   });
 
   it("blocks a stage completion that has no lifecycle output artifact", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-empty-stage-output-");
-    const binary = addStageCompletionRationale(createFakeOpenCode("stage-empty-output"));
+    const binary = addStageCompletionRationale(
+      createFakeOpenCode("stage-empty-output"),
+    );
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
 
@@ -290,7 +325,9 @@ describe("daemon control plane", () => {
             : ""),
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       runStatus: string;
       stage: string;
       completionCount: number;
@@ -301,16 +338,21 @@ describe("daemon control plane", () => {
       runStatus: "BLOCKED",
       stage: "R1",
       completionCount: 1,
-      failures: ["stage completion requires exactly one current output ArtifactRef; received 0"],
+      failures: [
+        "stage completion requires exactly one current output ArtifactRef; received 0",
+      ],
     });
   });
 
   it("preserves schema-outcome conformance after exact output binding passes", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-kind-invalid-r1-");
-    const binary = addStageCompletionRationale(createFakeOpenCode("stage-invalid-r1"));
+    const binary = addStageCompletionRationale(
+      createFakeOpenCode("stage-invalid-r1"),
+    );
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const fs = await import("node:fs");
       const path = await import("node:path");
       const sql = await import("./src/shell/sqlite.ts");
@@ -404,7 +446,9 @@ describe("daemon control plane", () => {
             : ""),
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       runStatus: string;
       stage: string;
       failures: string[];
@@ -420,9 +464,12 @@ describe("daemon control plane", () => {
   it("promotes only when completion binds the exact current lifecycle artifact", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-bound-r1-");
-    const binary = addStageCompletionRationale(createFakeOpenCode("stage-bound-r1"));
+    const binary = addStageCompletionRationale(
+      createFakeOpenCode("stage-bound-r1"),
+    );
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const fs = await import("node:fs");
       const path = await import("node:path");
       const sql = await import("./src/shell/sqlite.ts");
@@ -519,7 +566,9 @@ describe("daemon control plane", () => {
         expectedArtifact: artifact.id,
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       runStatus: string;
       stage: string;
       conformanceOutput: string[];
@@ -535,10 +584,11 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-signoff-recovery-");
 
-    const output = bunEval(seedSignoffScript(
-      repository,
-      state,
-      `
+    const output = bunEval(
+      seedSignoffScript(
+        repository,
+        state,
+        `
         const fsForRecovery = await import("node:fs");
         fsForRecovery.writeFileSync(
           repositoryRoot + "/docs/plan.md",
@@ -601,7 +651,8 @@ describe("daemon control plane", () => {
         database.close();
         process.exit(0);
       `,
-    )) as {
+      ),
+    ) as {
       error: string | null;
       classified: {
         status: number;
@@ -629,7 +680,10 @@ describe("daemon control plane", () => {
       sourceDiagnostic: null,
       staleAuthorityOwner: "PLAN",
     });
-    expect(output).toMatchObject({ stage: "AWAITING_SIGNOFF", status: "ACTIVE" });
+    expect(output).toMatchObject({
+      stage: "AWAITING_SIGNOFF",
+      status: "ACTIVE",
+    });
     expect(output.projectionUnchanged).toBe(true);
     expect(output.artifactCountUnchanged).toBe(true);
     expect(output.bytesUnchanged).toBe(true);
@@ -648,7 +702,9 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-source-precondition-");
 
-    const output = bunEval(seedSignoffScript(repository, state) + `
+    const output = bunEval(
+      seedSignoffScript(repository, state) +
+        `
       const fsForFailure = await import("node:fs");
       const server = await import("./src/daemon/server.ts");
       fsForFailure.rmSync((runtime.config.repositoryRoots[0] + "/docs/order/work-items"), { recursive: true, force: true });
@@ -672,9 +728,14 @@ describe("daemon control plane", () => {
         runCount: coord.listRuns(runtime, work).length,
       }));
       database.close();
-    `) as {
+    `,
+    ) as {
       verdict: unknown;
-      classification: { code: string; staleAuthorityOwner: string | null; sourceDiagnostic: unknown } | null;
+      classification: {
+        code: string;
+        staleAuthorityOwner: string | null;
+        sourceDiagnostic: unknown;
+      } | null;
       message: string;
       workItemUnchanged: boolean;
       runCount: number;
@@ -971,8 +1032,12 @@ describe("daemon control plane", () => {
     expect(output.promptHasCompletionBinding).toBe(true);
     expect(output.conformanceCount).toBe(1);
     expect(output.r3Rejected).toBe(true);
-    expect(readFileSync(join(repository, "docs", "plan.md"), "utf8")).toBe("plan after\n");
-    expect(readFileSync(join(repository, "docs", "r3.md"), "utf8")).toBe("r3 before\n");
+    expect(readFileSync(join(repository, "docs", "plan.md"), "utf8")).toBe(
+      "plan after\n",
+    );
+    expect(readFileSync(join(repository, "docs", "r3.md"), "utf8")).toBe(
+      "r3 before\n",
+    );
   });
 
   it("reconciles a pending deterministic-path proposal from repository facts on the next coordinator pass", () => {
@@ -1112,15 +1177,26 @@ describe("daemon control plane", () => {
       });
       try {
         const events = coord.listRunEvents(daemon.coordinator, run.id);
+        const adoptionRequests = events.filter((event) =>
+          event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"
+        );
         const disposition = events.find((event) =>
           event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
         );
+        const finalRun = coord.getRun(daemon.coordinator,run.id);
         console.log(JSON.stringify({
           startupRecovered: disposition !== undefined,
+          proposalEventId: proposal.id,
+          intentEventId: intent.id,
+          adoptionRequestCount: adoptionRequests.length,
+          adoptionRequestEventId: adoptionRequests[0]?.id ?? null,
+          adoptionRequestProposalEventId: adoptionRequests[0]?.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"
+            ? adoptionRequests[0].event.proposalEventId : null,
           disposition: disposition?.event ?? null,
           exactRefs: sql.loadArtifactsForWorkItem(daemon.database,workItem.id)
             .filter(artifact=>artifact.repositoryPath===proposalPath).map(artifact=>artifact.id),
-          runStatus:coord.getRun(daemon.coordinator,run.id).status,
+          runStatus:finalRun.status,
+          runClassification:finalRun.terminalClassification,
           content: await Bun.file(absoluteProposal).text(),
           stage: coord.getWorkItem(daemon.coordinator, workItem.id).stage,
           proposalPath,
@@ -1130,21 +1206,39 @@ describe("daemon control plane", () => {
       }
     `) as {
       startupRecovered: boolean;
-      disposition: { tag: string; disposition: string; adoptedArtifactRefId: string } | null;
-      exactRefs:string[];
-      runStatus:string;
+      proposalEventId: string;
+      intentEventId: string;
+      adoptionRequestCount: number;
+      adoptionRequestEventId: string | null;
+      adoptionRequestProposalEventId: string | null;
+      disposition: {
+        tag: string;
+        disposition: string;
+        proposalEventId: string;
+        adoptedArtifactRefId: string;
+      } | null;
+      exactRefs: string[];
+      runStatus: string;
+      runClassification: string | null;
       content: string;
       stage: string;
       proposalPath: string;
     };
 
     expect(output.startupRecovered).toBe(true);
+    expect(output.adoptionRequestCount).toBe(1);
+    expect(output.adoptionRequestEventId).toBe(output.intentEventId);
+    expect(output.adoptionRequestProposalEventId).toBe(output.proposalEventId);
     expect(output.disposition).toMatchObject({
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
       disposition: "ADOPTED",
+      proposalEventId: output.proposalEventId,
     });
-    expect(output.exactRefs).toEqual([output.disposition?.adoptedArtifactRefId]);
+    expect(output.exactRefs).toEqual([
+      output.disposition?.adoptedArtifactRefId,
+    ]);
     expect(output.runStatus).toBe("FAILED");
+    expect(output.runClassification).toBe("COORDINATOR_INTERRUPTED");
     expect(output.content).toBe("accepted\n");
     expect(output.proposalPath).toMatch(/\/research\.md$/);
     expect(output.stage).toBe("R1");

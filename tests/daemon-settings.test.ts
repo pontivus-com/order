@@ -19,7 +19,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-settings-affected-readiness-");
     const binary = createFakeOpenCode();
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -71,14 +72,18 @@ describe("daemon control plane", () => {
         executionRoots,
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       global: { ready: boolean; blockers: string[] };
       stageFailure: string | null;
       executionRoots: string[];
     };
 
     expect(output.global.ready).toBe(false);
-    expect(output.global.blockers).toContain("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
+    expect(output.global.blockers).toContain(
+      "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
+    );
     expect(output.stageFailure).toBeNull();
     expect(output.executionRoots).toEqual([readyRepository]);
   });
@@ -87,7 +92,8 @@ describe("daemon control plane", () => {
     const repository = createRepository("settings-independent-model");
     const state = tempDir("order-settings-independent-model-");
     const binary = createFakeOpenCode();
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -108,7 +114,9 @@ describe("daemon control plane", () => {
           roots: await settings.executionReadyRepositoryRoots(owner),
         }));
       } finally { database.close(); }
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       installation: { ready: boolean; blockers: string[] };
       roots: string[];
     };
@@ -118,10 +126,11 @@ describe("daemon control plane", () => {
   });
 
   it("keeps a structurally valid project visible and authorable when declared authority is unavailable", () => {
-    const repository=createRepository("structural-recovery");
-    const state=tempDir("order-structural-recovery-");
-    const binary=createFakeOpenCode();
-    const output=bunEval(`
+    const repository = createRepository("structural-recovery");
+    const state = tempDir("order-structural-recovery-");
+    const binary = createFakeOpenCode();
+    const output = bunEval(
+      `
       const cfg=await import("./src/shell/config.ts");
       const sql=await import("./src/shell/sqlite.ts");
       const rt=await import("./src/daemon/runtime.ts");
@@ -158,13 +167,28 @@ describe("daemon control plane", () => {
       fs.unlinkSync(root+"/docs");fs.renameSync(root+"/retained-docs",root+"/docs");
       console.log(JSON.stringify({observed,roots,projects:projects.map(p=>p.manifest.projectId),created,authorityFailure,global,recovered:recovered.projectId}));
       database.close();
-    `,providerEnvironment(binary,state)) as {observed:Array<{status:string;projectId:string}>;roots:string[];projects:string[];created:{id:string};authorityFailure:string;global:{blockers:string[]};recovered:string};
-    expect(output.observed[0]).toMatchObject({status:"READY",projectId:"structural-recovery"});
+    `,
+      providerEnvironment(binary, state),
+    ) as {
+      observed: Array<{ status: string; projectId: string }>;
+      roots: string[];
+      projects: string[];
+      created: { id: string };
+      authorityFailure: string;
+      global: { blockers: string[] };
+      recovered: string;
+    };
+    expect(output.observed[0]).toMatchObject({
+      status: "READY",
+      projectId: "structural-recovery",
+    });
     expect(output.roots).toEqual([repository]);
     expect(output.projects).toEqual(["structural-recovery"]);
     expect(output.created.id).toMatch(/^work_/);
     expect(output.authorityFailure).toContain("source is not selected");
-    expect(output.global.blockers).not.toContain("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
+    expect(output.global.blockers).not.toContain(
+      "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
+    );
     expect(output.recovered).toBe("structural-recovery");
   });
 
@@ -173,7 +197,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-settings-connect-");
     const binary = createFakeOpenCode();
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -222,7 +247,9 @@ describe("daemon control plane", () => {
       }));
       await (await import("./src/daemon/coordinator.ts")).stopCoordinatorScheduler(owner.current);
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       runtimeReplaced: boolean;
       oldSchedulerStopped: boolean;
       oldSchedulerArmed: boolean;
@@ -271,10 +298,22 @@ describe("daemon control plane", () => {
       console.log(JSON.stringify({failure,rearm,sameOwner:owner.current===runtime,stopped:runtime.schedulerStopped,
         retained:runtime.executionDrives.size,unchanged:cfg.readOrderConfigState(runtime.stateRoot).sha256===before.sha256}));
       database.close();
-    `) as { failure: string | null; rearm: string | null; sameOwner: boolean; stopped: boolean; retained: number; unchanged: boolean };
+    `) as {
+      failure: string | null;
+      rearm: string | null;
+      sameOwner: boolean;
+      stopped: boolean;
+      retained: number;
+      unchanged: boolean;
+    };
     expect(output.failure).toContain("unproved effect");
     expect(output.rearm).toContain("custody remains unproved");
-    expect(output).toMatchObject({sameOwner:true,stopped:true,retained:1,unchanged:true});
+    expect(output).toMatchObject({
+      sameOwner: true,
+      stopped: true,
+      retained: 1,
+      unchanged: true,
+    });
   });
 
   it("retains disconnected repository history while removing it from productive work projection", () => {
@@ -282,7 +321,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-settings-disconnect-");
     const binary = createFakeOpenCode();
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -320,7 +360,9 @@ describe("daemon control plane", () => {
       }));
       await coord.stopCoordinatorScheduler(owner.current);
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       createdId: string;
       visible: string[];
       stored: string[];
@@ -335,7 +377,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-settings-blocked-");
     const binary = createFakeOpenCode();
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -368,7 +411,9 @@ describe("daemon control plane", () => {
       const after = cfg.readOrderConfigState(${JSON.stringify(state)});
       console.log(JSON.stringify({ failure, same: JSON.stringify(before) === JSON.stringify(after) }));
       database.close();
-    `, providerEnvironment(binary, state)) as { failure: string | null; same: boolean };
+    `,
+      providerEnvironment(binary, state),
+    ) as { failure: string | null; same: boolean };
 
     expect(output.failure).toContain("coordinator work is being admitted");
     expect(output.same).toBe(true);
@@ -440,14 +485,20 @@ describe("daemon control plane", () => {
       oldSchedulerStopped: boolean;
       candidateSchedulerArmed: boolean;
       mutationActive: boolean;
-      connected: Array<{ repositoryRoot: string; status: string; attention: string[] }>;
+      connected: Array<{
+        repositoryRoot: string;
+        status: string;
+        attention: string[];
+      }>;
     };
 
     // SD-04D: a missing provider or future WorkItem-specific authority does not
     // undo valid connected setup; readiness reports the productive blocker.
     expect(output.failure).toBeNull();
     expect(output.readiness?.ready).toBe(false);
-    expect(output.readiness?.blockers).toContain("OPENCODE_ACCOUNT_OBSERVATION_FAILED");
+    expect(output.readiness?.blockers).toContain(
+      "OPENCODE_ACCOUNT_OBSERVATION_FAILED",
+    );
     expect(output.readiness?.blockers ?? []).not.toContain(
       "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
     );
@@ -457,18 +508,21 @@ describe("daemon control plane", () => {
     expect(output.oldSchedulerStopped).toBe(true);
     expect(output.candidateSchedulerArmed).toBe(true);
     expect(output.mutationActive).toBe(false);
-    expect(output.connected).toEqual([{
-      repositoryRoot: repository,
-      status: "READY",
-      attention: [],
-    }]);
+    expect(output.connected).toEqual([
+      {
+        repositoryRoot: repository,
+        status: "READY",
+        attention: [],
+      },
+    ]);
   });
 
   it("rejects unavailable model changes without mutating canonical config", () => {
     const state = tempDir("order-settings-model-preflight-");
     const binary = createFakeOpenCode();
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -501,7 +555,9 @@ describe("daemon control plane", () => {
         sameRuntime: owner.current === runtime,
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       failure: string | null;
       same: boolean;
       sameRuntime: boolean;
@@ -517,7 +573,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-settings-account-blocker-");
     const binary = createFakeOpenCode();
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -582,20 +639,26 @@ describe("daemon control plane", () => {
         same: JSON.stringify(before) === JSON.stringify(after),
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       mutationFailure: string | null;
       loginFailure: string | null;
       same: boolean;
     };
 
-    expect(output.mutationFailure).toContain("OpenCode account control is active");
+    expect(output.mutationFailure).toContain(
+      "OpenCode account control is active",
+    );
     expect(output.loginFailure).toContain("OpenCode login is active");
     expect(output.same).toBe(true);
   });
 
   it("blocks Settings activation while a Run is active", () => {
     const repository = createRepository("settings-active-run");
-    const candidateRepository = createRepository("settings-active-run-candidate");
+    const candidateRepository = createRepository(
+      "settings-active-run-candidate",
+    );
     const state = tempDir("order-settings-active-run-");
 
     const output = bunEval(`
@@ -835,9 +898,15 @@ describe("daemon control plane", () => {
 
     expect(String(output.stale)).toContain("manifest changed");
     expect(String(output.conflict)).toContain("conflicting bytes");
-    expect(String(output.execution)).toContain("repository signed work is active");
-    expect(String(output.acceptance)).toContain("repository signed work is active");
-    expect(String(output.acceptanceDisconnect)).toContain("repository disconnect is blocked by signed work");
+    expect(String(output.execution)).toContain(
+      "repository signed work is active",
+    );
+    expect(String(output.acceptance)).toContain(
+      "repository signed work is active",
+    );
+    expect(String(output.acceptanceDisconnect)).toContain(
+      "repository disconnect is blocked by signed work",
+    );
     expect(output.configUnchanged).toBe(true);
     expect(output.acceptanceTargetExists).toBe(false);
     expect(String(output.activeRun)).toContain("active Run");
@@ -854,7 +923,8 @@ describe("settings model-selection persistence (D06.1)", () => {
     const state = tempDir("order-settings-model-selection-");
     const binary = createFakeOpenCode();
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const store = await import("./src/shell/agent-instructions-config.ts");
       const server = await import("./src/daemon/server.ts");
@@ -913,7 +983,9 @@ describe("settings model-selection persistence (D06.1)", () => {
         changedSkillId,
         changedAssignmentKey,
       }));
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       beforeSha: string;
       savedSha: string | null;
       savedModel: { providerID: string; id: string } | null;
@@ -930,12 +1002,18 @@ describe("settings model-selection persistence (D06.1)", () => {
     expect(output.savedSha).not.toBeNull();
     expect(output.savedSha).not.toBe(output.beforeSha);
     expect(output.savedSha).toBe(output.afterSaveSha);
-    expect(output.savedModel).toEqual({ providerID: "opencode", id: "assignment-only-model" });
+    expect(output.savedModel).toEqual({
+      providerID: "opencode",
+      id: "assignment-only-model",
+    });
     expect(output.afterSaveHasInventory).toBe("12/13/22");
     expect(output.stale).toBeNull();
     expect(output.afterStaleSha).toBe(output.afterSaveSha);
     expect(output.bufferPreserved).toBe(true);
-    expect(output.conflict).toMatchObject({ status: 409, code: "CURRENT_STATE_CONFLICT" });
+    expect(output.conflict).toMatchObject({
+      status: 409,
+      code: "CURRENT_STATE_CONFLICT",
+    });
     expect(output.changedSkillId).toContain("fixed");
     expect(output.changedAssignmentKey).toContain("fixed");
   });
@@ -947,7 +1025,8 @@ describe("conditional selector lifecycle under model selection (D06.1/D06.4)", (
     const state = tempDir("order-settings-model-selectors-");
     const binary = createFakeOpenCode();
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const core = await import("./src/core/agent-instructions.ts");
       const settings = await import("./src/daemon/settings.ts");
@@ -1001,7 +1080,9 @@ describe("conditional selector lifecycle under model selection (D06.1/D06.4)", (
         modelOnlyEdit, unknownProject, unknownConcern,
         retainedAfterDisconnect, newSelectorAfterDisconnect,
       }));
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       modelOnlyEdit: string | null;
       unknownProject: string | null;
       unknownConcern: string | null;
@@ -1010,9 +1091,15 @@ describe("conditional selector lifecycle under model selection (D06.1/D06.4)", (
     };
 
     expect(output.modelOnlyEdit).toBeNull();
-    expect(output.unknownProject).toContain("conditional instruction selector requires a configured READY project");
-    expect(output.unknownConcern).toContain("conditional instruction selector requires an exact manifest concern");
+    expect(output.unknownProject).toContain(
+      "conditional instruction selector requires a configured READY project",
+    );
+    expect(output.unknownConcern).toContain(
+      "conditional instruction selector requires an exact manifest concern",
+    );
     expect(output.retainedAfterDisconnect).toBeNull();
-    expect(output.newSelectorAfterDisconnect).toContain("conditional instruction selector requires a configured READY project");
+    expect(output.newSelectorAfterDisconnect).toContain(
+      "conditional instruction selector requires a configured READY project",
+    );
   });
 });

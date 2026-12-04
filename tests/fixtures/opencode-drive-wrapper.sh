@@ -45,12 +45,14 @@ if [[ "${1:-}" == "serve" ]]; then
       settings: { apiKey: "order-sd20-simulation" },
       models: {
         "order-sim-model": {
+          modelID: "order-sim-model",
           name: "Order SD20 Simulated Model",
           capabilities: { tools: true, input: ["text"], output: ["text"] },
           cost: { input: 0, output: 0 },
           limit: { context: 4000000, output: 1000000 }
         },
         "order-sim-model-alt": {
+          modelID: "order-sim-model-alt",
           name: "Order SD20 Alternate Simulated Model",
           capabilities: { tools: true, input: ["text"], output: ["text"] },
           cost: { input: 0, output: 0 },
@@ -69,7 +71,10 @@ if [[ "${1:-}" == "serve" ]]; then
   # Account and model-catalog control processes must never attach to the
   # productive scenario or consume its exchanges.
   if [[ -z "${OPENCODE_CONFIG_DIR:-}" ]]; then
-    unset OPENCODE_DRIVE
+    # OpenCode 2.4.4's simulation service graph intentionally has no
+    # provider catalog. Account control must use the configured provider
+    # graph so model availability remains an actual admission check.
+    unset OPENCODE_SIMULATE OPENCODE_DRIVE
     printf '%s\n' "$PWD" >> "${root}/account-control-workspaces"
     if [[ -f "${root}/account-control-failure" ]]; then
       echo "Certification: isolated account-control startup fault" >&2

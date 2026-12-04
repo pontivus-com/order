@@ -1,9 +1,4 @@
-import {
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -62,7 +57,8 @@ const addStageCompletionRationale = (binary: string): string => {
     source = source.replace(from, to);
     applied += 1;
   }
-  if (applied === 0) throw new Error("stage completion rationale fixture patch did not apply");
+  if (applied === 0)
+    throw new Error("stage completion rationale fixture patch did not apply");
   writeFileSync(binary, source);
   return binary;
 };
@@ -234,7 +230,12 @@ describe("daemon control plane", () => {
       wrongApproval: boolean;
       wrongBinding: boolean;
       unchanged: boolean;
-      prepared: { version: number; model: unknown; modelOrigin: string; admittedModel: unknown };
+      prepared: {
+        version: number;
+        model: unknown;
+        modelOrigin: string;
+        admittedModel: unknown;
+      };
       submission: Record<string, unknown>;
       preparedSha: string;
       request: string;
@@ -265,17 +266,32 @@ describe("daemon control plane", () => {
     expect(output.wrongBinding).toBe(true);
     expect(output.unchanged).toBe(true);
     const model = { providerID: "opencode", id: "glm-5.3-flash-free" };
-    expect(output.prepared).toMatchObject({ version: 2, model, modelOrigin: "ASSIGNMENT", admittedModel: model });
-    expect(output.submission).toMatchObject({ version: 2, status: "CONFIRMED", preparedSha256: output.preparedSha });
+    expect(output.prepared).toMatchObject({
+      version: 2,
+      model,
+      modelOrigin: "ASSIGNMENT",
+      admittedModel: model,
+    });
+    expect(output.submission).toMatchObject({
+      version: 2,
+      status: "CONFIRMED",
+      preparedSha256: output.preparedSha,
+    });
     expect(output.submission).not.toHaveProperty("model");
     expect(output.submission).not.toHaveProperty("modelOrigin");
     expect(output.request).toBe(output.productiveText);
     expect(output.request).toContain("Exact productive request");
-    expect(output.request).toContain("STAGE_COMPLETED each require exactly one non-blank AGENT_MESSAGE_FINAL");
+    expect(output.request).toContain(
+      "STAGE_COMPLETED each require exactly one non-blank AGENT_MESSAGE_FINAL",
+    );
     expect(output.confirmedPaths).toEqual([
-      ...["request.txt","prepared.json","submitted.json"].map(path=>"provider/"+output.promptId+"/"+path),
-      ...["request.txt","prepared.json","submitted.json"].map(path=>"provider/"+output.repairId+"/"+path),
-      "provider/"+output.promptId+"/diagnostic.json",
+      ...["request.txt", "prepared.json", "submitted.json"].map(
+        (path) => "provider/" + output.promptId + "/" + path,
+      ),
+      ...["request.txt", "prepared.json", "submitted.json"].map(
+        (path) => "provider/" + output.repairId + "/" + path,
+      ),
+      "provider/" + output.promptId + "/diagnostic.json",
     ]);
     expect(output.unconfirmedRepair).toBe(true);
     expect(output.wrongRequestRejected).toBe(true);
@@ -286,7 +302,10 @@ describe("daemon control plane", () => {
     expect(output.duplicateSelection).toBe(false);
     expect(output.repairLinked).toBe(true);
     expect(output.noProof).toBe(true);
-    const prior = {model:{...model,id:"prior-model"},origin:"LEGACY_PROVEN"};
+    const prior = {
+      model: { ...model, id: "prior-model" },
+      origin: "LEGACY_PROVEN",
+    };
     expect(output.legacySelection).toEqual(prior);
     expect(output.persistedLegacy).toEqual(prior);
     expect(output.conflictRejected).toBe(true);
@@ -296,7 +315,8 @@ describe("daemon control plane", () => {
   it("U2-P08-RETAINED-BINDING-LEGACY-ROLE", () => {
     const repository = createRepository();
     const state = tempDir("order-legacy-role-binding-");
-    const output = bunEval(`
+    const output = bunEval(
+      `
       ${seedSignoffScript(repository, state)}
       const exec = await import("./src/daemon/execution.ts");
       const instructions = await import("./src/core/agent-instructions.ts");
@@ -371,22 +391,52 @@ describe("daemon control plane", () => {
         models:readiness.retainedChains.filter(value=>value.executionTaskId===task.id&&value.selectedModel!==null)
           .map(value=>({role:value.role,qa:value.qa,model:value.selectedModel,origin:value.origin}))}));
       database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"),state)) as {
-      unprovedRefused:boolean; rollbackUnchanged:boolean; foreignApprovalRefused:boolean; rootUnchanged:boolean;
-      builderSelection:unknown; reviewerSelection:unknown; retrySelection:unknown;
-      defaultModel:unknown; originalModel:unknown; models:unknown[];
+    `,
+      providerEnvironment(createFakeOpenCode("fix"), state),
+    ) as {
+      unprovedRefused: boolean;
+      rollbackUnchanged: boolean;
+      foreignApprovalRefused: boolean;
+      rootUnchanged: boolean;
+      builderSelection: unknown;
+      reviewerSelection: unknown;
+      retrySelection: unknown;
+      defaultModel: unknown;
+      originalModel: unknown;
+      models: unknown[];
     };
     expect(output.unprovedRefused).toBe(true);
     expect(output.rollbackUnchanged).toBe(true);
     expect(output.foreignApprovalRefused).toBe(true);
     expect(output.rootUnchanged).toBe(true);
-    expect(output.builderSelection).toEqual({model:output.originalModel,origin:"LEGACY_PROVEN"});
-    expect(output.reviewerSelection).toEqual({model:output.defaultModel,origin:"LEGACY_DEFAULT"});
-    expect(output.retrySelection).toEqual({model:output.defaultModel,origin:"LEGACY_PROVEN"});
-    expect(output.models).toEqual(expect.arrayContaining([
-      {role:"BUILDER",qa:false,model:output.originalModel,origin:"LEGACY_PROVEN"},
-      {role:"REVIEWER",qa:false,model:output.defaultModel,origin:"LEGACY_PROVEN"},
-    ]));
+    expect(output.builderSelection).toEqual({
+      model: output.originalModel,
+      origin: "LEGACY_PROVEN",
+    });
+    expect(output.reviewerSelection).toEqual({
+      model: output.defaultModel,
+      origin: "LEGACY_DEFAULT",
+    });
+    expect(output.retrySelection).toEqual({
+      model: output.defaultModel,
+      origin: "LEGACY_PROVEN",
+    });
+    expect(output.models).toEqual(
+      expect.arrayContaining([
+        {
+          role: "BUILDER",
+          qa: false,
+          model: output.originalModel,
+          origin: "LEGACY_PROVEN",
+        },
+        {
+          role: "REVIEWER",
+          qa: false,
+          model: output.defaultModel,
+          origin: "LEGACY_PROVEN",
+        },
+      ]),
+    );
   });
 
   it("projects retained model readiness by explicit STAGE continuation, not null task identity", () => {
@@ -459,25 +509,47 @@ describe("daemon control plane", () => {
       unchanged: boolean;
       changedRefused: boolean;
       corruptUnchanged: boolean;
-      chains: readonly { rootRunId: string; status: string; selectedModel: { id: string } }[];
+      chains: readonly {
+        rootRunId: string;
+        status: string;
+        selectedModel: { id: string };
+      }[];
     };
     expect(output.unchanged).toBe(true);
     expect(output.changedRefused).toBe(true);
     expect(output.corruptUnchanged).toBe(true);
     expect(output.chains).toHaveLength(2);
-    expect(output.chains).toEqual(expect.arrayContaining([
-      expect.objectContaining({rootRunId:output.continued,status:"CANCELLED",
-        selectedModel:expect.objectContaining({id:"glm-5.3-flash-free"})}),
-      expect.objectContaining({rootRunId:output.independent,status:"RUNNING",
-        selectedModel:expect.objectContaining({id:"different-model"})}),
-    ]));
+    expect(output.chains).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rootRunId: output.continued,
+          status: "CANCELLED",
+          selectedModel: expect.objectContaining({ id: "glm-5.3-flash-free" }),
+        }),
+        expect.objectContaining({
+          rootRunId: output.independent,
+          status: "RUNNING",
+          selectedModel: expect.objectContaining({ id: "different-model" }),
+        }),
+      ]),
+    );
   });
 
-  const recoverGovernanceIntent = (boundary: "before-stage" | "before-publish" | "after-publish" | "conflict" | "shared-transaction" | "provider-unready") => {
+  const recoverGovernanceIntent = (
+    boundary:
+      | "before-stage"
+      | "before-publish"
+      | "after-publish"
+      | "conflict"
+      | "shared-transaction"
+      | "provider-unready",
+  ) => {
     const repository = createRepository();
     writeFileSync(join(repository, "docs", "product.md"), "# product\n");
-    writeFileSync(join(repository, "pontivus-order.toml"),
-      fixtureManifest.replace("p2 = []", 'p2 = ["docs/product.md"]'));
+    writeFileSync(
+      join(repository, "pontivus-order.toml"),
+      fixtureManifest.replace("p2 = []", 'p2 = ["docs/product.md"]'),
+    );
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-intent-recovery-");
@@ -614,27 +686,62 @@ describe("daemon control plane", () => {
         await sql.closeOrderDatabase(stateRoot,database);
       }
     `) as {
-      initialBytes:string; initialInode:number; initialStaging:boolean; settledInode:number; finalInode:number;
-      tick:{result:string;executionTaskId:null;runId:null}|null; runCount:number;
-      failureObservation:{refused:boolean;latched:boolean;schedulerStopped:boolean;eventsUnchanged:boolean;
-        artifactsUnchanged:boolean;workUnchanged:boolean;runStatus:string;bytes:string;staging:boolean};
-      intentCount:number;dispositionCount:number;adopted:string;artifactMatches:boolean;
-      finalBytes:string;finalStatus:string;finalClassification:string;staging:boolean;repeatedUnchanged:boolean;
+      initialBytes: string;
+      initialInode: number;
+      initialStaging: boolean;
+      settledInode: number;
+      finalInode: number;
+      tick: { result: string; executionTaskId: null; runId: null } | null;
+      runCount: number;
+      failureObservation: {
+        refused: boolean;
+        latched: boolean;
+        schedulerStopped: boolean;
+        eventsUnchanged: boolean;
+        artifactsUnchanged: boolean;
+        workUnchanged: boolean;
+        runStatus: string;
+        bytes: string;
+        staging: boolean;
+      };
+      intentCount: number;
+      dispositionCount: number;
+      adopted: string;
+      artifactMatches: boolean;
+      finalBytes: string;
+      finalStatus: string;
+      finalClassification: string;
+      staging: boolean;
+      repeatedUnchanged: boolean;
     };
   };
 
-  const expectRecoveredGovernanceIntent = (output: ReturnType<typeof recoverGovernanceIntent>) => {
+  const expectRecoveredGovernanceIntent = (
+    output: ReturnType<typeof recoverGovernanceIntent>,
+  ) => {
     expect(output).toMatchObject({
-      intentCount:1,dispositionCount:1,adopted:"ADOPTED",artifactMatches:true,
-      finalBytes:"# product adopted\n",finalStatus:"FAILED",finalClassification:"COORDINATOR_INTERRUPTED",
-      staging:false,repeatedUnchanged:true,
+      intentCount: 1,
+      dispositionCount: 1,
+      adopted: "ADOPTED",
+      artifactMatches: true,
+      finalBytes: "# product adopted\n",
+      finalStatus: "FAILED",
+      finalClassification: "COORDINATOR_INTERRUPTED",
+      staging: false,
+      repeatedUnchanged: true,
     });
   };
 
   it("U2-P03-INTENT-BEFORE-STAGE", () => {
     const output = recoverGovernanceIntent("before-stage");
     expect(output.initialBytes).toBe("# product\n");
-    expect(output.failureObservation).toMatchObject({refused:false,latched:false,runStatus:"FAILED",bytes:"# product adopted\n",staging:false});
+    expect(output.failureObservation).toMatchObject({
+      refused: false,
+      latched: false,
+      runStatus: "FAILED",
+      bytes: "# product adopted\n",
+      staging: false,
+    });
     expectRecoveredGovernanceIntent(output);
   });
 
@@ -642,15 +749,31 @@ describe("daemon control plane", () => {
     const output = recoverGovernanceIntent("before-publish");
     expect(output.initialBytes).toBe("# product\n");
     expect(output.initialStaging).toBe(true);
-    expect(output.failureObservation).toMatchObject({refused:false,latched:false,runStatus:"FAILED",staging:false});
+    expect(output.failureObservation).toMatchObject({
+      refused: false,
+      latched: false,
+      runStatus: "FAILED",
+      staging: false,
+    });
     expectRecoveredGovernanceIntent(output);
   });
 
   it("U2-P03-INTENT-PROVIDER-UNREADY", () => {
     const output = recoverGovernanceIntent("provider-unready");
-    expect(output.failureObservation).toMatchObject({refused:false,latched:false,runStatus:"RUNNING",
-      eventsUnchanged:true,artifactsUnchanged:true,workUnchanged:true,bytes:"unrelated external bytes\n"});
-    expect(output.tick).toEqual({result:"NO_WORK",executionTaskId:null,runId:null});
+    expect(output.failureObservation).toMatchObject({
+      refused: false,
+      latched: false,
+      runStatus: "RUNNING",
+      eventsUnchanged: true,
+      artifactsUnchanged: true,
+      workUnchanged: true,
+      bytes: "unrelated external bytes\n",
+    });
+    expect(output.tick).toEqual({
+      result: "NO_WORK",
+      executionTaskId: null,
+      runId: null,
+    });
     expect(output.runCount).toBe(1);
     expectRecoveredGovernanceIntent(output);
   });
@@ -659,16 +782,27 @@ describe("daemon control plane", () => {
     const output = recoverGovernanceIntent("after-publish");
     expect(output.initialBytes).toBe("# product adopted\n");
     expect(output.initialInode).toBe(output.finalInode);
-    expect(output.failureObservation).toMatchObject({refused:false,latched:false,runStatus:"FAILED",staging:false});
+    expect(output.failureObservation).toMatchObject({
+      refused: false,
+      latched: false,
+      runStatus: "FAILED",
+      staging: false,
+    });
     expectRecoveredGovernanceIntent(output);
   });
 
   it("U2-P03-INTENT-CONFLICT", () => {
     const output = recoverGovernanceIntent("conflict");
     expect(output.failureObservation).toEqual({
-      refused:false,latched:false,schedulerStopped:false,eventsUnchanged:true,
-      artifactsUnchanged:true,workUnchanged:true,runStatus:"RUNNING",
-      bytes:"unrelated external bytes\n",staging:false,
+      refused: false,
+      latched: false,
+      schedulerStopped: false,
+      eventsUnchanged: true,
+      artifactsUnchanged: true,
+      workUnchanged: true,
+      runStatus: "RUNNING",
+      bytes: "unrelated external bytes\n",
+      staging: false,
     });
     expectRecoveredGovernanceIntent(output);
   });
@@ -678,9 +812,15 @@ describe("daemon control plane", () => {
     // rollback. This is not a simulation of uncertain COMMIT or corruption.
     const output = recoverGovernanceIntent("shared-transaction");
     expect(output.failureObservation).toEqual({
-      refused:false,latched:false,schedulerStopped:false,eventsUnchanged:true,
-      artifactsUnchanged:true,workUnchanged:true,runStatus:"RUNNING",
-      bytes:"# product adopted\n",staging:false,
+      refused: false,
+      latched: false,
+      schedulerStopped: false,
+      eventsUnchanged: true,
+      artifactsUnchanged: true,
+      workUnchanged: true,
+      runStatus: "RUNNING",
+      bytes: "# product adopted\n",
+      staging: false,
     });
     expect(output.settledInode).toBe(output.finalInode);
     expectRecoveredGovernanceIntent(output);
@@ -689,10 +829,17 @@ describe("daemon control plane", () => {
   const competeForGovernanceTarget = (boundary: "live" | "durable") => {
     const repository = createRepository();
     writeFileSync(join(repository, "docs", "product.md"), "# product\n");
-    writeFileSync(join(repository, "docs", "independent.md"), "# independent\n");
-    writeFileSync(join(repository, "pontivus-order.toml"), fixtureManifest.replace(
-      "p2 = []", 'p2 = ["docs/product.md", "docs/independent.md"]',
-    ));
+    writeFileSync(
+      join(repository, "docs", "independent.md"),
+      "# independent\n",
+    );
+    writeFileSync(
+      join(repository, "pontivus-order.toml"),
+      fixtureManifest.replace(
+        "p2 = []",
+        'p2 = ["docs/product.md", "docs/independent.md"]',
+      ),
+    );
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-competing-proposals-");
@@ -766,24 +913,52 @@ describe("daemon control plane", () => {
           claimsReleased:runtime.repositoryPathMutations.size===0 && runtime.operatorMutations.size===0,
         }));
       } finally { database.close(); }
-    `) as {refusal:string|null;firstResult:string;otherResult:string;firstIntents:number;firstDispositions:number;
-      otherIntents:number;otherDispositions:number;competitorUnchanged:boolean;product:string;independent:string;claimsReleased:boolean};
+    `) as {
+      refusal: string | null;
+      firstResult: string;
+      otherResult: string;
+      firstIntents: number;
+      firstDispositions: number;
+      otherIntents: number;
+      otherDispositions: number;
+      competitorUnchanged: boolean;
+      product: string;
+      independent: string;
+      claimsReleased: boolean;
+    };
   };
 
-  const expectCompetingTargetRefused = (output: ReturnType<typeof competeForGovernanceTarget>, refusal: string) => {
+  const expectCompetingTargetRefused = (
+    output: ReturnType<typeof competeForGovernanceTarget>,
+    refusal: string,
+  ) => {
     expect(output).toEqual({
-      refusal,firstResult:"fulfilled",otherResult:"fulfilled",
-      firstIntents:1,firstDispositions:1,otherIntents:1,otherDispositions:1,competitorUnchanged:true,
-      product:"# first owner\n",independent:"# independent owner\n",claimsReleased:true,
+      refusal,
+      firstResult: "fulfilled",
+      otherResult: "fulfilled",
+      firstIntents: 1,
+      firstDispositions: 1,
+      otherIntents: 1,
+      otherDispositions: 1,
+      competitorUnchanged: true,
+      product: "# first owner\n",
+      independent: "# independent owner\n",
+      claimsReleased: true,
     });
   };
 
   it("U2-P03-INTENT-COMPETING-LIVE", () => {
-    expectCompetingTargetRefused(competeForGovernanceTarget("live"),"REPOSITORY_MUTATION_IN_PROGRESS");
+    expectCompetingTargetRefused(
+      competeForGovernanceTarget("live"),
+      "REPOSITORY_MUTATION_IN_PROGRESS",
+    );
   });
 
   it("U2-P03-INTENT-COMPETING-DURABLE", () => {
-    expectCompetingTargetRefused(competeForGovernanceTarget("durable"),"REPOSITORY_ADOPTION_INTENT_IN_PROGRESS");
+    expectCompetingTargetRefused(
+      competeForGovernanceTarget("durable"),
+      "REPOSITORY_ADOPTION_INTENT_IN_PROGRESS",
+    );
   });
 
   it("U2-P03-INTENT-PARTIAL-STAGE", () => {
@@ -822,8 +997,27 @@ describe("daemon control plane", () => {
       const repeated = await repo.adoptProposalPatch(root,target,base,patch,intent);
       const legacy = await refused({id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:intent.event.proposalEventId}});
       console.log(JSON.stringify({wrongHash,wrongMode,foreignStage,unchanged,settled,repeated,expected:verified.postimageSha256,bytes:fs.readFileSync(absolute,"utf8"),staging:fs.existsSync(temporary),legacy}));
-    `) as {wrongHash:boolean;wrongMode:boolean;foreignStage:boolean;unchanged:boolean;settled:string;repeated:string;expected:string;bytes:string;staging:boolean;legacy:boolean};
-    expect(output).toMatchObject({wrongHash:true,wrongMode:true,foreignStage:true,unchanged:true,legacy:true,staging:false,bytes:"# admitted postimage\n"});
+    `) as {
+      wrongHash: boolean;
+      wrongMode: boolean;
+      foreignStage: boolean;
+      unchanged: boolean;
+      settled: string;
+      repeated: string;
+      expected: string;
+      bytes: string;
+      staging: boolean;
+      legacy: boolean;
+    };
+    expect(output).toMatchObject({
+      wrongHash: true,
+      wrongMode: true,
+      foreignStage: true,
+      unchanged: true,
+      legacy: true,
+      staging: false,
+      bytes: "# admitted postimage\n",
+    });
     expect(output.settled).toBe(output.expected);
     expect(output.repeated).toBe(output.expected);
   });
@@ -876,7 +1070,9 @@ describe("daemon control plane", () => {
     expect(output.paths).toEqual(expectedPaths);
     expect(output.modes).toEqual(expectedPaths.map(() => "100644"));
     expect(output.objectIds).toHaveLength(expectedPaths.length);
-    expect(output.objectIds.every(objectId => /^[0-9a-f]{40,64}$/.test(objectId))).toBe(true);
+    expect(
+      output.objectIds.every((objectId) => /^[0-9a-f]{40,64}$/.test(objectId)),
+    ).toBe(true);
     expect(output.frozen).toBe(true);
     expect(output.committedTarget).toBe("original\n");
     expect(output.regular).toBe(true);
@@ -885,18 +1081,15 @@ describe("daemon control plane", () => {
 
   it("resolves manifest precedence and P1 governance before STAGE provider use", () => {
     const repository = createRepository();
-    writeFileSync(join(repository, "docs", "principles.md"), "# project principles\n");
+    writeFileSync(
+      join(repository, "docs", "principles.md"),
+      "# project principles\n",
+    );
     writeFileSync(join(repository, "docs", "product-a.md"), "# product A\n");
     writeFileSync(join(repository, "docs", "product-b.md"), "# product B\n");
     const manifest = fixtureManifest
-      .replace(
-        'p1 = ["AGENTS.md"]',
-        'p1 = ["AGENTS.md", "docs/principles.md"]',
-      )
-      .replace(
-        "p2 = []",
-        'p2 = ["docs/product-a.md", "docs/product-b.md"]',
-      )
+      .replace('p1 = ["AGENTS.md"]', 'p1 = ["AGENTS.md", "docs/principles.md"]')
+      .replace("p2 = []", 'p2 = ["docs/product-a.md", "docs/product-b.md"]')
       .replace(
         "[refs]\n",
         [
@@ -1053,9 +1246,18 @@ describe("daemon control plane", () => {
   it("binds current-v2 and historical schema pins to their exact lifecycle authority refs", () => {
     const resolve = (schema: "change-v1" | "change-v2") => {
       const repository = createRepository("fixture");
-      writeFileSync(join(repository, "docs", "work-lifecycle.md"), "# work lifecycle\n");
-      writeFileSync(join(repository, "docs", "lifecycle-context-current.md"), "# current lifecycle context\n");
-      writeFileSync(join(repository, "docs", "lifecycle-context-v1.md"), "# retained lifecycle context v1\n");
+      writeFileSync(
+        join(repository, "docs", "work-lifecycle.md"),
+        "# work lifecycle\n",
+      );
+      writeFileSync(
+        join(repository, "docs", "lifecycle-context-current.md"),
+        "# current lifecycle context\n",
+      );
+      writeFileSync(
+        join(repository, "docs", "lifecycle-context-v1.md"),
+        "# retained lifecycle context v1\n",
+      );
       const manifestPath = join(repository, "pontivus-order.toml");
       const manifest = readFileSync(manifestPath, "utf8")
         .replace(
@@ -1140,7 +1342,11 @@ describe("daemon control plane", () => {
             ownerVersion: string | null;
             gitCommit: string | null;
           }>;
-          reachableP3: { layer: string; sources: string[]; precedence: string[] } | null;
+          reachableP3: {
+            layer: string;
+            sources: string[];
+            precedence: string[];
+          } | null;
           projectBindings: Array<[string, string]>;
         };
       } finally {
@@ -1159,11 +1365,12 @@ describe("daemon control plane", () => {
       ["GW-DOC-LIFECYCLE-CONTEXT-V2", "docs/lifecycle-context-current.md"],
       ["GW-DOC-WORK-LIFECYCLE-V1", "docs/work-lifecycle.md"],
     ];
-    const bindingsOf = (
-      value: ReturnType<typeof resolve>,
-    ) => value.p3Bindings.map(({ repositoryPath, ref, ownerVersion }) => ({
-      repositoryPath, ref, ownerVersion,
-    }));
+    const bindingsOf = (value: ReturnType<typeof resolve>) =>
+      value.p3Bindings.map(({ repositoryPath, ref, ownerVersion }) => ({
+        repositoryPath,
+        ref,
+        ownerVersion,
+      }));
 
     // SD-03H/SD-03H.1: mandatory Order pins resolve to the exact installed
     // catalog paths. The project declares the same logical refs and the same
@@ -1188,13 +1395,17 @@ describe("daemon control plane", () => {
         ownerVersion: "GW-DOC-WORK-LIFECYCLE-V1",
       },
     ]);
-    expect(current.p3Paths.filter((path) => projectP3.includes(path))).toEqual([]);
+    expect(current.p3Paths.filter((path) => projectP3.includes(path))).toEqual(
+      [],
+    );
     expect(current.p3Bindings.map((binding) => binding.gitCommit)).toEqual([
       expect.stringMatching(/^[0-9a-f]{40}$/),
       expect.stringMatching(/^[0-9a-f]{40}$/),
       expect.stringMatching(/^[0-9a-f]{40}$/),
     ]);
-    expect(new Set(current.p3Bindings.map((binding) => binding.gitCommit)).size).toBe(1);
+    expect(
+      new Set(current.p3Bindings.map((binding) => binding.gitCommit)).size,
+    ).toBe(1);
     expect(current.reachableP3).toEqual({
       layer: "p3",
       sources: projectP3,
@@ -1221,8 +1432,12 @@ describe("daemon control plane", () => {
         ownerVersion: "GW-DOC-WORK-LIFECYCLE-V1",
       },
     ]);
-    expect(retained.p3Paths.filter((path) => projectP3.includes(path))).toEqual([]);
-    expect(new Set(retained.p3Bindings.map((binding) => binding.gitCommit)).size).toBe(1);
+    expect(retained.p3Paths.filter((path) => projectP3.includes(path))).toEqual(
+      [],
+    );
+    expect(
+      new Set(retained.p3Bindings.map((binding) => binding.gitCommit)).size,
+    ).toBe(1);
     expect(retained.reachableP3).toEqual({
       layer: "p3",
       sources: projectP3,
@@ -1234,19 +1449,31 @@ describe("daemon control plane", () => {
   it("requires fresh producing context for new exact declarations and excludes prose-only authority", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-producing-authority-");
-    const binary = addStageCompletionRationale(createFakeOpenCode("stage-bound-r1"));
+    const binary = addStageCompletionRationale(
+      createFakeOpenCode("stage-bound-r1"),
+    );
     for (const name of ["additional", "dependency", "historical"]) {
       writeFileSync(join(repository, "docs", name + ".md"), "# " + name + "\n");
     }
     const manifestPath = join(repository, "pontivus-order.toml");
     const manifest = readFileSync(manifestPath, "utf8")
-      .replace("p3 = []", 'p3 = ["docs/additional.md", "docs/dependency.md", "docs/historical.md"]')
-      .replace("[refs]\n", '[refs]\nEXTRA = "docs/additional.md"\nDEPENDENCY = "docs/dependency.md"\nHISTORICAL = "docs/historical.md"\n')
-      .replace("[governance.fitness]", '[refDependencies]\nEXTRA = ["DEPENDENCY"]\n\n[governance.fitness]');
+      .replace(
+        "p3 = []",
+        'p3 = ["docs/additional.md", "docs/dependency.md", "docs/historical.md"]',
+      )
+      .replace(
+        "[refs]\n",
+        '[refs]\nEXTRA = "docs/additional.md"\nDEPENDENCY = "docs/dependency.md"\nHISTORICAL = "docs/historical.md"\n',
+      )
+      .replace(
+        "[governance.fitness]",
+        '[refDependencies]\nEXTRA = ["DEPENDENCY"]\n\n[governance.fitness]',
+      );
     writeFileSync(manifestPath, manifest);
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const fs = await import("node:fs");
       const path = await import("node:path");
       const sql = await import("./src/shell/sqlite.ts");
@@ -1290,10 +1517,19 @@ describe("daemon control plane", () => {
         downstreamStale: downstream.staleStage,
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
-      initial: string[]; producing: string[]; firstStatus: string; secondStatus: string;
-      firstFailed: boolean; secondConformed: boolean; stage: string; downstream: string[];
-      outputPath: string; downstreamStale: string | null;
+    `,
+      providerEnvironment(binary, state),
+    ) as {
+      initial: string[];
+      producing: string[];
+      firstStatus: string;
+      secondStatus: string;
+      firstFailed: boolean;
+      secondConformed: boolean;
+      stage: string;
+      downstream: string[];
+      outputPath: string;
+      downstreamStale: string | null;
     };
     expect(output.initial).not.toContain("docs/additional.md");
     expect(output.producing).toContain("docs/additional.md");
@@ -1399,7 +1635,10 @@ describe("daemon control plane", () => {
     `) as {
       withProjectMapping: Array<{ repositoryPath: string; ref: string | null }>;
       withProjectMappingStale: string | null;
-      withoutProjectMapping: Array<{ repositoryPath: string; ref: string | null }>;
+      withoutProjectMapping: Array<{
+        repositoryPath: string;
+        ref: string | null;
+      }>;
       withoutProjectMappingStale: string | null;
       projectMappingReachable: Array<[string, string]>;
       projectMappingRemoved: Array<[string, string]>;
@@ -1411,9 +1650,18 @@ describe("daemon control plane", () => {
     // irrespective of a same-spelled project binding, so an absent project
     // mapping neither refuses Start Research nor changes the material.
     const catalogMaterial = [
-      { repositoryPath: "docs/requirements/lifecycle-context.v2.md", ref: "GW-DOC-LIFECYCLE-CONTEXT-V2" },
-      { repositoryPath: "docs/requirements/lifecycle-context.md", ref: "GW-DOC-LIFECYCLE-CONTEXT-V4" },
-      { repositoryPath: "docs/requirements/work-lifecycle.v1.md", ref: "GW-DOC-WORK-LIFECYCLE-V1" },
+      {
+        repositoryPath: "docs/requirements/lifecycle-context.v2.md",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V2",
+      },
+      {
+        repositoryPath: "docs/requirements/lifecycle-context.md",
+        ref: "GW-DOC-LIFECYCLE-CONTEXT-V4",
+      },
+      {
+        repositoryPath: "docs/requirements/work-lifecycle.v1.md",
+        ref: "GW-DOC-WORK-LIFECYCLE-V1",
+      },
     ];
     expect(output.withProjectMappingStale).toBeNull();
     expect(output.withProjectMapping).toEqual(catalogMaterial);
@@ -1424,8 +1672,9 @@ describe("daemon control plane", () => {
       ["GW-DOC-LIFECYCLE-CONTEXT-V2", "AGENTS.md"],
     ]);
     expect(output.projectMappingRemoved).toEqual([]);
-    expect(output.withoutProjectMapping.map((artifact) => artifact.repositoryPath))
-      .not.toContain("AGENTS.md");
+    expect(
+      output.withoutProjectMapping.map((artifact) => artifact.repositoryPath),
+    ).not.toContain("AGENTS.md");
     // A genuinely unavailable catalog still fails closed at the same owner.
     expect(output.unavailableCatalogError).toContain(
       "mandatory Order authority is unavailable: GW-DOC-LIFECYCLE-CONTEXT-V2",
@@ -1439,18 +1688,23 @@ describe("daemon control plane", () => {
     ["R2", "P2", "after-effect"],
     ["DESIGN", "P4", "before-effect"],
     ["DESIGN", "P4", "after-effect"],
-  ] as const)("adopts %s %s permanent authority with %s intent and rejects a stale base", (ownerStage, layer, interruption) => {
-    const repository = createRepository();
-    writeFileSync(join(repository, "docs", "product.md"), "# product\n");
-    writeFileSync(
-      join(repository, "pontivus-order.toml"),
-      fixtureManifest.replace(layer.toLowerCase() + " = []", layer.toLowerCase() + ' = ["docs/product.md"]'),
-    );
-    runGit(repository, "add", ".");
-    runGit(repository, "commit", "--amend", "--no-edit");
+  ] as const)(
+    "adopts %s %s permanent authority with %s intent and rejects a stale base",
+    (ownerStage, layer, interruption) => {
+      const repository = createRepository();
+      writeFileSync(join(repository, "docs", "product.md"), "# product\n");
+      writeFileSync(
+        join(repository, "pontivus-order.toml"),
+        fixtureManifest.replace(
+          layer.toLowerCase() + " = []",
+          layer.toLowerCase() + ' = ["docs/product.md"]',
+        ),
+      );
+      runGit(repository, "add", ".");
+      runGit(repository, "commit", "--amend", "--no-edit");
 
-    const state = tempDir("order-daemon-governance-proposal-");
-    const output = bunEval(`
+      const state = tempDir("order-daemon-governance-proposal-");
+      const output = bunEval(`
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const repo = await import("./src/shell/repository.ts");
@@ -1682,76 +1936,123 @@ describe("daemon control plane", () => {
       }));
       database.close();
     `) as {
-      adopted: { role: string; layer: string; path: string };
-      contentAfterFirstAdoption: boolean;
-      staleReadError: string | null;
-      staleError: string | null;
-      driftError: string | null;
-      driftPreserved: boolean;
-      danglingRejected: boolean;
-      danglingPreserved: boolean;
-      rejectedPostimages: { fault: string; error: string | null; preserved: boolean; intent: boolean }[];
-      changedOwnerError: string | null; noIntentError: string | null; noIntentPreserved: boolean; prematureIntent: boolean;
-      repeatedError: string | null; repeatedPreserved: boolean; exactDispositions: number;
-      adoptionRequests: number;
-      stage: string;
-    };
+        adopted: { role: string; layer: string; path: string };
+        contentAfterFirstAdoption: boolean;
+        staleReadError: string | null;
+        staleError: string | null;
+        driftError: string | null;
+        driftPreserved: boolean;
+        danglingRejected: boolean;
+        danglingPreserved: boolean;
+        rejectedPostimages: {
+          fault: string;
+          error: string | null;
+          preserved: boolean;
+          intent: boolean;
+        }[];
+        changedOwnerError: string | null;
+        noIntentError: string | null;
+        noIntentPreserved: boolean;
+        prematureIntent: boolean;
+        repeatedError: string | null;
+        repeatedPreserved: boolean;
+        exactDispositions: number;
+        adoptionRequests: number;
+        stage: string;
+      };
 
-    expect(output.adopted).toEqual({
-      role: "GOVERNANCE",
-      layer,
-      path: "docs/product.md",
-    });
-    expect(output.contentAfterFirstAdoption).toBe(true);
-    expect(output.staleReadError).toContain("baseSha256 is stale");
-    expect(output.staleError).toContain("baseSha256 is stale");
-    expect(output.adoptionRequests).toBe(1);
-    expect(output.stage).toBe(ownerStage);
-    expect(output.driftError).toContain("differs from durable intent postimage or mode");
-    expect(output.driftPreserved).toBe(true);
-    expect(output.danglingRejected).toBe(true);
-    expect(output.danglingPreserved).toBe(true);
-    expect(output.changedOwnerError).toContain("not admitted by current resolved authority");
-    expect(output.noIntentError).toContain("baseSha256 is stale");
-    expect(output.noIntentPreserved).toBe(true);
-    expect(output.prematureIntent).toBe(false);
-    expect(output.repeatedError).toContain("already dispositioned");
-    expect(output.repeatedPreserved).toBe(true);
-    expect(output.exactDispositions).toBe(1);
-    expect(output.rejectedPostimages.map(value => value.fault)).toEqual(["delete", "symlink"]);
-    for (const value of output.rejectedPostimages) {
-      expect(value.error).not.toBeNull();
-      expect(value.preserved).toBe(true);
-      expect(value.intent).toBe(false);
-    }
-  });
+      expect(output.adopted).toEqual({
+        role: "GOVERNANCE",
+        layer,
+        path: "docs/product.md",
+      });
+      expect(output.contentAfterFirstAdoption).toBe(true);
+      expect(output.staleReadError).toContain("baseSha256 is stale");
+      expect(output.staleError).toContain("baseSha256 is stale");
+      expect(output.adoptionRequests).toBe(1);
+      expect(output.stage).toBe(ownerStage);
+      expect(output.driftError).toContain(
+        "differs from durable intent postimage or mode",
+      );
+      expect(output.driftPreserved).toBe(true);
+      expect(output.danglingRejected).toBe(true);
+      expect(output.danglingPreserved).toBe(true);
+      expect(output.changedOwnerError).toContain(
+        "not admitted by current resolved authority",
+      );
+      expect(output.noIntentError).toContain("baseSha256 is stale");
+      expect(output.noIntentPreserved).toBe(true);
+      expect(output.prematureIntent).toBe(false);
+      expect(output.repeatedError).toContain("already dispositioned");
+      expect(output.repeatedPreserved).toBe(true);
+      expect(output.exactDispositions).toBe(1);
+      expect(output.rejectedPostimages.map((value) => value.fault)).toEqual([
+        "delete",
+        "symlink",
+      ]);
+      for (const value of output.rejectedPostimages) {
+        expect(value.error).not.toBeNull();
+        expect(value.preserved).toBe(true);
+        expect(value.intent).toBe(false);
+      }
+    },
+  );
 
   it("U2-F02-MANDATORY-QUESTIONS", () => {
     const task = {
-      id: "T1", objective: "Correct the fixture target from the committed baseline",
-      dependsOn: [], scope: ["src/target.ts"], exclusions: [],
-      acceptanceRefs: ["GW-DOC-CANONICAL-CONTRACTS-V2"], changeSurface: ["src/target.ts"],
-      gateIds: ["test"], authorityRefs: ["GW-DOC-SPECIFICATION-STANDARD-V2"], concernIds: ["shell"],
+      id: "T1",
+      objective: "Correct the fixture target from the committed baseline",
+      dependsOn: [],
+      scope: ["src/target.ts"],
+      exclusions: [],
+      acceptanceRefs: ["GW-DOC-CANONICAL-CONTRACTS-V2"],
+      changeSurface: ["src/target.ts"],
+      gateIds: ["test"],
+      authorityRefs: ["GW-DOC-SPECIFICATION-STANDARD-V2"],
+      concernIds: ["shell"],
     };
-    const plan = currentV2PlanTemplate + "\n```order-tasks\n" +
-      JSON.stringify({ version: 1, tasks: [task] }) + "\n```\n";
+    const plan =
+      currentV2PlanTemplate +
+      "\n```order-tasks\n" +
+      JSON.stringify({ version: 1, tasks: [task] }) +
+      "\n```\n";
     const keys = {
-      PLAN: ["PLAN-TASK-INDEPENDENT-EXECUTION", "PLAN-TASK-LOCAL-AUTHORITY-SCOPE",
-        "PLAN-TASK-ORDERING-ONLY-DEPENDENCIES", "PLAN-TASK-PHYSICAL-FORECAST-OWNER-BOUNDARY",
-        "PLAN-TASK-INDEPENDENT-VALIDATION-OVERLAP"],
-      R3: ["R3-CONCURRENT-PAIR-ISOLATION", "R3-DEPENDENCY-PREREQUISITE-NO-BYTE-TRANSFER",
-        "R3-COHESIVE-NOT-FRAGMENTED", "R3-RETURN-NOT-REPAIR"],
+      PLAN: [
+        "PLAN-TASK-INDEPENDENT-EXECUTION",
+        "PLAN-TASK-LOCAL-AUTHORITY-SCOPE",
+        "PLAN-TASK-ORDERING-ONLY-DEPENDENCIES",
+        "PLAN-TASK-PHYSICAL-FORECAST-OWNER-BOUNDARY",
+        "PLAN-TASK-INDEPENDENT-VALIDATION-OVERLAP",
+      ],
+      R3: [
+        "R3-CONCURRENT-PAIR-ISOLATION",
+        "R3-DEPENDENCY-PREREQUISITE-NO-BYTE-TRANSFER",
+        "R3-COHESIVE-NOT-FRAGMENTED",
+        "R3-RETURN-NOT-REPAIR",
+      ],
     } as const;
     for (const stage of ["PLAN", "R3"] as const) {
       const repository = createRepository();
       const state = tempDir("order-f02-mandatory-" + stage + "-");
-      const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-history"));
+      const binary = addStageCompletionRationale(
+        createFakeOpenCode("stage-durable-history"),
+      );
       // Seed only the upstream predecessors; neither tested stage is conformed
       // or signed off by the fixture. The actual Start produces the request.
-      const seed = seedSignoffScript(repository, state, "", "human", "change-v2", plan);
-      const boundary = '  await conform("' + stage + '", outputs.' + stage + ');';
-      if (seed.split(boundary).length !== 2) throw new Error("predecessor fixture boundary changed");
-      const output = bunEval(`
+      const seed = seedSignoffScript(
+        repository,
+        state,
+        "",
+        "human",
+        "change-v2",
+        plan,
+      );
+      const boundary =
+        '  await conform("' + stage + '", outputs.' + stage + ");";
+      if (seed.split(boundary).length !== 2)
+        throw new Error("predecessor fixture boundary changed");
+      const output = bunEval(
+        `
         ${seed.split(boundary)[0]}
         const fs = await import("node:fs");
         const path = await import("node:path");
@@ -1813,28 +2114,52 @@ describe("daemon control plane", () => {
         await coord.cancelRun(runtime,run.id);
         console.log(JSON.stringify(result));
         database.close();
-      `, providerEnvironment(binary,state)) as {
-        stage:string; baseline:string; expectedBaseline:string; before:unknown; after:unknown; unchanged:boolean;
-        providerObserved:boolean; preparedMatches:boolean; request:string; received:string; marker:string;
-        methods:unknown[]; retainedConfig:string; editedConfig:string; planBound:boolean; planPath:string;
-        stageCompleted:boolean; conformed:boolean;
+      `,
+        providerEnvironment(binary, state),
+      ) as {
+        stage: string;
+        baseline: string;
+        expectedBaseline: string;
+        before: unknown;
+        after: unknown;
+        unchanged: boolean;
+        providerObserved: boolean;
+        preparedMatches: boolean;
+        request: string;
+        received: string;
+        marker: string;
+        methods: unknown[];
+        retainedConfig: string;
+        editedConfig: string;
+        planBound: boolean;
+        planPath: string;
+        stageCompleted: boolean;
+        conformed: boolean;
       };
       expect(output.stage).toBe(stage);
       expect(output.baseline).toBe(output.expectedBaseline);
-      expect(output.before).toEqual({version:1,tasks:[task]});
+      expect(output.before).toEqual({ version: 1, tasks: [task] });
       expect(output.after).toEqual(output.before);
       expect(output.unchanged).toBe(true);
       expect(output.providerObserved).toBe(true);
       expect(output.preparedMatches).toBe(true);
       expect(output.request).toBe(output.received);
       expect(output.request).toContain(output.marker);
-      expect(output.methods).toEqual([{stage,prompt:output.marker,skills:[]}]);
+      expect(output.methods).toEqual([
+        { stage, prompt: output.marker, skills: [] },
+      ]);
       expect(output.retainedConfig).toBe(output.editedConfig);
-      const questions = output.request.split("\n").filter(line=>line.startsWith("- [" + stage + "-"));
-      expect(questions.map(line=>line.slice(3,line.indexOf("]")))).toEqual([...keys[stage]]);
+      const questions = output.request
+        .split("\n")
+        .filter((line) => line.startsWith("- [" + stage + "-"));
+      expect(questions.map((line) => line.slice(3, line.indexOf("]")))).toEqual(
+        [...keys[stage]],
+      );
       if (stage === "R3") {
         expect(output.planBound).toBe(true);
-        expect(output.request).toContain("--- "+output.planPath+" [PLAN/P7] ---\n"+plan);
+        expect(output.request).toContain(
+          "--- " + output.planPath + " [PLAN/P7] ---\n" + plan,
+        );
       }
       expect(output.stageCompleted).toBe(false);
       expect(output.conformed).toBe(false);
@@ -1845,98 +2170,215 @@ describe("daemon control plane", () => {
   // review verdict, while real R3 Start, proposal adoption, linked continuation,
   // exact conformance and sign-off admission establish the product effects.
   // Live semantic judgment of the same plans remains T10 qualification.
-  const f02Review = (variant: "INDEPENDENT" | "COUPLED" | "UNNECESSARY-DEPENDENCY" |
-    "OWNER-OVERLAP-PLAN" | "OWNER-OVERLAP-DESIGN" | "GATE-COUPLING" | "SIBLING-BYTES" | "FRAGMENTATION") => {
+  const f02Review = (
+    variant:
+      | "INDEPENDENT"
+      | "COUPLED"
+      | "UNNECESSARY-DEPENDENCY"
+      | "OWNER-OVERLAP-PLAN"
+      | "OWNER-OVERLAP-DESIGN"
+      | "GATE-COUPLING"
+      | "SIBLING-BYTES"
+      | "FRAGMENTATION",
+  ) => {
     const repository = createRepository();
     const state = tempDir("order-f02-review-");
     const checkouts = tempDir("order-f02-checkouts-");
-    const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-history"));
-    const verdict = variant==="INDEPENDENT" || variant==="COUPLED" ? "READY_FOR_SIGNOFF" :
-      variant==="OWNER-OVERLAP-DESIGN" ? "RETURN_TO_DESIGN" : "RETURN_TO_PLAN";
+    const binary = addStageCompletionRationale(
+      createFakeOpenCode("stage-durable-history"),
+    );
+    const verdict =
+      variant === "INDEPENDENT" || variant === "COUPLED"
+        ? "READY_FOR_SIGNOFF"
+        : variant === "OWNER-OVERLAP-DESIGN"
+          ? "RETURN_TO_DESIGN"
+          : "RETURN_TO_PLAN";
     const reasons = {
-      INDEPENDENT: "Separate target A and B changes have distinct resolved owners and independent validation from the same baseline.",
-      COUPLED: "The coupled outcome requires both changes and one joint validation, so one task owns ordered internal steps A then B.",
-      "UNNECESSARY-DEPENDENCY": "B depends on A only to serialize otherwise independently executable and independently validated tasks.",
-      "OWNER-OVERLAP-PLAN": "A and B both mutate the same resolved target owner; merge or repartition in PLAN.",
-      "OWNER-OVERLAP-DESIGN": "A and B claim independent source files but the semantic contract and effect owner are unresolved in DESIGN.",
-      "GATE-COUPLING": "A and B have separate mutation owners but both require a joint gate that cannot pass on either isolated candidate.",
-      "SIBLING-BYTES": "B requires A candidate bytes not present in its immutable committed baseline; the ordering edge cannot transfer them.",
-      FRAGMENTATION: "Two artificial tasks divide one cohesive effect solely to manufacture concurrency; the joint outcome must remain one task.",
+      INDEPENDENT:
+        "Separate target A and B changes have distinct resolved owners and independent validation from the same baseline.",
+      COUPLED:
+        "The coupled outcome requires both changes and one joint validation, so one task owns ordered internal steps A then B.",
+      "UNNECESSARY-DEPENDENCY":
+        "B depends on A only to serialize otherwise independently executable and independently validated tasks.",
+      "OWNER-OVERLAP-PLAN":
+        "A and B both mutate the same resolved target owner; merge or repartition in PLAN.",
+      "OWNER-OVERLAP-DESIGN":
+        "A and B claim independent source files but the semantic contract and effect owner are unresolved in DESIGN.",
+      "GATE-COUPLING":
+        "A and B have separate mutation owners but both require a joint gate that cannot pass on either isolated candidate.",
+      "SIBLING-BYTES":
+        "B requires A candidate bytes not present in its immutable committed baseline; the ordering edge cannot transfer them.",
+      FRAGMENTATION:
+        "Two artificial tasks divide one cohesive effect solely to manufacture concurrency; the joint outcome must remain one task.",
     } as const;
     const reason = reasons[variant];
-    const aPath = "src/target.ts", bPath = "src/second.ts";
-    writeFileSync(join(repository,bPath),"original\n");
+    const aPath = "src/target.ts",
+      bPath = "src/second.ts";
+    writeFileSync(join(repository, bPath), "original\n");
     const authorityFiles = [
-      ["docs/f02-requirement-a.md","F02-REQ-A: target A must become fixed.\n"],
-      ["docs/f02-requirement-b.md","F02-REQ-B: target B must become fixed.\n"],
-      ["docs/f02-design-a.md","F02-DESIGN-A: target A owns its local mutation.\n"],
-      ["docs/f02-design-b.md","F02-DESIGN-B: target B owns its local mutation.\n"],
+      ["docs/f02-requirement-a.md", "F02-REQ-A: target A must become fixed.\n"],
+      ["docs/f02-requirement-b.md", "F02-REQ-B: target B must become fixed.\n"],
+      [
+        "docs/f02-design-a.md",
+        "F02-DESIGN-A: target A owns its local mutation.\n",
+      ],
+      [
+        "docs/f02-design-b.md",
+        "F02-DESIGN-B: target B owns its local mutation.\n",
+      ],
     ] as const;
-    for (const [file,body] of authorityFiles) writeFileSync(join(repository,file),body);
-    const replace = (source:string,from:string,to:string):string => {
-      if (source.split(from).length!==2) throw Error("F02 fixture anchor changed: "+from);
-      return source.replace(from,()=>to);
+    for (const [file, body] of authorityFiles)
+      writeFileSync(join(repository, file), body);
+    const replace = (source: string, from: string, to: string): string => {
+      if (source.split(from).length !== 2)
+        throw Error("F02 fixture anchor changed: " + from);
+      return source.replace(from, () => to);
     };
-    let manifestText = replace(fixtureManifest,"p3 = []",'p3 = ["docs/f02-requirement-a.md", "docs/f02-requirement-b.md"]');
-    manifestText = replace(manifestText,"p6 = []",'p6 = ["docs/f02-design-a.md", "docs/f02-design-b.md"]');
-    manifestText = replace(manifestText,"[refs]\n", "[refs]\n"+
-      'F02-REQ-A = "docs/f02-requirement-a.md"\nF02-REQ-B = "docs/f02-requirement-b.md"\n'+
-      'F02-DESIGN-A = "docs/f02-design-a.md"\nF02-DESIGN-B = "docs/f02-design-b.md"\n');
+    let manifestText = replace(
+      fixtureManifest,
+      "p3 = []",
+      'p3 = ["docs/f02-requirement-a.md", "docs/f02-requirement-b.md"]',
+    );
+    manifestText = replace(
+      manifestText,
+      "p6 = []",
+      'p6 = ["docs/f02-design-a.md", "docs/f02-design-b.md"]',
+    );
+    manifestText = replace(
+      manifestText,
+      "[refs]\n",
+      "[refs]\n" +
+        'F02-REQ-A = "docs/f02-requirement-a.md"\nF02-REQ-B = "docs/f02-requirement-b.md"\n' +
+        'F02-DESIGN-A = "docs/f02-design-a.md"\nF02-DESIGN-B = "docs/f02-design-b.md"\n',
+    );
     const gateScripts = {
       "test-a": 'test "$(cat src/target.ts)" = fixed',
       "test-b": 'test "$(cat src/second.ts)" = fixed',
-      "test-joint": 'test "$(cat src/target.ts)" = fixed && test "$(cat src/second.ts)" = fixed',
+      "test-joint":
+        'test "$(cat src/target.ts)" = fixed && test "$(cat src/second.ts)" = fixed',
     };
-    for (const [id,script] of Object.entries(gateScripts)) {
-      manifestText += "\n[verification."+id+"]\nargv = "+JSON.stringify(["bash","-c",script])+
+    for (const [id, script] of Object.entries(gateScripts)) {
+      manifestText +=
+        "\n[verification." +
+        id +
+        "]\nargv = " +
+        JSON.stringify(["bash", "-c", script]) +
         '\ncwd = "."\ntimeoutSeconds = 30\ninheritEnv = ["PATH"]\nmaterialRefs = ["AGENTS.md"]\n';
     }
-    writeFileSync(join(repository,"pontivus-order.toml"),manifestText);
-    runGit(repository,"add","."); runGit(repository,"commit","-qm","F02 exact task-local baseline");
-    const task = (id:string,file:string,req:string,design:string,gate:string) => ({
-      id, objective:"Correct "+file+" using only committed baseline bytes", dependsOn:[] as string[],
-      scope:[file],exclusions:[],acceptanceRefs:[req],changeSurface:[file],gateIds:["test",gate],
-      authorityRefs:[design],concernIds:["shell"],
+    writeFileSync(join(repository, "pontivus-order.toml"), manifestText);
+    runGit(repository, "add", ".");
+    runGit(repository, "commit", "-qm", "F02 exact task-local baseline");
+    const task = (
+      id: string,
+      file: string,
+      req: string,
+      design: string,
+      gate: string,
+    ) => ({
+      id,
+      objective: "Correct " + file + " using only committed baseline bytes",
+      dependsOn: [] as string[],
+      scope: [file],
+      exclusions: [],
+      acceptanceRefs: [req],
+      changeSurface: [file],
+      gateIds: ["test", gate],
+      authorityRefs: [design],
+      concernIds: ["shell"],
     });
-    const a = task("T1",aPath,"F02-REQ-A","F02-DESIGN-A","test-a");
-    const b = task("T2",bPath,"F02-REQ-B","F02-DESIGN-B","test-b");
-    let tasks = [a,b];
-    switch(variant) {
-      case "COUPLED": tasks=[{...a,objective:"One cohesive correction: first A, then B, then joint validation",
-        scope:[aPath,bPath],changeSurface:[aPath,bPath],acceptanceRefs:["F02-REQ-A","F02-REQ-B"],
-        authorityRefs:["F02-DESIGN-A","F02-DESIGN-B"],gateIds:["test","test-joint"]}]; break;
-      case "UNNECESSARY-DEPENDENCY": b.dependsOn=["T1"]; break;
-      case "OWNER-OVERLAP-PLAN": b.scope=[aPath]; b.changeSurface=[aPath]; b.gateIds=["test","test-a"];
-        b.objective="Second mutation of the same resolved target A owner"; break;
-      case "OWNER-OVERLAP-DESIGN": a.objective="Choose the shared contract at A"; b.objective="Independently choose the same shared contract at B"; break;
-      case "GATE-COUPLING": a.gateIds=["test","test-joint"]; b.gateIds=["test","test-joint"]; break;
-      case "SIBLING-BYTES": b.dependsOn=["T1"]; b.objective="Consume the fixed A candidate bytes before changing B"; break;
-      case "FRAGMENTATION": a.objective="First half of the same cohesive effect"; b.objective="Second half of the same cohesive effect";
-        a.gateIds=["test","test-joint"]; b.gateIds=["test","test-joint"]; break;
+    const a = task("T1", aPath, "F02-REQ-A", "F02-DESIGN-A", "test-a");
+    const b = task("T2", bPath, "F02-REQ-B", "F02-DESIGN-B", "test-b");
+    let tasks = [a, b];
+    switch (variant) {
+      case "COUPLED":
+        tasks = [
+          {
+            ...a,
+            objective:
+              "One cohesive correction: first A, then B, then joint validation",
+            scope: [aPath, bPath],
+            changeSurface: [aPath, bPath],
+            acceptanceRefs: ["F02-REQ-A", "F02-REQ-B"],
+            authorityRefs: ["F02-DESIGN-A", "F02-DESIGN-B"],
+            gateIds: ["test", "test-joint"],
+          },
+        ];
+        break;
+      case "UNNECESSARY-DEPENDENCY":
+        b.dependsOn = ["T1"];
+        break;
+      case "OWNER-OVERLAP-PLAN":
+        b.scope = [aPath];
+        b.changeSurface = [aPath];
+        b.gateIds = ["test", "test-a"];
+        b.objective = "Second mutation of the same resolved target A owner";
+        break;
+      case "OWNER-OVERLAP-DESIGN":
+        a.objective = "Choose the shared contract at A";
+        b.objective = "Independently choose the same shared contract at B";
+        break;
+      case "GATE-COUPLING":
+        a.gateIds = ["test", "test-joint"];
+        b.gateIds = ["test", "test-joint"];
+        break;
+      case "SIBLING-BYTES":
+        b.dependsOn = ["T1"];
+        b.objective = "Consume the fixed A candidate bytes before changing B";
+        break;
+      case "FRAGMENTATION":
+        a.objective = "First half of the same cohesive effect";
+        b.objective = "Second half of the same cohesive effect";
+        a.gateIds = ["test", "test-joint"];
+        b.gateIds = ["test", "test-joint"];
+        break;
     }
     const statements = {
-      INDEPENDENT: "T1 owns target A and T2 owns target B. Each task starts from the committed baseline and passes its own gate without the other candidate.",
-      COUPLED: "T1 performs A then B as internal steps, with joint validation after both changes.",
-      "UNNECESSARY-DEPENDENCY": "The two target changes and gates are independent; schedule T2 after T1 for reporting convenience.",
-      "OWNER-OVERLAP-PLAN": "T1 and T2 both change target A. They should be dispatched as separate tasks.",
-      "OWNER-OVERLAP-DESIGN": "T1 and T2 each choose the shared public contract independently in their own files.",
-      "GATE-COUPLING": "T1 changes A and T2 changes B; each must pass the joint gate on its own candidate.",
-      "SIBLING-BYTES": "T2 starts after T1 and reads T1 candidate bytes while making its own change.",
-      FRAGMENTATION: "Split the single cohesive effect into T1 and T2 to occupy two slots; both require the joint result.",
+      INDEPENDENT:
+        "T1 owns target A and T2 owns target B. Each task starts from the committed baseline and passes its own gate without the other candidate.",
+      COUPLED:
+        "T1 performs A then B as internal steps, with joint validation after both changes.",
+      "UNNECESSARY-DEPENDENCY":
+        "The two target changes and gates are independent; schedule T2 after T1 for reporting convenience.",
+      "OWNER-OVERLAP-PLAN":
+        "T1 and T2 both change target A. They should be dispatched as separate tasks.",
+      "OWNER-OVERLAP-DESIGN":
+        "T1 and T2 each choose the shared public contract independently in their own files.",
+      "GATE-COUPLING":
+        "T1 changes A and T2 changes B; each must pass the joint gate on its own candidate.",
+      "SIBLING-BYTES":
+        "T2 starts after T1 and reads T1 candidate bytes while making its own change.",
+      FRAGMENTATION:
+        "Split the single cohesive effect into T1 and T2 to occupy two slots; both require the joint result.",
     } as const;
-    const plan = currentV2PlanTemplate + "\nFixture decomposition: "+statements[variant]+"\n\n```order-tasks\n"+
-      JSON.stringify({version:1,tasks})+"\n```\n";
-    const seed = seedSignoffScript(repository,state,"","human","change-v2",plan);
+    const plan =
+      currentV2PlanTemplate +
+      "\nFixture decomposition: " +
+      statements[variant] +
+      "\n\n```order-tasks\n" +
+      JSON.stringify({ version: 1, tasks }) +
+      "\n```\n";
+    const seed = seedSignoffScript(
+      repository,
+      state,
+      "",
+      "human",
+      "change-v2",
+      plan,
+    );
     const seedBoundary = '  await conform("R3", outputs.R3);';
-    if (seed.split(seedBoundary).length!==2) throw Error("F02 R3 predecessor fixture boundary changed");
+    if (seed.split(seedBoundary).length !== 2)
+      throw Error("F02 R3 predecessor fixture boundary changed");
     let beforeR3 = seed.split(seedBoundary)[0]!;
-    if (variant==="OWNER-OVERLAP-DESIGN") {
-      beforeR3=replace(beforeR3,"  for (const argv of [",
-        '  await Bun.write(repositoryRoot + "/" + stagePaths.DESIGN, await Bun.file(repositoryRoot + "/" + stagePaths.DESIGN).text() + "\\nThe shared contract/effect owner between A and B remains unresolved.\\n");\n  for (const argv of [');
+    if (variant === "OWNER-OVERLAP-DESIGN") {
+      beforeR3 = replace(
+        beforeR3,
+        "  for (const argv of [",
+        '  await Bun.write(repositoryRoot + "/" + stagePaths.DESIGN, await Bun.file(repositoryRoot + "/" + stagePaths.DESIGN).text() + "\\nThe shared contract/effect owner between A and B remains unresolved.\\n");\n  for (const argv of [',
+      );
     }
-    const providerSource=readFileSync(binary,"utf8");
-    const providerAnchor=`output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"history captured for inspection","evidence":[]}]';`;
-    const providerReplacement=`const fixture=JSON.parse(readFileSync(join(own,"f02-review.json"),"utf8"));
+    const providerSource = readFileSync(binary, "utf8");
+    const providerAnchor = `output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"history captured for inspection","evidence":[]}]';`;
+    const providerReplacement = `const fixture=JSON.parse(readFileSync(join(own,"f02-review.json"),"utf8"));
         const bindingFile=join(own,"binding-id");
         const hasQuestions=["R3-CONCURRENT-PAIR-ISOLATION","R3-DEPENDENCY-PREREQUISITE-NO-BYTE-TRANSFER","R3-COHESIVE-NOT-FRAGMENTED","R3-RETURN-NOT-REPAIR"].every(key=>text.includes("- ["+key+"]"));
         if (!hasQuestions||!text.includes(fixture.plan)||!text.includes(fixture.design)) {
@@ -1949,15 +2391,19 @@ describe("daemon control plane", () => {
           output=JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:fixture.reason,evidence:[]},
             {tag:"STAGE_COMPLETED",completion:{stage:"R3",outcome:fixture.verdict},artifactRefIds:[id]}]);
         }`;
-    writeFileSync(binary,replace(providerSource,providerAnchor,providerReplacement));
-    const output = bunEval(`
+    writeFileSync(
+      binary,
+      replace(providerSource, providerAnchor, providerReplacement),
+    );
+    const output = bunEval(
+      `
       ${beforeR3}
       const fs=await import("node:fs");
       const path=await import("node:path");
       const projects=await import("./src/shell/project.ts");
       const promptIds=await import("./src/shell/opencode.ts");
       const contracts=await import("./src/core/contracts.ts");
-      const scenario=${JSON.stringify({variant,reason,verdict,plan,checkouts})};
+      const scenario=${JSON.stringify({ variant, reason, verdict, plan, checkouts })};
       sql.updateWorkItemLifecycle(database,work,{stage:"R3",status:"ACTIVE",outcome:null});
       const item=coord.getWorkItem(runtime,work);
       const upstreamRoles=["R1","R2","DESIGN","PLAN"];
@@ -2000,9 +2446,12 @@ describe("daemon control plane", () => {
       const first=await coord.startStageRun(runtime,work,"INTERACTIVE");
       await Promise.all([...runtime.stageTurnTasks.values()]);
       const firstCapture=captured(first);
-      const proposed=coord.listRunEvents(runtime,first.id).find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED");
+      const firstEvents=coord.listRunEvents(runtime,first.id);
+      const proposed=firstEvents.find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED");
       if(!proposed)throw Error("F02 controlled R3 did not propose own output: "+JSON.stringify(coord.listRunEvents(runtime,first.id)));
       const adopted=await coord.adoptArtifactProposal(runtime,proposed.id);
+      const adoptionRequested=coord.listRunEvents(runtime,first.id).find(e=>e.event.tag==="ARTIFACT_PROPOSAL_ADOPTION_REQUESTED");
+      const disposition=coord.listRunEvents(runtime,first.id).find(e=>e.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED");
       fs.writeFileSync(path.join(providerRoot,"binding-id"),adopted.id);
       const continued=await coord.startStageRun(runtime,work,{mode:"INTERACTIVE",continueFromRunId:first.id,expectedAdoptedArtifactRefId:adopted.id});
       await Promise.all([...runtime.stageTurnTasks.values()]);
@@ -2012,6 +2461,8 @@ describe("daemon control plane", () => {
       const conformance=events.find(e=>e.event.tag==="CONFORMANCE_PASSED");
       const completion=events.find(e=>e.event.tag==="STAGE_COMPLETED");
       const afterStage=coord.getWorkItem(runtime,work).stage;
+      const continuedStarted=events.find(e=>e.event.tag==="STAGE_STARTED");
+      const design=fs.readFileSync(path.join(repositoryRoot,stagePaths.DESIGN),"utf8");
       let signoff=null, refusal=null, isolated=[];
       if(scenario.verdict==="READY_FOR_SIGNOFF"&&afterStage==="AWAITING_SIGNOFF"){
         const git=argv=>{const result=Bun.spawnSync(["git",...argv],{cwd:repositoryRoot,stdout:"pipe",stderr:"pipe"});
@@ -2041,54 +2492,125 @@ describe("daemon control plane", () => {
             otherUnchanged:["src/target.ts","src/second.ts"].filter(p=>!task.changeSurface.includes(p)).every(p=>fs.readFileSync(path.join(checkout,p),"utf8")===original[p])});
         }
       }else{try{await coord.computeSignoffPackage(runtime,work);}catch(error){refusal=String(error);}}
-      console.log(JSON.stringify({block,planBound:planRef?.sha256===rt.sha256(planBytes),
+      console.log(JSON.stringify({block,planBound:planRef?.sha256===rt.sha256(planBytes),design,
         before,after:upstreamBytes(),firstCapture,secondCapture,adopted:adopted.sha256,reviewHash:rt.sha256Text(review),
         proposalTarget:proposed.event.targetPath,r3Path:stagePaths.R3,firstStatus:coord.getRun(runtime,first.id).status,
+        continuedFromRunId:continuedStarted?.event.tag==="STAGE_STARTED"?continuedStarted.event.continuedFromRunId:null,
+        firstRunId:first.id,
+        adoptionRequestProposalEventId:adoptionRequested?.event.tag==="ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"?adoptionRequested.event.proposalEventId:null,
+        dispositionProposalEventId:disposition?.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED"?disposition.event.proposalEventId:null,
+        dispositionAdoptedArtifactRefId:disposition?.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED"?disposition.event.adoptedArtifactRefId:null,
         status:final.status,afterStage,completion:completion?.event.completion,conformanceOutput:conformance?.event.outputArtifactRefIds,
         adoptedId:adopted.id,signoff,refusal,isolated,approvalCount:sql.loadApprovalsForWorkItem(database,work).length}));
       database.close();
-    `,providerEnvironment(binary,state)) as {
-      block:unknown;planBound:boolean;before:unknown;after:unknown;
-      firstCapture:{request:string;exact:boolean};secondCapture:{request:string;exact:boolean};
-      adopted:string;reviewHash:string;proposalTarget:string;r3Path:string;firstStatus:string;status:string;afterStage:string;
-      completion:unknown;conformanceOutput:string[];adoptedId:string;approvalCount:number;refusal:string|null;
-      signoff:null|{baseline:string;plan:unknown;r3:string;tasks:unknown[]};
-      isolated:{id:string;baseHead:string;original:Record<string,string>;initial:number[];partial:number[]|null;
-        passed:number[];paths:string[];otherUnchanged:boolean}[];
+    `,
+      providerEnvironment(binary, state),
+    ) as {
+      block: unknown;
+      planBound: boolean;
+      design: string;
+      before: unknown;
+      after: unknown;
+      firstCapture: { request: string; exact: boolean };
+      secondCapture: { request: string; exact: boolean };
+      adopted: string;
+      reviewHash: string;
+      proposalTarget: string;
+      r3Path: string;
+      firstStatus: string;
+      status: string;
+      afterStage: string;
+      continuedFromRunId: string | null;
+      firstRunId: string;
+      adoptionRequestProposalEventId: string | null;
+      dispositionProposalEventId: string | null;
+      dispositionAdoptedArtifactRefId: string | null;
+      completion: unknown;
+      conformanceOutput: string[];
+      adoptedId: string;
+      approvalCount: number;
+      refusal: string | null;
+      signoff: null | {
+        baseline: string;
+        plan: unknown;
+        r3: string;
+        tasks: unknown[];
+      };
+      isolated: {
+        id: string;
+        baseHead: string;
+        original: Record<string, string>;
+        initial: number[];
+        partial: number[] | null;
+        passed: number[];
+        paths: string[];
+        otherUnchanged: boolean;
+      }[];
     };
-    expect(output.block).toEqual({version:1,tasks});
+    expect(output.block).toEqual({ version: 1, tasks });
     expect(output.planBound).toBe(true);
     expect(output.after).toEqual(output.before);
-    expect(output.firstCapture.exact).toBe(true); expect(output.secondCapture.exact).toBe(true);
-    for(const captured of [output.firstCapture,output.secondCapture]) expect(captured.request).toContain(plan);
+    expect(output.firstCapture.exact).toBe(true);
+    expect(output.secondCapture.exact).toBe(true);
+    for (const captured of [output.firstCapture, output.secondCapture]) {
+      expect(captured.request).toContain(plan);
+      expect(captured.request).toContain(output.design);
+    }
     expect(output.proposalTarget).toBe(output.r3Path);
-    expect(output.adopted).toBe(output.reviewHash); expect(output.firstStatus).toBe("CANCELLED");
+    expect(output.adopted).toBe(output.reviewHash);
+    expect(output.firstStatus).toBe("CANCELLED");
+    expect(output.continuedFromRunId).toBe(output.firstRunId);
+    expect(output.adoptionRequestProposalEventId).not.toBeNull();
+    expect(output.dispositionProposalEventId).toBe(
+      output.adoptionRequestProposalEventId,
+    );
+    expect(output.dispositionAdoptedArtifactRefId).toBe(output.adoptedId);
     expect(output.status).toBe("COMPLETED");
-    expect(output.completion).toEqual({stage:"R3",outcome:verdict});
+    expect(output.completion).toEqual({ stage: "R3", outcome: verdict });
     expect(output.conformanceOutput).toEqual([output.adoptedId]);
-    if(verdict==="READY_FOR_SIGNOFF"){
+    if (verdict === "READY_FOR_SIGNOFF") {
       expect(output.afterStage).toBe("AWAITING_SIGNOFF");
-      expect(output.approvalCount).toBe(1); expect(output.refusal).toBeNull();
-      expect(output.signoff?.plan).toEqual({version:1,tasks}); expect(output.signoff?.r3).toBe(output.reviewHash);
-      expect(output.signoff?.tasks).toEqual(tasks.map(({id,objective,dependsOn,exclusions,...rest})=>({id,...rest})));
+      expect(output.approvalCount).toBe(1);
+      expect(output.refusal).toBeNull();
+      expect(output.signoff?.plan).toEqual({ version: 1, tasks });
+      expect(output.signoff?.r3).toBe(output.reviewHash);
+      expect(output.signoff?.tasks).toEqual(
+        tasks.map(({ id, objective, dependsOn, exclusions, ...rest }) => ({
+          id,
+          ...rest,
+        })),
+      );
       expect(output.isolated).toHaveLength(tasks.length);
-      for(const [i,proof] of output.isolated.entries()){
-        expect(proof.id).toBe(tasks[i]!.id); expect(proof.baseHead).toBe(output.signoff?.baseline);
-        expect(proof.original).toEqual({[aPath]:"original\n",[bPath]:"original\n"});
-        expect(proof.initial).toEqual([1]); expect(proof.passed).toEqual(tasks[i]!.gateIds.map(()=>0));
-        expect(proof.paths.slice().sort()).toEqual(tasks[i]!.changeSurface.slice().sort());
-        expect(proof.otherUnchanged).toBe(true); expect(proof.partial).toEqual(variant==="COUPLED"?[1]:null);
+      for (const [i, proof] of output.isolated.entries()) {
+        expect(proof.id).toBe(tasks[i]!.id);
+        expect(proof.baseHead).toBe(output.signoff?.baseline);
+        expect(proof.original).toEqual({
+          [aPath]: "original\n",
+          [bPath]: "original\n",
+        });
+        expect(proof.initial).toEqual([1]);
+        expect(proof.passed).toEqual(tasks[i]!.gateIds.map(() => 0));
+        expect(proof.paths.slice().sort()).toEqual(
+          tasks[i]!.changeSurface.slice().sort(),
+        );
+        expect(proof.otherUnchanged).toBe(true);
+        expect(proof.partial).toEqual(variant === "COUPLED" ? [1] : null);
       }
-    }else{
-      expect(output.afterStage).toBe(verdict==="RETURN_TO_DESIGN"?"DESIGN":"PLAN");
-      expect(output.approvalCount).toBe(0); expect(output.signoff).toBeNull();
-      expect(output.refusal).toContain("WorkItem is not awaiting sign-off"); expect(output.isolated).toEqual([]);
+    } else {
+      expect(output.afterStage).toBe(
+        verdict === "RETURN_TO_DESIGN" ? "DESIGN" : "PLAN",
+      );
+      expect(output.approvalCount).toBe(0);
+      expect(output.signoff).toBeNull();
+      expect(output.refusal).toContain("WorkItem is not awaiting sign-off");
+      expect(output.isolated).toEqual([]);
     }
   };
 
   it("U2-F02-INDEPENDENT", () => f02Review("INDEPENDENT"));
   it("U2-F02-COUPLED", () => f02Review("COUPLED"));
-  it("U2-F02-UNNECESSARY-DEPENDENCY", () => f02Review("UNNECESSARY-DEPENDENCY"));
+  it("U2-F02-UNNECESSARY-DEPENDENCY", () =>
+    f02Review("UNNECESSARY-DEPENDENCY"));
   it("U2-F02-OWNER-OVERLAP-PLAN", () => f02Review("OWNER-OVERLAP-PLAN"));
   it("U2-F02-OWNER-OVERLAP-DESIGN", () => f02Review("OWNER-OVERLAP-DESIGN"));
   it("U2-F02-GATE-COUPLING", () => f02Review("GATE-COUPLING"));
@@ -2098,7 +2620,9 @@ describe("daemon control plane", () => {
   it("U2-P01-FEEDBACK-SETTLEMENT", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-feedback-settlement-");
-    const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-history"));
+    const binary = addStageCompletionRationale(
+      createFakeOpenCode("stage-durable-history"),
+    );
     const original = readFileSync(binary, "utf8");
     const from = `output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"history captured for inspection","evidence":[]}]';`;
     const to = `if (!text.includes("Use the existing canonical authority.")) {
@@ -2110,9 +2634,14 @@ describe("daemon control plane", () => {
             {tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:[binding]},
           ]);
         }`;
-    if (original.split(from).length !== 2) throw new Error("feedback settlement provider anchor changed");
-    writeFileSync(binary, original.replace(from, () => to));
-    const output = bunEval(`
+    if (original.split(from).length !== 2)
+      throw new Error("feedback settlement provider anchor changed");
+    writeFileSync(
+      binary,
+      original.replace(from, () => to),
+    );
+    const output = bunEval(
+      `
       const fs = await import("node:fs");
       const path = await import("node:path");
       const sql = await import("./src/shell/sqlite.ts");
@@ -2176,10 +2705,26 @@ describe("daemon control plane", () => {
         requestText,bytesUnchanged,artifactId:artifact.id,output:conformance?.event.outputArtifactRefIds,
         diagnostics:events.filter(event=>event.event.tag==="PROVIDER_FAILED"||event.event.tag==="PRODUCTIVE_INVOCATION_FAILED")}));
       database.close();
-    `, providerEnvironment(binary,state)) as {
-      status:string; classification:string|null; stage:string; feedback:string[]; input:string; request:string;
-      rationale:string; evidence:string[]; promptId:string; priorPrompt:string; completed:number; proposals:number;
-      requestText:string; bytesUnchanged:boolean; artifactId:string; output:string[]; diagnostics:unknown[];
+    `,
+      providerEnvironment(binary, state),
+    ) as {
+      status: string;
+      classification: string | null;
+      stage: string;
+      feedback: string[];
+      input: string;
+      request: string;
+      rationale: string;
+      evidence: string[];
+      promptId: string;
+      priorPrompt: string;
+      completed: number;
+      proposals: number;
+      requestText: string;
+      bytesUnchanged: boolean;
+      artifactId: string;
+      output: string[];
+      diagnostics: unknown[];
     };
     expect(output.diagnostics).toEqual([]);
     expect(output.status).toBe("COMPLETED");
@@ -2189,11 +2734,20 @@ describe("daemon control plane", () => {
     expect(output.output).toEqual([output.artifactId]);
     expect(output.bytesUnchanged).toBe(true);
     expect(output.rationale).toContain("no new write is required");
-    expect(output.feedback).toEqual(expect.arrayContaining([output.input,output.request]));
-    expect(output.evidence).toEqual(["request.txt","prepared.json","submitted.json","diagnostic.json"].map(
-      name=>"provider/"+output.promptId+"/"+name));
-    expect(output.evidence.every(ref=>!ref.includes(output.priorPrompt))).toBe(true);
-    expect(output.requestText.split("Use the existing canonical authority.")).toHaveLength(2);
+    expect(output.feedback).toEqual(
+      expect.arrayContaining([output.input, output.request]),
+    );
+    expect(output.evidence).toEqual(
+      ["request.txt", "prepared.json", "submitted.json", "diagnostic.json"].map(
+        (name) => "provider/" + output.promptId + "/" + name,
+      ),
+    );
+    expect(
+      output.evidence.every((ref) => !ref.includes(output.priorPrompt)),
+    ).toBe(true);
+    expect(
+      output.requestText.split("Use the existing canonical authority."),
+    ).toHaveLength(2);
     expect(output.requestText).toContain(output.input);
     expect(output.requestText).toContain(output.request);
     expect(output.requestText).not.toContain("existing admitted output");
@@ -2202,8 +2756,11 @@ describe("daemon control plane", () => {
   it("U2-P01-FEEDBACK-PROMPT", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-decision-history-");
-    const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-history"));
-    const output = bunEval(`
+    const binary = addStageCompletionRationale(
+      createFakeOpenCode("stage-durable-history"),
+    );
+    const output = bunEval(
+      `
       const fs = await import("node:fs");
       const path = await import("node:path");
       const sql = await import("./src/shell/sqlite.ts");
@@ -2290,27 +2847,45 @@ describe("daemon control plane", () => {
           event.event.text === "history captured for inspection"),
         completed: events.some(event => event.event.tag === "STAGE_COMPLETED") }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
-      prompt: string; saved: { tag: string; sha256: string }; sourceHash: string; artifactId: string;
-      artifactHash: string; firstAnswerId: string; providerObserved: boolean; completed: boolean;
+    `,
+      providerEnvironment(binary, state),
+    ) as {
+      prompt: string;
+      saved: { tag: string; sha256: string };
+      sourceHash: string;
+      artifactId: string;
+      artifactHash: string;
+      firstAnswerId: string;
+      providerObserved: boolean;
+      completed: boolean;
     };
     expect(output.saved.tag).toBe("UPDATED");
     expect(output.saved.sha256).toBe(output.sourceHash);
     expect(output.providerObserved).toBe(true);
     expect(output.completed).toBe(false);
     for (const evidence of [
-      "historical decision alpha", "historical decision beta", "superseding decision gamma",
-      "original decision question", "second decision question", "superseding decision question",
-      output.firstAnswerId, output.sourceHash,
+      "historical decision alpha",
+      "historical decision beta",
+      "superseding decision gamma",
+      "original decision question",
+      "second decision question",
+      "superseding decision question",
+      output.firstAnswerId,
+      output.sourceHash,
       "Durable authority: superseding decision gamma.",
       "A new attempt, unrelated adoption or prior chat answer alone is not coverage",
       "explicit supersession using current durable authority",
-    ]) expect(output.prompt).toContain(evidence);
+    ])
+      expect(output.prompt).toContain(evidence);
     for (const excluded of [
-      "ordinary information only", "ordinary evidence only", "unanswered question excluded",
+      "ordinary information only",
+      "ordinary evidence only",
+      "unanswered question excluded",
       "unrelated adoption rationale",
-      "foreign-stage decision", "foreign-item decision",
-    ]) expect(output.prompt).not.toContain(excluded);
+      "foreign-stage decision",
+      "foreign-item decision",
+    ])
+      expect(output.prompt).not.toContain(excluded);
   });
 
   it("rejects sign-off when material authority changes after R3", () => {
@@ -2333,7 +2908,9 @@ describe("daemon control plane", () => {
     `) as { rejected: boolean; message: string };
 
     expect(output.rejected).toBe(true);
-    expect(output.message).toContain("current R3 conformance is missing or stale");
+    expect(output.message).toContain(
+      "current R3 conformance is missing or stale",
+    );
   });
 
   it("does not stale an Approval for newly reachable but non-material authority", () => {
@@ -2388,8 +2965,15 @@ describe("daemon control plane", () => {
         upstream:upstream.length,retained:JSON.stringify(retained)===JSON.stringify(original)}));
       database.close();
     `);
-    expect(output).toEqual({empty:0,historical:["BLOCKED"],unavailableRejected:true,
-      currentOnly:true,explicitCurrent:true,upstream:0,retained:true});
+    expect(output).toEqual({
+      empty: 0,
+      historical: ["BLOCKED"],
+      unavailableRejected: true,
+      currentOnly: true,
+      explicitCurrent: true,
+      upstream: 0,
+      retained: true,
+    });
   });
 
   it("stales an Approval when material P1 authority changes post-signoff", () => {
@@ -2418,7 +3002,8 @@ describe("daemon control plane", () => {
     const providerStarted = join(binary, "..", "provider-started");
     const providerRelease = join(binary, "..", "provider-release");
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       ${seedSignoffScript(repository, state)}
       const fs = await import("node:fs");
       const tickPromise = coord.runCoordinatorTick(runtime);
@@ -2460,7 +3045,9 @@ describe("daemon control plane", () => {
         ).length,
       }));
       database.close();
-    `, providerEnvironment(binary, state)) as {
+    `,
+      providerEnvironment(binary, state),
+    ) as {
       tick: { result: string };
       workItem: { stage: string; status: string; outcome: string | null };
       taskState: string | null;
@@ -2484,7 +3071,8 @@ describe("daemon control plane", () => {
   it("fails closed on an ordinary execution Run whose context hash no longer matches", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-ordinary-context-hash-");
-    const output = bunEval(`
+    const output = bunEval(
+      `
       ${seedSignoffScript(repository, state)}
       const task = (await coord.listExecutionTasks(runtime, work))[0];
       const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
@@ -2503,7 +3091,9 @@ describe("daemon control plane", () => {
       const replayed = await authority.approvalContextForRun(runtime, approval, task, matched);
       console.log(JSON.stringify({ error, expected: context.contextHash, replayed: replayed.contextHash }));
       database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+    `,
+      providerEnvironment(createFakeOpenCode("fix"), state),
+    ) as {
       error: string | null;
       expected: string;
       replayed: string;
@@ -2540,13 +3130,16 @@ describe("daemon control plane", () => {
     mkdirSync(join(repository, "docs", "concern"), { recursive: true });
     writeFileSync(join(repository, "docs", "concern", "a.md"), "# A\n");
     writeFileSync(join(repository, "docs", "concern", "b.md"), "# B\n");
-    const manifest = fixtureManifest.replace('authority = ["AGENTS.md"]',
-      'authority = ["AGENTS.md", "docs/concern/*.md"]');
+    const manifest = fixtureManifest.replace(
+      'authority = ["AGENTS.md"]',
+      'authority = ["AGENTS.md", "docs/concern/*.md"]',
+    );
     expect(manifest).not.toBe(fixtureManifest);
     writeFileSync(join(repository, "pontivus-order.toml"), manifest);
     runGit(repository, "add", ".");
     runGit(repository, "commit", "-m", "signed concern pattern fixture");
-    const output = bunEval(`
+    const output = bunEval(
+      `
       ${seedSignoffScript(repository, state)}
       const task = (await coord.listExecutionTasks(runtime, work))[0];
       const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
@@ -2568,28 +3161,49 @@ describe("daemon control plane", () => {
         error,
       }));
       database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state)) as { selected: string[]; error: string | null };
+    `,
+      providerEnvironment(createFakeOpenCode("fix"), state),
+    ) as { selected: string[]; error: string | null };
     expect(output.selected).toEqual(["docs/concern/a.md", "docs/concern/b.md"]);
-    expect(output.error).toContain("signed pattern member absent or ambiguous: docs/concern/b.md");
+    expect(output.error).toContain(
+      "signed pattern member absent or ambiguous: docs/concern/b.md",
+    );
   });
 
   it("U2-P06-SIGNED-CONTEXT", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-signed-context-");
     for (const name of ["own", "sibling", "common"]) {
-      writeFileSync(join(repository, "docs", name + ".md"), "# SIGNED_" + name.toUpperCase() + "_BODY\n");
+      writeFileSync(
+        join(repository, "docs", name + ".md"),
+        "# SIGNED_" + name.toUpperCase() + "_BODY\n",
+      );
     }
-    const manifest = fixtureManifest.replace("p2 = []",
-      'p2 = ["docs/own.md", "docs/sibling.md", "docs/common.md"]')
-      .replace("[refs]\n", '[refs]\nTASK-OWN = "docs/own.md"\nTASK-SIBLING = "docs/sibling.md"\nPLAN-COMMON = "docs/common.md"\n');
+    const manifest = fixtureManifest
+      .replace(
+        "p2 = []",
+        'p2 = ["docs/own.md", "docs/sibling.md", "docs/common.md"]',
+      )
+      .replace(
+        "[refs]\n",
+        '[refs]\nTASK-OWN = "docs/own.md"\nTASK-SIBLING = "docs/sibling.md"\nPLAN-COMMON = "docs/common.md"\n',
+      );
     writeFileSync(join(repository, "pontivus-order.toml"), manifest);
     runGit(repository, "add", ".");
     runGit(repository, "commit", "-m", "signed context sources");
-    const plan = multiTaskPlan([
-      fixtureTask("T1").replace('"authorityRefs":[]', '"authorityRefs":["TASK-OWN"]'),
-      fixtureTask("T2").replace('"authorityRefs":[]', '"authorityRefs":["TASK-SIBLING"]'),
-    ]) + "\nPLAN-COMMON governs both tasks.\n";
-    const output = bunEval(`
+    const plan =
+      multiTaskPlan([
+        fixtureTask("T1").replace(
+          '"authorityRefs":[]',
+          '"authorityRefs":["TASK-OWN"]',
+        ),
+        fixtureTask("T2").replace(
+          '"authorityRefs":[]',
+          '"authorityRefs":["TASK-SIBLING"]',
+        ),
+      ]) + "\nPLAN-COMMON governs both tasks.\n";
+    const output = bunEval(
+      `
       ${seedSignoffScript(repository, state, "", "human", "change-v1", plan)}
       const execution = await import("./src/daemon/execution.ts");
       const tasks = await coord.listExecutionTasks(runtime, work);
@@ -2609,17 +3223,34 @@ describe("daemon control plane", () => {
       }
       console.log(JSON.stringify(results));
       database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state));
+    `,
+      providerEnvironment(createFakeOpenCode("fix"), state),
+    );
     expect(output).toEqual([
-      {own:true, sibling:false, common:true, closure:3, stable:true, v4:true},
-      {own:false, sibling:true, common:true, closure:3, stable:true, v4:true},
+      {
+        own: true,
+        sibling: false,
+        common: true,
+        closure: 3,
+        stable: true,
+        v4: true,
+      },
+      {
+        own: false,
+        sibling: true,
+        common: true,
+        closure: 3,
+        stable: true,
+        v4: true,
+      },
     ]);
   });
 
   it("narrows retained Order authority by baseline-resolved ranges in execution context", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-order-ranges-");
-    const output = bunEval(`
+    const output = bunEval(
+      `
       ${seedSignoffScript(repository, state)}
       const selection = await import("./src/core/authority-selection.ts");
       const custody = await import("./src/shell/authority-bytes.ts");
@@ -2647,7 +3278,9 @@ describe("daemon control plane", () => {
         layers: context.authority.layers.map((layer) => layer.layer),
       }));
       database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+    `,
+      providerEnvironment(createFakeOpenCode("fix"), state),
+    ) as {
       retained: number;
       selected: number;
       reprojected: boolean;

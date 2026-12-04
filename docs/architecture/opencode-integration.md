@@ -27,7 +27,7 @@ Order does not use the OpenCode shared/background service and does not depend on
 
 The plain foreground launch mode is material. In the OpenCode build bound by `GW-DOC-EXTERNAL-FACTS`, restart continuity is installed only when the server is started with a lifecycle hook; the CLI supplies that hook for `opencode serve --service`, not for plain foreground `opencode serve`. Order v1 therefore does not rely on OpenCode automatic suspended-session restart recovery. Switching Order to `--service` is a P4/P6 integration change, not an implementation detail.
 
-The behavioral contracts in §§7–8 are grounded in the pinned OpenCode `v2.2.6` sources: `specs/v2/session.md`, `packages/protocol/src/groups/session.ts`, `packages/schema/src/session.ts`, `packages/schema/src/session-message.ts`, `packages/core/src/session/session.ts`, `packages/core/src/session/projector.ts`, `packages/core/src/session/runner/llm.ts`, `packages/cli/src/server-process.ts`, `packages/server/src/process.ts` and `packages/protocol/src/groups/event.ts`.
+The behavioral contracts in §§7–8 are grounded in the pinned OpenCode `v2.4.4` sources: `specs/v2/session.md`, `packages/protocol/src/groups/session.ts`, `packages/schema/src/session.ts`, `packages/schema/src/session-message.ts`, `packages/core/src/session/session.ts`, `packages/core/src/session/projector.ts`, `packages/core/src/session/runner/llm.ts`, `packages/cli/src/server-process.ts`, `packages/server/src/process.ts` and `packages/protocol/src/groups/event.ts`.
 
 ## 3. Provider process isolation
 
@@ -216,7 +216,7 @@ Order's OpenCode authentication concern is the **saved OpenCode account**, not t
 
 For an Order installation, all OpenCode accounts live in the same private OpenCode HOME/XDG/database namespace established by §3. OpenCode remains the credential owner. Order does not copy access tokens, refresh tokens or API keys into Order configuration/SQLite and does not create a parallel credential vault.
 
-The bound OpenCode `v2.2.6` account model supports multiple saved credentials for the OpenCode Console integration and one active credential. A successful OpenCode Console OAuth login stores a new credential and makes it active. Activating another stored credential changes the active account without deleting the other saved accounts.
+The bound OpenCode `v2.4.4` account model supports multiple saved credentials for the OpenCode Console integration and one active credential. A successful OpenCode Console OAuth login stores a new credential and makes it active. Activating another stored credential changes the active account without deleting the other saved accounts.
 
 For Order's configured OpenCode Go work, account switching therefore means:
 
@@ -424,7 +424,7 @@ Certification is layered:
 
 - pure/core tests for deterministic classification/reaction decisions;
 - shell tests for Git-visible material capture, workspace materialization, symlink/regular-file constraints and instruction enumeration;
-- OpenCode integration tests against the exact pinned 2.2.6 server/client behavior;
+- OpenCode integration tests against the exact pinned 2.4.4 server/client behavior;
 - daemon tests for persisted Run/RunEvent classification and bounded recovery;
 - browser tests for human-readable failure/retry presentation where the failure is user-visible;
 - architecture tests proving one shared productive admission owner and absence of alternate direct productive session paths.
@@ -433,7 +433,7 @@ Tests must exercise the actual production functions. Copying the intended algori
 
 #### Deterministic exact-pin simulation certification
 
-The permanent integration tier must distinguish a **real OpenCode process** from a simulated model. Exact-pin certification therefore launches the actual Order-supported OpenCode `2.2.6` CLI/server process through Order's production OpenCode shell boundary. Deterministic model responses may be supplied by the verification-only `opencode-drive@2.4.1` simulation provider/controller grounded in `GW-DOC-EXTERNAL-FACTS`, provided the simulation tooling is isolated from Order's product/runtime dependency graph.
+The permanent integration tier must distinguish a **real OpenCode process** from a simulated model. Exact-pin certification therefore launches the actual Order-supported OpenCode `2.4.4` CLI/server process through Order's production OpenCode shell boundary. Deterministic model responses may be supplied by the verification-only `opencode-drive@2.4.1` simulation provider/controller grounded in `GW-DOC-EXTERNAL-FACTS`, provided the simulation tooling is isolated from Order's product/runtime dependency graph.
 
 This tier proves the Order/OpenCode process and protocol boundary: exact server version/readiness, authenticated client/session creation, model binding, permission binding, prompt/turn transport, tool/event behavior, provider diagnostics, coordinator continuation and any scripted execution-checkpoint chronology that depends on those real OpenCode session transitions. A `fake-opencode` executable remains valid for fast unit/shell/daemon fixtures, but it **cannot** satisfy the exact-pinned OpenCode integration tier merely by emulating the expected API or version string.
 

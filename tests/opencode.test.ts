@@ -52,7 +52,7 @@ const config = existsSync(configPath)
   : {};
 
 if (args.length === 1 && args[0] === "--version") {
-  console.log("opencode v" + (config.version ?? "2.2.6"));
+  console.log("opencode v" + (config.version ?? "2.4.4"));
   process.exit(0);
 }
 
@@ -122,7 +122,7 @@ const server = Bun.serve({
 
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/info") {
-      return json({ version: config.serverVersion ?? "2.2.6" });
+      return json({ version: config.serverVersion ?? "2.4.4" });
     }
 
     if (request.method === "GET" && url.pathname === "/api/plugin") {
@@ -360,9 +360,7 @@ const createFakeOpenCode = (
   return binary;
 };
 
-const providerEnvironment = (
-  binary: string,
-): Record<string, string> => ({
+const providerEnvironment = (binary: string): Record<string, string> => ({
   PONTIVUS_ORDER_OPENCODE_BIN: binary,
   OPENAI_API_KEY: "must-not-leak",
 });
@@ -564,8 +562,15 @@ describe("OpenCode shell", () => {
           ["docs/search", "alpha.beta gamma", "docs/search"],
         ),
       }));
-    `) as { normalized: string[]; rules: unknown[]; rejected: (string | null)[] };
-    expect(output.rejected).toEqual([expect.stringContaining("ambiguous OpenCode MCP action namespace"),expect.stringContaining("ambiguous OpenCode MCP action namespace")]);
+    `) as {
+      normalized: string[];
+      rules: unknown[];
+      rejected: (string | null)[];
+    };
+    expect(output.rejected).toEqual([
+      expect.stringContaining("ambiguous OpenCode MCP action namespace"),
+      expect.stringContaining("ambiguous OpenCode MCP action namespace"),
+    ]);
     expect(output.normalized).toEqual(["docs_search", "alpha_beta_gamma"]);
     expect(output.rules).toEqual([
       { action: "*", resource: "*", effect: "deny" },
@@ -579,7 +584,9 @@ describe("OpenCode shell", () => {
       { action: "alpha_beta_gamma_*", resource: "*", effect: "allow" },
       { action: "docs_search_*", resource: "*", effect: "allow" },
     ]);
-    expect(output.rules).not.toContainEqual(expect.objectContaining({ action: "execute" }));
+    expect(output.rules).not.toContainEqual(
+      expect.objectContaining({ action: "execute" }),
+    );
   });
 
   it("lists only enabled exact models from the private V2 catalog", () => {
@@ -597,13 +604,16 @@ describe("OpenCode shell", () => {
       ],
     });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const o = await import("./src/shell/opencode.ts");
       console.log(JSON.stringify(await o.listAvailableOpenCodeModels(
         ${JSON.stringify(state)},
         process.env,
       )));
-    `, providerEnvironment(binary)) as unknown[];
+    `,
+      providerEnvironment(binary),
+    ) as unknown[];
 
     expect(output).toEqual([
       { providerID: "anthropic", id: "claude" },
@@ -623,7 +633,8 @@ describe("OpenCode shell", () => {
       accountConnections: [],
     });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const o = await import("./src/shell/opencode.ts");
       const control = await o.startOpenCodeAccountControl(
         ${JSON.stringify(state)},
@@ -634,13 +645,16 @@ describe("OpenCode shell", () => {
       } finally {
         await o.stopOpenCodeAccountControl(control);
       }
-    `, providerEnvironment(binary));
+    `,
+      providerEnvironment(binary),
+    );
 
     expect(output).toEqual([]);
   });
 
   const pinnedOpenCodeBinary = process.env.PONTIVUS_ORDER_OPENCODE_BIN;
-  const pinnedOpenCodeDriveRoot = process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT;
+  const pinnedOpenCodeDriveRoot =
+    process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT;
   const pinnedOpenCodeTest = pinnedOpenCodeBinary === undefined ? it.skip : it;
   const pinnedOpenCodeDriveConfigured =
     pinnedOpenCodeBinary !== undefined && pinnedOpenCodeDriveRoot !== undefined;
@@ -654,10 +668,13 @@ describe("OpenCode shell", () => {
   }
   const pinnedOpenCodeDriveTest = pinnedOpenCodeDriveConfigured ? it : it.skip;
 
-  pinnedOpenCodeTest("projects an empty account set through the real pinned OpenCode account-control process", () => {
-    const state = tempDir("order-opencode-real-account-state-");
+  pinnedOpenCodeTest(
+    "projects an empty account set through the real pinned OpenCode account-control process",
+    () => {
+      const state = tempDir("order-opencode-real-account-state-");
 
-    const output = bunEval(`
+      const output = bunEval(
+        `
       const o = await import("./src/shell/opencode.ts");
       const control = await o.startOpenCodeAccountControl(
         ${JSON.stringify(state)},
@@ -668,51 +685,121 @@ describe("OpenCode shell", () => {
       } finally {
         await o.stopOpenCodeAccountControl(control);
       }
-    `, {
-      PONTIVUS_ORDER_OPENCODE_BIN: pinnedOpenCodeBinary!,
-    });
+    `,
+        {
+          PONTIVUS_ORDER_OPENCODE_BIN: pinnedOpenCodeBinary!,
+        },
+      );
 
-    expect(output).toEqual([]);
-  });
+      expect(output).toEqual([]);
+    },
+  );
 
   pinnedOpenCodeDriveTest(
-    "runs exact OpenCode 2.2.6 through Order production admission with Drive deterministic simulation",
+    "runs exact OpenCode 2.4.4 through Order production admission with Drive deterministic simulation",
     () => {
-      const root=tempDir("order-opencode-drive-production-");
-      const source=join(root,"source");
-      mkdirSync(source);mkdirSync(join(source,"nested"));
-      writeFileSync(join(source,"AGENTS.md"),"# Root authority\n");
-      writeFileSync(join(source,"nested","AGENTS.md"),"# Nested authority\n");
-      for(const argv of [["init","-q"],["add","."],["-c","user.name=Order test","-c","user.email=test@example.invalid","commit","-qm","baseline"]]){
-        const result=spawnSync("git",argv,{cwd:source,encoding:"utf8"});
-        if(result.status!==0)throw new Error(result.stderr||String(result.error));
+      const root = tempDir("order-opencode-drive-production-");
+      const source = join(root, "source");
+      mkdirSync(source);
+      mkdirSync(join(source, "nested"));
+      writeFileSync(join(source, "AGENTS.md"), "# Root authority\n");
+      writeFileSync(
+        join(source, "nested", "AGENTS.md"),
+        "# Nested authority\n",
+      );
+      for (const argv of [
+        ["init", "-q"],
+        ["add", "."],
+        [
+          "-c",
+          "user.name=Order test",
+          "-c",
+          "user.email=test@example.invalid",
+          "commit",
+          "-qm",
+          "baseline",
+        ],
+      ]) {
+        const result = spawnSync("git", argv, {
+          cwd: source,
+          encoding: "utf8",
+        });
+        if (result.status !== 0)
+          throw new Error(result.stderr || String(result.error));
       }
-      const scenario=join(root,"scenario.json");
-      writeFileSync(scenario,JSON.stringify({prompt:"Return canonical events "+crypto.randomUUID(),steps:[],forbiddenContext:[]}));
-      const child=spawnSync("bun",["tests/run-drive-scenario.ts",root,source,scenario],{encoding:"utf8"});
-      if(child.status!==0)throw new Error(child.stderr||String(child.error));
-      const output=JSON.parse(child.stdout.trim().split("\n").at(-1)!);
-      expect(output.version).toBe("2.2.6");
-      expect(output.model).toMatchObject({providerID:"simulation",id:"order-sim-model"});
-      expect(output.permissions).toEqual(expect.arrayContaining([
-        {action:"*",resource:"*",effect:"deny"},{action:"read",resource:"*",effect:"allow"},
-      ]));
+      const scenario = join(root, "scenario.json");
+      writeFileSync(
+        scenario,
+        JSON.stringify({
+          prompt: "Return canonical events " + crypto.randomUUID(),
+          steps: [],
+          forbiddenContext: [],
+        }),
+      );
+      const child = spawnSync(
+        "bun",
+        ["tests/run-drive-scenario.ts", root, source, scenario],
+        { encoding: "utf8" },
+      );
+      if (child.status !== 0)
+        throw new Error(child.stderr || String(child.error));
+      const output = JSON.parse(child.stdout.trim().split("\n").at(-1)!);
+      expect(output.version).toBe("2.4.4");
+      expect(output.model).toMatchObject({
+        providerID: "simulation",
+        id: "order-sim-model",
+      });
+      expect(output.permissions).toEqual(
+        expect.arrayContaining([
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "read", resource: "*", effect: "allow" },
+        ]),
+      );
       expect(output.accountId.length).toBeGreaterThan(0);
-      expect(output.exchanges).toEqual([{kind:"normal",id:expect.any(String),index:0,model:"order-sim-model"}]);
-      expect(output.events).toEqual([{tag:"AGENT_MESSAGE_FINAL",text:"drive-production-admission",evidence:[]}]);
-      expect(output.diagnostics).toEqual([expect.objectContaining({outcome:"SUCCEEDED",providerId:"simulation",modelId:"order-sim-model",failurePhase:null})]);
-    }, 190_000,
+      expect(output.exchanges).toEqual([
+        {
+          kind: "normal",
+          id: expect.any(String),
+          index: 0,
+          model: "order-sim-model",
+        },
+      ]);
+      expect(output.events).toEqual([
+        {
+          tag: "AGENT_MESSAGE_FINAL",
+          text: "drive-production-admission",
+          evidence: [],
+        },
+      ]);
+      expect(output.diagnostics).toEqual([
+        expect.objectContaining({
+          outcome: "SUCCEEDED",
+          providerId: "simulation",
+          modelId: "order-sim-model",
+          failurePhase: null,
+        }),
+      ]);
+    },
+    190_000,
   );
 
   it("U2-P08-ACCOUNT-OWNERSHIP serializes login initiation and terminal operations", () => {
     const workspace = tempDir("order-account-ownership-");
     const state = tempDir("order-account-ownership-state-");
     const binary = createFakeOpenCode(workspace, {
-      accountConnections: [{ type: "credential", id: "cred_existing", label: "existing@example.com", method: "oauth" }],
+      accountConnections: [
+        {
+          type: "credential",
+          id: "cred_existing",
+          label: "existing@example.com",
+          method: "oauth",
+        },
+      ],
       oauthStatus: "pending",
     });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
       const accounts = await import("./src/daemon/opencode-account.ts");
@@ -753,15 +840,23 @@ describe("OpenCode shell", () => {
         await accounts.stopSavedOpenCodeAccountControl(runtime);
         db.close();
       }
-    `, providerEnvironment(binary)) as Record<string, unknown>;
+    `,
+      providerEnvironment(binary),
+    ) as Record<string, unknown>;
 
     expect(output.competingStart).toContain("ACCOUNT_MUTATION_ACTIVE");
     expect(output.competingRename).toContain("ACCOUNT_MUTATION_ACTIVE");
     expect(output.competingCancel).toContain("ACCOUNT_MUTATION_ACTIVE");
     expect(output.oldRefused).toContain("login attempt does not exist");
     expect(output).toMatchObject({
-      singleOwner: true, pending: "PENDING", terminal: "CANCELLED", terminalId: true,
-      released: true, nextStillOwned: true, distinctAttempts: true, finalControls: 0,
+      singleOwner: true,
+      pending: "PENDING",
+      terminal: "CANCELLED",
+      terminalId: true,
+      released: true,
+      nextStillOwned: true,
+      distinctAttempts: true,
+      finalControls: 0,
       labels: ["existing@example.com"],
     });
   });
@@ -805,7 +900,8 @@ describe("OpenCode shell", () => {
       oauthStatus: "pending",
     });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const o = await import("./src/shell/opencode.ts");
       const control = await o.startOpenCodeAccountControl(
         ${JSON.stringify(state)},
@@ -838,13 +934,20 @@ describe("OpenCode shell", () => {
       } finally {
         await o.stopOpenCodeAccountControl(control);
       }
-    `, providerEnvironment(binary)) as {
+    `,
+      providerEnvironment(binary),
+    ) as {
       initial: Array<{ active: boolean }>;
       after: Array<{ id: string; active: boolean }>;
       afterNonActiveRemoval: Array<{ id: string; active: boolean }>;
       afterActiveRemoval: Array<{ id: string; active: boolean }>;
       afterFinalRemoval: Array<{ id: string; active: boolean }>;
-      login: { providerAttemptId: string; authorizationUrl: string; instructions: string; expiresAt: string };
+      login: {
+        providerAttemptId: string;
+        authorizationUrl: string;
+        instructions: string;
+        expiresAt: string;
+      };
       pending: unknown;
       exposedKeys: string[];
     };
@@ -898,8 +1001,12 @@ describe("OpenCode shell", () => {
       },
     ]);
     expect(output.login.providerAttemptId).toBe("attempt_device");
-    expect(output.login.authorizationUrl).toBe("https://opencode.ai/console/device");
-    expect(new Date(output.login.expiresAt).toISOString()).toBe(output.login.expiresAt);
+    expect(output.login.authorizationUrl).toBe(
+      "https://opencode.ai/console/device",
+    );
+    expect(new Date(output.login.expiresAt).toISOString()).toBe(
+      output.login.expiresAt,
+    );
     expect(output.pending).toEqual({ status: "PENDING", message: null });
     expect(output.initial).toHaveLength(3);
     expect(output.after.filter((account) => account.active)).toHaveLength(1);
@@ -907,7 +1014,9 @@ describe("OpenCode shell", () => {
       "cred_alpha",
       "cred_beta",
     ]);
-    expect(output.afterNonActiveRemoval.find((account) => account.active)?.id).toBe("cred_alpha");
+    expect(
+      output.afterNonActiveRemoval.find((account) => account.active)?.id,
+    ).toBe("cred_alpha");
     expect(output.afterActiveRemoval).toEqual([
       expect.objectContaining({ id: "cred_beta", active: true }),
     ]);
@@ -932,8 +1041,12 @@ describe("OpenCode shell", () => {
       resource: "/home/test/reference/*",
       effect: "allow",
     });
-    expect(output.reviewer).not.toContainEqual(expect.objectContaining({ action: "external_directory" }));
-    expect(output.builder).not.toContainEqual(expect.objectContaining({ action: "external_directory" }));
+    expect(output.reviewer).not.toContainEqual(
+      expect.objectContaining({ action: "external_directory" }),
+    );
+    expect(output.builder).not.toContainEqual(
+      expect.objectContaining({ action: "external_directory" }),
+    );
   });
 
   it("exercises the productive-turn contract through the fake OpenCode fixture", () => {
@@ -941,15 +1054,27 @@ describe("OpenCode shell", () => {
     const state = tempDir("order-opencode-state-");
     writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
     const binary = createFakeOpenCode(workspace, {
-      accountConnections: [{
-        type: "credential",
-        id: "cred_productive",
-        label: "productive@example.com",
-        method: "oauth",
-      }],
+      accountConnections: [
+        {
+          type: "credential",
+          id: "cred_productive",
+          label: "productive@example.com",
+          method: "oauth",
+        },
+      ],
       skills: [
-        { id: "review", name: "Review", path: "/trusted/review", content: "review" },
-        { id: "write-doc", name: "Write doc", path: "/trusted/write", content: "write" },
+        {
+          id: "review",
+          name: "Review",
+          path: "/trusted/review",
+          content: "review",
+        },
+        {
+          id: "write-doc",
+          name: "Write doc",
+          path: "/trusted/write",
+          content: "write",
+        },
       ],
       mcps: [
         { name: "docs/search", status: { status: "connected" } },
@@ -958,7 +1083,8 @@ describe("OpenCode shell", () => {
       outputs: ['[{"tag":"AGENT_MESSAGE_FINAL","text":"done","evidence":[]}]'],
     });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const o = await import("./src/shell/opencode.ts");
       const admission = await o.admitProductiveOpenCode(
         ${JSON.stringify(state)},
@@ -1018,7 +1144,9 @@ describe("OpenCode shell", () => {
       } finally {
         await o.stopOpenCodeServer(server);
       }
-    `, providerEnvironment(binary)) as {
+    `,
+      providerEnvironment(binary),
+    ) as {
       promptId: string;
       events: unknown[];
       model: unknown;
@@ -1088,15 +1216,18 @@ describe("OpenCode shell", () => {
     writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
     const binary = createFakeOpenCode(workspace, {
       promptRecordPath,
-      accountConnections: [{
-        type: "credential",
-        id: "cred_transport",
-        label: "transport@example.com",
-        method: "oauth",
-      }],
+      accountConnections: [
+        {
+          type: "credential",
+          id: "cred_transport",
+          label: "transport@example.com",
+          method: "oauth",
+        },
+      ],
     });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const o = await import("./src/shell/opencode.ts");
       const runtime = await import("./src/shell/runtime.ts");
       const repository = await import("./src/shell/repository.ts");
@@ -1133,8 +1264,14 @@ describe("OpenCode shell", () => {
         await o.stopOpenCodeServer(admission.server);
       }
       console.log(JSON.stringify({ diagnostic, failure }));
-    `, providerEnvironment(binary)) as {
-      diagnostic: { outcome: string; failurePhase: string; formatRepairAttempted: boolean } | null;
+    `,
+      providerEnvironment(binary),
+    ) as {
+      diagnostic: {
+        outcome: string;
+        failurePhase: string;
+        formatRepairAttempted: boolean;
+      } | null;
       failure: string | null;
     };
 
@@ -1154,11 +1291,17 @@ describe("OpenCode shell", () => {
     writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
     const binary = createFakeOpenCode(workspace, {
       promptRecordPath,
-      accountConnections: [{
-        type: "credential", id: "cred_transport", label: "transport@example.com", method: "oauth",
-      }],
+      accountConnections: [
+        {
+          type: "credential",
+          id: "cred_transport",
+          label: "transport@example.com",
+          method: "oauth",
+        },
+      ],
     });
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const o = await import("./src/shell/opencode.ts");
       const runtime = await import("./src/shell/runtime.ts");
       const repository = await import("./src/shell/repository.ts");
@@ -1190,31 +1333,49 @@ describe("OpenCode shell", () => {
       } catch (error) { failure = String(error); }
       finally { await o.stopOpenCodeServer(admission.server); }
       console.log(JSON.stringify({ captures, diagnostic, failure }));
-    `, providerEnvironment(binary)) as {
+    `,
+      providerEnvironment(binary),
+    ) as {
       captures: string[];
-      diagnostic: { outcome: string; failurePhase: string; formatRepairAttempted: boolean } | null;
+      diagnostic: {
+        outcome: string;
+        failurePhase: string;
+        formatRepairAttempted: boolean;
+      } | null;
       failure: string | null;
     };
     expect(output.captures).toEqual(["PREPARED"]);
     expect(output.failure).toContain("owner retired during PREPARED");
-    expect(output.diagnostic).toMatchObject({ outcome: "FAILED", failurePhase: "ADMISSION", formatRepairAttempted: false });
+    expect(output.diagnostic).toMatchObject({
+      outcome: "FAILED",
+      failurePhase: "ADMISSION",
+      formatRepairAttempted: false,
+    });
     expect(existsSync(promptRecordPath)).toBe(false);
   });
 
-  it.each(["RESEND", "REPAIR"] as const)("U2-P06-TRANSPORT-FENCE-%s", boundary => {
-    const workspace = tempDir("order-opencode-late-retirement-");
-    const state = tempDir("order-opencode-late-retirement-state-");
-    const promptRecordPath = join(workspace, "prompt-record.json");
-    writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
-    const binary = createFakeOpenCode(workspace, {
-      promptRecordPath,
-      failFirstPrompt: boundary === "RESEND",
-      outputs: ["not valid canonical JSON"],
-      accountConnections: [{
-        type: "credential", id: "cred_transport", label: "transport@example.com", method: "oauth",
-      }],
-    });
-    const output = bunEval(`
+  it.each(["RESEND", "REPAIR"] as const)(
+    "U2-P06-TRANSPORT-FENCE-%s",
+    (boundary) => {
+      const workspace = tempDir("order-opencode-late-retirement-");
+      const state = tempDir("order-opencode-late-retirement-state-");
+      const promptRecordPath = join(workspace, "prompt-record.json");
+      writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
+      const binary = createFakeOpenCode(workspace, {
+        promptRecordPath,
+        failFirstPrompt: boundary === "RESEND",
+        outputs: ["not valid canonical JSON"],
+        accountConnections: [
+          {
+            type: "credential",
+            id: "cred_transport",
+            label: "transport@example.com",
+            method: "oauth",
+          },
+        ],
+      });
+      const output = bunEval(
+        `
       const o = await import("./src/shell/opencode.ts");
       const runtime = await import("./src/shell/runtime.ts");
       const repository = await import("./src/shell/repository.ts");
@@ -1261,38 +1422,60 @@ describe("OpenCode shell", () => {
       } catch (error) { failure = String(error); }
       finally { await o.stopOpenCodeServer(admission.server); }
       console.log(JSON.stringify({ captures, admittedModels, diagnostic, failure }));
-    `, providerEnvironment(binary)) as {
-      captures: string[];
-      admittedModels: { providerID: string; id: string }[];
-      diagnostic: { outcome: string; failurePhase: string; formatRepairAttempted: boolean } | null;
-      failure: string | null;
-    };
-    expect(output.failure).toContain("owner retired at " + boundary);
-    expect(output.admittedModels).toEqual(Array.from({ length: boundary === "REPAIR" ? 2 : 1 },
-      () => ({ providerID: "opencode", id: "glm-5.3-flash-free" })));
-    expect(output.captures).toEqual(boundary === "RESEND"
-      ? ["PRODUCTIVE:PREPARED", "UNCONFIRMED"]
-      : ["PRODUCTIVE:PREPARED", "CONFIRMED", "FORMAT_REPAIR:PREPARED"]);
-    expect(output.diagnostic).toMatchObject({
-      outcome: "FAILED",
-      failurePhase: boundary === "RESEND" ? "ADMISSION" : "FORMAT_REPAIR",
-      formatRepairAttempted: boundary === "REPAIR",
-    });
-    expect(JSON.parse(readFileSync(promptRecordPath, "utf8")).count).toBe(1);
-  });
+    `,
+        providerEnvironment(binary),
+      ) as {
+        captures: string[];
+        admittedModels: { providerID: string; id: string }[];
+        diagnostic: {
+          outcome: string;
+          failurePhase: string;
+          formatRepairAttempted: boolean;
+        } | null;
+        failure: string | null;
+      };
+      expect(output.failure).toContain("owner retired at " + boundary);
+      expect(output.admittedModels).toEqual(
+        Array.from({ length: boundary === "REPAIR" ? 2 : 1 }, () => ({
+          providerID: "opencode",
+          id: "glm-5.3-flash-free",
+        })),
+      );
+      expect(output.captures).toEqual(
+        boundary === "RESEND"
+          ? ["PRODUCTIVE:PREPARED", "UNCONFIRMED"]
+          : ["PRODUCTIVE:PREPARED", "CONFIRMED", "FORMAT_REPAIR:PREPARED"],
+      );
+      expect(output.diagnostic).toMatchObject({
+        outcome: "FAILED",
+        failurePhase: boundary === "RESEND" ? "ADMISSION" : "FORMAT_REPAIR",
+        formatRepairAttempted: boundary === "REPAIR",
+      });
+      expect(JSON.parse(readFileSync(promptRecordPath, "utf8")).count).toBe(1);
+    },
+  );
 
   it("uses exactly one deny-all format repair and restores productive permissions", () => {
     const workspace = tempDir("order-opencode-repair-");
     const state = tempDir("order-opencode-repair-state-");
     writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
     const binary = createFakeOpenCode(workspace, {
-      accountConnections: [{
-        type: "credential",
-        id: "cred_productive",
-        label: "productive@example.com",
-        method: "oauth",
-      }],
-      skills: [{ id: "repair-skill", name: "Repair skill", path: "/trusted/repair", content: "repair" }],
+      accountConnections: [
+        {
+          type: "credential",
+          id: "cred_productive",
+          label: "productive@example.com",
+          method: "oauth",
+        },
+      ],
+      skills: [
+        {
+          id: "repair-skill",
+          name: "Repair skill",
+          path: "/trusted/repair",
+          content: "repair",
+        },
+      ],
       mcps: [{ name: "repair/server", status: { status: "connected" } }],
       outputs: [
         '[{"tag":"ARTIFACT_PROPOSAL_CREATED","targetPath":"docs/r1.md","baseSha256":null,"role":"R1","authorityLayer":"P1","unifiedDiff":"--- /dev/null\\n+++ b/docs/r1.md\\n@@ -0,0 +1 @@\\n+# R1","rationale":"Create R1"}]',
@@ -1300,7 +1483,8 @@ describe("OpenCode shell", () => {
       ],
     });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const o = await import("./src/shell/opencode.ts");
       const admission = await o.admitProductiveOpenCode(
         ${JSON.stringify(state)},
@@ -1354,7 +1538,9 @@ describe("OpenCode shell", () => {
       } finally {
         await o.stopOpenCodeServer(server);
       }
-    `, providerEnvironment(binary)) as {
+    `,
+      providerEnvironment(binary),
+    ) as {
       events: unknown[];
       diagnostics: {
         outcome: string;
@@ -1402,20 +1588,20 @@ describe("OpenCode shell", () => {
     writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
     const longTail = "x".repeat(30_000);
     const binary = createFakeOpenCode(workspace, {
-      accountConnections: [{
-        type: "credential",
-        id: "cred_productive",
-        label: "productive@example.com",
-        method: "oauth",
-      }],
-      outputs: ["not-json", "still-not-json"],
-      stderr: [
-        "provider emitted must-not-leak",
-        longTail,
+      accountConnections: [
+        {
+          type: "credential",
+          id: "cred_productive",
+          label: "productive@example.com",
+          method: "oauth",
+        },
       ],
+      outputs: ["not-json", "still-not-json"],
+      stderr: ["provider emitted must-not-leak", longTail],
     });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const o = await import("./src/shell/opencode.ts");
       const admission = await o.admitProductiveOpenCode(
         ${JSON.stringify(state)},
@@ -1469,7 +1655,9 @@ describe("OpenCode shell", () => {
       } finally {
         await o.stopOpenCodeServer(server);
       }
-    `, providerEnvironment(binary)) as {
+    `,
+      providerEnvironment(binary),
+    ) as {
       diagnostics: {
         outcome: string;
         formatRepairAttempted: boolean;
@@ -1489,7 +1677,9 @@ describe("OpenCode shell", () => {
     });
     expect(output.stderrText).toContain("[REDACTED SECRET LINE]");
     expect(output.stderrText).not.toContain("must-not-leak");
-    expect(new TextEncoder().encode(output.stderrText ?? "").byteLength).toBeLessThan(17_000);
+    expect(
+      new TextEncoder().encode(output.stderrText ?? "").byteLength,
+    ).toBeLessThan(17_000);
     expect(output.failure).not.toContain("must-not-leak");
   });
 
@@ -1499,14 +1689,17 @@ describe("OpenCode shell", () => {
     const record = join(workspace, "guided-login-record.json");
     const binary = createFakeOpenCode(workspace, { loginRecordPath: record });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const o = await import("./src/shell/opencode.ts");
       const result = await o.loginOpenCodeProviderInteractive(
         ${JSON.stringify(state)},
         process.env,
       );
       console.log(JSON.stringify({ result, record: JSON.parse(await Bun.file(${JSON.stringify(record)}).text()) }));
-    `, providerEnvironment(binary)) as {
+    `,
+      providerEnvironment(binary),
+    ) as {
       result: { exitCode: number };
       record: { argv: string[]; cwd: string; OPENCODE_DB: string };
     };
@@ -1514,14 +1707,18 @@ describe("OpenCode shell", () => {
     expect(output.result.exitCode).toBe(0);
     expect(output.record.argv).toEqual(["--standalone", "auth", "login"]);
     expect(output.record.cwd).toBe(join(state, "opencode", "account-control"));
-    expect(output.record.OPENCODE_DB).toBe(join(state, "opencode", "opencode.db"));
+    expect(output.record.OPENCODE_DB).toBe(
+      join(state, "opencode", "opencode.db"),
+    );
   });
 
   it("completes guided setup and reuses a valid persisted configuration", () => {
     const workspace = tempDir("order-setup-workspace-");
     const state = tempDir("order-setup-state-");
     writeFileSync(join(workspace, "AGENTS.md"), "# fixture authority\n");
-    writeFileSync(join(workspace, "pontivus-order.toml"), `version = 1
+    writeFileSync(
+      join(workspace, "pontivus-order.toml"),
+      `version = 1
 projectId = "setup-fixture"
 
 [authority]
@@ -1548,18 +1745,31 @@ cwd = "."
 timeoutSeconds = 30
 inheritEnv = ["PATH"]
 materialRefs = ["AGENTS.md"]
-`);
+`,
+    );
     spawnSync("git", ["init", "-q"], { cwd: workspace });
     spawnSync("git", ["config", "user.name", "Order Test"], { cwd: workspace });
-    spawnSync("git", ["config", "user.email", "order@example.invalid"], { cwd: workspace });
+    spawnSync("git", ["config", "user.email", "order@example.invalid"], {
+      cwd: workspace,
+    });
     spawnSync("git", ["add", "."], { cwd: workspace });
     spawnSync("git", ["commit", "-qm", "fixture"], { cwd: workspace });
     const binary = createFakeOpenCode(workspace, {
-      models: [{ providerID: "opencode", id: "glm-5.3-flash-free", enabled: true }],
-      accountConnections: [{ type:"credential", id:"cred_setup", label:"Setup account", method:"oauth" }],
+      models: [
+        { providerID: "opencode", id: "glm-5.3-flash-free", enabled: true },
+      ],
+      accountConnections: [
+        {
+          type: "credential",
+          id: "cred_setup",
+          label: "Setup account",
+          method: "oauth",
+        },
+      ],
     });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cli = await import("./src/cli.ts");
       const cfg = await import("./src/shell/config.ts");
       const setup = await import("./src/shell/setup.ts");
@@ -1635,7 +1845,9 @@ materialRefs = ["AGENTS.md"]
         ambiguousBefore, ambiguousAfter, ambiguousError, invalidBefore, invalidAfter, invalidError,
         repairedIdentity, cancelled, cancelledIdentity, bothRepaired, bothIdentity,
         retainedConfig: cfg.readOrderConfig(${JSON.stringify(state)}) }));
-    `, providerEnvironment(binary)) as {
+    `,
+      providerEnvironment(binary),
+    ) as {
       first: number;
       second: number;
       config: {
@@ -1669,31 +1881,46 @@ materialRefs = ["AGENTS.md"]
       "Confirm repository-local Git identity? [yes/no]: ",
     ]);
     expect(output.repairedIdentity).toEqual({
-      authorNameValues: ["Order Test"], authorEmailValues: ["repaired@example.invalid"],
+      authorNameValues: ["Order Test"],
+      authorEmailValues: ["repaired@example.invalid"],
     });
     expect(output.cancelled).toBe(130);
-    expect(output.cancelledIdentity).toEqual({ authorNameValues: [], authorEmailValues: [] });
+    expect(output.cancelledIdentity).toEqual({
+      authorNameValues: [],
+      authorEmailValues: [],
+    });
     expect(output.bothRepaired).toBe(0);
     expect(output.bothIdentity).toEqual({
-      authorNameValues: ["Restored Name"], authorEmailValues: ["restored@example.invalid"],
+      authorNameValues: ["Restored Name"],
+      authorEmailValues: ["restored@example.invalid"],
     });
     expect(output.ambiguousBefore).toEqual({
       authorNameValues: ["Restored Name", "Duplicate Name"],
       authorEmailValues: ["restored@example.invalid"],
     });
-    expect(output.ambiguousError).toContain("Repair ambiguous or invalid repository-local Git identity");
+    expect(output.ambiguousError).toContain(
+      "Repair ambiguous or invalid repository-local Git identity",
+    );
     expect(output.ambiguousAfter).toEqual(output.ambiguousBefore);
     expect(output.invalidBefore).toEqual({
-      authorNameValues: ["Restored Name"], authorEmailValues: ["invalid\tidentity"],
+      authorNameValues: ["Restored Name"],
+      authorEmailValues: ["invalid\tidentity"],
     });
-    expect(output.invalidError).toContain("Repair ambiguous or invalid repository-local Git identity");
+    expect(output.invalidError).toContain(
+      "Repair ambiguous or invalid repository-local Git identity",
+    );
     expect(output.invalidAfter).toEqual(output.invalidBefore);
     expect(output.retainedConfig).toEqual(output.config);
-    expect(output.config.model).toEqual({ providerID: "opencode", id: "glm-5.3-flash-free" });
+    expect(output.config.model).toEqual({
+      providerID: "opencode",
+      id: "glm-5.3-flash-free",
+    });
     expect(output.config.version).toBe(4);
     expect(output.config.repositoryRoots).toEqual([workspace]);
     expect(output.config.referenceRoots).toEqual([]);
-    expect(output.stdout.join("")).toContain("Order configuration is already valid");
+    expect(output.stdout.join("")).toContain(
+      "Order configuration is already valid",
+    );
   });
 
   it("deterministically migrates current v3 configuration to v4 without prompting", () => {
@@ -1701,7 +1928,9 @@ materialRefs = ["AGENTS.md"]
     const home = tempDir("order-setup-v3-upgrade-home-");
     const state = tempDir("order-setup-v3-upgrade-state-");
     writeFileSync(join(workspace, "AGENTS.md"), "# fixture authority\n");
-    writeFileSync(join(workspace, "pontivus-order.toml"), `version = 1
+    writeFileSync(
+      join(workspace, "pontivus-order.toml"),
+      `version = 1
 projectId = "setup-v3-fixture"
 
 [authority]
@@ -1728,27 +1957,44 @@ cwd = "."
 timeoutSeconds = 30
 inheritEnv = ["PATH"]
 materialRefs = ["AGENTS.md"]
-`);
+`,
+    );
     spawnSync("git", ["init", "-q"], { cwd: workspace });
     spawnSync("git", ["config", "user.name", "Order Test"], { cwd: workspace });
-    spawnSync("git", ["config", "user.email", "order@example.invalid"], { cwd: workspace });
+    spawnSync("git", ["config", "user.email", "order@example.invalid"], {
+      cwd: workspace,
+    });
     spawnSync("git", ["add", "."], { cwd: workspace });
     spawnSync("git", ["commit", "-qm", "fixture"], { cwd: workspace });
 
     const binary = createFakeOpenCode(workspace, {
-      models: [{ providerID: "opencode", id: "glm-5.3-flash-free", enabled: true }],
-      accountConnections: [{ type:"credential", id:"cred_setup", label:"Setup account", method:"oauth" }],
+      models: [
+        { providerID: "opencode", id: "glm-5.3-flash-free", enabled: true },
+      ],
+      accountConnections: [
+        {
+          type: "credential",
+          id: "cred_setup",
+          label: "Setup account",
+          method: "oauth",
+        },
+      ],
     });
     const configPath = join(state, "config.json");
-    writeFileSync(configPath, JSON.stringify({
-      version: 3,
-      model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-      repositoryRoots: [workspace],
-      referenceRoots: [],
-    }) + "\n", { mode: 0o600 });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        version: 3,
+        model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        repositoryRoots: [workspace],
+        referenceRoots: [],
+      }) + "\n",
+      { mode: 0o600 },
+    );
     chmodSync(configPath, 0o600);
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const setup = await import("./src/shell/setup.ts");
       const env = {
@@ -1770,7 +2016,9 @@ materialRefs = ["AGENTS.md"]
         config: cfg.readOrderConfig(${JSON.stringify(state)}),
         stdout,
       }));
-    `, providerEnvironment(binary)) as {
+    `,
+      providerEnvironment(binary),
+    ) as {
       code: number;
       config: {
         version: 4;
@@ -1800,24 +2048,40 @@ materialRefs = ["AGENTS.md"]
     writeFileSync(join(workspace, "AGENTS.md"), "# fixture authority\n");
     spawnSync("git", ["init", "-q"], { cwd: workspace });
     spawnSync("git", ["config", "user.name", "Order Test"], { cwd: workspace });
-    spawnSync("git", ["config", "user.email", "order@example.invalid"], { cwd: workspace });
+    spawnSync("git", ["config", "user.email", "order@example.invalid"], {
+      cwd: workspace,
+    });
     spawnSync("git", ["add", "AGENTS.md"], { cwd: workspace });
     spawnSync("git", ["commit", "-qm", "fixture"], { cwd: workspace });
 
     const binary = createFakeOpenCode(workspace, {
-      models: [{ providerID: "opencode", id: "glm-5.3-flash-free", enabled: true }],
-      accountConnections: [{ type:"credential", id:"cred_setup", label:"Setup account", method:"oauth" }],
+      models: [
+        { providerID: "opencode", id: "glm-5.3-flash-free", enabled: true },
+      ],
+      accountConnections: [
+        {
+          type: "credential",
+          id: "cred_setup",
+          label: "Setup account",
+          method: "oauth",
+        },
+      ],
     });
     const configPath = join(state, "config.json");
-    writeFileSync(configPath, JSON.stringify({
-      version: 1,
-      model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-      repositoryRoots: [workspace],
-      referenceRoots: [],
-    }) + "\n", { mode: 0o600 });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        version: 1,
+        model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        repositoryRoots: [workspace],
+        referenceRoots: [],
+      }) + "\n",
+      { mode: 0o600 },
+    );
     chmodSync(configPath, 0o600);
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const cfg = await import("./src/shell/config.ts");
       const project = await import("./src/shell/project.ts");
       const setup = await import("./src/shell/setup.ts");
@@ -1844,7 +2108,9 @@ materialRefs = ["AGENTS.md"]
         manifest: await project.loadValidatedProjectManifest(${JSON.stringify(workspace)}),
         stdout,
       }));
-    `, providerEnvironment(binary)) as {
+    `,
+      providerEnvironment(binary),
+    ) as {
       code: number;
       created: { path: string; identified: boolean }[];
       config: {
@@ -1876,8 +2142,12 @@ materialRefs = ["AGENTS.md"]
     expect(output.config.referenceRoots).toEqual([]);
     expect(output.manifest.projectId).toBe(basename(workspace).toLowerCase());
     expect(output.manifest.authority.p1).toEqual(["AGENTS.md"]);
-    expect(output.stdout.join("")).toContain("created missing project manifest");
-    expect(output.stdout.join("")).toContain("configuration upgraded to version 4");
+    expect(output.stdout.join("")).toContain(
+      "created missing project manifest",
+    );
+    expect(output.stdout.join("")).toContain(
+      "configuration upgraded to version 4",
+    );
   });
 
   it("upgrades broad v1 target roots from persisted WorkItem repository evidence", () => {
@@ -1887,7 +2157,9 @@ materialRefs = ["AGENTS.md"]
     const home = tempDir("order-setup-upgrade-home-");
     const state = tempDir("order-setup-upgrade-state-");
     writeFileSync(join(workspace, "AGENTS.md"), "# fixture authority\n");
-    writeFileSync(join(workspace, "pontivus-order.toml"), `version = 1
+    writeFileSync(
+      join(workspace, "pontivus-order.toml"),
+      `version = 1
 projectId = "setup-upgrade-fixture"
 
 [authority]
@@ -1914,27 +2186,44 @@ cwd = "."
 timeoutSeconds = 30
 inheritEnv = ["PATH"]
 materialRefs = ["AGENTS.md"]
-`);
+`,
+    );
     spawnSync("git", ["init", "-q"], { cwd: workspace });
     spawnSync("git", ["config", "user.name", "Order Test"], { cwd: workspace });
-    spawnSync("git", ["config", "user.email", "order@example.invalid"], { cwd: workspace });
+    spawnSync("git", ["config", "user.email", "order@example.invalid"], {
+      cwd: workspace,
+    });
     spawnSync("git", ["add", "."], { cwd: workspace });
     spawnSync("git", ["commit", "-qm", "fixture"], { cwd: workspace });
 
     const binary = createFakeOpenCode(workspace, {
-      models: [{ providerID: "opencode", id: "glm-5.3-flash-free", enabled: true }],
-      accountConnections: [{ type:"credential", id:"cred_setup", label:"Setup account", method:"oauth" }],
+      models: [
+        { providerID: "opencode", id: "glm-5.3-flash-free", enabled: true },
+      ],
+      accountConnections: [
+        {
+          type: "credential",
+          id: "cred_setup",
+          label: "Setup account",
+          method: "oauth",
+        },
+      ],
     });
     const configPath = join(state, "config.json");
-    writeFileSync(configPath, JSON.stringify({
-      version: 1,
-      model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-      repositoryRoots: [legacyRoot],
-      referenceRoots: [],
-    }) + "\n", { mode: 0o600 });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        version: 1,
+        model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        repositoryRoots: [legacyRoot],
+        referenceRoots: [],
+      }) + "\n",
+      { mode: 0o600 },
+    );
     chmodSync(configPath, 0o600);
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const { Database } = await import("bun:sqlite");
       const cli = await import("./src/cli.ts");
       const cfg = await import("./src/shell/config.ts");
@@ -1982,7 +2271,9 @@ materialRefs = ["AGENTS.md"]
         config: cfg.readOrderConfig(${JSON.stringify(state)}),
         stdout,
       }));
-    `, providerEnvironment(binary)) as {
+    `,
+      providerEnvironment(binary),
+    ) as {
       code: number;
       cliLegacyError: string | null;
       config: {
@@ -2002,7 +2293,9 @@ materialRefs = ["AGENTS.md"]
       repositoryRoots: [workspace],
       referenceRoots: [],
     });
-    expect(output.stdout.join("")).toContain("configuration upgraded to version 4");
+    expect(output.stdout.join("")).toContain(
+      "configuration upgraded to version 4",
+    );
   });
 
   it("executes provider login through exact standalone argv in the private namespace", () => {
@@ -2011,7 +2304,8 @@ materialRefs = ["AGENTS.md"]
     const record = join(workspace, "login-record.json");
     const binary = createFakeOpenCode(workspace, { loginRecordPath: record });
 
-    const output = bunEval(`
+    const output = bunEval(
+      `
       const o = await import("./src/shell/opencode.ts");
       const result = await o.loginOpenCodeProvider(
         ${JSON.stringify(state)},
@@ -2019,7 +2313,9 @@ materialRefs = ["AGENTS.md"]
         process.env,
       );
       console.log(JSON.stringify(result));
-    `, providerEnvironment(binary)) as { exitCode: number; cancelled: boolean };
+    `,
+      providerEnvironment(binary),
+    ) as { exitCode: number; cancelled: boolean };
 
     const recordValue = JSON.parse(readFileSync(record, "utf8")) as {
       argv: string[];
@@ -2034,14 +2330,21 @@ materialRefs = ["AGENTS.md"]
     };
 
     expect(output).toEqual({ exitCode: 0, cancelled: false });
-    expect(recordValue.argv).toEqual(["--standalone", "auth", "login", "openai"]);
+    expect(recordValue.argv).toEqual([
+      "--standalone",
+      "auth",
+      "login",
+      "openai",
+    ]);
     expect(recordValue.cwd).toBe(join(state, "opencode", "account-control"));
     expect(recordValue.HOME).toBe(join(state, "opencode", "home"));
     expect(recordValue.XDG_CONFIG_HOME).toBe(join(state, "opencode", "config"));
     expect(recordValue.XDG_DATA_HOME).toBe(join(state, "opencode", "data"));
     expect(recordValue.XDG_STATE_HOME).toBe(join(state, "opencode", "state"));
     expect(recordValue.XDG_CACHE_HOME).toBe(join(state, "opencode", "cache"));
-    expect(recordValue.OPENCODE_DB).toBe(join(state, "opencode", "opencode.db"));
+    expect(recordValue.OPENCODE_DB).toBe(
+      join(state, "opencode", "opencode.db"),
+    );
     expect(recordValue.OPENAI_API_KEY).toBeNull();
   });
 

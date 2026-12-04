@@ -72,8 +72,8 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf /tmp/pontivus-order-opencode
-          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.2.6
-          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.2.6"
+          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.4.4
+          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.4.4"
 
       - name: Install exact OpenCode Drive verification tooling
         shell: bash

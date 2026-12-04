@@ -1672,7 +1672,7 @@ Order browser
 Order daemon account-control boundary
     |
     v
-private pinned OpenCode v2.2.6 control process
+private pinned OpenCode v2.4.4 control process
     |
     v
 OpenCode private credential database

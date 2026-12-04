@@ -29,7 +29,10 @@ export const ensureFixtureDist = (): void => {
   const target = join(process.cwd(), "dist");
   if (existsSync(join(target, "index.html"))) return;
   mkdirSync(target, { recursive: true });
-  writeFileSync(join(target, "index.html"), "<!doctype html><title>Order</title>");
+  writeFileSync(
+    join(target, "index.html"),
+    "<!doctype html><title>Order</title>",
+  );
   distOwned = true;
 };
 
@@ -70,21 +73,26 @@ export const multiTaskPlan = (tasks: readonly string[]): string =>
     `{"version":1,"tasks":[${tasks.join(",")}]}`,
   );
 
-export const currentV2StageFixture = (stage: "R1" | "R2" | "DESIGN" | "PLAN" | "R3"): string => {
+export const currentV2StageFixture = (
+  stage: "R1" | "R2" | "DESIGN" | "PLAN" | "R3",
+): string => {
   const template = stageTemplateForSchema("change-v2", stage);
-  if (template === null) throw new TypeError("missing current-v2 stage template");
+  if (template === null)
+    throw new TypeError("missing current-v2 stage template");
   return stage === "R2"
     ? template.replace("|  |  |  |", "| Fixture requirement | LOCAL | — |")
     : template;
 };
 
-export const currentV2PlanTemplate = stageTemplateForSchema("change-v2", "PLAN");
+export const currentV2PlanTemplate = stageTemplateForSchema(
+  "change-v2",
+  "PLAN",
+);
 if (currentV2PlanTemplate === null) {
   throw new TypeError("missing current-v2 PLAN template");
 }
 export const vacuousCurrentV2Plan =
-  currentV2PlanTemplate +
-  '\n```order-tasks\n{"version":1,"tasks":[]}\n```\n';
+  currentV2PlanTemplate + '\n```order-tasks\n{"version":1,"tasks":[]}\n```\n';
 export const currentV2R3Template = stageTemplateForSchema("change-v2", "R3");
 if (currentV2R3Template === null) {
   throw new TypeError("missing current-v2 R3 template");
@@ -145,7 +153,10 @@ export const createRepository = (projectId = "fixture"): string => {
   writeFileSync(join(root, "AGENTS.md"), "# fixture authority\n");
   writeFileSync(
     join(root, "pontivus-order.toml"),
-    fixtureManifest.replace('projectId = "fixture"', `projectId = "${projectId}"`),
+    fixtureManifest.replace(
+      'projectId = "fixture"',
+      `projectId = "${projectId}"`,
+    ),
   );
   writeFileSync(join(root, "docs", "r1.md"), "# R1 confirmed\n");
   writeFileSync(join(root, "docs", "r2.md"), "# R2 accepted\n");
@@ -173,7 +184,7 @@ const mode = existsSync(join(own, "mode"))
   : "fix";
 
 if (args.length === 1 && args[0] === "--version") {
-  console.log("opencode v2.2.6");
+  console.log("opencode v2.4.4");
   process.exit(0);
 }
 
@@ -225,7 +236,7 @@ const server = Bun.serve({
     }
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/info") {
-      return json({ version: "2.2.6" });
+      return json({ version: "2.4.4" });
     }
     const accountIntegration = {
       id: "opencode",
@@ -544,16 +555,30 @@ export const seedSignoffScript = (
     repositoryRoot,
     createdSource.path,
   );
-  const stagePaths = ${schemaId === "change-v2"
-    ? `Object.fromEntries(["R1", "R2", "DESIGN", "PLAN", "R3"].map((stage) => [stage, sourceCore.workItemDocumentPath("docs/order/work-items", work, stage)]))`
-    : JSON.stringify({ R1: "docs/r1.md", R2: "docs/r2.md", DESIGN: "docs/design.md", PLAN: "docs/plan.md", R3: "docs/r3.md" })};
-  ${schemaId === "change-v2"
-    ? `for (const [stage, markdown] of Object.entries(${JSON.stringify({
-        R1: currentV2StageFixture("R1"), R2: currentV2StageFixture("R2"),
-        DESIGN: currentV2StageFixture("DESIGN"), PLAN: planMarkdown ?? vacuousCurrentV2Plan,
-        R3: currentV2StageFixture("R3"),
-      })})) await Bun.write(repositoryRoot + "/" + stagePaths[stage], markdown);`
-    : planMarkdown === null ? "" : `await Bun.write(repositoryRoot + "/docs/plan.md", ${JSON.stringify(planMarkdown)});`}
+  const stagePaths = ${
+    schemaId === "change-v2"
+      ? `Object.fromEntries(["R1", "R2", "DESIGN", "PLAN", "R3"].map((stage) => [stage, sourceCore.workItemDocumentPath("docs/order/work-items", work, stage)]))`
+      : JSON.stringify({
+          R1: "docs/r1.md",
+          R2: "docs/r2.md",
+          DESIGN: "docs/design.md",
+          PLAN: "docs/plan.md",
+          R3: "docs/r3.md",
+        })
+  };
+  ${
+    schemaId === "change-v2"
+      ? `for (const [stage, markdown] of Object.entries(${JSON.stringify({
+          R1: currentV2StageFixture("R1"),
+          R2: currentV2StageFixture("R2"),
+          DESIGN: currentV2StageFixture("DESIGN"),
+          PLAN: planMarkdown ?? vacuousCurrentV2Plan,
+          R3: currentV2StageFixture("R3"),
+        })})) await Bun.write(repositoryRoot + "/" + stagePaths[stage], markdown);`
+      : planMarkdown === null
+        ? ""
+        : `await Bun.write(repositoryRoot + "/docs/plan.md", ${JSON.stringify(planMarkdown)});`
+  }
   for (const argv of [
     ["git", "add", "--", createdSource.path${schemaId === "change-v2" ? ", ...Object.values(stagePaths)" : planMarkdown === null ? "" : ', "docs/plan.md"'}],
     ["git", "commit", "-qm", "seed WorkItem source"],
