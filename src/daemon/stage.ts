@@ -1709,6 +1709,7 @@ export const readArtifactProposalTarget = (
 const adoptArtifactProposalUnlocked = async (
   runtime: CoordinatorRuntime,
   proposalEventId: RunEventId,
+  recovering: boolean,
 ): Promise<ArtifactRef> => {
   const proposal = getRunEvent(runtime, proposalEventId);
   if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
@@ -1891,13 +1892,15 @@ const adoptArtifactProposalUnlocked = async (
       adoptedArtifactRefId: artifact.id,
     });
     updateWorkItemLifecycle(runtime.database, workItem.id, transition);
+    if (recovering) settleInterruptedStageRun(runtime, run.id);
   });
   return artifact;
 };
 
-export const adoptArtifactProposal = (
+const settleArtifactProposal = (
   runtime: CoordinatorRuntime,
   proposalEventId: RunEventId,
+  recovering: boolean,
 ): Promise<ArtifactRef> => {
   const proposal = getRunEvent(runtime, proposalEventId);
   if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
@@ -1909,9 +1912,14 @@ export const adoptArtifactProposal = (
     runtime,
     run.workItemId,
     () => withRepositoryMutation(runtime, workItem.repositoryRoot, [target],
-      () => adoptArtifactProposalUnlocked(runtime, proposalEventId), proposal.id),
+      () => adoptArtifactProposalUnlocked(runtime, proposalEventId, recovering), proposal.id),
   );
 };
+
+export const adoptArtifactProposal = (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+): Promise<ArtifactRef> => settleArtifactProposal(runtime, proposalEventId, false);
 
 export const reconcilePendingArtifactProposals = async (
   runtime: CoordinatorRuntime,
@@ -1927,11 +1935,12 @@ export const reconcilePendingArtifactProposals = async (
         const proposal = getRunEvent(runtime, event.event.proposalEventId);
         if (proposalDisposition(runtime, proposal) !== null) continue;
         try {
-          await adoptArtifactProposal(runtime, proposal.id);
+          await settleArtifactProposal(runtime, proposal.id, true);
         } catch (error) {
           // Shared transaction or physical-settlement uncertainty is not a
           // task-local proposal conflict and must stop productive admission.
           rethrowUnprovedInfrastructureFailure(runtime, error);
+          if (runtime.infrastructureFault !== null) throw runtime.infrastructureFault;
           // An unresolved local intent is retained as an actionable conflict.
           // Cold recovery must not retire its owning Run or fabricate a result.
         }
@@ -1950,6 +1959,25 @@ export const hasUnresolvedArtifactProposal = (
     return proposalDisposition(runtime, proposal) === null;
   })()
 );
+
+// Called within the owning transaction, either cold-start retirement or
+// exact recovered-intent settlement. Never retire an invocation-owned turn.
+export const settleInterruptedStageRun = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+): void => {
+  const run = getRun(runtime, runId);
+  if (run.role !== "STAGE" || run.status !== "RUNNING" ||
+      hasUnresolvedArtifactProposal(runtime, run.id) ||
+      runtime.stageTurnTasks.has(run.id) || runtime.activeProviders.has(run.id) ||
+      runtime.activeProviderDrains.has(run.id)) return;
+  updateRun(runtime, run.id, {
+    status: "FAILED",
+    terminalClassification: "COORDINATOR_INTERRUPTED",
+    endedAt: nowIsoDateTime(),
+    providerSessionId: null,
+  });
+};
 
 const rejectArtifactProposalUnlocked = (
   runtime: CoordinatorRuntime,

@@ -470,7 +470,7 @@ describe("daemon control plane", () => {
     ]));
   });
 
-  const recoverGovernanceIntent = (boundary: "before-stage" | "after-publish" | "conflict" | "shared-transaction") => {
+  const recoverGovernanceIntent = (boundary: "before-stage" | "before-publish" | "after-publish" | "conflict" | "shared-transaction" | "provider-unready") => {
     const repository = createRepository();
     writeFileSync(join(repository, "docs", "product.md"), "# product\n");
     writeFileSync(join(repository, "pontivus-order.toml"),
@@ -489,7 +489,7 @@ describe("daemon control plane", () => {
       const repositoryRoot = ${JSON.stringify(repository)};
       const boundary = ${JSON.stringify(boundary)};
       const config = {
-        version:4, model:{providerID:"opencode",id:"glm-5.3-flash-free"},
+        version:4, model:boundary === "provider-unready" ? null : {providerID:"opencode",id:"glm-5.3-flash-free"},
         repositoryRoots:[repositoryRoot], referenceRoots:[],
       };
       rt.claimStateRootCustody(stateRoot);
@@ -531,9 +531,18 @@ describe("daemon control plane", () => {
         const temporary = repositoryRoot + "/docs/.order-write-" + intent.id + ".tmp";
         if (boundary === "after-publish") {
           await repo.adoptProposalPatch(repositoryRoot,targetPath,base,patch,intent,verified);
-        } else if (boundary === "conflict") {
+        } else if (boundary === "before-publish") {
+          const fd = fs.openSync(temporary,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
+          try {
+            fs.writeFileSync(fd,verified.postimage);
+            fs.fsyncSync(fd);
+            fs.fchmodSync(fd,0o644);
+            fs.fsyncSync(fd);
+          } finally { fs.closeSync(fd); }
+        } else if (boundary === "conflict" || boundary === "provider-unready") {
           fs.writeFileSync(target,"unrelated external bytes\\n");
         }
+        const initialStaging = fs.existsSync(temporary);
         const initialBytes = fs.readFileSync(target,"utf8");
         const initialInode = fs.statSync(target).ino;
         const originalEvents = JSON.stringify(coord.listRunEvents(runtime,run.id));
@@ -562,9 +571,18 @@ describe("daemon control plane", () => {
           bytes:fs.readFileSync(target,"utf8"), staging:fs.existsSync(temporary),
         };
         const settledInode = fs.statSync(target).ino;
-        if (boundary === "conflict") fs.writeFileSync(target,before);
-        await reopen(); // also removes the deliberately local temporary SQL trigger
-        await coord.recoverInterruptedRuns(runtime);
+        if (boundary === "conflict" || boundary === "provider-unready") fs.writeFileSync(target,before);
+        let tick = null;
+        if (boundary === "provider-unready") {
+          // The original cold recovery was blocked. Restore the exact base
+          // while productive admission is impossible, then use the live
+          // readiness-aware decision pass, not a second cold recovery.
+          const settings = await import("./src/daemon/settings.ts");
+          tick = await settings.runReadyCoordinatorTick(settings.createCoordinatorRuntimeOwner(runtime));
+        } else {
+          await reopen(); // also removes the deliberately local temporary SQL trigger
+          await coord.recoverInterruptedRuns(runtime);
+        }
         const events = coord.listRunEvents(runtime,run.id);
         const dispositions = events.filter(e=>e.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED" && e.event.proposalEventId===proposal.id);
         const artifact = dispositions.length===1 ? sql.loadArtifact(database,dispositions[0].event.adoptedArtifactRefId) : null;
@@ -576,7 +594,8 @@ describe("daemon control plane", () => {
         await reopen();
         await coord.recoverInterruptedRuns(runtime);
         console.log(JSON.stringify({
-          initialBytes, initialInode, settledInode, finalInode, failureObservation,
+          initialBytes, initialInode, initialStaging, settledInode, finalInode, failureObservation,
+          tick, runCount:coord.listRuns(runtime,work.id).length,
           intentCount:events.filter(e=>e.event.tag==="ARTIFACT_PROPOSAL_ADOPTION_REQUESTED").length,
           dispositionCount:dispositions.length,
           adopted:dispositions[0]?.event.disposition,
@@ -592,7 +611,8 @@ describe("daemon control plane", () => {
         await sql.closeOrderDatabase(stateRoot,database);
       }
     `) as {
-      initialBytes:string; initialInode:number; settledInode:number; finalInode:number;
+      initialBytes:string; initialInode:number; initialStaging:boolean; settledInode:number; finalInode:number;
+      tick:{result:string;executionTaskId:null;runId:null}|null; runCount:number;
       failureObservation:{refused:boolean;latched:boolean;schedulerStopped:boolean;eventsUnchanged:boolean;
         artifactsUnchanged:boolean;workUnchanged:boolean;runStatus:string;bytes:string;staging:boolean};
       intentCount:number;dispositionCount:number;adopted:string;artifactMatches:boolean;
@@ -612,6 +632,23 @@ describe("daemon control plane", () => {
     const output = recoverGovernanceIntent("before-stage");
     expect(output.initialBytes).toBe("# product\n");
     expect(output.failureObservation).toMatchObject({refused:false,latched:false,runStatus:"FAILED",bytes:"# product adopted\n",staging:false});
+    expectRecoveredGovernanceIntent(output);
+  });
+
+  it("U2-P03-INTENT-BEFORE-PUBLISH", () => {
+    const output = recoverGovernanceIntent("before-publish");
+    expect(output.initialBytes).toBe("# product\n");
+    expect(output.initialStaging).toBe(true);
+    expect(output.failureObservation).toMatchObject({refused:false,latched:false,runStatus:"FAILED",staging:false});
+    expectRecoveredGovernanceIntent(output);
+  });
+
+  it("U2-P03-INTENT-PROVIDER-UNREADY", () => {
+    const output = recoverGovernanceIntent("provider-unready");
+    expect(output.failureObservation).toMatchObject({refused:false,latched:false,runStatus:"RUNNING",
+      eventsUnchanged:true,artifactsUnchanged:true,workUnchanged:true,bytes:"unrelated external bytes\n"});
+    expect(output.tick).toEqual({result:"NO_WORK",executionTaskId:null,runId:null});
+    expect(output.runCount).toBe(1);
     expectRecoveredGovernanceIntent(output);
   });
 

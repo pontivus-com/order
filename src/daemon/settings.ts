@@ -430,9 +430,11 @@ export const requireStageRunReadiness = async (
 
 export const executionReadyRepositoryRoots = async (
   owner: CoordinatorRuntimeOwner,
+  structuralRoots?: readonly string[],
 ): Promise<readonly string[]> => {
   if (!await orderAuthorityAvailable()) return [];
-  const readyRoots = await readyRepositoryRoots(owner.current.config, owner.current);
+  const readyRoots = structuralRoots ?? await readyRepositoryRoots(owner.current.config, owner.current);
+  if (readyRoots.length === 0) return [];
   const providerBlockers = await providerReadinessBlockers(owner, false);
   return providerBlockers.length === 0 ? readyRoots : [];
 };
@@ -459,15 +461,21 @@ export const runReadyCoordinatorTick = async (
   }
   const runtime = owner.current;
   if (runtime.infrastructureFault !== null) return { result: "NO_WORK", executionTaskId: null, runId: null };
-  const roots = await executionReadyRepositoryRoots(owner);
-  if (owner.current !== runtime || runtime.infrastructureFault !== null ||
-      (owner.settingsMutationActive && !allowDuringSettingsMutation) ||
-      runtime.openCodeAccountMutationActive || runtime.openCodeAccountLogin !== null) {
+  const roots = await readyRepositoryRoots(runtime.config, runtime);
+  const admitted = () => owner.current === runtime && runtime.infrastructureFault === null &&
+    !runtime.schedulerStopped && (!owner.settingsMutationActive || allowDuringSettingsMutation);
+  if (!admitted() || roots.length === 0)
     return { result: "NO_WORK", executionTaskId: null, runId: null };
-  }
-  return roots.length === 0
-    ? { result: "NO_WORK", executionTaskId: null, runId: null }
-    : runCoordinatorTick(runtime, roots);
+  // The coordinator owns one decision pass. Settle local repository intents
+  // before probing productive provider readiness; that readiness only controls
+  // post-signoff admission, not already durable repository custody.
+  return runCoordinatorTick(runtime, roots, async () => {
+    const providerAdmission = () => admitted() &&
+      !runtime.openCodeAccountMutationActive && runtime.openCodeAccountLogin === null;
+    if (!providerAdmission()) return [];
+    const productive = await executionReadyRepositoryRoots(owner, roots);
+    return providerAdmission() ? productive : [];
+  });
 };
 
 export const orderConfigState = (

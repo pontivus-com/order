@@ -122,8 +122,8 @@ import {
 } from "./authority.ts";
 import {
   adoptArtifactProposal,
-  hasUnresolvedArtifactProposal,
   reconcilePendingArtifactProposals,
+  settleInterruptedStageRun,
   readArtifactProposalTarget,
   rejectArtifactProposal,
   startStageRun,
@@ -484,13 +484,20 @@ export const waitForExecutionDrains = async (
 
 export const runCoordinatorTick = async (
   runtime: CoordinatorRuntime,
-  repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
+  reconciliationRoots: readonly string[] = runtime.config.repositoryRoots,
+  productiveRoots?: () => Promise<readonly string[]>,
 ): Promise<TickResult> => {
   if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
   if (runtime.tickActive) throw new TypeError("TICK_ALREADY_ACTIVE");
   runtime.tickActive = true;
   try {
-    await reconcilePendingArtifactProposals(runtime, repositoryRoots);
+    await reconcilePendingArtifactProposals(runtime, reconciliationRoots);
+    requireRuntimeInfrastructureSound(runtime);
+    const repositoryRoots = productiveRoots === undefined
+      ? reconciliationRoots : await productiveRoots();
+    requireRuntimeInfrastructureSound(runtime);
+    if (runtime.schedulerStopped || repositoryRoots.length === 0)
+      return { result: "NO_WORK", executionTaskId: null, runId: null };
     let dispatched: Readonly<{
       executionTaskId: ExecutionTaskId;
       runId: RunId;
@@ -617,21 +624,9 @@ export const recoverInterruptedRuns = async (
   runtime: CoordinatorRuntime,
 ): Promise<void> => {
   await reconcilePendingArtifactProposals(runtime);
-  const running = loadRunningRuns(runtime.database);
-  for (const run of running) {
+  for (const run of loadRunningRuns(runtime.database)) {
     if (run.role !== "STAGE") continue; // bounded decision pass owns post-signoff recovery
-    if (hasUnresolvedArtifactProposal(runtime, run.id)) continue;
-    if (runtime.stageTurnTasks.has(run.id) || runtime.activeProviders.has(run.id) ||
-        runtime.activeProviderDrains.has(run.id)) continue;
-    withTransaction(runtime.database, () => {
-      if (getRun(runtime, run.id).status !== "RUNNING") return;
-      updateRun(runtime, run.id, {
-        status: "FAILED",
-        terminalClassification: "COORDINATOR_INTERRUPTED",
-        endedAt: nowIsoDateTime(),
-        providerSessionId: null,
-      });
-    });
+    withTransaction(runtime.database, () => settleInterruptedStageRun(runtime, run.id));
   }
 };
 
