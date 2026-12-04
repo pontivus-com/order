@@ -58,6 +58,13 @@ export const f06CaseIds = [
   "F06-CONCURRENT",
 ] as const;
 
+export const matchedControlCaseIds = [
+  "PV-CONTEXT",
+  "PV-METHODS",
+  "PV-CAPACITY",
+  "PV-QUALIFICATION",
+] as const;
+
 export const additionalCaseIds = [
   "PV-BOOT",
   "PV-AUTH",
@@ -84,10 +91,7 @@ export const additionalCaseIds = [
   "PV-V5",
   "PV-V6",
   "PV-V7",
-  "PV-CONTEXT",
-  "PV-METHODS",
-  "PV-CAPACITY",
-  "PV-QUALIFICATION",
+  ...matchedControlCaseIds,
   ...f06CaseIds,
 ] as const;
 
@@ -266,6 +270,13 @@ for (const [id, fields] of Object.entries(caseEvidenceFields)) {
   }
 }
 
+export function caseEvidenceFieldsFor(id: string): readonly string[] {
+  const fields = caseEvidenceFields[id];
+  if (fields === undefined)
+    throw new Error("Unregistered case-local evidence identity: " + id);
+  return fields;
+}
+
 export type RequiredCasePrerequisite = "provider" | "drive" | "browser";
 
 export interface StandaloneCaseSelection {
@@ -329,6 +340,8 @@ function caseSelection(
   fullName: string,
   prerequisites: readonly RequiredCasePrerequisite[],
 ): StandaloneCaseSelection {
+  if (suite.length === 0 || fullName.length === 0)
+    throw new Error("Required case identity must not be empty");
   return {
     suite,
     fullName,
@@ -363,6 +376,10 @@ export function standaloneCaseInventory(
   ];
   const seen = new Set<string>();
   for (const entry of cases) {
+    if (entry.identity !== entry.suite + "::" + entry.fullName)
+      throw new Error("Required case identity is not canonically bound");
+    if (entry.invocation !== standaloneCommand(entry.suite, entry.fullName))
+      throw new Error("Required case invocation is not canonically bound");
     if (seen.has(entry.identity))
       throw new Error("Duplicate required case identity: " + entry.identity);
     seen.add(entry.identity);

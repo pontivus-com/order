@@ -11,7 +11,13 @@ import {
   standaloneCaseInventory,
   scopeForCase,
   caseEvidenceFields,
+  caseEvidenceFieldsFor,
+  matchedControlCaseIds,
 } from "./required-case-inventory.ts";
+import {
+  command,
+  qualificationArmsForCase,
+} from "./packaged-candidate.ts";
 import {
   verifyRequiredReport,
   verifyStandaloneRequiredReport,
@@ -204,6 +210,77 @@ describe("required certification report rejection", () => {
       requiredCaseNames(matrix.replace("73. proposition", "72. proposition")),
     ).toThrow();
     expect(() => scopeForCase("PV-NOT-REGISTERED")).toThrow();
+  });
+  it("binds each matched-control identity to exactly its two permitted arms", () => {
+    expect(matchedControlCaseIds).toEqual([
+      "PV-CONTEXT",
+      "PV-METHODS",
+      "PV-CAPACITY",
+      "PV-QUALIFICATION",
+    ]);
+    expect(qualificationArmsForCase("PV-CONTEXT").map((arm) => arm.id)).toEqual([
+      "A1",
+      "S1",
+    ]);
+    expect(qualificationArmsForCase("PV-METHODS").map((arm) => arm.variant)).toEqual([
+      "S1",
+      "S1",
+    ]);
+    expect(qualificationArmsForCase("PV-CAPACITY").map((arm) => arm.variant)).toEqual([
+      "S1",
+      "S4",
+    ]);
+    expect(qualificationArmsForCase("PV-QUALIFICATION").map((arm) => arm.id)).toEqual([
+      "S4-prior",
+      "S4-enriched",
+    ]);
+    expect(() => qualificationArmsForCase("PV-UNKNOWN")).toThrow(
+      "Unknown matched-control case",
+    );
+    expect(() => caseEvidenceFieldsFor("PV-UNKNOWN")).toThrow(
+      "Unregistered case-local evidence identity",
+    );
+  });
+  it("rejects unknown report identities and foreign standalone bindings", () => {
+    expect(() =>
+      verifyRequiredReport(report([file([passed])]), root, [
+        mandatoryTitle + " OC-999",
+      ], 100),
+    ).toThrow("Unknown required certification identity");
+    expect(() =>
+      verifyStandaloneRequiredReport(
+        report([file([passed])]),
+        root,
+        {
+          suite: openCodeIntegrationSuite,
+          fullName: name,
+        },
+        100,
+      ),
+    ).toThrow("unknown or foreign");
+  });
+  it("fails a report when any suite carries a failed assertion", () => {
+    expect(() =>
+      verifyRequiredReport(
+        report([
+          file([passed]),
+          file(
+            [{ fullName: "unrelated provider check", status: "failed" }],
+            root + "/tests/opencode.test.ts",
+          ),
+        ]),
+        root,
+        [name],
+        100,
+      ),
+    ).toThrow("Report contains a failed assertion");
+  });
+  it("bounds packaging child processes", () => {
+    expect(() =>
+      command(process.cwd(), ["node", "-e", "setTimeout(() => {}, 1000)"], {
+        timeoutMs: 10,
+      }),
+    ).toThrow("failed");
   });
   it("rejects an unselected failed assertion even when the selected report claims success", () => {
     const selected = { fullName: name, status: "passed" };

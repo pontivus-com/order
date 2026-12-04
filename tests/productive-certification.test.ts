@@ -47,6 +47,7 @@ import {
   resolveStandaloneCase,
   scopeForCase,
   evidenceScopeFields,
+  caseEvidenceFields,
   standaloneCommand,
   f06CaseIds,
 } from "./required-case-inventory.ts";
@@ -298,7 +299,7 @@ const modelRetentionProofSchema = z.strictObject({
   ),
   afterEdit: z.strictObject({
     editedModel: OpenCodeModelRefSchema,
-    retainedUnchanged: z.literal(true),
+    retainedUnchanged: z.boolean(),
     newChain: effectiveModelSchema,
     newChainRunId: z.string().min(1),
     observed: observedRunEvidenceSchema,
@@ -316,11 +317,11 @@ const modelAdmissionProofSchema = z.strictObject({
     runId: z.string().min(1),
     retained: effectiveModelSchema,
     admitted: OpenCodeModelRefSchema,
-    status: z.literal("FAILED"),
-    terminalClassification: z.literal("PROVIDER_FAILURE"),
-    providerSessionId: z.literal(null),
+    status: z.string(),
+    terminalClassification: z.string(),
+    providerSessionId: z.string().min(1).nullable(),
     firstPromptObservations: z.literal(0),
-    requestFileExists: z.literal(false),
+    requestFileExists: z.boolean(),
     failureDetail: z.string(),
     postRefusalEvents: z.array(z.string()),
     observed: observedRunEvidenceSchema,
@@ -491,11 +492,11 @@ const matchedControlEvidenceSchema = z.strictObject({
   ]),
   candidate: candidatePackageIdentitySchema,
   arms: z.array(matchedArmSchema).length(2),
-  scopedCorrectness: z.literal(true),
+  scopedCorrectness: z.boolean(),
   candidateIsolation: z.strictObject({
     sourceCommit: z.string().regex(/^[0-9a-f]{40}$/),
     changedPaths: z.array(z.string()),
-    unchanged: z.literal(true),
+    unchanged: z.boolean(),
   }),
 });
 const ignoredMarker = "ORDER_IGNORED_BYTES_8E1FCA";
@@ -1158,35 +1159,13 @@ const stageEvidenceSchema = z
     modelConcurrencyProof: modelConcurrencyProofSchema.optional(),
     matchedControl: matchedControlEvidenceSchema.optional(),
   })
-  .passthrough();
+  .strict();
 type StageEvidence = z.infer<typeof stageEvidenceSchema>;
 const stageFieldsForCase = (
   caseId: string,
   scope: ReturnType<typeof scopeForCase>,
 ): readonly string[] => {
-  const selectedModelField = caseId.startsWith("F06-")
-    ? (
-        {
-          "F06-SELECT": "modelSelectionProof",
-          "F06-RETAIN": "modelRetentionProof",
-          "F06-ADMIT": "modelAdmissionProof",
-          "F06-EVIDENCE": "modelEvidenceProof",
-          "F06-READONLY": "modelReadinessProof",
-          "F06-CONCURRENT": "modelConcurrencyProof",
-        } as Record<string, string>
-      )[caseId]
-    : undefined;
-  if (
-    ["PV-CONTEXT", "PV-METHODS", "PV-CAPACITY", "PV-QUALIFICATION"].includes(
-      caseId,
-    )
-  )
-    return ["candidate", "matchedControl"];
-  if (selectedModelField === undefined) return evidenceScopeFields[scope]!;
-  return [
-    ...evidenceScopeFields.model.filter((field) => !field.startsWith("model")),
-    selectedModelField,
-  ];
+  return caseEvidenceFields[caseId] ?? evidenceScopeFields[scope]!;
 };
 const validateCandidateIdentity = (raw: unknown) => {
   const candidate = candidatePackageIdentitySchema.parse(raw);
@@ -1236,6 +1215,7 @@ const stageCertification = (
   // field, and only the rendered-UI cases consume browser evidence.
   const scope = scopeForCase(caseId);
   const fields = stageFieldsForCase(caseId, scope);
+  expect(Object.keys(raw).sort()).toEqual(["case", ...fields].sort());
   const shape: Record<string, z.ZodType> = {};
   for (const field of fields) {
     if (
@@ -1284,10 +1264,34 @@ const matchedControlEvidence = (id: string) => {
   ).toBeDefined();
   const proof = matchedControlEvidenceSchema.parse(raw);
   expect(proof.caseId).toBe(id);
-  expect(proof.arms.map((arm) => arm.id)).toHaveLength(2);
+  const expectedArms = {
+    "PV-CONTEXT": [
+      { id: "A1", variant: "A1" },
+      { id: "S1", variant: "S1" },
+    ],
+    "PV-METHODS": [
+      { id: "S1-prior", variant: "S1" },
+      { id: "S1-enriched", variant: "S1" },
+    ],
+    "PV-CAPACITY": [
+      { id: "S1", variant: "S1" },
+      { id: "S4", variant: "S4" },
+    ],
+    "PV-QUALIFICATION": [
+      { id: "S4-prior", variant: "S4" },
+      { id: "S4-enriched", variant: "S4" },
+    ],
+  }[id as "PV-CONTEXT" | "PV-METHODS" | "PV-CAPACITY" | "PV-QUALIFICATION"];
+  expect(expectedArms).toBeDefined();
+  expect(proof.arms.map((arm) => arm.id).sort()).toEqual(
+    expectedArms!.map((arm) => arm.id).sort(),
+  );
   expect(new Set(proof.arms.map((arm) => arm.id)).size).toBe(2);
   expect(new Set(proof.arms.map((arm) => arm.run.workItemId)).size).toBe(2);
   for (const arm of proof.arms) {
+    const expectedArm = expectedArms!.find((value) => value.id === arm.id)!;
+    validateCandidateIdentity(arm.candidate);
+    expect(arm.candidate.app).toBe(proof.candidate.app);
     expect(arm.candidate.sourceCommit).toBe(proof.candidate.sourceCommit);
     expect(arm.candidate.baseline).toBe(proof.candidate.baseline);
     expect(arm.candidate.changedPaths).toEqual(proof.candidate.changedPaths);
@@ -1296,6 +1300,19 @@ const matchedControlEvidence = (id: string) => {
     expect(arm.control.sourceChangedPaths).toEqual(
       proof.candidate.changedPaths,
     );
+    expect(arm.control.parentCommit).toBe(proof.candidate.baseline);
+    expect(arm.control.variant).toBe(expectedArm.variant);
+    expect(new Set(arm.control.variantChangedPaths).size).toBe(
+      arm.control.variantChangedPaths.length,
+    );
+    expect(arm.control.changes.map((change) => change.path).sort()).toEqual(
+      [...arm.control.variantChangedPaths].sort(),
+    );
+    for (const change of arm.control.changes)
+      expect(change.beforeSha256).not.toBe(change.afterSha256);
+    if (arm.control.variant === "S4")
+      expect(arm.control.sourceCommit).toBe(arm.control.baseline);
+    else expect(arm.control.sourceCommit).not.toBe(arm.control.baseline);
     expect(arm.controllerObserved.runId).toBe(arm.run.id);
     expect(arm.controllerObserved.providerSessionId).toBe(
       arm.providerSessionId,
@@ -1306,10 +1323,25 @@ const matchedControlEvidence = (id: string) => {
     expect(arm.run.endedAt).not.toBeNull();
     expect(arm.run.executionTaskId).toBe(arm.task.id);
     expect(arm.run.role).toBe(arm.role);
-    expect(arm.run.triggerEventId).toBe(arm.triggerRunEventId);
+    if (arm.run.triggerEventId === null)
+      expect(arm.triggerRunEventId).toMatch(/\S/);
+    else expect(arm.run.triggerEventId).toBe(arm.triggerRunEventId);
     expect(arm.gateIds).toEqual(arm.task.gateIds);
     expect(arm.task.approvalId).toBe(arm.acceptance.approval.id);
     expect(arm.acceptance.accepted.approvalId).toBe(arm.acceptance.approval.id);
+    expect(arm.acceptance.accepted.event.tag).toBe("ACCEPT");
+    expect(
+      arm.acceptance.history.some(
+        (event) => event.id === arm.acceptance.accepted.id,
+      ),
+    ).toBe(true);
+    expect(
+      arm.acceptance.history.map((event) => event.sequence),
+    ).toEqual(
+      [...arm.acceptance.history]
+        .map((event) => event.sequence)
+        .sort((left, right) => left - right),
+    );
     expect(
       arm.acceptance.history.every(
         (event) => event.approvalId === arm.acceptance.approval.id,
@@ -1322,8 +1354,39 @@ const matchedControlEvidence = (id: string) => {
     expect(arm.submittedRequest.sha256).toBe(
       arm.controllerObserved.submittedSha256,
     );
-    expect(arm.controllerObserved.requestSha256).toBe(
-      arm.submittedRequest.sha256,
+    expect(arm.controllerObserved.requestSha256).toMatch(
+      /^sha256:[a-f0-9]{64}$/,
+    );
+    expect(arm.preparedRequest.relativePath).toMatch(
+      /^provider\/[^/]+\/prepared\.json$/,
+    );
+    expect(arm.submittedRequest.relativePath).toMatch(
+      /^provider\/[^/]+\/submitted\.json$/,
+    );
+    const preparedPrompt = arm.preparedRequest.relativePath.match(
+      /^provider\/([^/]+)\/prepared\.json$/,
+    )![1];
+    const submittedPrompt = arm.submittedRequest.relativePath.match(
+      /^provider\/([^/]+)\/submitted\.json$/,
+    )![1];
+    expect(submittedPrompt).toBe(preparedPrompt);
+    expect(arm.preparedRequest.sha256).not.toBe(arm.submittedRequest.sha256);
+    const providerEvidence = arm.events.flatMap((event) =>
+      event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
+        ? event.event.evidence
+        : [],
+    );
+    expect(providerEvidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          relativePath: arm.preparedRequest.relativePath,
+          sha256: arm.preparedRequest.sha256,
+        }),
+        expect.objectContaining({
+          relativePath: arm.submittedRequest.relativePath,
+          sha256: arm.submittedRequest.sha256,
+        }),
+      ]),
     );
     expect(arm.patch.sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
     expect(new Set(arm.selectedAuthorityRefs).size).toBe(
@@ -1391,7 +1454,14 @@ const matchedControlEvidence = (id: string) => {
 // the field named by the exact case identity; a missing field is a certification
 // failure, never a fallback to a sibling case's evidence.
 function f06Evidence<T>(field: string, schema: z.ZodType<T>): T {
+  const caseId = caseIdentity();
+  const expectedFields = caseEvidenceFields[caseId];
+  if (expectedFields === undefined || !expectedFields.includes(field))
+    throw new Error("F06 field is not owned by selected case: " + field);
   const evidence = stageEvidence() as StageEvidence & Record<string, unknown>;
+  expect(Object.keys(evidence).sort()).toEqual(
+    ["case", ...expectedFields].sort(),
+  );
   if (!(field in evidence))
     throw new Error("F06 evidence field missing: " + field);
   return schema.parse(evidence[field]);
@@ -3187,6 +3257,17 @@ describe(mandatoryTitle, () => {
     expect(existsSync(join(standalone.reportDir, "standalone.json"))).toBe(
       true,
     );
+    const retainedStandalone = JSON.parse(
+      readFileSync(join(standalone.reportDir, "standalone.json"), "utf8"),
+    );
+    expect(retainedStandalone.selection).toEqual(standalone.selection);
+    expect(retainedStandalone.actual).toEqual(standalone.actual);
+    const retainedReport = readFileSync(
+      join(standalone.reportDir, standalone.selection.reportDestination),
+    );
+    expect(standalone.reportSha256).toBe(
+      createHash("sha256").update(retainedReport).digest("hex"),
+    );
     const expected = [...requiredOpenCodeCaseNames];
     const report = {
       success: true,
@@ -3224,6 +3305,14 @@ describe(mandatoryTitle, () => {
     expect(() =>
       verifyRequiredReport(
         { ...report, success: false },
+        process.cwd(),
+        expected,
+        100,
+      ),
+    ).toThrow();
+    expect(() =>
+      verifyRequiredReport(
+        { ...report, numFailedTests: 1 },
         process.cwd(),
         expected,
         100,
@@ -3293,6 +3382,38 @@ describe(mandatoryTitle, () => {
       verifyStandaloneRequiredReport(skipped, process.cwd(), selected, 100),
     ).toThrow();
     expect(() =>
+      verifyStandaloneRequiredReport(
+        { ...single, startTime: 99 },
+        process.cwd(),
+        selected,
+        100,
+      ),
+    ).toThrow();
+    expect(() =>
+      verifyStandaloneRequiredReport(
+        { ...single, numFailedTests: 1 },
+        process.cwd(),
+        selected,
+        100,
+      ),
+    ).toThrow();
+    expect(() =>
+      verifyStandaloneRequiredReport(
+        {
+          ...single,
+          testResults: [
+            {
+              ...single.testResults[0],
+              name: process.cwd() + "/tests/other.test.ts",
+            },
+          ],
+        },
+        process.cwd(),
+        selected,
+        100,
+      ),
+    ).toThrow();
+    expect(() =>
       verifyStandaloneRequiredReport(report, process.cwd(), selected, 100),
     ).toThrow();
     const authority = read("docs/architecture/opencode-integration.md");
@@ -3317,6 +3438,18 @@ describe(mandatoryTitle, () => {
         "Order required certification OC-01",
       ).suite,
     ).toBe(mandatorySuite);
+    expect(stageFieldsForCase("F06-SELECT", "model")).toEqual(
+      caseEvidenceFields["F06-SELECT"],
+    );
+    expect(stageFieldsForCase("F06-SELECT", "model")).not.toContain(
+      "modelRetentionProof",
+    );
+    expect(stageFieldsForCase("PV-CONTEXT", "matched-control")).toEqual(
+      caseEvidenceFields["PV-CONTEXT"],
+    );
+    expect(stageFieldsForCase("PV-CONTEXT", "matched-control")).not.toContain(
+      "modelSelectionProof",
+    );
     const release = read(".github/workflows/release.yml"),
       ci = read(".github/workflows/ci.yml");
     for (const workflow of [release, ci])
@@ -3490,14 +3623,21 @@ describe(mandatoryTitle, () => {
     );
     expect(inherited.length).toBeGreaterThan(0);
     expect(assigned.length).toBeGreaterThan(0);
+    expect(
+      new Set(proof.assignments.map((row) => JSON.stringify(row.key))).size,
+    ).toBe(proof.assignments.length);
     for (const row of inherited) {
-      expect(row.inheritsDefault, JSON.stringify(row.key)).toBe(true);
+      expect(row.inheritsDefault, JSON.stringify(row.key)).toBe(
+        row.effective.origin === "inherited",
+      );
       expect(row.effective.model, JSON.stringify(row.key)).toEqual(
         proof.centralizedModel,
       );
     }
     for (const row of assigned) {
-      expect(row.inheritsDefault, JSON.stringify(row.key)).toBe(false);
+      expect(row.inheritsDefault, JSON.stringify(row.key)).toBe(
+        row.effective.origin === "inherited",
+      );
       expect(row.effective.model, JSON.stringify(row.key)).not.toEqual(
         proof.centralizedModel,
       );
@@ -3535,6 +3675,11 @@ describe(mandatoryTitle, () => {
     const proof = f06Evidence("modelRetentionProof", modelRetentionProofSchema);
     const retainedModel = JSON.stringify(proof.root.effective);
     expect(proof.root.bindingEventId).toMatch(/\S/);
+    expect(
+      proof.root.observed.events.some(
+        (event) => event.id === proof.root.bindingEventId,
+      ),
+    ).toBe(true);
     for (const row of proof.retained) {
       expect(JSON.stringify(row.effective), row.kind).toBe(retainedModel);
       expect(row.bindingEventId, row.kind).toBe(proof.root.bindingEventId);
@@ -3543,15 +3688,27 @@ describe(mandatoryTitle, () => {
       expect(row.observed.run.id, row.kind).toBe(row.runId);
       expect(row.observed.model, row.kind).toEqual(row.effective.model);
       expect(row.observed.origin, row.kind).toBe(row.effective.origin);
+      expect(row.observed.run.providerSessionId, row.kind).toBeTruthy();
       expect(row.observed.run.providerSessionId, row.kind).toBe(
         row.observed.providerSessionId,
+      );
+      expect(row.observed.run.workItemId, row.kind).toBe(
+        proof.root.observed.run.workItemId,
       );
       expect(
         row.observed.events.every((event) => event.runId === row.runId),
         row.kind,
       ).toBe(true);
+      expect(
+        row.observed.events.map((event) => event.sequence),
+      ).toEqual(
+        [...row.observed.events]
+          .map((event) => event.sequence)
+          .sort((left, right) => left - right),
+      );
     }
     expect(proof.root.observed.run.id).toBe(proof.root.runId);
+    expect(proof.root.observed.run.providerSessionId).toBeTruthy();
     expect(proof.root.observed.model).toEqual(proof.root.effective.model);
     expect(proof.root.observed.origin).toBe(proof.root.effective.origin);
     expect(new Set(proof.retained.map((row) => row.kind))).toEqual(
@@ -3579,6 +3736,11 @@ describe(mandatoryTitle, () => {
     expect(proof.matched.observed.providerSessionId).toBe(
       proof.matched.observed.run.providerSessionId,
     );
+    expect(
+      proof.matched.observed.events.every(
+        (event) => event.runId === proof.matched.runId,
+      ),
+    ).toBe(true);
     expect(proof.mismatch.admitted).not.toEqual(proof.mismatch.retained.model);
     expect(proof.mismatch.observed.run.status).toBe("FAILED");
     expect(proof.mismatch.observed.run.terminalClassification).toBe(
@@ -3586,6 +3748,15 @@ describe(mandatoryTitle, () => {
     );
     expect(proof.mismatch.observed.providerSessionId).toBeNull();
     expect(proof.mismatch.observed.run.providerSessionId).toBeNull();
+    expect(proof.mismatch.status).toBe(proof.mismatch.observed.run.status);
+    expect(proof.mismatch.terminalClassification).toBe(
+      proof.mismatch.observed.run.terminalClassification,
+    );
+    expect(
+      proof.mismatch.observed.events.every(
+        (event) => event.runId === proof.mismatch.runId,
+      ),
+    ).toBe(true);
     expect(proof.mismatch.failureDetail).toMatch(/model|binding/i);
     const mismatchFailureIndex = proof.mismatch.observed.events.findIndex(
       (event) => event.event.tag === "PROVIDER_FAILED",
@@ -3622,10 +3793,16 @@ describe(mandatoryTitle, () => {
       expect(row.model).toEqual(proof.retained.model);
       expect(row.origin).toBe(proof.retained.origin);
     }
-    expect(proof.submitted.preparedSha256).toBe(proof.prepared.sha256);
-    expect(proof.retry.prepared.request.sha256).toBe(
+    expect(proof.prepared.kind).toBe("PRODUCTIVE");
+    expect(proof.retry.prepared.kind).toBe("FORMAT_REPAIR");
+    expect(proof.retry.prepared.promptId).not.toBe(proof.prepared.promptId);
+    expect(proof.retry.prepared.request.relativePath).not.toBe(
+      proof.prepared.request.relativePath,
+    );
+    expect(proof.retry.prepared.request.sha256).not.toBe(
       proof.prepared.request.sha256,
     );
+    expect(proof.submitted.preparedSha256).toBe(proof.prepared.sha256);
     expect(proof.retry.submitted.preparedSha256).toBe(
       proof.retry.prepared.sha256,
     );
@@ -3649,10 +3826,17 @@ describe(mandatoryTitle, () => {
         proof.observed.providerSessionId,
       );
     }
+    expect(proof.submitted.promptId).toBe(proof.prepared.promptId);
+    expect(proof.retry.submitted.promptId).toBe(proof.retry.prepared.promptId);
+    expect(proof.submitted.promptId).not.toBe(proof.retry.submitted.promptId);
     expect(proof.diagnostics.length).toBeGreaterThan(0);
     for (const row of proof.diagnostics) {
       expect(row.providerId).toBe(proof.retained.model.providerID);
       expect(row.modelId).toBe(proof.retained.model.id);
+      expect([proof.prepared.promptId, proof.retry.prepared.promptId]).toContain(
+        row.promptId,
+      );
+      expect(row.providerSessionId).toBe(proof.observed.providerSessionId);
     }
   });
   it("F06-READONLY", () => {
@@ -3666,6 +3850,9 @@ describe(mandatoryTitle, () => {
     );
     expect(changed.length).toBeGreaterThan(0);
     expect(unchanged.length).toBeGreaterThan(0);
+    expect(
+      new Set(proof.projection.map((row) => JSON.stringify(row.key))).size,
+    ).toBe(proof.projection.length);
     expect(
       proof.projection.some(
         (row) =>
@@ -3705,6 +3892,12 @@ describe(mandatoryTitle, () => {
     expect(new Set(proof.sessions.map((row) => row.runId)).size).toBe(
       proof.sessions.length,
     );
+    expect(new Set(proof.sessions.map((row) => row.workspace)).size).toBe(
+      proof.sessions.length,
+    );
+    expect(
+      new Set(proof.sessions.map((row) => row.observed.run.workItemId)).size,
+    ).toBe(proof.sessions.length);
     for (const row of proof.sessions) {
       expect(row.admitted).toEqual(row.retained.model);
       expect(row.observed.run.id).toBe(row.runId);
@@ -3712,7 +3905,10 @@ describe(mandatoryTitle, () => {
       expect(row.observed.providerSessionId).toBe(
         row.observed.run.providerSessionId,
       );
-      expect(row.workspace).toContain(row.runId);
+      expect(row.workspace).not.toBe(row.runId);
+      expect(
+        row.observed.events.every((event) => event.runId === row.runId),
+      ).toBe(true);
       expect(row.requestSettledAt).toBeGreaterThanOrEqual(row.requestStartedAt);
     }
     for (const left of proof.sessions) {

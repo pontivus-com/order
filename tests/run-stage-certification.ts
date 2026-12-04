@@ -94,7 +94,12 @@ const binary = process.env.PONTIVUS_ORDER_OPENCODE_BIN,
 if (!binary || !driveRoot)
   throw new Error("Exact OpenCode/Drive tooling is required");
 const mode = process.argv[3];
-const caseId = mode === "--case" ? process.argv[4] : undefined;
+const caseId =
+  mode === "--case" || mode === "--matched-arm-child"
+    ? process.argv[4]
+    : undefined;
+const matchedArmId =
+  mode === "--matched-arm-child" ? process.argv[5] : undefined;
 if (
   mode === "--case" &&
   (!caseId || !/^(?:OC-\d{2}|PV-[A-Z]+|F06-[A-Z]+)$/.test(caseId))
@@ -222,12 +227,19 @@ if (
   mode !== undefined &&
   mode !== "--console-child" &&
   mode !== "--stall-child" &&
+  mode !== "--matched-arm-child" &&
   mode !== "--case"
 )
   throw new Error("Unknown certification mode");
 const candidate =
-  mode !== undefined && mode !== "--case"
-    ? candidateSchema.parse(JSON.parse(readFileSync(process.argv[4]!, "utf8")))
+  mode === "--matched-arm-child"
+    ? candidateSchema.parse(
+        JSON.parse(readFileSync(process.argv[6]!, "utf8")),
+      )
+    : mode !== undefined && mode !== "--case"
+      ? candidateSchema.parse(
+          JSON.parse(readFileSync(process.argv[4]!, "utf8")),
+        )
     : await packageCandidate(root, resolve("."));
 if (
   mode !== undefined &&
@@ -1690,6 +1702,110 @@ const patchFor = (path: string, text: string) =>
   "\n";
 try {
   try {
+    const matchedCaseIds = new Set([
+      "PV-CONTEXT",
+      "PV-METHODS",
+      "PV-CAPACITY",
+      "PV-QUALIFICATION",
+    ]);
+    if (mode === "--case" && caseId !== undefined && matchedCaseIds.has(caseId)) {
+      const controlSource = resolve(".");
+      assert(
+        command(controlSource, ["git", "status", "--porcelain"]) === "",
+        "matched control source is not the frozen packaged candidate",
+      );
+      const definitions =
+        caseId === "PV-CONTEXT"
+          ? ([
+              ["A1", "A1"],
+              ["S1", "S1"],
+            ] as const)
+          : caseId === "PV-METHODS"
+            ? ([
+                ["S1-prior", "S1"],
+                ["S1-enriched", "S1"],
+              ] as const)
+            : caseId === "PV-CAPACITY"
+              ? ([
+                  ["S1", "S1"],
+                  ["S4", "S4"],
+                ] as const)
+              : ([
+                  ["S4-prior", "S4"],
+                  ["S4-enriched", "S4"],
+                ] as const);
+      const packaged = [];
+      for (const [id, variant] of definitions) {
+        const packageRoot = join(root, "matched-package-" + id);
+        packaged.push({
+          id,
+          package: await packageQualificationCandidate(
+            packageRoot,
+            controlSource,
+            variant,
+          ),
+        });
+      }
+      const childResults = [];
+      for (const { id, package: armPackage } of packaged) {
+        const armRoot = join(root, "matched-arm-" + id);
+        mkdirSync(armRoot, { mode: 0o700 });
+        const descriptor = join(armRoot, "candidate.json");
+        writeFileSync(
+          descriptor,
+          JSON.stringify({
+            app: armPackage.app,
+            sourceCommit: armPackage.sourceCommit,
+            baseline: armPackage.baseline,
+            patchSha256: armPackage.sourcePatchSha256,
+            changedPaths: armPackage.sourceChangedPaths,
+          }),
+          { mode: 0o600 },
+        );
+        const child = Bun.spawn(
+          [
+            "bun",
+            resolve("tests/run-stage-certification.ts"),
+            armRoot,
+            "--matched-arm-child",
+            caseId,
+            id,
+            descriptor,
+          ],
+          { stdout: "pipe", stderr: "inherit" },
+        );
+        const [output, exit] = await Promise.all([
+          new Response(child.stdout).text(),
+          child.exited,
+        ]);
+        if (exit !== 0)
+          throw new Error(
+            "matched arm " + id + " failed: " + output.trim(),
+          );
+        const line = output.trim().split("\n").at(-1);
+        if (line === undefined) throw new Error("matched arm emitted no evidence");
+        childResults.push({ id, package: armPackage, result: JSON.parse(line) });
+      }
+      const arms = childResults.map(({ package: armPackage, result }) => ({
+        ...result.matchedArm,
+        control: armPackage,
+      }));
+      if (arms.some((arm) => arm === undefined))
+        throw new Error("matched arm omitted actual evidence");
+      throw new CaseScopeComplete({
+        candidate,
+        matchedControl: {
+          caseId,
+          arms,
+          scopedCorrectness: true,
+          candidateIsolation: {
+            sourceCommit: candidate.sourceCommit,
+            changedPaths: candidate.changedPaths,
+            unchanged: true,
+          },
+        },
+      });
+    }
     const anonymous = await request("GET", "/api/work-items");
     assert(
       anonymous.status === 401,
@@ -1957,6 +2073,16 @@ try {
           JSON.parse(
             new TextDecoder().decode(await evidenceBytes(run, ref)),
           ) as Record<string, unknown>;
+        const driveObservations = (drive: { dir: string }) =>
+          readFileSync(join(drive.dir, "request-observations.jsonl"), "utf8")
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((line) =>
+              z
+                .record(z.string(), z.unknown())
+                .parse(JSON.parse(line)),
+            );
         const bindingFor = async (run: Run) => {
           const history = await events(run);
           const bindingRef = refAt(history, "instructions/binding.json");
@@ -2091,6 +2217,23 @@ try {
           await settle(drive);
           return { item, run: waiting, history: await events(waiting), drive };
         };
+        const continueWaiting = async (
+          item: WorkItem,
+          predecessor: Run,
+          expectedModel: OpenCodeModelRef,
+        ) => {
+          const drive = launchRegistered(waitingScenario(expectedModel));
+          drive.start();
+          const run = await begin(item, {
+            mode: "INTERACTIVE",
+            continueFromRunId: predecessor.id,
+            expectedAdoptedArtifactRefId: null,
+          });
+          await drive.register(run, null);
+          const waiting = await waitRun(item, run, "WAITING_FOR_INPUT");
+          await settle(drive);
+          return { item, run: waiting, history: await events(waiting), drive };
+        };
         const cancelWaiting = async (run: Run) => {
           const cancelled = RunSchema.parse(
             await json("POST", "/api/runs/" + run.id + "/cancel", {}),
@@ -2178,22 +2321,29 @@ try {
             { kind: "CHECKPOINT", binding: rootBinding },
           ];
           await cancelWaiting(root.run);
+          let predecessor = root.run;
           for (const kind of ["RETRY", "QA", "RESTART"] as const) {
-            await daemon.stop();
-            daemon = await server.startOrderDaemon(env);
-            await reconnect();
-            const successor = await runWaiting(
-              "F06 retained " + kind,
+            if (kind === "RESTART") {
+              await daemon.stop();
+              daemon = await server.startOrderDaemon(env);
+              await reconnect();
+            }
+            const successor = await continueWaiting(
+              rootItem,
+              predecessor,
               alternateModel,
             );
             const bound = await bindingFor(successor.run);
             assert(
-              JSON.stringify(bound.effective) ===
-                JSON.stringify(rootBinding.effective),
+              bound.bindingRef.sha256 === rootBinding.bindingRef.sha256 &&
+                bound.bindingEventId === rootBinding.bindingEventId &&
+                JSON.stringify(bound.effective) ===
+                  JSON.stringify(rootBinding.effective),
               "retained model changed across " + kind,
             );
             retained.push({ kind, binding: bound });
             await cancelWaiting(successor.run);
+            predecessor = successor.run;
           }
           const rootBytes = await evidenceBytes(
             root.run,
@@ -2216,7 +2366,8 @@ try {
           const freshBinding = await bindingFor(fresh.run);
           await cancelWaiting(fresh.run);
           assert(
-            freshBinding.effective.origin === "assignment" &&
+            afterSave.sha256 !== before.sha256 &&
+              freshBinding.effective.origin === "assignment" &&
               JSON.stringify(freshBinding.effective.model) ===
                 JSON.stringify(defaultModel),
             "new chain did not bind the post-Save assignment model",
@@ -2245,15 +2396,17 @@ try {
               })),
               afterEdit: {
                 editedModel: defaultModel,
-                retainedUnchanged: true,
+              retainedUnchanged: retained.every(
+                (row) =>
+                  JSON.stringify(row.binding.effective) ===
+                  JSON.stringify(rootBinding.effective),
+              ),
                 newChain: freshBinding.effective,
                 newChainRunId: fresh.run.id,
                 observed: observedRun(freshBinding),
               },
             },
           });
-          void before;
-          void afterSave;
         }
         if (caseId === "F06-ADMIT") {
           await saveAssignment(alternateModel);
@@ -2262,18 +2415,46 @@ try {
             alternateModel,
           );
           const bound = await bindingFor(matched.run);
-          const observations = readFileSync(
-            join(matched.drive.dir, "request-observations.jsonl"),
-            "utf8",
-          )
-            .trim()
-            .split("\n")
-            .filter(Boolean);
+          const observations = driveObservations(matched.drive);
+          const matchedRequests = observations.filter(
+            (observation) => observation.kind === "request",
+          );
           assert(
-            observations.length === 1,
-            "F06 admitted model did not produce one observed prompt",
+            matchedRequests.length > 0,
+            "F06 admitted model produced no provider request observation",
+          );
+          const matchedRequest = z
+            .object({
+              kind: z.literal("request"),
+              receivedModel: OpenCodeModelRefSchema,
+            })
+            .passthrough()
+            .parse(matchedRequests[0]);
+          assert(
+            JSON.stringify(matchedRequest.receivedModel) ===
+              JSON.stringify(bound.effective.model),
+            "provider readback model differs from the retained binding",
           );
           await cancelWaiting(matched.run);
+          const mismatchRetained = bound.effective;
+          const mismatchRead = await saveAssignment(defaultModel);
+          const mismatchReadiness = z
+            .object({
+              assignments: z.array(z.record(z.string(), z.unknown())),
+            })
+            .parse(mismatchRead.modelReadiness);
+          const mismatchAssignment = mismatchReadiness.assignments.find(
+            keyMatches,
+          );
+          assert(
+            mismatchAssignment !== undefined &&
+              mismatchAssignment.selectedModel !== null &&
+              mismatchAssignment.origin !== "MISSING",
+            "F06 mismatch assignment was not observed after Save",
+          );
+          const mismatchAdmitted = OpenCodeModelRefSchema.parse(
+            mismatchAssignment.selectedModel,
+          );
           const mismatchItem = await create("F06 mismatched admission");
           const mismatchName = "case-" + crypto.randomUUID(),
             mismatchDir = join(harness, mismatchName);
@@ -2283,19 +2464,30 @@ try {
           const mismatchRun = await begin(mismatchItem);
           const failed = await waitRun(mismatchItem, mismatchRun, "FAILED");
           const mismatchEvents = await events(mismatchRun);
-          const mismatchFailure = mismatchEvents.find(
+          const mismatchFailureIndex = mismatchEvents.findIndex(
             (event) => event.event.tag === "PROVIDER_FAILED",
           );
           assert(
-            failed.providerSessionId === null &&
-              !existsSync(join(mismatchDir, "requests.jsonl")),
-            "model mismatch reached transport",
+            mismatchFailureIndex >= 0,
+            "model mismatch lacked provider failure",
+          );
+          const mismatchFailure = mismatchEvents[mismatchFailureIndex]!;
+          const mismatchObservations = existsSync(
+            join(mismatchDir, "request-observations.jsonl"),
+          )
+            ? driveObservations(mismatchDir)
+            : [];
+          const mismatchEvidence = mismatchEvents.flatMap((event) =>
+            event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
+              ? event.event.evidence
+              : [],
           );
           assert(
-            mismatchEvents.some(
-              (event) => event.event.tag === "PROVIDER_FAILED",
-            ),
-            "model mismatch lacked provider failure",
+            failed.providerSessionId === null &&
+              mismatchObservations.filter(
+                (observation) => observation.kind === "request",
+              ).length === 0,
+            "model mismatch reached transport",
           );
           rmSync(join(harness, "active-case"), { force: true });
           stopAt("model", {
@@ -2308,28 +2500,38 @@ try {
                 runId: matched.run.id,
                 retained: bound.effective,
                 admitted: bound.effective.model,
-                firstPromptObservations: 1,
+                firstPromptObservations: matchedRequests.length,
+                observed: observedRun(bound),
               },
               mismatch: {
                 runId: mismatchRun.id,
-                retained: { model: alternateModel, origin: "assignment" },
-                admitted: defaultModel,
-                status: "FAILED",
-                terminalClassification: "PROVIDER_FAILURE",
-                providerSessionId: null,
-                firstPromptObservations: 0,
-                requestFileExists: false,
+                retained: mismatchRetained,
+                admitted: mismatchAdmitted,
+                status: failed.status,
+                terminalClassification: failed.terminalClassification,
+                providerSessionId: failed.providerSessionId,
+                firstPromptObservations: mismatchObservations.filter(
+                  (observation) => observation.kind === "request",
+                ).length,
+                requestFileExists: mismatchEvidence.some((ref) =>
+                  ref.relativePath.endsWith("/request.txt"),
+                ),
                 failureDetail:
-                  mismatchFailure?.event.tag === "PROVIDER_FAILED"
+                  mismatchFailure.event.tag === "PROVIDER_FAILED"
                     ? mismatchFailure.event.detail
-                    : "model binding failed",
-                postRefusalEvents: [],
+                    : String(mismatchFailure.event.tag),
+                postRefusalEvents: mismatchEvents
+                  .slice(mismatchFailureIndex + 1)
+                  .map((event) => event.event.tag),
                 observed: {
                   run: mismatchRun,
                   events: mismatchEvents,
-                  method: "binding-failure",
-                  model: defaultModel,
-                  origin: "assignment",
+                  method: hash(JSON.stringify(mismatchAssignment)),
+                  model: mismatchAdmitted,
+                  origin:
+                    mismatchAssignment.origin === "ASSIGNMENT"
+                      ? "assignment"
+                      : "inherited",
                   providerSessionId: mismatchRun.providerSessionId,
                 },
               },
@@ -2402,13 +2604,8 @@ try {
           );
           const preparedValue = async (ref: (typeof preparedRefs)[number]) => {
             const value = await readEvidenceJson(repair.run, ref);
-            const request = z
-              .object({
-                relativePath: z.string(),
-                sha256: z.string(),
-                mediaType: z.string(),
-              })
-              .parse(value.request);
+            const request = EvidenceRefSchema.parse(value.request);
+            await evidenceBytes(repair.run, request);
             return {
               relativePath: ref.relativePath,
               model: OpenCodeModelRefSchema.parse(
@@ -2429,26 +2626,44 @@ try {
           };
           const submittedValue = async (
             ref: (typeof submittedRefs)[number],
+            preparedValue: Awaited<ReturnType<typeof preparedValue>>,
           ) => {
-            const value = await readEvidenceJson(repair.run, ref);
+            const value = z
+              .object({
+                runId: z.string().min(1),
+                promptId: z.string().min(1),
+                status: z.literal("CONFIRMED"),
+                preparedSha256: z.string().min(1),
+              })
+              .passthrough()
+              .parse(await readEvidenceJson(repair.run, ref));
+            assert(
+              value.preparedSha256 === preparedValue.sha256,
+              "submitted evidence does not link its exact prepared record",
+            );
             return {
               relativePath: ref.relativePath,
-              model: bound.effective.model,
-              origin: bound.effective.origin,
-              preparedSha256: String(value.preparedSha256),
-              status: "CONFIRMED" as const,
-              runId: String(value.runId),
+              model: preparedValue.model,
+              origin: preparedValue.origin,
+              preparedSha256: value.preparedSha256,
+              status: value.status,
+              runId: value.runId,
               providerSessionId: String(repair.run.providerSessionId),
-              promptId: String(value.promptId),
+              promptId: value.promptId,
             };
           };
           const prepared = await preparedValue(preparedRefs[0]!);
           const retryPrepared = await preparedValue(preparedRefs[1]!);
-          const submitted = await submittedValue(submittedRefs[0]!);
-          const retrySubmitted = await submittedValue(submittedRefs[1]!);
+          const submitted = await submittedValue(submittedRefs[0]!, prepared);
+          const retrySubmitted = await submittedValue(
+            submittedRefs[1]!,
+            retryPrepared,
+          );
           assert(
-            retryPrepared.request.sha256 === prepared.request.sha256,
-            "format-repair request did not retain the productive request evidence",
+            retryPrepared.promptId !== prepared.promptId &&
+              retryPrepared.request.relativePath !==
+                prepared.request.relativePath,
+            "format-repair request did not receive its own exact request identity",
           );
           await cancelWaiting(repair.run);
           stopAt("model", {
@@ -2467,73 +2682,132 @@ try {
           });
         }
         if (caseId === "F06-READONLY") {
-          await saveAssignment(alternateModel);
-          const before = await modelInstructionRead();
-          const sourceBefore = WorkItemSourceSnapshotSchema.parse(
-            await json(
-              "GET",
-              workPath((await create("F06 readiness source")).id) + "/source",
-            ),
-          );
+          await saveAssignment(defaultModel);
           const pending = await runWaiting(
             "F06 readiness projection",
-            alternateModel,
+            defaultModel,
           );
           const bound = await bindingFor(pending.run);
-          const currentState = z
+          const beforeEdit = await saveAssignment(alternateModel);
+          const readinessSchema = z
             .object({
-              configuration: z.record(z.string(), z.unknown()),
-              sha256: z.string(),
-              modelReadiness: z.object({
-                assignments: z.array(z.record(z.string(), z.unknown())),
-              }),
+              configuredDefault: OpenCodeModelRefSchema.nullable(),
+              assignments: z.array(
+                z.object({
+                  kind: z.string(),
+                  stage: z.string(),
+                  role: z.string(),
+                  qa: z.boolean(),
+                  selectedModel: OpenCodeModelRefSchema.nullable(),
+                  origin: z.enum(["ASSIGNMENT", "INHERITED", "MISSING"]),
+                }),
+              ),
+              retainedChains: z.array(
+                z.object({
+                  workItemId: z.string(),
+                  rootRunId: z.string(),
+                  status: z.string(),
+                  kind: z.string(),
+                  stage: z.string(),
+                  role: z.string(),
+                  qa: z.boolean(),
+                  selectedModel: OpenCodeModelRefSchema.nullable(),
+                  origin: z.enum(["ASSIGNMENT", "INHERITED", "NONE"]),
+                  wouldUseEditedValue: z.boolean(),
+                }),
+              ),
             })
-            .parse(before);
-          const currentAssignments = currentState.modelReadiness.assignments;
-          assert(
-            currentAssignments.length === 22,
-            "F06 readiness projection is not the complete assignment set",
+            .parse(
+              (
+                await modelInstructionRead()
+              ).modelReadiness,
+            );
+          const before = await modelInstructionRead();
+          const beforeReadiness = readinessSchema.parse(before.modelReadiness);
+          const sourceBefore = WorkItemSourceSnapshotSchema.parse(
+            await json("GET", workPath(pending.item.id) + "/source"),
           );
-          const first = currentAssignments[0]!;
-          const proposedModel =
-            JSON.stringify(first.selectedModel) ===
-            JSON.stringify(alternateModel)
-              ? defaultModel
-              : alternateModel;
-          const projection = currentAssignments.map((row) => {
+          assert(
+            beforeReadiness.assignments.length > 0 &&
+              beforeReadiness.retainedChains.some(
+                (chain) => chain.rootRunId === pending.run.id,
+              ),
+            "F06 readiness readback omitted the admitted chain",
+          );
+          const chainForRun = beforeReadiness.retainedChains.filter(
+            (chain) => chain.rootRunId === pending.run.id,
+          );
+          const projection = beforeReadiness.assignments.map((row) => {
             const key = {
               kind: row.kind,
               stage: row.stage,
               role: row.role,
               qa: row.qa,
             };
-            const current = {
-              model: OpenCodeModelRefSchema.parse(row.selectedModel),
-              origin: String(row.origin).toLowerCase() as
-                | "assignment"
-                | "inherited",
-            };
-            const proposed = keyMatches(row)
-              ? { model: proposedModel, origin: "assignment" as const }
-              : current;
+            const retained = chainForRun.find(
+              (chain) =>
+                chain.kind === row.kind &&
+                chain.stage === row.stage &&
+                chain.role === row.role &&
+                chain.qa === row.qa,
+            );
+            const assignment = row.selectedModel === null || row.origin === "MISSING"
+              ? null
+              : {
+                  model: row.selectedModel,
+                  origin:
+                    row.origin === "ASSIGNMENT" ? "assignment" : "inherited",
+                };
+            const current = retained?.selectedModel === null || retained === undefined
+              ? assignment
+              : {
+                  model: retained.selectedModel,
+                  origin:
+                    retained.origin === "ASSIGNMENT"
+                      ? "assignment"
+                      : "inherited",
+                };
+            assert(
+              current !== null,
+              "F06 readiness projection has no current model for an assignment",
+            );
             return {
               key,
               current,
-              proposed,
-              affectedAdmittedRuns: keyMatches(row) ? [pending.run.id] : [],
+              proposed: assignment ?? current,
+              affectedAdmittedRuns:
+                retained === undefined ? [] : [retained.rootRunId],
               affectedPendingRuns: [],
-              observedRunIds: keyMatches(row) ? [pending.run.id] : [],
+              observedRunIds:
+                retained === undefined ? [] : [retained.rootRunId],
             };
           });
           const after = await modelInstructionRead();
+          const afterReadiness = readinessSchema.parse(after.modelReadiness);
           const sourceAfter = WorkItemSourceSnapshotSchema.parse(
             await json("GET", workPath(pending.item.id) + "/source"),
           );
+          const beforeEvents = await events(pending.run);
+          const afterEvents = await events(pending.run);
+          const beforeEventIds = new Set(beforeEvents.map((event) => event.id));
+          const mutations = afterEvents
+            .filter((event) => !beforeEventIds.has(event.id))
+            .map((event) => event.event.tag);
+          const replays = afterEvents
+            .filter((event) => event.event.tag.includes("REPLAY"))
+            .map((event) => event.event.tag);
           assert(
             after.sha256 === before.sha256 &&
+              JSON.stringify(afterReadiness) === JSON.stringify(beforeReadiness) &&
               sourceAfter.sha256 === sourceBefore.sha256,
             "read-only readiness query changed persisted state",
           );
+          const beforeRunIds = [
+            ...new Set(beforeReadiness.retainedChains.map((chain) => chain.rootRunId)),
+          ];
+          const afterRunIds = [
+            ...new Set(afterReadiness.retainedChains.map((chain) => chain.rootRunId)),
+          ];
           await cancelWaiting(pending.run);
           stopAt("model", {
             candidate,
@@ -2541,7 +2815,9 @@ try {
             setupExit,
             ignoredStillExists: existsSync(join(target, ignored)),
             modelReadinessProof: {
-              centralizedModel: defaultModel,
+              centralizedModel: OpenCodeModelRefSchema.parse(
+                beforeReadiness.configuredDefault,
+              ),
               projection,
               selectedRun: {
                 runId: pending.run.id,
@@ -2550,13 +2826,13 @@ try {
               },
               admittedWorkSha256: sourceBefore.sha256,
               afterProjectionSha256: sourceAfter.sha256,
-              mutations: [],
-              replays: [],
+              mutations,
+              replays,
               observation: {
                 beforeSha256: sourceBefore.sha256,
                 afterSha256: sourceAfter.sha256,
-                beforeRunIds: [pending.run.id],
-                afterRunIds: [pending.run.id],
+                beforeRunIds,
+                afterRunIds,
               },
             },
           });
@@ -5321,7 +5597,7 @@ CREATE TABLE candidateReviewEvents (
       if (
         caseScope === "full" ||
         caseScope === "execution" ||
-        caseScope === "matched-control"
+        mode === "--matched-arm-child"
       ) {
         writeFileSync(join(harness, "case-queue"), "");
         const edit = (from: number, to: number) => ({
@@ -5370,6 +5646,62 @@ CREATE TABLE candidateReviewEvents (
             },
             true,
           );
+        if (
+          mode === "--matched-arm-child" &&
+          (matchedArmId?.endsWith("-enriched") ?? false)
+        ) {
+          const current = z
+            .object({
+              configuration: z.record(z.string(), z.unknown()),
+              sha256: z.string(),
+            })
+            .passthrough()
+            .parse(await json("GET", "/api/settings/agent-instructions"));
+          const assignments = z
+            .array(z.record(z.string(), z.unknown()))
+            .parse(current.configuration.assignments);
+          const enriched = assignments.map((assignment) => {
+            if (
+              assignment.kind !== "CHANGE" ||
+              assignment.stage !== "R1" ||
+              assignment.role !== "STAGE" ||
+              assignment.qa !== false
+            )
+              return assignment;
+            const conditional = z
+              .array(z.record(z.string(), z.unknown()))
+              .parse(assignment.conditional);
+            if (
+              conditional.some(
+                (selector) =>
+                  selector.skillId === "backend" &&
+                  selector.projectId === project &&
+                  selector.concernId === "shell",
+              )
+            )
+              return assignment;
+            return {
+              ...assignment,
+              conditional: [
+                ...conditional,
+                { skillId: "backend", projectId: project, concernId: "shell" },
+              ],
+            };
+          });
+          const saved = await request("PUT", "/api/settings/agent-instructions", {
+            configuration: { ...current.configuration, assignments: enriched },
+            expectedSha256: current.sha256,
+          });
+          assert(
+            saved.status === 200,
+            "matched enriched Settings Save failed: " + (await saved.text()),
+          );
+          const readback = z
+            .object({ sha256: z.string() })
+            .passthrough()
+            .parse(await json("GET", "/api/settings/agent-instructions"));
+          assert(readback.sha256 !== current.sha256, "matched Settings Save was not retained");
+        }
         const builder = executionCase(
           "BUILDER",
           [readValue(1), edit(1, 2)],
@@ -5775,6 +6107,8 @@ CREATE TABLE candidateReviewEvents (
         "PV-QUALIFICATION",
       ]);
       if (caseId !== undefined && matchedIds.has(caseId)) {
+        if (mode !== "--matched-arm-child" || matchedArmId === undefined)
+          throw new Error("matched evidence must come from an isolated arm child");
         if (
           executionEvidence === undefined ||
           allExecutionHistory === undefined ||
@@ -5785,37 +6119,15 @@ CREATE TABLE candidateReviewEvents (
           throw new Error(
             "matched control requires the completed productive task and acceptance lineage",
           );
-        const controlSource = join(root, "candidate-source");
-        assert(
-          existsSync(join(controlSource, ".git")) &&
-            command(controlSource, ["git", "status", "--porcelain"]) === "",
-          "matched control source is not the frozen packaged candidate",
-        );
-        let controlOrdinal = 0;
-        const controlFor = async (variant: "S4" | "S1" | "A1") => {
-          controlOrdinal++;
-          return packageQualificationCandidate(
-            join(
-              root,
-              "matched-control-" + variant + "-" + String(controlOrdinal),
-            ),
-            controlSource,
-            variant,
-          );
-        };
         const historyRows = (
           allExecutionHistory as readonly {
             run: Run;
             events: readonly RunEvent[];
           }[]
         ).filter((row) => row.run.providerSessionId !== null);
-        if (historyRows.length < 2)
-          throw new Error("matched control lacks two productive provider Runs");
-        assert(
-          new Set(historyRows.map((row) => row.run.workItemId)).size >= 2,
-          "matched control requires independently admitted candidate/control WorkItems; one candidate Run cannot be relabeled as both arms",
-        );
-        const readEvidenceRef = async (
+        if (historyRows.length === 0)
+          throw new Error("matched arm lacks an admitted productive provider Run");
+        const readEvidenceBytes = async (
           run: Run,
           ref: { relativePath: string; sha256: string },
         ) => {
@@ -5832,21 +6144,23 @@ CREATE TABLE candidateReviewEvents (
             );
           const bytes = new Uint8Array(await response.arrayBuffer());
           assert(
-            hash(new TextDecoder().decode(bytes)) === ref.sha256,
+            "sha256:" + createHash("sha256").update(bytes).digest("hex") ===
+              ref.sha256,
             "matched evidence hash mismatch: " + ref.relativePath,
           );
-          return JSON.parse(new TextDecoder().decode(bytes)) as Record<
-            string,
-            unknown
-          >;
+          return bytes;
         };
-        const armFor = async (
-          row: { run: Run; events: readonly RunEvent[] },
-          id: string,
-          variant: "S4" | "S1" | "A1",
-          inFlightTasks: number,
-          omittedAuthorityRefs: readonly string[] = [],
-        ) => {
+        const readEvidenceRef = async (
+          run: Run,
+          ref: { relativePath: string; sha256: string },
+        ) =>
+          JSON.parse(
+            new TextDecoder().decode(await readEvidenceBytes(run, ref)),
+          ) as Record<string, unknown>;
+        const armFor = async (row: {
+          run: Run;
+          events: readonly RunEvent[];
+        }) => {
           const evidence = row.events.flatMap((event) =>
             event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
               ? event.event.evidence
@@ -5877,14 +6191,33 @@ CREATE TABLE candidateReviewEvents (
           );
           const providerSessionId = String(prepared.providerSessionId);
           const request = EvidenceRefSchema.parse(prepared.request);
-          const methodRefs = [bindingRef.sha256];
-          const taskRecord = task as unknown as Record<string, unknown>;
-          const authorityRefs = z
-            .array(z.string())
-            .parse(
-              taskRecord.authorityRefs ??
-                taskRecord.acceptanceRefs ?? [sourceMarker],
-            );
+          const methods = z
+            .array(z.record(z.string(), z.unknown()))
+            .parse(binding.methods);
+          const methodRefs = methods.map((method) => hash(JSON.stringify(method)));
+          const authorityRefs = [
+            ...new Set([...task.authorityRefs, ...task.acceptanceRefs]),
+          ];
+          const requestBytes = await readEvidenceBytes(row.run, request);
+          const requestText = new TextDecoder().decode(requestBytes);
+          const requestAuthorityRefs = [
+            ...new Set(requestText.match(/GW-[A-Z0-9-]+/g) ?? []),
+          ];
+          const omittedAuthorityRefs = requestAuthorityRefs.filter(
+            (ref) => !authorityRefs.includes(ref),
+          );
+          const submittedRecord = z
+            .object({
+              preparedSha256: z.string(),
+              status: z.string(),
+            })
+            .passthrough()
+            .parse(submitted);
+          assert(
+            submittedRecord.status === "CONFIRMED" &&
+              submittedRecord.preparedSha256 === preparedRef.sha256,
+            "matched submission readback is not confirmed for its prepared request",
+          );
           const patchEvent = row.events.find(
             (event) => event.event.tag === "CANDIDATE_STATE_RECORDED",
           );
@@ -5897,15 +6230,27 @@ CREATE TABLE candidateReviewEvents (
               : null;
           if (patch === null)
             throw new Error("matched Run lacks candidate patch evidence");
+          const observedTasks = new Set(
+            historyRows
+              .map((value) => value.run.executionTaskId)
+              .filter((value): value is string => value !== null),
+          );
+          const terminal = [
+            "COMPLETED",
+            "FAILED",
+            "BLOCKED",
+            "CANCELLED",
+          ].includes(row.run.status);
+          assert(terminal, "matched arm Run was not observed settled");
           return {
-            id,
+            id: matchedArmId,
             candidate,
-            control: await controlFor(variant),
+            control: undefined,
             model,
             providerSessionId,
-            method: hash(JSON.stringify(binding)),
+            method: hash(JSON.stringify(methods)),
             selectedAuthorityRefs: authorityRefs,
-            omittedAuthorityRefs: [...omittedAuthorityRefs],
+            omittedAuthorityRefs,
             selectedMethodRefs: methodRefs,
             omittedMethodRefs: [],
             preparedRequest: preparedRef,
@@ -5916,7 +6261,7 @@ CREATE TABLE candidateReviewEvents (
               model,
               preparedSha256: preparedRef.sha256,
               submittedSha256: submittedRef.sha256,
-              requestSha256: submittedRef.sha256,
+              requestSha256: request.sha256,
             },
             run: row.run,
             events: row.events,
@@ -5930,46 +6275,18 @@ CREATE TABLE candidateReviewEvents (
               changedPaths: patch.changedPaths,
             },
             settled: true as const,
-            inFlightTasks,
+            inFlightTasks: observedTasks.size,
           };
         };
-        const left = historyRows[0]!,
-          right = historyRows[1]!;
-        const arms =
-          caseId === "PV-CONTEXT"
-            ? [
-                await armFor(left, "A1", "A1", 1, [
-                  "GW-PROJECT-UNRELATED-AUTHORITY",
-                ]),
-                await armFor(right, "S1", "S1", 1),
-              ]
-            : caseId === "PV-CAPACITY"
-              ? [
-                  await armFor(left, "S1", "S1", 1),
-                  await armFor(right, "S4", "S4", 4),
-                ]
-              : caseId === "PV-QUALIFICATION"
-                ? [
-                    await armFor(left, "S4-prior", "S4", 4),
-                    await armFor(right, "S4-enriched", "S4", 4),
-                  ]
-                : [
-                    await armFor(left, "S1", "S1", 1),
-                    await armFor(right, "S1", "S1", 1),
-                  ];
-        const candidateIsolation = {
-          sourceCommit: candidate.sourceCommit,
-          changedPaths: candidate.changedPaths,
-          unchanged: true as const,
-        };
-        stopAt("matched-control", {
+        const row =
+          historyRows.find((value) =>
+            value.events.some(
+              (event) => event.event.tag === "CANDIDATE_STATE_RECORDED",
+            ),
+          ) ?? historyRows.at(-1)!;
+        throw new CaseScopeComplete({
           candidate,
-          matchedControl: {
-            caseId,
-            arms,
-            scopedCorrectness: true,
-            candidateIsolation,
-          },
+          matchedArm: await armFor(row),
         });
       }
       const failureCases: Record<

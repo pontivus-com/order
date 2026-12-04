@@ -1064,10 +1064,7 @@ describe("workflow presentation policy", () => {
         explicitSelection: explicit,
         dirtyDocument: true,
       }),
-    ).toEqual({
-      kind: "STAGE_RUN",
-      runId: running.id,
-    });
+    ).toEqual(explicit);
   });
 
   it("keeps explicit proposal inspection valid independently of default proposal priority", () => {

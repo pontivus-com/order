@@ -95,6 +95,17 @@ import {
   updateWorkItemLifecycle,
   withTransaction,
 } from "../src/shell/sqlite.ts";
+import { isDeclaredBrowserCase } from "./browser-fixture.ts";
+
+const selectedCase = process.env.PONTIVUS_ORDER_E2E_CASE;
+if (selectedCase === undefined || !isDeclaredBrowserCase(selectedCase)) {
+  throw new TypeError(
+    selectedCase === undefined || selectedCase.length === 0
+      ? "PONTIVUS_ORDER_E2E_CASE requires an exact declared browser case"
+      : "PONTIVUS_ORDER_E2E_CASE is not a declared browser case: " +
+          selectedCase,
+  );
+}
 
 const requiredEnvironment = (name: string): string => {
   const value = process.env[name];
@@ -850,7 +861,22 @@ const seedConformance = async (
   output: Awaited<ReturnType<typeof currentFileArtifact>>,
   completion: StageCompletion,
 ): Promise<void> => {
-  const context = await resolveStageContext(seedRuntime, item, stage);
+  let context: Awaited<ReturnType<typeof resolveStageContext>> | undefined;
+  let lastAuthorityDrift: unknown;
+  for (let attempt = 0; attempt < 3 && context === undefined; attempt += 1) {
+    try {
+      context = await resolveStageContext(seedRuntime, item, stage);
+    } catch (error) {
+      if (
+        !(error instanceof TypeError) ||
+        !String(error).includes("Order source commit changed during resolution")
+      ) {
+        throw error;
+      }
+      lastAuthorityDrift = error;
+    }
+  }
+  if (context === undefined) throw lastAuthorityDrift;
   const run = insertRun(
     seedRuntime,
     RunSchema.parse({
@@ -900,7 +926,7 @@ const seedConformance = async (
 
 // The editor cases require only their selected WorkItems and committed
 // lifecycle documents, not native QA, proposals or candidate history.
-const selectedEditorCase = process.env.PONTIVUS_ORDER_E2E_CASE;
+const selectedEditorCase = selectedCase;
 if (
   selectedEditorCase ===
     "long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths" ||

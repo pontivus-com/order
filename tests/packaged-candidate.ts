@@ -47,6 +47,52 @@ export type QualificationPackage = Readonly<{
   packageSha256: string;
 }>;
 
+export type MatchedControlCaseId =
+  | "PV-CONTEXT"
+  | "PV-METHODS"
+  | "PV-CAPACITY"
+  | "PV-QUALIFICATION";
+export type QualificationArmDefinition = Readonly<{
+  caseId: MatchedControlCaseId;
+  id: string;
+  variant: QualificationVariant;
+}>;
+export type QualificationArmPackage = Readonly<{
+  caseId: MatchedControlCaseId;
+  id: string;
+  variant: QualificationVariant;
+  package: QualificationPackage;
+}>;
+
+const qualificationArmDefinitions: Readonly<
+  Record<MatchedControlCaseId, readonly QualificationArmDefinition[]>
+> = {
+  "PV-CONTEXT": [
+    { caseId: "PV-CONTEXT", id: "A1", variant: "A1" },
+    { caseId: "PV-CONTEXT", id: "S1", variant: "S1" },
+  ],
+  "PV-METHODS": [
+    { caseId: "PV-METHODS", id: "S1-prior", variant: "S1" },
+    { caseId: "PV-METHODS", id: "S1-enriched", variant: "S1" },
+  ],
+  "PV-CAPACITY": [
+    { caseId: "PV-CAPACITY", id: "S1", variant: "S1" },
+    { caseId: "PV-CAPACITY", id: "S4", variant: "S4" },
+  ],
+  "PV-QUALIFICATION": [
+    { caseId: "PV-QUALIFICATION", id: "S4-prior", variant: "S4" },
+    { caseId: "PV-QUALIFICATION", id: "S4-enriched", variant: "S4" },
+  ],
+};
+
+export const qualificationArmsForCase = (
+  caseId: string,
+): readonly QualificationArmDefinition[] => {
+  if (!(caseId in qualificationArmDefinitions))
+    throw new Error("Unknown matched-control case: " + caseId);
+  return qualificationArmDefinitions[caseId as MatchedControlCaseId];
+};
+
 const sha256 = (bytes: Uint8Array): string =>
   "sha256:" + createHash("sha256").update(bytes).digest("hex");
 
@@ -162,19 +208,29 @@ const expectedVariantPaths = (
       ? ["src/core/execution.ts"]
       : ["src/core/execution.ts", "src/daemon/authority.ts"];
 
-export const command = (cwd: string, argv: readonly string[]): string => {
+export type CommandOptions = Readonly<{ timeoutMs?: number }>;
+
+export const command = (
+  cwd: string,
+  argv: readonly string[],
+  options: CommandOptions = {},
+): string => {
+  const timeoutMs = options.timeoutMs ?? 300_000;
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0)
+    throw new Error("Child-process timeout must be a positive integer");
   const result = spawnSync(argv[0]!, argv.slice(1), {
     cwd,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
+    timeout: timeoutMs,
   });
-  if (result.error || result.status !== 0)
+  if (result.error || result.signal || result.status !== 0)
     throw new Error(
       argv[0] +
         " " +
         argv.slice(1).join(" ") +
         " failed: " +
-        (result.stderr || String(result.error)),
+        (result.stderr || String(result.error ?? result.signal ?? result.status)),
     );
   return result.stdout.trim();
 };
@@ -344,17 +400,45 @@ export const packageQualificationCandidate = async (
   }
 };
 
+export const packageQualificationArm = async (
+  root: string,
+  source: string,
+  caseId: string,
+  armId: string,
+): Promise<QualificationArmPackage> => {
+  const definition = qualificationArmsForCase(caseId).find(
+    (entry) => entry.id === armId,
+  );
+  if (definition === undefined)
+    throw new Error("Unknown matched-control arm: " + caseId + "::" + armId);
+  const packaged = await packageQualificationCandidate(
+    root,
+    source,
+    definition.variant,
+  );
+  if (packaged.variant !== definition.variant)
+    throw new Error("Qualification arm variant identity mismatch");
+  return {
+    caseId: definition.caseId,
+    id: definition.id,
+    variant: definition.variant,
+    package: packaged,
+  };
+};
+
 const buildDistribution = (
   root: string,
   checkout: string,
   sourceCommit: string,
   verifyCatalog: boolean,
 ) => {
+  const output = join(root, "release");
+  const extracted = join(root, "distribution");
+  if (existsSync(output) || existsSync(extracted))
+    throw new Error("qualification root contains stale packaging output");
   command(checkout, ["bun", "ci"]);
   command(checkout, ["node", "node_modules/vite/bin/vite.js", "build"]);
-  const output = join(root, "release");
   command(checkout, ["bun", "scripts/package-release.ts", output]);
-  const extracted = join(root, "distribution");
   mkdirSync(extracted);
   command(extracted, [
     "tar",
@@ -387,26 +471,40 @@ export const packageHistoricalCandidate = async (
   source: string,
 ) => {
   const checkout = join(root, "historical-source");
-  command(root, [
-    "git",
-    "clone",
-    "--no-hardlinks",
-    "--no-local",
-    source,
-    checkout,
-  ]);
-  command(checkout, ["git", "checkout", "--detach", historicalSourceCommit]);
-  if ((await resolveHeadCommit(checkout)) !== historicalSourceCommit)
-    throw new Error("Historical source identity differs");
-  const captured = await captureCandidate(checkout);
-  if (captured.changedPaths.length !== 0)
-    throw new Error("Historical checkout not pristine");
-  const app = buildDistribution(root, checkout, historicalSourceCommit, false);
-  return {
-    app,
-    sourceCommit: historicalSourceCommit,
-    baseline: historicalSourceCommit,
-    patchSha256: captured.patchSha256,
-    changedPaths: captured.changedPaths,
-  };
+  try {
+    command(root, [
+      "git",
+      "clone",
+      "--no-hardlinks",
+      "--no-local",
+      source,
+      checkout,
+    ]);
+    command(checkout, [
+      "git",
+      "checkout",
+      "--detach",
+      historicalSourceCommit,
+    ]);
+    if ((await resolveHeadCommit(checkout)) !== historicalSourceCommit)
+      throw new Error("Historical source identity differs");
+    const captured = await captureCandidate(checkout);
+    if (captured.changedPaths.length !== 0)
+      throw new Error("Historical checkout not pristine");
+    const app = buildDistribution(
+      root,
+      checkout,
+      historicalSourceCommit,
+      false,
+    );
+    return {
+      app,
+      sourceCommit: historicalSourceCommit,
+      baseline: historicalSourceCommit,
+      patchSha256: captured.patchSha256,
+      changedPaths: captured.changedPaths,
+    };
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
 };

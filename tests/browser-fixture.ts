@@ -1,6 +1,17 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { test as base } from "@playwright/test";
+
+const declaredCaseIdentities = new Set(
+  [...readFileSync(join(process.cwd(), "tests/browser.spec.ts"), "utf8").matchAll(
+    /^test\(\s*"([^"]+)"/gm,
+  )].map((match) => match[1]),
+);
+
+export const isDeclaredBrowserCase = (selectedCase: string): boolean =>
+  selectedCase.length > 0 && declaredCaseIdentities.has(selectedCase);
 
 const healthURL = (): string => {
   const bind = process.env.PONTIVUS_ORDER_BROWSER_BIND ?? "127.0.0.1:17347";
@@ -35,40 +46,51 @@ const waitForServer = async (
   );
 };
 
+const waitForExit = async (
+  child: ReturnType<typeof spawn>,
+  timeoutMs: number,
+): Promise<boolean> => {
+  if (child.exitCode !== null || child.signalCode !== null) return true;
+  return await new Promise<boolean>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onExit = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(true);
+    };
+    child.once("exit", onExit);
+    timer = setTimeout(() => {
+      child.removeListener("exit", onExit);
+      resolve(false);
+    }, timeoutMs);
+  });
+};
+
 const stopServer = async (child: ReturnType<typeof spawn>): Promise<void> => {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) =>
-    child.once("exit", () => resolve()),
-  );
   child.kill("SIGTERM");
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      exited,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () =>
-            reject(
-              new Error("browser fixture did not prove graceful shutdown"),
-            ),
-          20_000,
-        );
-      }),
-    ]);
-  } catch (error) {
-    // Fail the case, preserving the unproved fixture custody record.
-    child.kill("SIGKILL");
-    await exited;
-    throw error;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
+  if (await waitForExit(child, 20_000)) return;
+
+  // Fail the case, preserving the unproved fixture custody record.
+  child.kill("SIGKILL");
+  if (!(await waitForExit(child, 5_000))) {
+    child.unref();
+    throw new Error("browser fixture did not exit after bounded teardown");
   }
+  throw new Error("browser fixture did not prove graceful shutdown");
 };
 
 export const test = base.extend<{ browserFixture: void }>({
   browserFixture: [
     async ({}, use, testInfo) => {
       const selectedCase = testInfo.title;
+      if (!isDeclaredBrowserCase(selectedCase)) {
+        throw new TypeError(
+          selectedCase.length === 0
+            ? "browser fixture requires an exact declared case identity"
+            : "browser fixture received an unknown case identity: " +
+                selectedCase,
+        );
+      }
       const child = spawn("bun", ["tests/e2e-server.ts"], {
         cwd: process.cwd(),
         env: { ...process.env, PONTIVUS_ORDER_E2E_CASE: selectedCase },
@@ -93,7 +115,7 @@ export const test = base.extend<{ browserFixture: void }>({
               report.status === "ready" &&
               report.repositoryRoot ===
                 process.env.PONTIVUS_ORDER_TEST_STATE_ROOT + "-e2e-project" &&
-              (report.case === undefined || report.case === selectedCase)
+              report.case === selectedCase
             )
               ready = true;
           } catch {

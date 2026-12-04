@@ -2,6 +2,8 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
   mandatorySuite,
   mandatoryTitle,
+  additionalCaseIds,
+  requiredOpenCodeCaseNames,
   openCodeIntegrationSuite,
   openCodeIntegrationTitle,
   installerSuite,
@@ -35,6 +37,32 @@ function fileWithin(root: string, name: unknown): string {
   }
   return path.split(sep).join("/");
 }
+
+const canonicalMandatoryNames = new Set([
+  ...Array.from({ length: 73 }, (_, index) =>
+    mandatoryTitle + " OC-" + String(index + 1).padStart(2, "0"),
+  ),
+  ...additionalCaseIds.map((id) => mandatoryTitle + " " + id),
+]);
+const canonicalRequiredSuite = (fullName: string): string | null => {
+  if (canonicalMandatoryNames.has(fullName)) return mandatorySuite;
+  if (requiredInstallerCaseNames.includes(fullName)) return installerSuite;
+  if (requiredMigrationCaseNames.includes(fullName)) return migrationSuite;
+  if (requiredOpenCodeCaseNames.includes(fullName))
+    return openCodeIntegrationSuite;
+  return null;
+};
+const validateExpectedNames = (expectedNames: readonly string[]): Set<string> => {
+  const expected = new Set(expectedNames);
+  if (expected.size === 0 || expected.size !== expectedNames.length)
+    throw new Error("Invalid required certification inventory");
+  for (const name of expectedNames) {
+    if (canonicalRequiredSuite(name) === null)
+      throw new Error("Unknown required certification identity: " + name);
+  }
+  return expected;
+};
+
 export function verifyRequiredReport(
   reportValue: unknown,
   root: string,
@@ -58,10 +86,7 @@ export function verifyRequiredReport(
     if (report[key] !== undefined && report[key] !== 0)
       throw new Error(key + " is not zero");
   }
-  const expected = new Set(expectedNames);
-  if (expected.size === 0 || expected.size !== expectedNames.length) {
-    throw new Error("Invalid required certification inventory");
-  }
+  const expected = validateExpectedNames(expectedNames);
   const actual = new Set<string>();
   const seenFiles = new Set<string>();
   for (const rawFile of array(report.testResults)) {
@@ -79,6 +104,10 @@ export function verifyRequiredReport(
       ) {
         throw new Error("Invalid assertion identity or status");
       }
+      if (assertion.status === "failed")
+        throw new Error(
+          "Report contains a failed assertion: " + assertion.fullName,
+        );
       if (
         !["passed", "pending", "skipped", "todo", "disabled"].includes(
           assertion.status,
@@ -145,6 +174,8 @@ export function verifyStandaloneRequiredReport(
   selection: { readonly suite: string; readonly fullName: string },
   invocationStartedAt: number,
 ): readonly string[] {
+  if (canonicalRequiredSuite(selection.fullName) !== selection.suite)
+    throw new Error("Standalone selection identity is unknown or foreign");
   const report = record(reportValue);
   if (
     report.success !== true ||

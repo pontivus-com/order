@@ -1,9 +1,13 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
   bunEval,
+  createFakeOpenCode,
   createRepository,
   fixturePlan,
+  providerEnvironment,
   seedSignoffScript,
   tempDir,
   registerDaemonCleanup,
@@ -109,32 +113,29 @@ describe("daemon control plane", () => {
       const current = await coord.observeCurrentApproval(runtime, work);
       const history = coord.observeApprovalHistory(runtime, work);
       const members = await coord.observeApprovalArtifacts(runtime, work, approval.id);
+      const [task] = await coord.listExecutionTasks(runtime, work);
+      if (task === undefined) throw new Error("signed readiness task missing");
       sql.updateWorkItemLifecycle(database, work, { stage: "PLAN", status: "ACTIVE", outcome: null });
       const returned = await coord.observeCurrentApproval(runtime, work);
       sql.updateWorkItemLifecycle(database, work, { stage: "COMPLETE", status: "COMPLETE", outcome: "ALREADY_SATISFIED" });
       let missing = false;
       try { await coord.observeCurrentApproval(runtime, work); } catch { missing = true; }
       database.query("UPDATE executionTasks SET state = 'ALREADY_SATISFIED' WHERE approvalId = ?1").run(approval.id);
-      const final = await coord.observeCurrentApproval(runtime, work);
       const terminalRun = () => {
         const run = runStore.insertRun(runtime, {
-          id: rt.newRunId(), workItemId: work, executionTaskId: null,
-          stage: "R1", role: "STAGE", mode: "INTERACTIVE", triggerEventId: null,
-          status: "COMPLETED", attempt: runStore.nextAttempt(runtime, work, "R1", null),
+          id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
+          stage: "EXECUTION", role: "BUILDER", mode: "UNATTENDED", triggerEventId: null,
+          status: "COMPLETED", attempt: runStore.nextAttempt(runtime, work, "EXECUTION", task.id),
           baselineCommit: baseline, contextHash: rt.sha256Text("terminal-r1"),
-          providerSessionId: null, terminalClassification: null, startedAt: timestamp, endedAt: timestamp,
+          providerSessionId: null, terminalClassification: "ALREADY_SATISFIED", startedAt: timestamp, endedAt: timestamp,
         });
         runStore.appendRunEvent(runtime, run.id, {
-          tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "ALREADY_SATISFIED" },
-          artifactRefIds: [outputs.R1.id],
-        });
-        runStore.appendRunEvent(runtime, run.id, {
-          tag: "CONFORMANCE_PASSED", stage: "R1", outputArtifactRefIds: [outputs.R1.id],
-          contextHash: run.contextHash, evidence: [],
+          tag: "TASK_ALREADY_SATISFIED", summary: "signed task is already satisfied at the baseline",
         });
       };
       terminalRun();
       const terminal = await coord.observeCurrentApproval(runtime, work);
+      const final = await coord.observeCurrentApproval(runtime, work);
       const retainedHistory = coord.observeApprovalHistory(runtime, work).map((value) => value.id);
       terminalRun();
       let ambiguous = false;
@@ -143,7 +144,7 @@ describe("daemon control plane", () => {
         current: current?.id, approval: approval.id, history: history.map((value) => value.id),
         roots: members.some((value) => value.id === approval.planArtifactRefId) &&
           members.some((value) => value.id === approval.r3ArtifactRefId),
-        returned, missing, final: final?.id, terminal, retainedHistory, ambiguous,
+        returned, missing, final: final?.id, terminal: terminal?.id, retainedHistory, ambiguous,
       }));
       database.close();
     `) as { current: string; approval: string; history: string[]; roots: boolean; returned: null; missing: boolean; final: string; terminal: null; retainedHistory: string[]; ambiguous: boolean };
@@ -153,9 +154,78 @@ describe("daemon control plane", () => {
     expect(output.returned).toBeNull();
     expect(output.missing).toBe(true);
     expect(output.final).toBe(output.approval);
-    expect(output.terminal).toBeNull();
+    expect(output.terminal).toBe(output.approval);
     expect(output.retainedHistory).toEqual([output.approval]);
     expect(output.ambiguous).toBe(true);
+  });
+
+  it("returns stage settlement to R1 when the WorkItem source drifts during the provider turn", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-stage-source-drift-");
+    const binary = createFakeOpenCode("stage-complete-delay");
+    const original = readFileSync(binary, "utf8");
+    const from = `      } else if (mode === "stage-empty-output" || mode === "stage-complete-delay") {
+        output = '[{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]';
+      }`;
+    const to = `      } else if (mode === "stage-empty-output" || mode === "stage-complete-delay") {
+        const bindingPath = join(own, "binding-id");
+        const bindingId = existsSync(bindingPath) ? readFileSync(bindingPath, "utf8").trim() : "";
+        output = JSON.stringify([{tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:bindingId.length === 0 ? [] : [bindingId]}]);
+      }`;
+    if (!original.includes(from)) throw new Error("stage source-drift provider anchor changed");
+    writeFileSync(binary, original.replace(from, to));
+
+    const providerStarted = join(binary, "..", "provider-started");
+    const providerRelease = join(binary, "..", "provider-release");
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const authority = await import("./src/daemon/authority.ts");
+      const source = await import("./src/core/work-item-source.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, {
+        version: 4,
+        model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        repositoryRoots: [${JSON.stringify(repository)}],
+        referenceRoots: [],
+      });
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture", schemaId: "change-v1", title: "stage source drift", concernIds: ["shell"],
+      });
+      sql.promoteIdeaToR1(database, created.id);
+      const work = coord.getWorkItem(runtime, created.id);
+      const outputPath = source.workItemDocumentPath("docs/order/work-items", work.id, "R1");
+      const markdown = source.stageTemplateForSchema(work.schemaId, "R1");
+      if (markdown === null) throw new Error("R1 fixture template missing");
+      fs.writeFileSync(${JSON.stringify(repository)} + "/" + outputPath, markdown);
+      const artifact = await authority.currentFileArtifact(runtime, work, outputPath, "R1", "P1");
+      fs.writeFileSync(${JSON.stringify(join(binary, "..", "binding-id"))}, artifact.id);
+      const run = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      for (let attempt = 0; attempt < 500 && !fs.existsSync(${JSON.stringify(providerStarted)}); attempt++) await Bun.sleep(10);
+      if (!fs.existsSync(${JSON.stringify(providerStarted)})) throw new Error("stage provider did not start");
+      fs.appendFileSync(${JSON.stringify(repository)} + "/" + work.sourcePath, "\\nsource drift during turn\\n");
+      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
+      await Promise.all([...runtime.stageTurnTasks.values()].map(task => task.catch(() => undefined)));
+      const finalRun = coord.getRun(runtime, run.id);
+      const events = coord.listRunEvents(runtime, run.id);
+      const finalWorkItem = coord.getWorkItem(runtime, created.id);
+      console.log(JSON.stringify({
+        run: { status: finalRun.status, classification: finalRun.terminalClassification },
+        workItem: { stage: finalWorkItem.stage, status: finalWorkItem.status },
+        completed: events.filter(event => event.event.tag === "STAGE_COMPLETED").length,
+        conformanceFailed: events.some(event => event.event.tag === "CONFORMANCE_FAILED"),
+      }));
+      database.close();
+    `, providerEnvironment(binary, state)) as {
+      run: { status: string; classification: string | null };
+      workItem: { stage: string; status: string };
+      completed: number; conformanceFailed: boolean;
+    };
+    expect(output.run.status).toBe("BLOCKED");
+    expect(output.workItem).toEqual({ stage: "R1", status: "BLOCKED" });
+    expect(output.completed).toBe(0);
+    expect(output.conformanceFailed).toBe(true);
   });
 
   it("resolves an exact signed task criterion observationally even after live authority drift", () => {
