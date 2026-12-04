@@ -305,7 +305,7 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
         sourceCommit: packaged.package.sourceCommit,
         baseline: packaged.package.baseline,
         patchSha256: packaged.package.sourcePatchSha256,
-        changedPaths: packaged.package.sourceChangedPaths,
+        changedPaths: [...packaged.package.sourceChangedPaths],
       };
       const descriptor = join(root, "matched-candidate-" + definition.id + ".json");
       writeFileSync(descriptor, JSON.stringify(expectedCandidate), { mode: 0o600 });
