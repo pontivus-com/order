@@ -685,7 +685,6 @@ export const LifecycleDocumentMaterial = ({
     <>
       {artifactReadOnly ? null : <DocumentationGitFeedback projection={git} />}
       <MarkdownEditor
-        key={selectedArtifact.id}
         sourceLabel={title}
         sha256={selectedArtifact.sha256}
         markdown={markdown}
