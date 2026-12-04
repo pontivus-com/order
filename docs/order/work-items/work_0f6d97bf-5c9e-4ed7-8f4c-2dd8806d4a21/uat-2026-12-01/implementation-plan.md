@@ -58,6 +58,10 @@ Exclusive repository-relative source/test ownership, including the existing arch
 ~~~uat-2026-12-01-production-ownership
 T03	src/shell/file-write.ts
 T03	src/shell/repository.ts
+T04	.github/workflows/ci.yml
+T04	bun.lock
+T04	docs/architecture/opencode-integration.md
+T04	package.json
 T04	src/cli.ts
 T04	src/core/authority-selection.ts
 T04	src/core/contracts.ts
@@ -110,6 +114,7 @@ T07	tests/architecture.test.ts
 T07	tests/browser-fixture.ts
 T07	tests/browser.spec.ts
 T07	tests/certification.test.ts
+T07	tests/console-protocol-fixture.ts
 T07	tests/core.test.ts
 T07	tests/daemon-authority.test.ts
 T07	tests/daemon-commands.test.ts
@@ -121,6 +126,7 @@ T07	tests/daemon-readiness.test.ts
 T07	tests/daemon-runtime-observability.test.ts
 T07	tests/daemon-settings.test.ts
 T07	tests/daemon-source.test.ts
+T07	tests/daemon-support.ts
 T07	tests/drive-scenario-contract.ts
 T07	tests/e2e-server.ts
 T07	tests/fixtures/opencode-drive-wrapper.sh
@@ -136,10 +142,14 @@ T07	tests/required-case-inventory.ts
 T07	tests/required-report.test.ts
 T07	tests/required-report.ts
 T07	tests/run-drive-scenario.ts
+T07	tests/run-required-gate.ts
+T07	tests/run-required-verification.ts
 T07	tests/run-stage-certification.ts
 T07	tests/sqlite.test.ts
 T07	tests/workbench-presentation.test.ts
 ~~~
+
+Package D scope reconciliation: T04.3 owns the exact OpenCode 2.4.4 dependency, integration-documentation and CI/manifest realization under `GW-DOC-EXTERNAL-FACTS-V1-2026-12-04` and `GW-DOC-OPENCODE-INTEGRATION-V1`; T07 owns the four mandatory protocol/runner verification paths. These are the minimum existing-owner changes required to realize the current pinned contract and its evidence boundary. The retained OpenCode 2.2.6 material remains historical evidence; no alternate runner, product dependency or semantic owner is admitted. Affected provider/certification dispositions remain subject to fresh exact-candidate verification under the existing campaign registers.
 
 T04 owns shared stage/contract/recovery files and the existing shell/work-item-source.ts source/marker effect owner (E46). The §2.1 wave allocations subdivide this package's existing paths among exclusive workers without transferring canonical semantic ownership; T05 owns ActivityWorkspace including SD01/03 presentation and retained unsent input, and TerminalResult for E47 (the existing omitted result owner; exact-path sensor reconciled with this allocation); T06 owns theme, existing Settings/editor composition and historical Context presentation. T05 freezes exact retained observation interfaces before T06 consumes them. Preserve the shared parser, pure instruction-selection owner, raw EvidenceViewer, MarkdownSourceEditor and existing Astryx wrappers; their verified public slots/behavior need no source change. T07 owns all test paths; its verification lead delegates disjoint files under the implementation coordinator and assigns exclusive writers for the scope sensor and shared runner/fixture interfaces. T04.1 freezes shared contract interfaces (including T03.1's exact committed-tree entry facts) before T03 supplies its implementation; T04.2 integrates the T03.1 shared publication capability before T04.3–5 (no cyclic package-completion dependency). The single implementation coordinator designated in §2.1 controls all dispatch, exclusive write assignments, integration and qualification under §2.1. No competing edits or remote branches. Apply GW-DOC-SPECIFICATION-STANDARD-V2 S8/S9, GW-DOC-TECHNICAL-ARCHITECTURE §7 and GW-DOC-MINIMUM-CHANGE-V1: the exact forecast must not prevent mandatory minimal same-layer decomposition. Before editing an unlisted production path for that necessity, the owning package identifies the existing responsibility/effect boundary, source evidence, minimal moved behavior and unchanged semantic owner, public contract, state meaning, effects, dependency direction, dependencies and authorized behavior; record these in the existing §2.1 operation and its exact proof allocation. The package owner adds only the necessary sorted exact path/owner row to §2; T07 independently checks the variance against those governing rules, updates the pinned source/test fingerprint and path count in the existing architecture sensor and registers the new module/dependency constraints in permanent fitness as required by §7. Publish the allocation, sensor and physical split coherently; retain both historical envelopes and all protected evidence unchanged. This is an architecture-preserving implementation necessity, not a new design decision or separate task. If any required proposition is unproved or changes, or a different unlisted path is necessary, stop the affected operation and obtain the owning DESIGN/PLAN scope disposition before editing. Never weaken or conditionally bypass a sensor. T08 independently audits actual changed paths, variance proof and permanent fitness against this iteration's envelope.
 
