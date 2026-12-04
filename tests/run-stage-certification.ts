@@ -1513,12 +1513,15 @@ setupExit = await cli.runCli(
     throw new Error(text);
   },
   async (prompt) => {
-    if (/^Select model:/.test(prompt)) return "1";
-    if (
-      /^Select model \[/.test(prompt) ||
-      /^New first (target|STAGE reference) root/.test(prompt)
-    )
-      return "";
+    if (/^Select model(?: \[\d+\])?:/.test(prompt)) {
+      const exact = setupOutput.split("\n").filter(line =>
+        line.trim().endsWith(". " + model.providerID + "/" + model.id));
+      assert(exact.length === 1, "fixture model missing or ambiguous in actual setup catalog: " + setupOutput);
+      const index = /^\s*(\d+)\. /.exec(exact[0]!);
+      assert(index !== null, "fixture model has no exact setup option");
+      return index[1]!;
+    }
+    if (/^New first (target|STAGE reference) root/.test(prompt)) return "";
     throw new Error("Unexpected setup question: " + prompt);
   },
 );
@@ -1530,6 +1533,8 @@ assert(
   assert(restoredSeed !== null, "matched seed absent");
   setupExit = restoredSeed.setupExit;
 }
+assert(canonicalJson(config.readOrderConfig(state).model) === canonicalJson(model),
+  "fixture setup retained a foreign model: " + JSON.stringify(config.readOrderConfig(state).model));
 let daemon = await server.startOrderDaemon(env);
 const base = "http://" + bind;
 let cookie = "";
@@ -1746,6 +1751,7 @@ const launchRegistered = (value: unknown) => {
         registered: existsSync(join(dir, "registration.json")),
         providerStarted: existsSync(join(dir, "provider-started")),
         attached: existsSync(join(dir, "drive-compatible")), trace, observedRetry,
+        admittedModel: active?.server.model, expectedModel: scenario.expectedModel,
         providerStderr: stderr == null ? null : new TextDecoder().decode(stderr),
       }), { cause });
     };
@@ -1755,6 +1761,8 @@ const launchRegistered = (value: unknown) => {
       if (child?.exitCode !== null || current === undefined || !["PENDING", "RUNNING"].includes(current.status))
         await handshakeFailure("registered provider stopped before first request");
       const active = daemon.coordinator.activeProviders.get(run.id);
+      if (active !== undefined && canonicalJson(active.server.model) !== canonicalJson(scenario.expectedModel))
+        await handshakeFailure("foreign admitted fixture model");
       if (active !== undefined && observer === undefined) {
         // Independently observe the pinned provider's actual retry error. The
         // ordinary product activity intentionally exposes only a safe summary.

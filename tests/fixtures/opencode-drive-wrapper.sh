@@ -42,8 +42,7 @@ if [[ "${1:-}" == "serve" ]]; then
     const simulation = {
       name: "Order SD20 Simulation",
       package: "@opencode/ai/providers/openai/chat",
-      // The pinned simulation route admits only the default OpenAI Chat endpoint.
-      // A connected Console account otherwise supplies an inference proxy URL.
+      // Match the pinned simulation backend\x27s sole OpenAI Chat route.
       settings: { apiKey: "order-sd20-simulation", baseURL: "https://api.openai.com/v1" },
       models: {
         "order-sim-model": {
