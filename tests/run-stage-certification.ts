@@ -402,6 +402,7 @@ try{
   });
   assert((await op.listOpenCodeAccounts(control)).some(account=>account.active&&account.status.status==="READY"),"simulation credential not active");
 }finally{await op.stopOpenCodeAccountControl(control);}
+await runtime.settleStateRootCustody(state);
 config.writeOrderConfig(state,{version:4,model,repositoryRoots:[target],referenceRoots:[]});
 let setupOutput="";
 const setupExit=await cli.runCli(["setup","--reconfigure"],env,text=>{setupOutput+=text;},text=>{throw new Error(text);},
