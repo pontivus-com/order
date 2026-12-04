@@ -1116,7 +1116,7 @@ export const WorkItemWorkspace = ({
   });
 
   const reconcileAuthority = useMutation({
-    mutationFn: async (): Promise<void> => {
+    mutationFn: async (): Promise<Readonly<{ settledPath: string | null }>> => {
       if (mutationsDisabled) {
         throw new TypeError("workflow observation is converging");
       }
@@ -1128,7 +1128,6 @@ export const WorkItemWorkspace = ({
               sourceDiagnosticsForWorkItem(current, result.diagnostics).length > 0) {
             throw new TypeError("Source settlement remains unresolved after exact reconciliation");
           }
-          setSourceSettlement(null);
           if (api.sourceSettlementDiagnostic(titleMutation.error) !== null && titleMutation.variables !== undefined) {
             if (current.title === titleMutation.variables.title) {
               setTitleEditing(false);
@@ -1141,29 +1140,42 @@ export const WorkItemWorkspace = ({
           if (api.sourceSettlementDiagnostic(archiveMutation.error) !== null && archiveMutation.variables !== undefined &&
               current.archived === archiveMutation.variables.archived) archiveMutation.reset();
           setConfirmArchive(null);
+          return { settledPath: sourceSettlement.path };
         }
-        return;
+        return { settledPath: null };
       }
       if (observedStaleOwner !== null && authorityRecoveryReady) {
         if (workItem.stage === "EXECUTION" && currentApproval != null) {
           await api.reconcileWorkItemAuthority(workItem.id,{expectedOwner:observedStaleOwner,expectedApprovalId:currentApproval.id});
-          return;
+          return { settledPath: null };
         }
         if (workItem.stage === "R1" || workItem.stage === "R2" || workItem.stage === "DESIGN" || workItem.stage === "PLAN" || workItem.stage === "R3") {
           await api.reconcileWorkItemAuthority(workItem.id,{expectedOwner:observedStaleOwner,expectedStage:workItem.stage,expectedRunId:currentStageRun?.id ?? null});
-          return;
+          return { settledPath: null };
         }
       }
       if (packageStaleOwner !== null) {
         await api.reconcileWorkItemAuthority(workItem.id, {
           expectedOwner: packageStaleOwner,
         });
-        return;
+        return { settledPath: null };
       }
       throw new TypeError("no stale authority owner is available for reconciliation");
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       await invalidate();
+      if (result.settledPath === null) return;
+      // The mutation response is not itself a settled projection. Release the
+      // retained diagnostic only after refreshed source identity and the
+      // diagnostic register both prove convergence for this exact WorkItem.
+      const [current, diagnostics] = await Promise.all([
+        api.readReconciledWorkItem(workItem.projectId, workItem.id, workItem.sourcePath, workItem.repositoryRoot),
+        api.listWorkItemSourceDiagnostics(),
+      ]);
+      if (current !== null && current.sourcePath === result.settledPath &&
+          sourceDiagnosticsForWorkItem(current, diagnostics).length === 0) {
+        setSourceSettlement(null);
+      }
     },
     onError: async (error) => {
       reportMutationError(error);
@@ -1537,7 +1549,7 @@ export const WorkItemWorkspace = ({
       utilities={
         <>
           {!titleEditing && workItem.stage !== "EXECUTION" && workItem.stage !== "AWAITING_ACCEPTANCE" && workItem.stage !== "COMPLETE" ? (
-            <WorkbenchAction label="Edit title" tone="ghost" disabled={documentMutationsDisabled} onClick={() => { setTitleDraft(workItem.title); setTitleBaseSha256(workItem.sourceSha256); setTitleError(null); titleMutation.reset(); setTitleEditing(true); }} />
+            <WorkbenchAction label="Edit title" tone="ghost" disabled={documentMutationsDisabled || inspectedHistorical} onClick={() => { setTitleDraft(workItem.title); setTitleBaseSha256(workItem.sourceSha256); setTitleError(null); titleMutation.reset(); setTitleEditing(true); }} />
           ) : null}
           <WorkbenchAction
             label="Context"
@@ -1549,7 +1561,7 @@ export const WorkItemWorkspace = ({
           <WorkbenchAction
             label={workItem.archived ? "Restore" : "Archive"}
             tone="ghost"
-            disabled={mutationsDisabled || sourceSettlement !== null || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || runs.some(runIsActive) || archiveMutation.isPending}
+            disabled={mutationsDisabled || inspectedHistorical || sourceSettlement !== null || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || runs.some(runIsActive) || archiveMutation.isPending}
             onClick={() => setConfirmArchive({ expectedArchived: workItem.archived, archived: !workItem.archived })}
           />
         </>
@@ -1836,6 +1848,7 @@ export const WorkItemWorkspace = ({
             {material.kind === "SOURCE_DOCUMENT" ? (
               <SourceDocumentMaterial
                 workItem={workItem}
+                readOnly={inspectedHistorical}
                 authoringLocked={activeRunOwnsAuthoring}
                 mutationsDisabled={documentMutationsDisabled}
                 authoringBlockedReason={authoringBlockedReason}

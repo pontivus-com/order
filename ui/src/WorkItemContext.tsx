@@ -42,6 +42,22 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 
+const readExactEvidence = async (
+  runId: string,
+  path: string,
+  expectedSha256: string,
+): Promise<Uint8Array> => {
+  const bytes = await api.readEvidence(runId, path);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes.slice());
+  const actual = "sha256:" + [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  if (actual !== expectedSha256) {
+    throw new TypeError("linked historical evidence bytes do not match their recorded identity");
+  }
+  return bytes;
+};
+
 export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDocument,onClose,onOpenEvidence}:Readonly<{
   workItem:WorkItem;selectedStep:WorkItem["stage"]|null;selectedMaterial:WorkflowMaterial|null;
   selectedDocument:ContextDocumentIdentity|null;onClose:()=>void;
@@ -184,7 +200,9 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
     queryKey:workbenchQueryKeys.evidence(instructionRunId,referencePath),
     queryFn:()=>{
       if(instructionRunId===null)throw new TypeError("selected Run required");
-      return api.readEvidence(instructionRunId,referencePath);
+      const reference=instructionEvidence.bindingReference;
+      if(reference===null)throw new TypeError("linked binding reference required");
+      return readExactEvidence(instructionRunId,referencePath,reference.sha256);
     },
     enabled:instructionEvidence.bindingReference!==null,
   });
@@ -199,7 +217,8 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
     queryKey:workbenchQueryKeys.evidence(rootRunId,rootEvidencePath),
     queryFn:()=>{
       if(rootRunId===null||rootEvidencePath===null)throw new TypeError("root binding identity required");
-      return api.readEvidence(rootRunId,rootEvidencePath);
+      if(rootExpectedSha===null)throw new TypeError("root binding SHA required");
+      return readExactEvidence(rootRunId,rootEvidencePath,rootExpectedSha);
     },
     enabled:rootRunId!==null&&rootEvidencePath!==null,
   });
@@ -220,14 +239,19 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
     const index=rootBinding?.methods.indexOf(method)??-1;
     return index<0?null:bindingModelSelections[index]??null;
   };
-  const turnPaths=[...new Set([
-    ...instructionEvidence.prepared,...instructionEvidence.submitted,...instructionEvidence.unconfirmed,
-  ].map(ref=>ref.relativePath))];
+  const turnEvidenceRefs=[
+    ...instructionEvidence.prepared,...instructionEvidence.submitted,
+    ...instructionEvidence.unconfirmed,...instructionEvidence.requests,
+  ];
+  const turnPaths=[...new Set(turnEvidenceRefs.map(ref=>ref.relativePath))];
+  const turnExpectedSha=new Map(turnEvidenceRefs.map(ref=>[ref.relativePath,ref.sha256] as const));
   const turnQueries=useQueries({queries:turnPaths.map(path=>({
     queryKey:workbenchQueryKeys.evidence(instructionRunId,path),
-    queryFn:()=>{
+    queryFn:async()=>{
       if(instructionRunId===null)throw new TypeError("selected Run required");
-      return api.readEvidence(instructionRunId,path);
+      const expectedSha=turnExpectedSha.get(path);
+      if(expectedSha===undefined)throw new TypeError("linked turn evidence identity required");
+      return readExactEvidence(instructionRunId,path,expectedSha);
     },
     enabled:instructionRunId!==null,
   }))});
@@ -241,10 +265,12 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
     const submissionBytes=submissionRef===null?undefined:turnBytes.get(submissionRef.relativePath);
     const parsedPrepared=preparedBytes===undefined?null:parsePreparedRequestEvidence(preparedBytes);
     const parsedSubmission=submissionBytes===undefined?null:parseProviderSubmissionEvidence(submissionBytes);
+    const requestBytes=preparedRef===null||parsedPrepared?.request===undefined?undefined
+      :turnBytes.get(parsedPrepared.request.relativePath);
     const validated=validateTurnEvidence({
       promptId,runId:instructionRunId,rootRunId,rootExpectedSha,preparedRef,prepared:parsedPrepared,
       submissionRef,submission:parsedSubmission,
-      requests:instructionEvidence.requests,
+      requests:instructionEvidence.requests,requestBytes,
     });
     const {prepared,submission}=validated;
     const linkedRequest=validated.requestRef;
@@ -351,6 +377,10 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
             {rootBindingQuery.isError||referenceQuery.isError?(
               <WorkbenchNotice tone="warning" title="Instruction binding could not be read"
                 description="Retained binding evidence is unavailable for this historical or unrecorded Run."/>
+            ):null}
+            {turnQueries.some(query=>query.isError)?(
+              <WorkbenchNotice tone="warning" title="Turn evidence could not be read"
+                description="A linked prepared, submitted, or request evidence object failed its exact identity check."/>
             ):null}
             {rootBinding===null&&!instructionPending&&!rootBindingQuery.isError&&!referenceQuery.isError?(
               <WorkbenchNotice tone="warning" title="Instruction binding unavailable"
@@ -576,10 +606,11 @@ const validateTurnEvidence = <
   TSubmission extends Readonly<{runId:string;promptId:string;preparedSha256:string}>,
 >({
   promptId,runId,rootRunId,rootExpectedSha,preparedRef,prepared,submissionRef,submission,requests,
+  requestBytes,
 }:Readonly<{
   promptId:string;runId:string;rootRunId:string|null;rootExpectedSha:string|null;
   preparedRef:TRef|null;prepared:TPrepared|null;submissionRef:TRef|null;submission:TSubmission|null;
-  requests:readonly TRef[];
+  requests:readonly TRef[];requestBytes?:Uint8Array;
 }>):Readonly<{prepared:TPrepared|null;submission:TSubmission|null;requestRef:TRef|null}>=>{
   const preparedPathIsValid=preparedRef!==null&&instructionPromptId(preparedRef.relativePath)===promptId;
   const preparedIsValid=preparedPathIsValid&&
@@ -588,8 +619,10 @@ const validateTurnEvidence = <
   const validPrepared=preparedIsValid?prepared:null;
   const preparedRequest=validPrepared?.request;
   const requestRef=preparedRequest!==undefined
-    ?requests.find(ref=>ref.relativePath===preparedRequest.relativePath&&
-      ref.sha256===preparedRequest.sha256)??null
+    ?instructionPromptId(preparedRequest.relativePath)===promptId && requestBytes!==undefined
+      ?requests.find(ref=>ref.relativePath===preparedRequest.relativePath&&
+        ref.sha256===preparedRequest.sha256)??null
+      :null
     :null;
   const submissionPathIsValid=submissionRef!==null&&
     instructionPromptId(submissionRef.relativePath)===promptId;

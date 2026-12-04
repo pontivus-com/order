@@ -43,6 +43,12 @@ export type MarkdownEditorProps = Readonly<{
 
 type MarkdownPresentationMode = "EDIT" | "PREVIEW" | "SPLIT";
 
+type SubmittedMutation = Readonly<{
+  baseSha256: Sha256;
+  markdown: string;
+  resultSha256: Sha256 | null;
+}>;
+
 type FormatAction = Readonly<{
   command: MarkdownFormatCommand;
   label: string;
@@ -100,6 +106,7 @@ export const MarkdownEditor = ({
   const [buffer, setBuffer] = useState(markdown);
   const [conflicted, setConflicted] = useState(false);
   const [settlementRequired, setSettlementRequired] = useState(false);
+  const [submittedMutation, setSubmittedMutation] = useState<SubmittedMutation | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -127,7 +134,28 @@ export const MarkdownEditor = ({
   }, [readOnly]);
 
   useEffect(() => {
-    if (sha256 === loadedSha256 || saving) return;
+    if (saving) return;
+    if (submittedMutation !== null) {
+      const readbackMatches = submittedMutation.resultSha256 !== null &&
+        sha256 === submittedMutation.resultSha256 &&
+        markdown === submittedMutation.markdown;
+      if (readbackMatches) {
+        setLoadedSha256(sha256);
+        setLoadedMarkdown(markdown);
+        setBuffer(markdown);
+        setSubmittedMutation(null);
+        setConflicted(false);
+        setSettlementRequired(false);
+        setSaveError(null);
+        return;
+      }
+      // A mutation response is not itself a refreshed canonical projection.
+      // Keep the exact submitted buffer while the original base is still in
+      // flight; any other observed identity is a real post-submit conflict.
+      if (sha256 !== submittedMutation.baseSha256) setConflicted(true);
+      return;
+    }
+    if (sha256 === loadedSha256) return;
     if (dirty || hasConflict) {
       setConflicted(true);
       return;
@@ -135,7 +163,7 @@ export const MarkdownEditor = ({
     setLoadedSha256(sha256);
     setLoadedMarkdown(markdown);
     setBuffer(markdown);
-  }, [hasConflict, dirty, loadedSha256, markdown, saving, sha256]);
+  }, [dirty, hasConflict, loadedSha256, markdown, saving, sha256, submittedMutation]);
 
   const reloadCurrent = (): void => {
     setLoadedSha256(sha256);
@@ -143,6 +171,7 @@ export const MarkdownEditor = ({
     setBuffer(markdown);
     setConflicted(false);
     setSettlementRequired(false);
+    setSubmittedMutation(null);
     setSaveError(null);
     onDirtyChangeRef.current?.(false);
     onDiscardExternal?.();
@@ -156,17 +185,28 @@ export const MarkdownEditor = ({
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (readOnly || saveDisabled || !dirty || hasConflict || saving) return;
+    const submitted = {
+      baseSha256: loadedSha256,
+      markdown: buffer,
+      resultSha256: null,
+    } satisfies SubmittedMutation;
+    setSubmittedMutation(submitted);
     setSaving(true);
     setSaveError(null);
     try {
       const result = await onSave(loadedSha256, buffer);
       if (result.tag === "STALE") {
         setConflicted(true);
+        setSubmittedMutation((current) => current === null ? null : {
+          ...current,
+          resultSha256: null,
+        });
         return;
       }
-      setLoadedSha256(result.sha256);
-      setLoadedMarkdown(buffer);
-      onDirtyChangeRef.current?.(false);
+      setSubmittedMutation((current) => current === null ? null : {
+        ...current,
+        resultSha256: result.sha256,
+      });
     } catch (error) {
       if (sourceSettlementDiagnostic(error) !== null) setSettlementRequired(true);
       setSaveError(error instanceof Error ? error.message : String(error));

@@ -632,7 +632,14 @@ export const readBindingModelSelections = (
 
 export const readTurnModelSelection = (bytes: Uint8Array): EffectiveModelSelection | null => {
   const prepared = parsePreparedRequestEvidence(bytes);
-  return prepared?.model === undefined || prepared.modelOrigin === undefined
+  if (prepared === null) return null;
+  if (prepared.version === 2) {
+    return {
+      model: prepared.admittedModel,
+      origin: prepared.modelOrigin ?? null,
+    };
+  }
+  return prepared.model === undefined || prepared.modelOrigin === undefined
     ? null : { model: prepared.model, origin: prepared.modelOrigin };
 };
 
