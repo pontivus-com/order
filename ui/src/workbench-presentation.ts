@@ -621,7 +621,7 @@ export const assignmentModelChanges = (
   .filter((change): change is AssignmentModelChange => change !== null);
 
 // Read only the canonical versioned evidence. Historical unbound records
-// carry no selection claim; alternative keys are never treated as evidence.
+// carry no selection claim; alternative keys do not establish evidence.
 export const readBindingModelSelections = (
   bytes: Uint8Array,
 ): readonly EffectiveModelSelection[] =>

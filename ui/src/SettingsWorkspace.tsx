@@ -79,7 +79,7 @@ const invalidateSettings = async (
 ): Promise<void> => {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemDocumentationGitStatusRoot }),
-    queryClient.invalidateQueries({ queryKey: ["workItem"] }),
+    queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemRoot }),
     queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemSourceRoot }),
     queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.lifecycleArtifactsRoot }),
     queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.signoffPackageRoot }),

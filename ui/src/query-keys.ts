@@ -19,6 +19,7 @@ import type {
 
 export const workbenchQueryKeys = {
   workItems: ["workItems"] as const,
+  workItemRoot: ["workItem"] as const,
   projects: ["projects"] as const,
   workItemSchemas: ["workItemSchemas"] as const,
   workItemSourceDiagnostics: ["workItemSourceDiagnostics"] as const,
