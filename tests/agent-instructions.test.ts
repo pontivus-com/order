@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import {
   parseAgentInstructionsConfig,
   serializeAgentInstructionsConfig,
@@ -12,6 +13,7 @@ import {
 } from "../src/core/agent-instructions.ts";
 import {
   InstructionBindingSchema,
+  Sha256Schema,
   InstructionBindingReferenceSchema,
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
@@ -86,6 +88,80 @@ describe("shipped agent-instructions resource (D05.7)", () => {
 describe("agent instruction resolution (D05.1/D05.2)", () => {
   const config = parseAgentInstructionsConfig(readFileSync(resourcePath));
   const sha256Text = (text: string) => `sha256:${"0".repeat(64)}` as const;
+
+  // One independently selectable case for every exact D05.7 assignment key.
+  // Expected method identities and selector rows come from the governing
+  // byte-exact DESIGN payload, not from the selection implementation.
+  const methodKeys = [
+    ["CHANGE","R1","STAGE",false],
+    ["CHANGE","R2","STAGE",false],
+    ["CHANGE","DESIGN","STAGE",false],
+    ["CHANGE","PLAN","STAGE",false],
+    ["CHANGE","R3","STAGE",false],
+    ["CHANGE","EXECUTION","BUILDER",false],
+    ["CHANGE","EXECUTION","REVIEWER",false],
+    ["CHANGE","EXECUTION","REMEDIATOR",false],
+    ["CHANGE","EXECUTION","REVIEWER",true],
+    ["CHANGE","EXECUTION","REMEDIATOR",true],
+    ["DEFECT","R1","STAGE",false],
+    ["DEFECT","R2","STAGE",false],
+    ["DEFECT","DESIGN","STAGE",false],
+    ["DEFECT","PLAN","STAGE",false],
+    ["DEFECT","R3","STAGE",false],
+    ["DEFECT","EXECUTION","BUILDER",false],
+    ["DEFECT","EXECUTION","REVIEWER",false],
+    ["DEFECT","EXECUTION","REMEDIATOR",false],
+    ["DEFECT","EXECUTION","REVIEWER",true],
+    ["DEFECT","EXECUTION","REMEDIATOR",true],
+    ["INVESTIGATION","R1","STAGE",false],
+    ["AUDIT","R1","STAGE",false],
+  ] as const;
+  for (const [kind,stage,role,qa] of methodKeys) {
+    it("U2-P08-METHOD-"+kind+"-"+stage+"-"+role+"-"+(qa?"QA":"ORDINARY"), () => {
+      const design = readFileSync(designPath,"utf8");
+      const section = design.slice(design.indexOf("#### D05.7 — Exact initial authored resource"));
+      const payload = section.match(/```json\n([\s\S]*?)\n```/)?.[1];
+      if(payload===undefined)throw Error("missing exact D05.7 DESIGN payload");
+      expect(raw).toBe(payload+"\n");
+      const authority = parseAgentInstructionsConfig(new TextEncoder().encode(payload+"\n"));
+      const key = {kind,stage,role,qa};
+      const assignment = authority.assignments.find(a=>a.kind===kind&&a.stage===stage&&a.role===role&&a.qa===qa);
+      if(assignment===undefined)throw Error("missing governing assignment "+JSON.stringify(key));
+      expect(findAssignment(config,key)).toEqual(assignment);
+      const sha256Text = (text:string) => Sha256Schema.parse("sha256:"+createHash("sha256").update(text,"utf8").digest("hex"));
+      const prompt = authority.prompts.find(p=>p.id===assignment.promptId);
+      if(prompt===undefined)throw Error("missing governing prompt");
+      const selectors = [...new Set(assignment.conditional.map(c=>c.concernId))];
+      const inputs = [
+        {projectId:"order",concernIds:[]},
+        ...selectors.map(concernId=>({projectId:"order",concernIds:[concernId]})),
+        {projectId:"order",concernIds:[...selectors,"unmapped"]},
+        {projectId:"other-project",concernIds:[...selectors,"unmapped"]},
+      ];
+      for(const input of inputs){
+        const method = resolveInstructionMethod({config,...key,...input,sha256Text,configuredDefault:testDefaultModel});
+        const matching = assignment.conditional.filter(c=>c.projectId===input.projectId&&input.concernIds.includes(c.concernId));
+        const conditional = [...new Set(matching.map(c=>c.skillId))].sort().filter(id=>!assignment.required.includes(id));
+        const ids = [...assignment.required,...conditional];
+        const expected = ids.map(id=>{
+          const skill=authority.skills.find(s=>s.id===id);
+          if(skill===undefined)throw Error("missing governing skill "+id);
+          const required=assignment.required.includes(id);
+          const selector=matching.find(c=>c.skillId===id);
+          if(!required&&selector===undefined)throw Error("missing governing selector "+id);
+          return {id,markdown:skill.markdown,sha256:sha256Text(skill.markdown),
+            selection:required?"REQUIRED":"CONDITIONAL",matches:required?[]:[{projectId:selector!.projectId,concernId:selector!.concernId}]};
+        });
+        expect(method).toEqual({...key,model:testDefaultModel,modelOrigin:"INHERITED",
+          prompt:{id:prompt.id,markdown:prompt.markdown,sha256:sha256Text(prompt.markdown)},skills:expected});
+        const rendered = renderInstructionMethod(method);
+        expect(rendered).toBe(["## Selected workflow method (editable methodology, not canonical authority)",
+          "Step prompt ["+prompt.id+"]:",prompt.markdown.trimEnd(),
+          ...expected.flatMap(skill=>["Discipline skill ["+skill.id+"] ("+skill.selection.toLowerCase()+"):",skill.markdown.trimEnd()])
+        ].join("\n")+"\n");
+      }
+    });
+  }
 
   it("round-trips the shipped configuration deterministically", () => {
     expect(parseAgentInstructionsConfig(new TextEncoder().encode(serializeAgentInstructionsConfig(config)))).toEqual(config);
