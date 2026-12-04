@@ -174,6 +174,7 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
     return LlmController.response(Llm.text(output),Llm.finish("stop"));
   }catch(error){
     record({kind:"unexpected",id:request.id,index,message:String(error)});
+    console.error("Drive rejected request", request.id, index, error);
     throw error;
   }
 };

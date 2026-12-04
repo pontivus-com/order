@@ -1728,12 +1728,45 @@ const launchRegistered = (value: unknown) => {
     const temp = registrationPath + ".tmp";
     writeFileSync(temp, JSON.stringify(registration), { flag: "wx" });
     renameSync(temp, registrationPath);
-    // Controller holds its first actual received request until independent
-    // live provider readback is correlated with the persisted Run and claim.
+    // Observe the actual claim acknowledgement, controller attachment, and
+    // Run state rather than hiding an earlier failure behind a request timeout.
+    const handshakeFailure = async (boundary: string): Promise<never> => {
+      const current = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
+        .find(value => value.id === run.id);
+      const tracePath = join(dir, "requests.jsonl");
+      const trace = existsSync(tracePath) ? readFileSync(tracePath, "utf8").trim().split("\n")
+        .map(line => JSON.parse(line) as unknown) : [];
+      throw new Error(boundary + ": " + JSON.stringify({
+        run: current, events: await events(run), controllerExit: child?.exitCode,
+        registered: existsSync(join(dir, "registration.json")),
+        providerStarted: existsSync(join(dir, "provider-started")),
+        attached: existsSync(join(dir, "drive-compatible")), trace,
+      }));
+    };
+    const requireLiveHandshake = async () => {
+      const current = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
+        .find(value => value.id === run.id);
+      if (child?.exitCode !== null || current === undefined || !["PENDING", "RUNNING"].includes(current.status))
+        await handshakeFailure("registered provider stopped before first request");
+      const tracePath = join(dir, "requests.jsonl");
+      if (existsSync(tracePath) && readFileSync(tracePath, "utf8").split("\n").some(line =>
+        line.includes('"kind":"unexpected"')))
+        await handshakeFailure("controller rejected the first request");
+    };
+    await wait("registered provider claim acknowledgement for " + run.id, async () => {
+      await requireLiveHandshake();
+      return existsSync(join(dir, "provider-started")) ? true : null;
+    }, 60_000).catch(() => handshakeFailure("provider claim acknowledgement missing"));
+    await wait("registered controller attachment for " + run.id, async () => {
+      await requireLiveHandshake();
+      return existsSync(join(dir, "drive-compatible")) ? true : null;
+    }, 60_000).catch(() => handshakeFailure("controller attachment missing"));
+    // The controller holds the first actual received request until the live
+    // provider/session readback is correlated with the persisted Run and claim.
     await wait("held first request for " + run.id, async () => {
-      assert(child?.exitCode === null, "registered Drive controller exited before request");
+      await requireLiveHandshake();
       return existsSync(join(dir, "request-held.json")) ? true : null;
-    }, 150_000);
+    }, 60_000).catch(() => handshakeFailure("first productive request was not held"));
     const active = daemon.coordinator.activeProviders.get(run.id);
     assert(active !== undefined && active.server.workspace === claim.cwd,
       "active provider workspace differs from observed claim");
