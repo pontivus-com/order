@@ -99,6 +99,7 @@ import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
   rethrowUnprovedInfrastructureFailure,
+  requireRepositoryMutationAvailable,
   withRepositoryMutation,
   withWorkItemOperatorMutation,
   withWorkItemOperatorMutationSync,
@@ -2003,6 +2004,14 @@ export const rejectArtifactProposal = (
   return withWorkItemOperatorMutationSync(
     runtime,
     run.workItemId,
-    () => rejectArtifactProposalUnlocked(runtime, proposalEventId),
+    () => {
+      if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
+        throw new TypeError("proposalEventId does not identify an artifact proposal");
+      const workItem = getWorkItem(runtime, run.workItemId);
+      requireRepositoryMutationAvailable(runtime, workItem.repositoryRoot, [proposal.event.targetPath], proposal.id);
+      // Rejection is synchronous; the existing decision guard still refuses
+      // rejection of an already durable adoption intent.
+      return rejectArtifactProposalUnlocked(runtime, proposalEventId);
+    },
   );
 };

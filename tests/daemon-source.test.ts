@@ -361,6 +361,56 @@ describe("daemon control plane", () => {
     expect(output.selfCodes).toContain("INVALID_SOURCE");
   });
 
+  it("U2-P03-MUTATION-CONSUMERS", () => {
+    const repository = createRepository();
+    const state = tempDir("order-mutation-consumers-");
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/daemon/runtime.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const core = await import("./src/core/work-item-source.ts");
+      const root = ${JSON.stringify(repository)};
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
+        version:4,model:{providerID:"opencode",id:"glm-5.3-flash-free"},repositoryRoots:[root],referenceRoots:[],
+      });
+      const seed = title => coord.createWorkItem(runtime,{projectId:"fixture",schemaId:"change-v1",title,concernIds:["shell"]});
+      const refuse = async operation => { try { await operation(); return null; } catch(error) { return error.message; } };
+      try {
+        const item = await seed("Original owner");
+        const other = await seed("Independent owner");
+        const source = await coord.getWorkItemSource(runtime,item.id);
+        const otherSource = await coord.getWorkItemSource(runtime,other.id);
+        const status = await coord.getDocumentationGitStatus(runtime,item.id);
+        const command = {expectedHeadCommit:status.headCommit,expectedPaths:status.paths.filter(p=>p.state==="UNTRACKED"||p.state==="MODIFIED"||p.state==="DELETED").map(p=>({repositoryPath:p.repositoryPath,sha256:p.state==="DELETED"?null:p.workingTreeSha256}))};
+        const before = JSON.stringify(coord.getWorkItem(runtime,item.id));
+        const head = await repo.resolveHeadCommit(root);
+        const marker = core.workItemArchiveMarkerPath("docs/order/work-items",item.id);
+        let release;
+        const hold = new Promise(resolve=>{release=resolve;});
+        const claimed = rt.withRepositoryMutation(runtime,root,[source.path,marker],()=>hold);
+        let refused, independent;
+        try {
+          refused = [await refuse(()=>coord.saveSource(runtime,item.id,{expectedSha256:source.sha256,markdown:source.markdown}))];
+          refused.push(await refuse(()=>coord.updateTitle(runtime,item.id,{expectedSourceSha256:source.sha256,title:"Forbidden"})));
+          refused.push(await refuse(()=>coord.setArchived(runtime,item.id,{expectedArchived:false,archived:true})));
+          refused.push(await refuse(()=>coord.commitDocumentation(runtime,item.id,command)));
+          refused.push(await refuse(()=>coord.reconcileSources(runtime,[root],true)));
+          independent = await coord.updateTitle(runtime,other.id,{expectedSourceSha256:otherSource.sha256,title:"Independent changed"});
+          if (JSON.stringify(coord.getWorkItem(runtime,item.id))!==before || fs.readFileSync(root+"/"+source.path,"utf8")!==source.markdown || fs.existsSync(root+"/"+marker) || await repo.resolveHeadCommit(root)!==head) throw Error("refused command performed an effect");
+        } finally { release(); await claimed; }
+        const committed = await coord.commitDocumentation(runtime,item.id,command);
+        const title = await coord.updateTitle(runtime,item.id,{expectedSourceSha256:source.sha256,title:"Admitted owner"});
+        const archived = await coord.setArchived(runtime,item.id,{expectedArchived:false,archived:true});
+        console.log(JSON.stringify({refused,independent:independent.tag,committed:committed.gitCommit!==head,title:title.tag,archived:archived.archived,
+          claimsReleased:runtime.repositoryPathMutations.size===0&&runtime.operatorMutations.size===0}));
+      } finally { database.close(); }
+    `) as {refused:string[];independent:string;committed:boolean;title:string;archived:boolean;claimsReleased:boolean};
+    expect(output).toEqual({refused:Array(5).fill("REPOSITORY_MUTATION_IN_PROGRESS"),independent:"UPDATED",committed:true,title:"UPDATED",archived:true,claimsReleased:true});
+  });
+
   it("persists source and archive-marker changes through exact documentation Git commands", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-documentation-git-");

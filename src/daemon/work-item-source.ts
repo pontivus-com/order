@@ -34,6 +34,7 @@ import {
   renderWorkItemSourceMarkdown,
   rewriteWorkItemSourceTitle,
   workItemDocumentPath,
+  workItemArchiveMarkerPath,
   unresolvedConcernIdsForProject,
   type WorkItemSourceDisposition,
 } from "../core/work-item-source.ts";
@@ -75,6 +76,8 @@ import {
 import {
   requireRuntimeInfrastructureSound,
   requireRepositorySourceAvailable,
+  requireRepositoryMutationAvailable,
+  withRepositoryMutation,
   type CoordinatorRuntime,
   withWorkItemOperatorMutation,
   workItemOperatorMutationIsActive,
@@ -524,6 +527,7 @@ export const reconcileWorkItemSources = async (
     throw new TypeError("exact repository reconciliation does not own its exclusion");
   for (const root of roots) {
     if (root !== heldRoot && runtime.repositorySourceEffects.has(root)) throw new TypeError("repository source operation is active");
+    if (operator) requireRepositoryMutationAvailable(runtime, root, ["."]);
     if (loadWorkItems(runtime.database).some(item => item.repositoryRoot === root && runtime.operatorMutations.has(item.id)))
       throw new TypeError("repository source reconciliation conflicts with an active mutation");
   }
@@ -852,6 +856,9 @@ export const createWorkItemFromSource = async (
   }
   if (loadWorkItems(runtime.database).some(value => value.id === id)) throw new TypeError("WorkItem identity already exists");
   const sourcePath = workItemDocumentPath(project.manifest.workItems.root, id, "SOURCE");
+  // Creation and durable registration below are synchronous; refuse an
+  // overlapping claim before the first effect, without holding a second lock.
+  requireRepositoryMutationAvailable(runtime, project.repositoryRoot, [sourcePath]);
   let created: ReturnType<typeof createWorkItemSourceFile>;
   try {
     created = createWorkItemSourceFile(project.repositoryRoot, project.manifest.workItems.root, id, markdown);
@@ -1003,12 +1010,26 @@ const saveWorkItemSourceUnlocked = async (
   return result;
 };
 
+const withSourcePathMutation = <T>(
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  operation: () => Promise<T>,
+  archive = false,
+): Promise<T> => withWorkItemOperatorMutation(runtime, workItemId, () => {
+  const item = loadWorkItem(runtime.database, workItemId);
+  const paths = archive
+    ? [item.sourcePath, workItemArchiveMarkerPath(
+        requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot).manifest.workItems.root, item.id)]
+    : [item.sourcePath];
+  return withRepositoryMutation(runtime, item.repositoryRoot, paths, operation);
+});
+
 export const saveWorkItemSource = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   input: ExpectedHashMarkdownWrite,
 ): Promise<ExpectedHashWriteResult> =>
-  withWorkItemOperatorMutation(
+  withSourcePathMutation(
     runtime,
     workItemId,
     () => saveWorkItemSourceUnlocked(runtime, workItemId, input),
@@ -1046,7 +1067,7 @@ export const saveWorkItemSourceBody = (
   workItemId: WorkItemId,
   input: ExpectedHashWorkItemBodyWrite,
 ): Promise<ExpectedHashWriteResult> =>
-  withWorkItemOperatorMutation(
+  withSourcePathMutation(
     runtime,
     workItemId,
     () => saveWorkItemSourceBodyUnlocked(runtime, workItemId, input),
@@ -1086,7 +1107,7 @@ export const updateWorkItemTitle = (
   workItemId: WorkItemId,
   input: UpdateWorkItemTitle,
 ): Promise<ExpectedHashWriteResult> =>
-  withWorkItemOperatorMutation(
+  withSourcePathMutation(
     runtime,
     workItemId,
     () => updateWorkItemTitleUnlocked(runtime, workItemId, input),
@@ -1156,9 +1177,9 @@ export const setWorkItemArchived = (
   workItemId: WorkItemId,
   input: SetWorkItemArchived,
 ): Promise<WorkItem> =>
-  withWorkItemOperatorMutation(
+  withSourcePathMutation(
     runtime,
     workItemId,
-    () => setWorkItemArchivedUnlocked(runtime, workItemId, input),
+    () => setWorkItemArchivedUnlocked(runtime, workItemId, input), true,
   );
 

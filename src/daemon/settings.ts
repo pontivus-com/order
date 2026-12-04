@@ -72,6 +72,7 @@ import {
   requireRuntimeInfrastructureSound,
   requireRuntimeProcessSettlement,
   requireRepositorySourceAvailable,
+  requireRepositoryMutationAvailable,
   type CoordinatorRuntime,
 } from "./runtime.ts";
 import {
@@ -965,6 +966,7 @@ export const reconcileExactRepositorySources = async (
   requireSelectedRepositorySourcePaths(runtime, repositoryRoot, expectedManifestSha256);
   if (repositoryWorkItems(runtime, repositoryRoot).some(item => runtime.operatorMutations.has(item.id)))
     throw new TypeError("repository source reconciliation conflicts with active work");
+  requireRepositoryMutationAvailable(runtime, repositoryRoot, ["."]);
   runtime.repositorySourceEffects.add(repositoryRoot);
   try {
     const result = await reconcileSources(runtime, [repositoryRoot], true, repositoryRoot, expectedManifestSha256);
@@ -996,6 +998,7 @@ const beginDocumentRootMigration = (
   }
   requireRepositorySourceAvailable(runtime, repositoryRoot);
   requireSelectedRepositorySourcePaths(runtime, repositoryRoot);
+  requireRepositoryMutationAvailable(runtime, repositoryRoot, ["."]);
   if (executionWorkItemExistsForRepository(runtime, repositoryRoot)) {
     throw new TypeError(
       "WorkItem document-root migration is blocked while repository signed work is active",

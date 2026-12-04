@@ -83,6 +83,7 @@ import {
   rethrowUnprovedInfrastructureFailure,
   requireRuntimeInfrastructureSound,
   type CoordinatorRuntime,
+  withRepositoryMutation,
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
 import {
@@ -1305,7 +1306,8 @@ export const saveArtifactContent = (
   return withWorkItemOperatorMutation(
     runtime,
     artifact.workItemId,
-    () => saveArtifactContentUnlocked(runtime, artifactRefId, input),
+    () => withRepositoryMutation(runtime, getWorkItem(runtime, artifact.workItemId).repositoryRoot,
+      [artifact.repositoryPath], () => saveArtifactContentUnlocked(runtime, artifactRefId, input)),
   );
 };
 

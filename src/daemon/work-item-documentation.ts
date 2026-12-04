@@ -22,7 +22,7 @@ import {
   getWorkItem,
   requireSelectedRepositorySourcePaths,
 } from "./authority.ts";
-import { requireRepositorySourceAvailable, withWorkItemOperatorMutation, type CoordinatorRuntime } from "./runtime.ts";
+import { requireRepositorySourceAvailable, withRepositoryMutation, withWorkItemOperatorMutation, type CoordinatorRuntime } from "./runtime.ts";
 
 const eligibleStages = new Set([
   "IDEA",
@@ -151,7 +151,8 @@ export const commitWorkItemDocumentation = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   input: CommitWorkItemDocumentation,
-): Promise<WorkItemDocumentationCommit> => withWorkItemOperatorMutation(runtime, workItemId, async () => {
+): Promise<WorkItemDocumentationCommit> => withWorkItemOperatorMutation(runtime, workItemId, () =>
+  withRepositoryMutation(runtime, getWorkItem(runtime, workItemId).repositoryRoot, ["."], async () => {
   const command = CommitWorkItemDocumentationSchema.parse(input);
   const status = await documentationGitStatus(runtime, workItemId);
   if (status.blockers.length !== 0) {
@@ -187,4 +188,4 @@ export const commitWorkItemDocumentation = async (
     gitCommit,
     repositoryPaths: expected.map((path) => path.repositoryPath),
   });
-});
+}));

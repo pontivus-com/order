@@ -192,15 +192,13 @@ const overlappingDurableAdoption = (
   }
 };
 
-export const withRepositoryMutation = async <T>(
+export const requireRepositoryMutationAvailable = (
   runtime: CoordinatorRuntime,
   repositoryRoot: string,
   paths: readonly RepositoryPath[],
-  operation: () => Promise<T> | T,
   exactProposalEventId: RunEventId | null = null,
-): Promise<T> => {
+): readonly RepositoryPath[] => {
   requireRuntimeInfrastructureSound(runtime);
-  requireRepositorySourceAvailable(runtime, repositoryRoot);
   if (!runtime.config.repositoryRoots.includes(repositoryRoot))
     throw new TypeError("repository mutation root is not configured");
   const requested = [...new Set(paths.map(path => RepositoryPathSchema.parse(path)))].sort();
@@ -211,8 +209,21 @@ export const withRepositoryMutation = async <T>(
     throw new TypeError("REPOSITORY_MUTATION_IN_PROGRESS");
   if (overlappingDurableAdoption(runtime, repositoryRoot, requested, exactProposalEventId))
     throw new TypeError("REPOSITORY_ADOPTION_INTENT_IN_PROGRESS");
+  return requested;
+};
+
+export const withRepositoryMutation = async <T>(
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  paths: readonly RepositoryPath[],
+  operation: () => Promise<T> | T,
+  exactProposalEventId: RunEventId | null = null,
+): Promise<T> => {
+  requireRepositorySourceAvailable(runtime, repositoryRoot);
+  const requested = requireRepositoryMutationAvailable(runtime, repositoryRoot, paths, exactProposalEventId);
   // Check and acquire the whole path set before yielding. No partial claim,
   // wait queue, provider-lifetime reservation or persisted shadow state.
+  const current = runtime.repositoryPathMutations.get(repositoryRoot);
   const claims = current ?? new Set<readonly RepositoryPath[]>();
   if (current === undefined) runtime.repositoryPathMutations.set(repositoryRoot, claims);
   claims.add(requested);
