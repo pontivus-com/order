@@ -96,6 +96,92 @@ describe("daemon control plane", () => {
     expect(output).toMatchObject({ tokenCreated: false, finalCustody: "DRAINED", itemUnchanged: true, runsUnchanged: true });
   });
 
+  it("U2-P06-FOREGROUND-LOSS refuses same-boot restart before any recovery effect", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-foreground-loss-");
+    ensureFixtureDist();
+    const output = bunEval(`
+      const custody = await import("./src/shell/runtime.ts");
+      custody.claimStateRootCustody(${JSON.stringify(state)});
+      ${seedSignoffScript(repository, state)}
+      const cfg = await import("./src/shell/config.ts");
+      const fs = await import("node:fs");
+      const srv = await import("./src/daemon/server.ts");
+      const stateRoot = runtime.stateRoot;
+      cfg.writeOrderConfig(stateRoot, {...runtime.config,model:null});
+      const task = (await coord.listExecutionTasks(runtime, work))[0];
+      const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
+      const abandoned = {
+        id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
+        stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
+        status: "RUNNING", attempt: 1, baselineCommit: approval.baselineCommit,
+        contextHash: context.contextHash, providerSessionId: null, terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(), endedAt: null,
+      };
+      await sql.closeOrderDatabase(stateRoot, database);
+      const probe = Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>new Response("probe")});
+      const port = probe.port;
+      await probe.stop(true);
+      const environment = {...process.env,PONTIVUS_ORDER_STATE_ROOT:stateRoot,PONTIVUS_ORDER_BIND:"127.0.0.1:"+port};
+      delete environment.INVOCATION_ID;
+      const ready = stateRoot + "/foreground-ready";
+      const childScript = [
+        'const fs=await import("node:fs");',
+        'const srv=await import("./src/daemon/server.ts");',
+        'const runStore=await import("./src/daemon/run.ts");',
+        'const daemon=await srv.startOrderDaemon(process.env);',
+        'const run='+JSON.stringify(abandoned)+';',
+        'daemon.database.query("UPDATE executionTasks SET state=\\'RUNNING\\' WHERE id=?1").run(run.executionTaskId);',
+        'runStore.insertRun(daemon.coordinator,run);',
+        'fs.writeFileSync('+JSON.stringify(ready)+',"ready");',
+        'await new Promise(()=>{});',
+      ].join("\\n");
+      const child = Bun.spawn(["bun","--eval",childScript],{env:environment,stdout:"ignore",stderr:"inherit"});
+      try {
+        for(let i=0;i<500&&!fs.existsSync(ready);i++){
+          if(child.exitCode!==null) throw new Error("foreground daemon exited before admission");
+          await Bun.sleep(10);
+        }
+        if(!fs.existsSync(ready)) throw new Error("foreground daemon did not become ready");
+        const paths=rt.statePaths(stateRoot);
+        const record=JSON.parse(fs.readFileSync(paths.custody,"utf8"));
+        if(record.state!=="OWNED"||record.mode!=="FOREGROUND"||record.pid!==child.pid) throw new Error("wrong live custody");
+        let competingRefused=false;
+        try { const other=await srv.startOrderDaemon(environment); await other.stop(); }
+        catch(error){competingRefused=true;}
+        child.kill("SIGKILL");
+        await child.exited;
+        const snapshot=()=>JSON.stringify(Object.fromEntries(
+          [paths.custody,paths.database,paths.database+"-wal",paths.database+"-shm",paths.daemonToken,paths.config].map(
+            path=>[path,fs.existsSync(path)?rt.sha256(new Uint8Array(fs.readFileSync(path))):null]
+          )
+        ));
+        const before=snapshot();
+        let refusal="";
+        try { const restart=await srv.startOrderDaemon(environment); await restart.stop(); }
+        catch(error){refusal=error instanceof Error?error.message:String(error);}
+        const unchanged=snapshot()===before;
+        // Read only after comparing every durable file; no restart was admitted.
+        const reopened=sql.openOrderDatabase(stateRoot);
+        const observed=coord.createCoordinatorRuntime(reopened,stateRoot,process.env,runtime.config);
+        try {
+          const retained=runStore.getRun(observed,abandoned.id);
+          console.log(JSON.stringify({competingRefused,refusal,unchanged,retained:retained.status,
+            runCount:coord.listRuns(observed,work).filter(run=>run.executionTaskId===task.id).length,
+            custody:JSON.parse(fs.readFileSync(paths.custody,"utf8")).state}));
+        } finally {reopened.close();}
+      } finally {
+        if(child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");
+        await child.exited;
+      }
+    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+      competingRefused:boolean;refusal:string;unchanged:boolean;retained:string;runCount:number;custody:string;
+    };
+    expect(output.competingRefused).toBe(true);
+    expect(output.refusal).toContain("unproved same-boot owner");
+    expect(output).toMatchObject({unchanged:true,retained:"RUNNING",runCount:1,custody:"OWNED"});
+  });
+
   it("U2-P06-SHUTDOWN-CUSTODY drains admitted HTTP operations before releasing state ownership", () => {
     const state = tempDir("order-daemon-http-drain-");
     ensureFixtureDist();
