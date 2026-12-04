@@ -75,6 +75,7 @@ import {
   aggregateTaskCompletion,
   materializeExecutionTasks,
   parseSignedTaskBlockFromPlan,
+  parseSignedPlan,
 } from "../core/execution.ts";
 import {
   allowedR1CompletionsForSchema,
@@ -997,9 +998,13 @@ const stageArtifactAuthorityRefs = (
   if(sha256(bytes)!==artifact.sha256)throw new TypeError("authority declaration output bytes are stale");
   const markdown=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
   const mandatory=stageTemplateAuthorityRefs(workItem,role);
+  // V4 execution resolves signed task references per task. The legacy prose
+  // declaration scan must not treat references inside the task block as common.
+  const legacyProse = role === "PLAN" && !includeAllPlanTasks && !workItem.schemaId.endsWith("-v2")
+    ? parseSignedPlan(bytes).prose : markdown;
   const explicit=workItem.schemaId.endsWith("-v2")
     ? stageDocumentAuthorityRefs(workItem.schemaId,role,markdown).filter(ref=>!mandatory.includes(ref))
-    : authority.authorityRefs.map(([ref])=>ref).filter(ref=>!mandatory.includes(ref)&&bodyContainsAuthorityRef(markdown,ref));
+    : authority.authorityRefs.map(([ref])=>ref).filter(ref=>!mandatory.includes(ref)&&bodyContainsAuthorityRef(legacyProse,ref));
   return {mandatory,explicit:[...explicit,...(role==="PLAN"&&includeAllPlanTasks?
     parseSignedTaskBlockFromPlan(bytes).tasks.flatMap(task=>[...task.acceptanceRefs,...task.authorityRefs]):[])],
     projectOnly:authorityDispositionOwnerRefs(workItem.schemaId,role,markdown)};

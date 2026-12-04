@@ -443,7 +443,7 @@ export const executionBlockerResolved = (input: Readonly<{
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
-export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) => {
+export const parseSignedPlan = (planBytes: Uint8Array) => {
   const planText = utf8Decoder.decode(planBytes);
   const matches = [
     ...planText.matchAll(/^[ \t]*```order-tasks[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gm),
@@ -458,8 +458,15 @@ export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) => {
   } catch (error) {
     throw new TypeError("order-tasks block must contain valid JSON", { cause: error });
   }
-  return SignedTaskBlockSchema.parse(parsed);
+  const match = matches[0]!;
+  return {
+    taskBlock: SignedTaskBlockSchema.parse(parsed),
+    prose: planText.slice(0, match.index) + "\n" + planText.slice(match.index + match[0].length),
+  };
 };
+
+export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) =>
+  parseSignedPlan(planBytes).taskBlock;
 
 export const admitSignedTaskBlockForSchema = (
   schemaId: WorkItem["schemaId"],

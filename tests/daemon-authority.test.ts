@@ -12,6 +12,8 @@ import {
   createFakeOpenCode,
   createRepository,
   fixtureManifest,
+  fixtureTask,
+  multiTaskPlan,
   providerEnvironment,
   runGit,
   seedSignoffScript,
@@ -2199,6 +2201,49 @@ describe("daemon control plane", () => {
     `, providerEnvironment(createFakeOpenCode("fix"), state)) as { selected: string[]; error: string | null };
     expect(output.selected).toEqual(["docs/concern/a.md", "docs/concern/b.md"]);
     expect(output.error).toContain("signed pattern member absent or ambiguous: docs/concern/b.md");
+  });
+
+  it("U2-P06-SIGNED-CONTEXT", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-signed-context-");
+    for (const name of ["own", "sibling", "common"]) {
+      writeFileSync(join(repository, "docs", name + ".md"), "# SIGNED_" + name.toUpperCase() + "_BODY\n");
+    }
+    const manifest = fixtureManifest.replace("p2 = []",
+      'p2 = ["docs/own.md", "docs/sibling.md", "docs/common.md"]')
+      .replace("[refs]\n", '[refs]\nTASK-OWN = "docs/own.md"\nTASK-SIBLING = "docs/sibling.md"\nPLAN-COMMON = "docs/common.md"\n');
+    writeFileSync(join(repository, "pontivus-order.toml"), manifest);
+    runGit(repository, "add", ".");
+    runGit(repository, "commit", "-m", "signed context sources");
+    const plan = multiTaskPlan([
+      fixtureTask("T1").replace('"authorityRefs":[]', '"authorityRefs":["TASK-OWN"]'),
+      fixtureTask("T2").replace('"authorityRefs":[]', '"authorityRefs":["TASK-SIBLING"]'),
+    ]) + "\nPLAN-COMMON governs both tasks.\n";
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state, "", "human", "change-v1", plan)}
+      const execution = await import("./src/daemon/execution.ts");
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      const results = [];
+      for (const task of tasks) {
+        const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
+        const running = await authority.approvalContext(runtime, approval, {...task, state:"RUNNING"}, "BUILDER");
+        const prompt = await execution.executionPrompt(coord.getWorkItem(runtime, work), "BUILDER", task, context,
+          undefined, undefined, runtime.stateRoot);
+        results.push({
+          own: prompt.includes("SIGNED_OWN_BODY"), sibling: prompt.includes("SIGNED_SIBLING_BODY"),
+          common: prompt.includes("SIGNED_COMMON_BODY"),
+          closure: context.artifacts.filter(value => ["docs/own.md", "docs/sibling.md", "docs/common.md"].includes(value.repositoryPath)).length,
+          stable: context.contextHash === running.contextHash,
+          v4: authority.signedContextUsesV4(context.artifacts),
+        });
+      }
+      console.log(JSON.stringify(results));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state));
+    expect(output).toEqual([
+      {own:true, sibling:false, common:true, closure:3, stable:true, v4:true},
+      {own:false, sibling:true, common:true, closure:3, stable:true, v4:true},
+    ]);
   });
 
   it("narrows retained Order authority by baseline-resolved ranges in execution context", () => {
