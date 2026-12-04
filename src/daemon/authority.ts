@@ -1237,7 +1237,7 @@ export const currentStageCompletionArtifacts = (
     return artifact === null ? [] : [artifact];
   }
   const candidates = latestRunCandidateArtifacts(
-    runtime, workItem.id, stage, workItem.schemaId.endsWith("-v2") && stage !== "R3",
+    runtime, workItem.id, stage, workItem.schemaId.endsWith("-v2"),
   );
   return deduplicateArtifacts(
     candidates.flatMap((candidate) => {
