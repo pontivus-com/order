@@ -2,6 +2,9 @@ import {
   Database,
 } from "bun:sqlite";
 import {
+  RepositoryPathSchema,
+  type RepositoryPath,
+  type RunEventId,
   type OpenCodeAccountId,
   type OpenCodeAccountLabel,
   type OpenCodeAccountLoginAttempt,
@@ -19,7 +22,8 @@ import {
 } from "../shell/opencode.ts";
 
 import { processSettlementUnproved } from "../shell/process.ts";
-import { loadWorkItems } from "../shell/sqlite.ts";
+import { loadWorkItems, loadRunsForWorkItem, loadRunEvents } from "../shell/sqlite.ts";
+import { deriveProposalDecision } from "../core/lifecycle.ts";
 
 export type ActiveProvider = Readonly<{
   server: OpenCodeServer;
@@ -55,6 +59,9 @@ export type CoordinatorRuntime = {
   readonly executionDrives: Map<ExecutionTaskId, Promise<void>>;
   readonly executionGateAborts: Map<RunId, AbortController>;
   readonly operatorMutations: Set<WorkItemId>;
+  // Exact transient path claims; "." is a repository-wide effect boundary.
+  // Durable unresolved proposal ownership is derived from RunEvents, never cached here.
+  readonly repositoryPathMutations: Map<string, Set<readonly RepositoryPath[]>>;
   // Transient repository exclusion and unproved source convergence; the manifest remains sole root authority.
   readonly repositorySourceEffects: Set<string>;
   readonly repositorySourceAttention: Set<string>;
@@ -86,6 +93,7 @@ export const createCoordinatorRuntime = (
   executionDrives: new Map(),
   executionGateAborts: new Map(),
   operatorMutations: new Set(),
+  repositoryPathMutations: new Map(),
   repositorySourceEffects: new Set(),
   repositorySourceAttention: new Set(),
   openCodeAccountMutationActive: false,
@@ -148,6 +156,72 @@ export const requireRuntimeInfrastructureSound = (runtime: CoordinatorRuntime): 
 export const requireRepositorySourceAvailable = (runtime: CoordinatorRuntime, repositoryRoot: string): void => {
   if (runtime.repositorySourceEffects.has(repositoryRoot) || runtime.repositorySourceAttention.has(repositoryRoot))
     throw new TypeError("Repository source convergence is required before current work may proceed");
+};
+
+const repositoryPathsOverlap = (left: RepositoryPath, right: RepositoryPath): boolean =>
+  left === "." || right === "." || left === right ||
+  left.startsWith(right + "/") || right.startsWith(left + "/");
+
+const overlappingDurableAdoption = (
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  paths: readonly RepositoryPath[],
+  exactProposalEventId: RunEventId | null,
+): boolean => {
+  try {
+    for (const workItem of loadWorkItems(runtime.database)) {
+      if (workItem.repositoryRoot !== repositoryRoot) continue;
+      for (const run of loadRunsForWorkItem(runtime.database, workItem.id)) {
+        if (run.role !== "STAGE") continue;
+        const events = loadRunEvents(runtime.database, run.id);
+        if (!events.some(event => event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED")) continue;
+        const decision = deriveProposalDecision(events);
+        if (decision.tag !== "ADOPTION_IN_PROGRESS" || decision.proposalEventId === exactProposalEventId) continue;
+        const proposal = events.find(event => event.id === decision.proposalEventId);
+        if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
+          throw new TypeError("unresolved adoption has no exact proposal owner");
+        const target = proposal.event.targetPath;
+        if (paths.some(path => repositoryPathsOverlap(path, target))) return true;
+      }
+    }
+    return false;
+  } catch (error) {
+    // A malformed or unreadable durable owner is shared custody uncertainty,
+    // not permission to publish or a task-local conflict.
+    throw latchRuntimeInfrastructureFault(runtime, error);
+  }
+};
+
+export const withRepositoryMutation = async <T>(
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  paths: readonly RepositoryPath[],
+  operation: () => Promise<T> | T,
+  exactProposalEventId: RunEventId | null = null,
+): Promise<T> => {
+  requireRuntimeInfrastructureSound(runtime);
+  requireRepositorySourceAvailable(runtime, repositoryRoot);
+  if (!runtime.config.repositoryRoots.includes(repositoryRoot))
+    throw new TypeError("repository mutation root is not configured");
+  const requested = [...new Set(paths.map(path => RepositoryPathSchema.parse(path)))].sort();
+  if (requested.length === 0) throw new TypeError("repository mutation requires an exact nonempty path set");
+  const current = runtime.repositoryPathMutations.get(repositoryRoot);
+  if (current !== undefined && [...current].some(claim =>
+    claim.some(held => requested.some(path => repositoryPathsOverlap(held, path)))))
+    throw new TypeError("REPOSITORY_MUTATION_IN_PROGRESS");
+  if (overlappingDurableAdoption(runtime, repositoryRoot, requested, exactProposalEventId))
+    throw new TypeError("REPOSITORY_ADOPTION_INTENT_IN_PROGRESS");
+  // Check and acquire the whole path set before yielding. No partial claim,
+  // wait queue, provider-lifetime reservation or persisted shadow state.
+  const claims = current ?? new Set<readonly RepositoryPath[]>();
+  if (current === undefined) runtime.repositoryPathMutations.set(repositoryRoot, claims);
+  claims.add(requested);
+  try {
+    return await operation();
+  } finally {
+    claims.delete(requested);
+    if (claims.size === 0) runtime.repositoryPathMutations.delete(repositoryRoot);
+  }
 };
 
 const requireWorkItemMutationRoot = (runtime: CoordinatorRuntime, workItemId: WorkItemId, ownedRoots?: ReadonlySet<string>): void => {

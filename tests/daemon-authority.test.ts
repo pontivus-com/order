@@ -644,6 +644,106 @@ describe("daemon control plane", () => {
     expectRecoveredGovernanceIntent(output);
   });
 
+  const competeForGovernanceTarget = (boundary: "live" | "durable") => {
+    const repository = createRepository();
+    writeFileSync(join(repository, "docs", "product.md"), "# product\n");
+    writeFileSync(join(repository, "docs", "independent.md"), "# independent\n");
+    writeFileSync(join(repository, "pontivus-order.toml"), fixtureManifest.replace(
+      "p2 = []", 'p2 = ["docs/product.md", "docs/independent.md"]',
+    ));
+    runGit(repository, "add", ".");
+    runGit(repository, "commit", "--amend", "--no-edit");
+    const state = tempDir("order-daemon-competing-proposals-");
+    return bunEval(`
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const root = ${JSON.stringify(repository)};
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
+        version:4,model:{providerID:"opencode",id:"glm-5.3-flash-free"},repositoryRoots:[root],referenceRoots:[],
+      });
+      const seed = async (name, targetPath, before, after) => {
+        const created = await coord.createWorkItem(runtime,{
+          projectId:"fixture",schemaId:"change-v1",title:name,concernIds:["shell"],
+        });
+        sql.updateWorkItemLifecycle(database,created.id,{stage:"R2",status:"ACTIVE",outcome:null});
+        const run = runStore.insertRun(runtime,{
+          id:rt.newRunId(),workItemId:created.id,executionTaskId:null,stage:"R2",mode:"INTERACTIVE",
+          role:"STAGE",triggerEventId:null,status:"RUNNING",attempt:1,
+          baselineCommit:await repo.resolveHeadCommit(root),contextHash:rt.sha256Text(name),
+          providerSessionId:null,terminalClassification:null,startedAt:rt.nowIsoDateTime(),endedAt:null,
+        });
+        runStore.appendRunEvent(runtime,run.id,{tag:"STAGE_STARTED",stage:"R2",mode:"INTERACTIVE",contextHash:run.contextHash});
+        runStore.appendRunEvent(runtime,run.id,{tag:"AGENT_MESSAGE_FINAL",text:name,evidence:[]});
+        const base = rt.sha256Text(before+"\\n");
+        const patch = "--- a/"+targetPath+"\\n+++ b/"+targetPath+"\\n@@ -1 +1 @@\\n-"+before+"\\n+"+after+"\\n";
+        const proposal = runStore.appendRunEvent(runtime,run.id,{tag:"ARTIFACT_PROPOSAL_CREATED",
+          targetPath,baseSha256:base,role:"GOVERNANCE",authorityLayer:"P2",unifiedDiff:patch,rationale:name});
+        return {run,proposal,base,patch,targetPath};
+      };
+      try {
+        const first = await seed("first owner","docs/product.md","# product","# first owner");
+        const second = await seed("competing owner","docs/product.md","# product","# competing owner");
+        const other = await seed("independent owner","docs/independent.md","# independent","# independent owner");
+        const secondEvents = JSON.stringify(coord.listRunEvents(runtime,second.run.id));
+        const secondArtifacts = JSON.stringify(sql.loadArtifactsForWorkItem(database,second.run.workItemId));
+        let pending = null;
+        if (${JSON.stringify(boundary)} === "durable") {
+          const proof = await repo.verifyProposalPatchAdoption(root,first.targetPath,first.base,first.patch);
+          const intentId = rt.newRunEventId();
+          repo.requireProposalIntentStagingAbsent(root,first.targetPath,intentId);
+          runStore.appendRunEvent(runtime,first.run.id,{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+            proposalEventId:first.proposal.id,baseGitMode:proof.baseGitMode,postimageSha256:proof.postimageSha256},intentId);
+        } else {
+          pending = coord.adoptArtifactProposal(runtime,first.proposal.id);
+        }
+        let refusal = null;
+        try { await coord.adoptArtifactProposal(runtime,second.proposal.id); }
+        catch(error) { refusal = error instanceof Error ? error.message : String(error); }
+        const otherPending = coord.adoptArtifactProposal(runtime,other.proposal.id);
+        const [firstResult,otherResult] = await Promise.allSettled([
+          pending ?? coord.adoptArtifactProposal(runtime,first.proposal.id),otherPending,
+        ]);
+        const exact = (item, tag) => coord.listRunEvents(runtime,item.run.id).filter(
+          event=>event.event.tag===tag && event.event.proposalEventId===item.proposal.id,
+        ).length;
+        console.log(JSON.stringify({
+          refusal, firstResult:firstResult.status, otherResult:otherResult.status,
+          firstIntents:exact(first,"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
+          firstDispositions:exact(first,"ARTIFACT_PROPOSAL_DISPOSITIONED"),
+          otherIntents:exact(other,"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
+          otherDispositions:exact(other,"ARTIFACT_PROPOSAL_DISPOSITIONED"),
+          competitorUnchanged:JSON.stringify(coord.listRunEvents(runtime,second.run.id))===secondEvents &&
+            JSON.stringify(sql.loadArtifactsForWorkItem(database,second.run.workItemId))===secondArtifacts,
+          product:fs.readFileSync(root+"/docs/product.md","utf8"),
+          independent:fs.readFileSync(root+"/docs/independent.md","utf8"),
+          claimsReleased:runtime.repositoryPathMutations.size===0 && runtime.operatorMutations.size===0,
+        }));
+      } finally { database.close(); }
+    `) as {refusal:string|null;firstResult:string;otherResult:string;firstIntents:number;firstDispositions:number;
+      otherIntents:number;otherDispositions:number;competitorUnchanged:boolean;product:string;independent:string;claimsReleased:boolean};
+  };
+
+  const expectCompetingTargetRefused = (output: ReturnType<typeof competeForGovernanceTarget>, refusal: string) => {
+    expect(output).toEqual({
+      refusal,firstResult:"fulfilled",otherResult:"fulfilled",
+      firstIntents:1,firstDispositions:1,otherIntents:1,otherDispositions:1,competitorUnchanged:true,
+      product:"# first owner\n",independent:"# independent owner\n",claimsReleased:true,
+    });
+  };
+
+  it("U2-P03-INTENT-COMPETING-LIVE", () => {
+    expectCompetingTargetRefused(competeForGovernanceTarget("live"),"REPOSITORY_MUTATION_IN_PROGRESS");
+  });
+
+  it("U2-P03-INTENT-COMPETING-DURABLE", () => {
+    expectCompetingTargetRefused(competeForGovernanceTarget("durable"),"REPOSITORY_ADOPTION_INTENT_IN_PROGRESS");
+  });
+
   it("U2-P03-INTENT-PARTIAL-STAGE", () => {
     const repository = createRepository();
     const output = bunEval(`

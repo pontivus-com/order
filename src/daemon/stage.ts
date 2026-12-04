@@ -99,6 +99,7 @@ import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
   rethrowUnprovedInfrastructureFailure,
+  withRepositoryMutation,
   withWorkItemOperatorMutation,
   withWorkItemOperatorMutationSync,
 } from "./runtime.ts";
@@ -1898,11 +1899,16 @@ export const adoptArtifactProposal = (
   proposalEventId: RunEventId,
 ): Promise<ArtifactRef> => {
   const proposal = getRunEvent(runtime, proposalEventId);
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
   const run = getRun(runtime, proposal.runId);
+  const workItem = getWorkItem(runtime, run.workItemId);
+  const target = proposal.event.targetPath;
   return withWorkItemOperatorMutation(
     runtime,
     run.workItemId,
-    () => adoptArtifactProposalUnlocked(runtime, proposalEventId),
+    () => withRepositoryMutation(runtime, workItem.repositoryRoot, [target],
+      () => adoptArtifactProposalUnlocked(runtime, proposalEventId), proposal.id),
   );
 };
 
