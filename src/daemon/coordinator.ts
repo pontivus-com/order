@@ -56,7 +56,9 @@ import {
   loadConfiguredProjects,
 } from "../shell/project.ts";
 import {
+  isFilePublicationUncertain,
   prepareCandidateTestCopy,
+  readWorkingTreeFile,
   replaceWorkingTreeMarkdown,
 } from "../shell/repository.ts";
 import {
@@ -161,6 +163,8 @@ import {
   revalidateWorkItemSource,
   saveWorkItemSource,
   saveWorkItemSourceBody,
+  sourceSettlementFailure,
+  settlePublishedSourceMutation,
   sourceDiagnosticForFailure as sourceDiagnosticForSourceFailure,
   setWorkItemArchived,
   updateWorkItemTitle,
@@ -1253,19 +1257,36 @@ const saveArtifactContentUnlocked = async (
     throw new TypeError("ArtifactRef is not directly editable in the current WorkItem state");
   }
   const owner = artifactReturnOwner(artifact);
-  if (command.expectedSha256 !== artifact.sha256) {
-    return ExpectedHashWriteResultSchema.parse({
-      tag: "STALE",
-      currentSha256: artifact.sha256,
-    });
+  const manifest = requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot);
+  const requireOwner = (): WorkItem => {
+    requireRuntimeInfrastructureSound(runtime);
+    requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot, manifest.sha256);
+    const current = getWorkItem(runtime, workItem.id);
+    if (canonicalJson(current) !== canonicalJson(workItem) ||
+        canonicalJson(getArtifact(runtime, artifact.id)) !== canonicalJson(artifact) ||
+        sha256(readWorkingTreeFile(workItem.repositoryRoot, workItem.sourcePath)) !== workItem.sourceSha256 ||
+        !artifactDirectEditIsAllowed(current, artifact) ||
+        listRuns(runtime, current.id).some(run => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"))
+      throw new TypeError("lifecycle Markdown mutation owner changed");
+    return current;
+  };
+  requireOwner();
+  const currentHash = sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath));
+  if (command.expectedSha256 !== artifact.sha256 || currentHash !== artifact.sha256) {
+    return ExpectedHashWriteResultSchema.parse({ tag: "STALE", currentSha256: currentHash });
   }
 
-  const result = replaceWorkingTreeMarkdown(
-    workItem.repositoryRoot,
-    artifact.repositoryPath,
-    command.expectedSha256,
-    command.markdown,
-  );
+  let result: ExpectedHashWriteResult;
+  const effect = "lifecycle Markdown " + artifact.repositoryPath;
+  try {
+    result = replaceWorkingTreeMarkdown(
+      workItem.repositoryRoot, artifact.repositoryPath, command.expectedSha256, command.markdown,
+    );
+  } catch (error) {
+    if (isFilePublicationUncertain(error))
+      throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, effect);
+    throw error;
+  }
   if (result.tag === "STALE") return result;
 
   const nextArtifact = ArtifactRefSchema.parse({
@@ -1274,14 +1295,10 @@ const saveArtifactContentUnlocked = async (
     sha256: result.sha256,
     gitCommit: null,
   });
-  withTransaction(runtime.database, () => {
-    const current = getWorkItem(runtime, workItem.id);
-    if (
-      listRuns(runtime, current.id)
-        .some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
-    ) {
-      throw new TypeError("a Run became active before lifecycle Markdown commit");
-    }
+  settlePublishedSourceMutation(runtime, workItem, effect, () => {
+    const current = requireOwner();
+    if (sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) !== nextArtifact.sha256)
+      throw new TypeError("lifecycle Markdown publication identity changed before settlement");
     const transition = transitionWorkItem(current, {
       tag: "LIFECYCLE_ARTIFACT_CHANGED",
       owner,

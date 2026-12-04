@@ -15,41 +15,73 @@ registerDaemonCleanup();
 
 describe("daemon control plane", () => {
   it("U2-P10-SETTLEMENT-HTTP", () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-exact-settlement-");
     const output = bunEval(`
       const contracts = await import("./src/core/contracts.ts");
       const server = await import("./src/daemon/server.ts");
-      const sourceDiagnostic = contracts.WorkItemSourceDiagnosticSchema.parse({
-        projectId: "fixture",
-        path: "docs/order/work-items/work_11111111-1111-4111-8111-111111111111/work-request.md",
-        workItemId: "work_11111111-1111-4111-8111-111111111111",
-        code: "SOURCE_SETTLEMENT_REQUIRED",
-        detail: "source publication settled physically but projection confirmation is unavailable",
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const fs = await import("node:fs");
+      const root = ${JSON.stringify(repository)};
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
+        version:4,model:null,repositoryRoots:[root],referenceRoots:[],
       });
-      const error = Object.assign(new TypeError(sourceDiagnostic.detail), {
-        orderCode: "WORK_ITEM_SOURCE_BOUNDARY",
-        sourceDiagnostic,
-      });
-      const classified = server.classifyHttpFailure(error);
-      const commandDiagnosticRejected = contracts.WorkItemSourceReconciliationSchema.safeParse({
-        registered: [], updated: [], unchanged: [], diagnostics: [sourceDiagnostic],
-      }).success;
-      console.log(JSON.stringify({classified, commandDiagnosticRejected}));
+      try {
+        const created = await coord.createWorkItem(runtime,{projectId:"fixture",schemaId:"change-v1",title:"Exact save",concernIds:["shell"]});
+        const source = await coord.getWorkItemSource(runtime,created.id);
+        sql.updateWorkItemLifecycle(database,created.id,{stage:"PLAN",status:"ACTIVE",outcome:null});
+        const before = coord.getWorkItem(runtime,created.id);
+        const path = "docs/order/work-items/"+created.id+"/implementation-plan.md";
+        fs.writeFileSync(root+"/"+path,"# before\\n");
+        const artifact = {id:rt.newArtifactRefId(),workItemId:created.id,repositoryPath:path,role:"PLAN",authorityLayer:"P7",sha256:rt.sha256Text("# before\\n"),gitCommit:null};
+        sql.storeArtifact(database,artifact);
+        const oldArtifacts = JSON.stringify(sql.loadArtifactsForWorkItem(database,created.id));
+        const stale = await coord.saveArtifactContent(runtime,artifact.id,{expectedSha256:rt.sha256Text("wrong"),markdown:"# forbidden\\n"});
+        const stalePreserved = fs.readFileSync(root+"/"+path,"utf8")==="# before\\n";
+        database.exec("CREATE TEMP TRIGGER refuse_artifact_settlement BEFORE INSERT ON artifactRefs BEGIN SELECT RAISE(ABORT,'fixture artifact rollback'); END;");
+        let classified;
+        try { await coord.saveArtifactContent(runtime,artifact.id,{expectedSha256:artifact.sha256,markdown:"# after\\n"}); }
+        catch(error) { classified=server.classifyHttpFailure(error); }
+        const unsettled = {bytes:fs.readFileSync(root+"/"+path,"utf8"),inode:fs.statSync(root+"/"+path).ino,
+          ownerUnchanged:JSON.stringify(coord.getWorkItem(runtime,created.id))===JSON.stringify(before),
+          artifactsUnchanged:JSON.stringify(sql.loadArtifactsForWorkItem(database,created.id))===oldArtifacts,
+          latched:runtime.infrastructureFault!==null};
+        database.exec("DROP TRIGGER refuse_artifact_settlement");
+        const retry = await coord.saveArtifactContent(runtime,artifact.id,{expectedSha256:artifact.sha256,markdown:"# after\\n"});
+        const refusedReplayUnchanged = fs.statSync(root+"/"+path).ino===unsettled.inode;
+        await coord.reconcileSources(runtime,[root],true);
+        const current = (await coord.listCurrentLifecycleArtifacts(runtime,created.id)).find(a=>a.repositoryPath===path);
+        const commandDiagnosticRejected = contracts.WorkItemSourceReconciliationSchema.safeParse({
+          registered:[],updated:[],unchanged:[],diagnostics:[classified.sourceDiagnostic],
+        }).success;
+        console.log(JSON.stringify({classified,commandDiagnosticRejected,stale,stalePreserved,
+          sourcePath:source.path,workItemId:created.id,unsettled,retry,refusedReplayUnchanged,
+          recovered:current?.sha256===rt.sha256Text("# after\\n"),
+          reconciledWithoutReplay:fs.statSync(root+"/"+path).ino===unsettled.inode}));
+      } finally { database.close(); }
     `) as {
-      classified: { status: number; code: string; message: string; sourceDiagnostic: { code: string; path: string; workItemId: string }; staleAuthorityOwner: null };
-      commandDiagnosticRejected: boolean;
+      classified:{status:number;code:string;message:string;sourceDiagnostic:{code:string;path:string;workItemId:string};staleAuthorityOwner:null};
+      sourcePath:string;workItemId:string;commandDiagnosticRejected:boolean;stale:{tag:string};
+      stalePreserved:boolean;unsettled:{bytes:string;ownerUnchanged:boolean;artifactsUnchanged:boolean;latched:boolean};
+      retry:{tag:string};refusedReplayUnchanged:boolean;recovered:boolean;reconciledWithoutReplay:boolean;
     };
     expect(output.classified).toMatchObject({
-      status: 409,
-      code: "WORK_ITEM_SOURCE_CONFLICT",
-      sourceDiagnostic: {
-        code: "SOURCE_SETTLEMENT_REQUIRED",
-        path: "docs/order/work-items/work_11111111-1111-4111-8111-111111111111/work-request.md",
-        workItemId: "work_11111111-1111-4111-8111-111111111111",
-      },
-      staleAuthorityOwner: null,
+      status:409,code:"WORK_ITEM_SOURCE_CONFLICT",sourceDiagnostic:{
+        code:"SOURCE_SETTLEMENT_REQUIRED",path:output.sourcePath,workItemId:output.workItemId,
+      },staleAuthorityOwner:null,
     });
-    expect(output.classified.message).toContain("projection confirmation");
+    expect(output.classified.message).toContain("fixture artifact rollback");
     expect(output.commandDiagnosticRejected).toBe(false);
+    expect(output.stale.tag).toBe("STALE");
+    expect(output.stalePreserved).toBe(true);
+    expect(output.unsettled).toMatchObject({bytes:"# after\n",ownerUnchanged:true,artifactsUnchanged:true,latched:false});
+    expect(output.retry.tag).toBe("STALE");
+    expect(output.refusedReplayUnchanged).toBe(true);
+    expect(output.recovered).toBe(true);
+    expect(output.reconciledWithoutReplay).toBe(true);
   });
 
   it("classifies canonical HTTP failures without leaking unexpected daemon detail", () => {

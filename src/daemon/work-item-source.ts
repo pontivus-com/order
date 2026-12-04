@@ -71,10 +71,12 @@ import {
   updateWorkItemArchivedProjection,
   updateWorkItemSourceProjection,
   updateWorkItemLifecycle,
+  transactionRollbackProved,
   withTransaction,
 } from "../shell/sqlite.ts";
 import {
   requireRuntimeInfrastructureSound,
+  rethrowUnprovedInfrastructureFailure,
   requireRepositorySourceAvailable,
   requireRepositoryMutationAvailable,
   overlappingDurableAdoption,
@@ -170,20 +172,47 @@ const diagnostic = (
     detail,
   });
 
-const sourceSettlementFailure = (
+export const sourceSettlementFailure = (
+  runtime: CoordinatorRuntime,
   projectId: ProjectId,
   path: WorkItemSourceSnapshot["path"],
   workItemId: WorkItemId,
   error: unknown,
-  effect: "source" | "archive marker" = "source",
-): SourceBoundaryFailure => sourceBoundaryFailure(WorkItemSourceDiagnosticSchema.parse({
-  projectId,
-  path,
-  workItemId,
-  code: "SOURCE_SETTLEMENT_REQUIRED",
-  detail: `${effect} publication or durable WorkItem settlement remains unproved: ` +
-    (error instanceof Error ? error.message : String(error)),
-}));
+  effect = "source",
+): SourceBoundaryFailure => {
+  rethrowUnprovedInfrastructureFailure(runtime, error);
+  return sourceBoundaryFailure(WorkItemSourceDiagnosticSchema.parse({
+    projectId,
+    path,
+    workItemId,
+    code: "SOURCE_SETTLEMENT_REQUIRED",
+    detail: `${effect} publication or durable WorkItem settlement remains unproved: ` +
+      (error instanceof Error ? error.message : String(error)),
+  }));
+};
+
+// Publication has already occurred. Only a proved rollback allows a single
+// retry of the exact durable settlement under the still-held command guard.
+// The callback re-proves actual bytes and the original persisted owner.
+export const settlePublishedSourceMutation = <T>(
+  runtime: CoordinatorRuntime,
+  workItem: Pick<WorkItem, "projectId" | "sourcePath" | "id">,
+  effect: string,
+  operation: () => T,
+): T => {
+  try {
+    return withTransaction(runtime.database, operation);
+  } catch (error) {
+    rethrowUnprovedInfrastructureFailure(runtime, error);
+    if (!transactionRollbackProved(error))
+      throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, effect);
+  }
+  try {
+    return withTransaction(runtime.database, operation);
+  } catch (error) {
+    throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, effect);
+  }
+};
 
 const resolveSourceProject = async (
   runtime: CoordinatorRuntime,
@@ -870,25 +899,35 @@ export const createWorkItemFromSource = async (
   try {
     created = createWorkItemSourceFile(project.repositoryRoot, project.manifest.workItems.root, id, markdown);
   } catch (error) {
-    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(command.projectId, sourcePath, id, error);
+    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(runtime, command.projectId, sourcePath, id, error);
     throw error;
   }
   let source: ParsedWorkItemSource;
   try {
     source = readWorkItemSource(project.repositoryRoot, created.path);
   } catch (error) {
-    throw sourceSettlementFailure(project.manifest.projectId, created.path, id, error);
+    throw sourceSettlementFailure(runtime, project.manifest.projectId, created.path, id, error);
   }
   if (source.path !== sourcePath || source.metadata.id !== id || source.sha256 !== created.sha256 ||
       source.markdown !== markdown) {
-    throw sourceSettlementFailure(command.projectId, sourcePath, id, new TypeError("created source readback identity differs"));
+    throw sourceSettlementFailure(runtime, command.projectId, sourcePath, id, new TypeError("created source readback identity differs"));
   }
   const plan = planNewSource(source, project, "CREATED", false);
-  try {
-    withTransaction(runtime.database, () => applyPlan(runtime, plan));
-  } catch (error) {
-    throw sourceSettlementFailure(project.manifest.projectId, created.path, id, error);
-  }
+  settlePublishedSourceMutation(runtime, plan.workItem, "source creation", () => {
+    requireSelectedRepositorySourcePaths(runtime, project.repositoryRoot, admittedManifest.sha256);
+    const observed = readWorkItemSource(project.repositoryRoot, sourcePath);
+    if (observed.metadata.id !== id || observed.sha256 !== created.sha256 || observed.markdown !== markdown)
+      throw new TypeError("created source identity changed before registration");
+    if (parentId !== null && !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId))
+      throw new TypeError("derived remediation parent changed before registration");
+    const registered = loadWorkItems(runtime.database).find(item => item.id === id);
+    if (registered !== undefined) {
+      if (JSON.stringify(registered) !== JSON.stringify(plan.workItem))
+        throw new TypeError("created source registration identity differs");
+      return;
+    }
+    applyPlan(runtime, plan);
+  });
   return plan.workItem;
 };
 
@@ -968,7 +1007,7 @@ const saveWorkItemSourceUnlocked = async (
   try {
     result = replaceWorkItemSourceFile(sourceRepositoryRoot, sourcePath, command.expectedSha256, command.markdown);
   } catch (error) {
-    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(existing.projectId, sourcePath, existing.id, error);
+    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, error);
     throw error;
   }
   if (result.tag === "STALE") return result;
@@ -977,10 +1016,10 @@ const saveWorkItemSourceUnlocked = async (
   try {
     source = readWorkItemSource(sourceRepositoryRoot, sourcePath);
   } catch (error) {
-    throw sourceSettlementFailure(existing.projectId, sourcePath, existing.id, error);
+    throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, error);
   }
   if (source.sha256 !== result.sha256 || source.metadata.id !== existing.id || source.markdown !== command.markdown) {
-    throw sourceSettlementFailure(existing.projectId, sourcePath, existing.id, new TypeError("source publication readback differs"));
+    throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, new TypeError("source publication readback differs"));
   }
   const lifecycle = classification.disposition === "UPDATED"
     ? transitionWorkItem(existing, { tag: "SOURCE_AUTHORITY_CHANGED" })
@@ -1000,20 +1039,20 @@ const saveWorkItemSourceUnlocked = async (
     concernIds: source.metadata.concernIds,
     ...lifecycle,
   });
-  try {
-    withTransaction(runtime.database, () => {
-      requirePersistedSourceMutationOwner(runtime, existing);
-      updateWorkItemSourceProjection(runtime.database, next);
-      if (classification.disposition === "UPDATED") {
-        const approval = loadCurrentApprovalForWorkItem(runtime.database, existing.id);
-        if (approval !== null) {
-          blockExecutionTasksForApproval(runtime.database, approval.id);
-        }
-      }
-    });
-  } catch (error) {
-    throw sourceSettlementFailure(existing.projectId, sourcePath, existing.id, error);
-  }
+  settlePublishedSourceMutation(runtime, existing, "source Save", () => {
+    requirePersistedSourceMutationOwner(runtime, existing);
+    const observed = readWorkItemSource(sourceRepositoryRoot, sourcePath);
+    if (observed.sha256 !== result.sha256 || observed.markdown !== command.markdown ||
+        observed.metadata.id !== existing.id)
+      throw new TypeError("source publication identity changed before settlement");
+    if (JSON.stringify(readProjectManifestSnapshot(sourceRepositoryRoot).manifest) !== JSON.stringify(project.manifest))
+      throw new TypeError("source manifest changed before settlement");
+    updateWorkItemSourceProjection(runtime.database, next);
+    if (classification.disposition === "UPDATED") {
+      const approval = loadCurrentApprovalForWorkItem(runtime.database, existing.id);
+      if (approval !== null) blockExecutionTasksForApproval(runtime.database, approval.id);
+    }
+  });
   return result;
 };
 
@@ -1157,26 +1196,26 @@ const setWorkItemArchivedUnlocked = async (
       activeRunExists(runtime, workItem.id) ||
       workItemDocumentPath(project.manifest.workItems.root, workItem.id, "SOURCE") !== workItem.sourcePath ||
       JSON.stringify(readProjectManifestSnapshot(project.repositoryRoot).manifest) !== JSON.stringify(project.manifest) ||
+      sha256(readWorkingTreeFile(project.repositoryRoot, workItem.sourcePath)) !== workItem.sourceSha256 ||
       markerState !== command.expectedArchived) {
     throw new TypeError("WorkItem archive owner, source root or marker changed before publication");
   }
   try {
     setWorkItemArchivedFile(project.repositoryRoot, project.manifest.workItems.root, workItem.id, command.archived);
   } catch (error) {
-    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(workItem.projectId, markerPath, workItem.id, error, "archive marker");
+    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(runtime, workItem.projectId, markerPath, workItem.id, error, "archive marker");
     throw error;
   }
-  try {
-    return withTransaction(runtime.database, () => {
-      if (JSON.stringify(loadWorkItem(runtime.database, workItem.id)) !== JSON.stringify(workItem) ||
-          readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, workItem.id) !== command.archived) {
-        throw new TypeError("WorkItem archive settlement identity changed");
-      }
-      return updateWorkItemArchivedProjection(runtime.database, workItem.id, command.archived);
-    });
-  } catch (error) {
-    throw sourceSettlementFailure(workItem.projectId, markerPath, workItem.id, error, "archive marker");
-  }
+  return settlePublishedSourceMutation(runtime, workItem, "archive marker", () => {
+    if (JSON.stringify(loadWorkItem(runtime.database, workItem.id)) !== JSON.stringify(workItem) ||
+        activeRunExists(runtime, workItem.id) ||
+        JSON.stringify(readProjectManifestSnapshot(project.repositoryRoot).manifest) !== JSON.stringify(project.manifest) ||
+        sha256(readWorkingTreeFile(project.repositoryRoot, workItem.sourcePath)) !== workItem.sourceSha256 ||
+        readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, workItem.id) !== command.archived) {
+      throw new TypeError("WorkItem archive settlement identity changed");
+    }
+    return updateWorkItemArchivedProjection(runtime.database, workItem.id, command.archived);
+  });
 };
 
 export const setWorkItemArchived = (

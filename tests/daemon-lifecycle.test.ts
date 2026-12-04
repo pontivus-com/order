@@ -892,6 +892,7 @@ describe("daemon control plane", () => {
   it("reconciles a pending deterministic-path proposal from repository facts on the next coordinator pass", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-proposal-reconcile-");
+    ensureFixtureDist();
 
     const output = bunEval(`
       const fs = await import("node:fs");

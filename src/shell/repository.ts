@@ -33,6 +33,7 @@ import {
 } from "../core/contracts.ts";
 import { interpretMarkdownProposal } from "../core/markdown-proposal.ts";
 import { createRegularFileExclusive, replaceRegularFileExpectedHash, requireProposalTemporaryAbsent, settleProposalFilePublication } from "./file-write.ts";
+export { isFilePublicationUncertain } from "./file-write.ts";
 import { runProcess } from "./process.ts";
 import { byteEqual, sha256 } from "./runtime.ts";
 
