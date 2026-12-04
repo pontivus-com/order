@@ -125,8 +125,11 @@ describe("daemon control plane", () => {
         runs.updateRun(runtime,run.id,{providerSessionId:"ses_fixture"});
         const capture = runs.createInvocationEvidenceSink(runtime,run,null,started.id,owner,selected);
         const promptId = opencode.openCodePromptId(run,started.id);
+        const productivePrompt = "Exact productive request";
+        const productiveText = opencode.productiveRequestText("STAGE", productivePrompt);
+        const repairText = opencode.formatRepairPrompt("STAGE");
         const event = {phase:"PREPARED",promptId,kind:"PRODUCTIVE",providerSessionId:"ses_fixture",
-          text:"Exact productive request",model,modelOrigin:"ASSIGNMENT",admittedModel:model};
+          text:productiveText,model,modelOrigin:"ASSIGNMENT",admittedModel:model};
         const before = runs.listRunEvents(runtime,run.id).length;
         const mismatchRejected = await refused(()=>capture({...event,admittedModel:{...model,id:"wrong-model"}}));
         const wrongSession = await refused(()=>capture({...event,providerSessionId:"foreign"}));
@@ -138,8 +141,22 @@ describe("daemon control plane", () => {
         await capture(event);
         await capture({phase:"CONFIRMED",promptId:event.promptId,model,modelOrigin:"ASSIGNMENT"});
         const repairId = opencode.formatRepairPromptId(promptId);
-        await capture({...event,kind:"FORMAT_REPAIR",promptId:repairId,text:"Exact repair request"});
+        await capture({...event,kind:"FORMAT_REPAIR",promptId:repairId,text:repairText});
+        const unconfirmedRepair = await refused(()=>runs.readConfirmedProviderTurnEvidence(
+          runtime,run,null,started.id,owner,selected,productivePrompt));
         await capture({phase:"CONFIRMED",promptId:repairId,model,modelOrigin:"ASSIGNMENT"});
+        runs.recordProviderDiagnostics(runtime,run.id,{
+          providerId:model.providerID,modelId:model.id,providerSessionId:"ses_fixture",promptId,
+          startedAt:shell.nowIsoDateTime(),endedAt:shell.nowIsoDateTime(),
+          outcome:"SUCCEEDED",failurePhase:null,exceptionMessage:null,
+          formatRepairAttempted:true,formatRepairSucceeded:true,
+        },null);
+        const confirmedRefs = runs.readConfirmedProviderTurnEvidence(
+          runtime,run,null,started.id,owner,selected,productivePrompt);
+        const wrongRequestRejected = await refused(()=>runs.readConfirmedProviderTurnEvidence(
+          runtime,run,null,started.id,owner,selected,"Foreign request"));
+        const wrongTriggerRejected = await refused(()=>runs.readConfirmedProviderTurnEvidence(
+          runtime,run,null,runs.listRunEvents(runtime,run.id).at(-1).id,owner,selected,productivePrompt));
         const refs = runs.listRunEvents(runtime,run.id).flatMap(e=>runs.evidenceRefsInPayload(e.event));
         const preparedRef = refs.find(ref=>ref.relativePath==="provider/"+promptId+"/prepared.json");
         const submissionRef = refs.find(ref=>ref.relativePath==="provider/"+promptId+"/submitted.json");
@@ -151,7 +168,7 @@ describe("daemon control plane", () => {
         const repairSubmission = contracts.ProviderSubmissionSchema.parse(read(refs.find(ref=>ref.relativePath==="provider/"+repairId+"/submitted.json")));
         const repairLinked = repair.kind==="FORMAT_REPAIR" && repair.triggeringRunEventId===started.id &&
           repair.providerSessionId==="ses_fixture" && repairSubmission.preparedSha256===repairRef.sha256 &&
-          new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,repair.request))==="Exact repair request";
+          new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,repair.request))===repairText;
         const {admittedModel,...v1Fields} = prepared;
         const historical = contracts.ProviderPreparedRequestSchema.safeParse({...v1Fields,version:1}).success;
         const badV2 = contracts.ProviderPreparedRequestSchema.safeParse({...prepared,admittedModel:{...model,id:"wrong-model"}}).success;
@@ -206,6 +223,8 @@ describe("daemon control plane", () => {
           mismatchRejected,noSession,wrongSession,wrongPrompt,prematureRepair,wrongApproval,wrongBinding,unchanged,prepared,submission,
           preparedSha:preparedRef.sha256,
           request:new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,prepared.request)),
+          productiveText,confirmedPaths:confirmedRefs.map(ref=>ref.relativePath),promptId,repairId,
+          unconfirmedRepair,wrongRequestRejected,wrongTriggerRejected,
           historical,badV2,duplicateSelection,repairLinked,noProof,legacySelection,persistedLegacy,conflictRejected,newRole,
         }));
       } finally { database.close(); }
@@ -222,6 +241,13 @@ describe("daemon control plane", () => {
       submission: Record<string, unknown>;
       preparedSha: string;
       request: string;
+      productiveText: string;
+      confirmedPaths: string[];
+      promptId: string;
+      repairId: string;
+      unconfirmedRepair: boolean;
+      wrongRequestRejected: boolean;
+      wrongTriggerRejected: boolean;
       historical: boolean;
       badV2: boolean;
       duplicateSelection: boolean;
@@ -245,7 +271,17 @@ describe("daemon control plane", () => {
     expect(output.submission).toMatchObject({ version: 2, status: "CONFIRMED", preparedSha256: output.preparedSha });
     expect(output.submission).not.toHaveProperty("model");
     expect(output.submission).not.toHaveProperty("modelOrigin");
-    expect(output.request).toBe("Exact productive request");
+    expect(output.request).toBe(output.productiveText);
+    expect(output.request).toContain("Exact productive request");
+    expect(output.request).toContain("STAGE_COMPLETED each require exactly one non-blank AGENT_MESSAGE_FINAL");
+    expect(output.confirmedPaths).toEqual([
+      ...["request.txt","prepared.json","submitted.json"].map(path=>"provider/"+output.promptId+"/"+path),
+      ...["request.txt","prepared.json","submitted.json"].map(path=>"provider/"+output.repairId+"/"+path),
+      "provider/"+output.promptId+"/diagnostic.json",
+    ]);
+    expect(output.unconfirmedRepair).toBe(true);
+    expect(output.wrongRequestRejected).toBe(true);
+    expect(output.wrongTriggerRejected).toBe(true);
     expect(output.historical).toBe(true);
     expect(output.badV2).toBe(false);
     expect(output.duplicateSelection).toBe(false);

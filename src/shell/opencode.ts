@@ -1575,7 +1575,7 @@ const providerOutputContract = (role: RunRole): string =>
           "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
           "HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, and STAGE_COMPLETED are mutually exclusive controlling events.",
           "A lifecycle proposal may coexist with exactly one non-blank AGENT_MESSAGE_FINAL, but may not coexist with a controlling event.",
-          "A non-controlling turn must include exactly one non-blank AGENT_MESSAGE_FINAL. HUMAN_INPUT_REQUESTED is itself the conversational anchor. STAGE_BLOCKED and STAGE_COMPLETED do not require an agent message.",
+          "A non-controlling turn and STAGE_COMPLETED each require exactly one non-blank AGENT_MESSAGE_FINAL. For completion, the message must explain the stage-owned disposition of the selected inputs and exact offered output. HUMAN_INPUT_REQUESTED is itself the conversational anchor. STAGE_BLOCKED does not require an agent message.",
           "OBSERVATION_RECORDED is observational and never satisfies the conversational-anchor rule.",
           "For ARTIFACT_PROPOSAL_CREATED, unifiedDiff must be a complete Git unified diff whose decoded string ends with LF (U+000A); in JSON encode that final LF as \\n immediately before the closing quote. Do not omit it and do not rely on Order to append or normalize patch bytes.",
         ].join(" ")
@@ -1883,7 +1883,10 @@ const runPromptToText = async (
   }
 };
 
-const formatRepairPrompt = (role: RunRole): string =>
+export const productiveRequestText = (role: RunRole, prompt: string): string =>
+  [prompt, providerOutputContract(role)].join("\n\n");
+
+export const formatRepairPrompt = (role: RunRole): string =>
   [
     "Re-encode the immediately preceding answer without changing its meaning.",
     "Return only a valid JSON array. Do not add commentary, markdown fences, or new substantive content.",
@@ -1978,7 +1981,7 @@ export const runOpenCodeTurn = async (
       server.client,
       sessionID,
       promptId,
-      [prompt, providerOutputContract(role)].join("\n\n"),
+      productiveRequestText(role, prompt),
       productiveTurnTimeoutMillis,
       admittedModel,
       productivePermissions,

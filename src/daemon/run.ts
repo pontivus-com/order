@@ -46,8 +46,10 @@ import {
 } from "../core/agent-instructions.ts";
 import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 import {
+  formatRepairPrompt,
   formatRepairPromptId,
   openCodePromptId,
+  productiveRequestText,
   stopOpenCodeServer,
   type ProviderInvocationCapture,
 } from "../shell/opencode.ts";
@@ -868,6 +870,109 @@ export const createInvocationEvidenceSink = (
     });
     submittedPrompts.set(event.promptId, event.phase);
   };
+};
+
+/** Verify the exact current productive turn and any confirmed format repair.
+ * Only capture-owned references linked after the triggering event can prove
+ * submission; later controlling events may cite them but cannot create proof.
+ */
+export const readConfirmedProviderTurnEvidence = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  approvalId: ApprovalId | null,
+  triggeringRunEventId: RunEventId,
+  binding: Readonly<{ref: EvidenceRef; rootRunId: RunId}>,
+  selectedModel: RetainedModelSelection | null,
+  prompt: string,
+): readonly EvidenceRef[] => {
+  assertProviderBindingRoot(runtime, run, approvalId, binding);
+  const current = getRun(runtime, run.id);
+  const trigger = getRunEvent(runtime, triggeringRunEventId);
+  if (trigger.runId !== run.id || current.contextHash !== run.contextHash ||
+      current.workItemId !== run.workItemId || current.executionTaskId !== run.executionTaskId ||
+      current.baselineCommit !== run.baselineCommit || current.role !== run.role ||
+      current.stage !== run.stage || current.providerSessionId === null) {
+    throw new TypeError("provider turn has no exact Run, trigger or admitted session");
+  }
+  const sessionId = current.providerSessionId;
+  const history = listRunEvents(runtime, run.id);
+  const captured = (path: string) => {
+    const matches = history.flatMap(event => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
+      ? event.event.evidence.filter(ref => ref.relativePath === path).map(ref => ({event, ref}))
+      : []);
+    if (matches.length !== 1 || matches[0]!.event.sequence <= trigger.sequence) {
+      throw new TypeError("missing or ambiguous causal provider capture: " + path);
+    }
+    const match = matches[0]!;
+    const linked = evidenceRefAtPath(runtime, run.id, path);
+    if (linked === null || canonicalJson(linked) !== canonicalJson(match.ref)) {
+      throw new TypeError("provider capture reference identity changed: " + path);
+    }
+    return match;
+  };
+  const productiveId = openCodePromptId(run, triggeringRunEventId);
+  const repairId = formatRepairPromptId(productiveId);
+  const diagnosticCapture = captured("provider/" + productiveId + "/diagnostic.json");
+  const diagnostic = parseStrictJson(readEvidenceRef(runtime, run.id, diagnosticCapture.ref),
+    ProviderDiagnosticRecordSchema);
+  if (diagnostic.promptId !== productiveId || diagnostic.providerSessionId !== sessionId ||
+      diagnostic.outcome !== "SUCCEEDED" || diagnostic.failurePhase !== null ||
+      diagnostic.exceptionMessage !== null ||
+      diagnostic.formatRepairSucceeded !== (diagnostic.formatRepairAttempted ? true : null)) {
+    throw new TypeError("provider diagnostic does not prove successful exact turn");
+  }
+  const admittedModel = OpenCodeModelRefSchema.parse({
+    providerID: diagnostic.providerId, id: diagnostic.modelId,
+  });
+  if (selectedModel !== null && canonicalJson(selectedModel.model) !== canonicalJson(admittedModel)) {
+    throw new TypeError("provider diagnostic model differs from retained selection");
+  }
+  const confirmed = (
+    promptId: string, kind: "PRODUCTIVE" | "FORMAT_REPAIR", text: string, afterSequence: number,
+  ) => {
+    const root = "provider/" + promptId;
+    const preparedCapture = captured(root + "/prepared.json");
+    const requestCapture = captured(root + "/request.txt");
+    const submittedCapture = captured(root + "/submitted.json");
+    if (evidenceRefAtPath(runtime, run.id, root + "/submission-unconfirmed.json") !== null ||
+        preparedCapture.event.id !== requestCapture.event.id ||
+        preparedCapture.event.sequence <= afterSequence ||
+        submittedCapture.event.sequence <= preparedCapture.event.sequence ||
+        submittedCapture.event.sequence >= diagnosticCapture.event.sequence) {
+      throw new TypeError("provider capture has invalid submission order or competing marker");
+    }
+    const prepared = parseStrictJson(readEvidenceRef(runtime, run.id, preparedCapture.ref),
+      ProviderPreparedRequestSchema);
+    const submission = parseStrictJson(readEvidenceRef(runtime, run.id, submittedCapture.ref),
+      ProviderSubmissionSchema);
+    if (prepared.version !== 2 || submission.version !== 2 ||
+        prepared.runId !== run.id || prepared.triggeringRunEventId !== triggeringRunEventId ||
+        prepared.providerSessionId !== sessionId || prepared.promptId !== promptId ||
+        prepared.kind !== kind || prepared.rootRunId !== binding.rootRunId ||
+        prepared.bindingSha256 !== binding.ref.sha256 ||
+        canonicalJson(prepared.request) !== canonicalJson(requestCapture.ref) ||
+        canonicalJson(prepared.admittedModel) !== canonicalJson(admittedModel) ||
+        (selectedModel === null
+          ? prepared.model !== undefined || prepared.modelOrigin !== undefined
+          : canonicalJson(prepared.model ?? null) !== canonicalJson(selectedModel.model) ||
+            prepared.modelOrigin !== selectedModel.origin) ||
+        submission.runId !== run.id || submission.promptId !== promptId ||
+        submission.status !== "CONFIRMED" || submission.preparedSha256 !== preparedCapture.ref.sha256 ||
+        readRequiredTextEvidence(runtime, run.id, requestCapture.ref) !== text) {
+      throw new TypeError("provider request/submission does not prove the exact admitted bytes and turn");
+    }
+    return {refs: [requestCapture.ref, preparedCapture.ref, submittedCapture.ref],
+      sequence: submittedCapture.event.sequence};
+  };
+  const productive = confirmed(productiveId, "PRODUCTIVE", productiveRequestText(run.role, prompt), trigger.sequence);
+  const repair = diagnostic.formatRepairAttempted
+    ? confirmed(repairId, "FORMAT_REPAIR", formatRepairPrompt(run.role), productive.sequence)
+    : null;
+  if (repair === null && ["request.txt", "prepared.json", "submitted.json", "submission-unconfirmed.json"]
+    .some(path => evidenceRefAtPath(runtime, run.id, "provider/" + repairId + "/" + path) !== null)) {
+    throw new TypeError("unreported provider format repair capture");
+  }
+  return [...productive.refs, ...(repair?.refs ?? []), diagnosticCapture.ref];
 };
 
 export const renderArtifacts = async (
