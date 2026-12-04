@@ -293,7 +293,9 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
       patchSha256: before.patchSha256,
       changedPaths: before.changedPaths,
     };
-    const packages = [];
+    const packages: (Awaited<ReturnType<typeof packageQualificationArm>> & {
+      descriptor: string; expectedCandidate: z.infer<typeof candidateSchema>;
+    })[] = [];
     for (const definition of definitions) {
       const packaged = await packageQualificationArm(
         join(root, "matched-package-" + definition.id), source, caseId, definition.id,
@@ -2461,7 +2463,7 @@ try {
         observed: driveHeldRequestSchema.parse(JSON.parse(readFileSync(join(row.drive.dir, "request-held.json"), "utf8"))) }));
       assert(new Set(held.map(row => row.readback.sessionId)).size === expectedCapacity &&
         new Set(held.map(row => row.readback.workspacePath)).size === expectedCapacity &&
-        daemon.coordinator.executionDrives.size === expectedCapacity &&
+        Number(daemon.coordinator.executionDrives.size) === expectedCapacity &&
         (await actualRuns()).filter(row => row.run.status === "RUNNING").length === expectedCapacity,
         "matched live request barrier did not prove distinct in-flight task owners");
       for (const row of held) row.drive.release();
@@ -3553,10 +3555,15 @@ try {
             begin(change),
             begin(defect),
           ]);
-          await Promise.all([
-            changeDrive.register(changeRun, null),
-            defectDrive.register(defectRun, null),
+          const [changeAdmission, defectAdmission] = await Promise.all([
+            changeDrive.register(changeRun, null, true),
+            defectDrive.register(defectRun, null, true),
           ]);
+          assert(changeAdmission.readback.sessionId !== defectAdmission.readback.sessionId &&
+            changeAdmission.readback.workspacePath !== defectAdmission.readback.workspacePath,
+            "F06 concurrent session/workspace identity is not distinct");
+          changeDrive.release();
+          defectDrive.release();
           const [changeWaiting, defectWaiting] = await Promise.all([
             waitRun(change, changeRun, "WAITING_FOR_INPUT"),
             waitRun(defect, defectRun, "WAITING_FOR_INPUT"),
@@ -3596,11 +3603,11 @@ try {
                 {
                   runId: changeWaiting.id,
                   retained: changeBinding.effective,
-                  admitted: changeBinding.effective.model,
-                  firstPromptObservations: 1,
-                  admittedBeforeOtherCompleted: true,
+                  admitted: changeAdmission.admitted,
+                  firstPromptObservations: changeRequests.length,
+                  admittedBeforeOtherCompleted: Date.parse(changeObservation.requestStartedAt) < Date.parse(defectObservation.requestSettledAt),
                   observed: observedRun(changeBinding),
-                  workspace: changeWaiting.id,
+                  workspace: changeAdmission.readback.workspacePath,
                   requestStartedAt: Date.parse(
                     changeObservation.requestStartedAt,
                   ),
@@ -3611,11 +3618,11 @@ try {
                 {
                   runId: defectWaiting.id,
                   retained: defectBinding.effective,
-                  admitted: defectBinding.effective.model,
-                  firstPromptObservations: 1,
-                  admittedBeforeOtherCompleted: true,
+                  admitted: defectAdmission.admitted,
+                  firstPromptObservations: defectRequests.length,
+                  admittedBeforeOtherCompleted: Date.parse(defectObservation.requestStartedAt) < Date.parse(changeObservation.requestSettledAt),
                   observed: observedRun(defectBinding),
-                  workspace: defectWaiting.id,
+                  workspace: defectAdmission.readback.workspacePath,
                   requestStartedAt: Date.parse(
                     defectObservation.requestStartedAt,
                   ),
