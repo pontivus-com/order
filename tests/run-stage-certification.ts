@@ -484,7 +484,7 @@ const settle=async(caseRun:ReturnType<typeof launch>)=>{
   return entries;
 };
 const create=async(title:string)=>WorkItemSchema.parse(await json("POST","/api/work-items",{projectId:project,schemaId:"change-v2",title,concernIds:["shell"]},201));
-const begin=async(work:WorkItem)=>RunSchema.parse(await json("POST",workPath(work.id)+"/runs",{mode:"INTERACTIVE"},201));
+const begin=async(work:WorkItem,start:Readonly<Record<string,unknown>>={mode:"INTERACTIVE"})=>RunSchema.parse(await json("POST",workPath(work.id)+"/runs",start,201));
 const input=async(run:Run,text:string,requestEventId:string|null)=>RunEventSchema.parse(await json("POST","/api/runs/"+run.id+"/input",{text,requestEventId}));
 const stageMarkdown=(stage:StageCompletion["stage"]):string=>{
   const template=sources.stageTemplateForSchema("change-v2",stage);
@@ -1215,7 +1215,7 @@ CREATE TABLE candidateReviewEvents (
       const trace=await settle(scenario);
       assert(trace.filter(row=>row.kind==="fault-request").length===1,"fault request was not unique");
       const retryCase=launch({prompt:"Order lifecycle stage: R1",requiredContext:[sourceMarker],forbiddenContext:[dependencyMarker],steps:[],finalEvents:[{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Fresh retry after provider fault."}]});
-      const retry=await begin(item);
+      const retry=await begin(item,{mode:"INTERACTIVE",expectedTerminalRunId:failed.run.id});
       const recovered=await waitRun(item,retry,"WAITING_FOR_INPUT");
       await settle(retryCase);
       assert(recovered.id!==failed.run.id&&recovered.providerSessionId!==failed.run.providerSessionId&&(await runs(item)).length===2,"recovery did not use one fresh Run/session");
@@ -1626,7 +1626,7 @@ CREATE TABLE candidateReviewEvents (
   const interrupted=await waitRun(restart.item,restart.run,"FAILED");
   const interruptedEvents=await events(restart.run);
   assert(interrupted.terminalClassification==="COORDINATOR_INTERRUPTED"&&!interruptedEvents.some(event=>event.event.tag==="PROVIDER_FAILED"),"restart misclassified interrupted Run");
-  const retryCase=waitingCase(),retryRun=await begin(restart.item);
+  const retryCase=waitingCase(),retryRun=await begin(restart.item,{mode:"INTERACTIVE",expectedTerminalRunId:restart.run.id});
   const retry=await waitRun(restart.item,retryRun,"WAITING_FOR_INPUT");await settle(retryCase);
   assert(retry.id!==restart.run.id&&retry.providerSessionId!==restart.run.providerSessionId,"restart reused lost Run/session");
   await json("POST","/api/runs/"+retry.id+"/cancel",{});
