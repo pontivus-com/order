@@ -1,0 +1,70 @@
+name: Order targeted verification
+on:
+  pull_request_review:
+    types: [submitted]
+permissions:
+  contents: read
+concurrency:
+  group: order-targeted-verification-96
+  cancel-in-progress: false
+jobs:
+  selected:
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order received prompt for c336a6c33162617e4bdbb3e517fae373b5993e4c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout pinned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin c336a6c33162617e4bdbb3e517fae373b5993e4c
+          git checkout --detach c336a6c33162617e4bdbb3e517fae373b5993e4c
+          test "$(git rev-parse HEAD)" = "c336a6c33162617e4bdbb3e517fae373b5993e4c"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: dependency-lock
+        run: bun ci
+      - name: Typecheck candidate
+        run: bun run tsc --noEmit
+      - name: Selected exact received prompt case
+        shell: bash
+        run: |
+          set -euo pipefail
+          node node_modules/vitest/vitest.mjs run tests/certification.test.ts -t '(?:^| )requires a unique independently received prompt and model$' --reporter=json --outputFile="${RUNNER_TEMP}/order-selected.json" --reporter=default
+          node -e 'const r=require(process.argv[1]);const a=r.testResults.flatMap(t=>t.assertionResults);const ran=a.filter(t=>!["pending","skipped","todo","disabled"].includes(t.status));if(ran.length!==1||ran[0].status!=="passed"||ran[0].fullName!==process.argv[2])throw Error("incorrect exact case selection");console.log(ran[0].fullName+": PASS");' "${RUNNER_TEMP}/order-selected.json" 'case-local matched-control certification requires a unique independently received prompt and model'
+      - name: Retain exact case report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: order-selected-c336a6c-received-prompt
+          path: ${{ runner.temp }}/order-selected.json
+          if-no-files-found: warn
+          retention-days: 14
