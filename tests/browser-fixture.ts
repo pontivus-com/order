@@ -8,10 +8,10 @@ const healthURL = (): string => {
 };
 
 const waitForServer = async (child: ReturnType<typeof spawn>, childReady: () => boolean): Promise<void> => {
-  const deadline = Date.now() + 600_000;
+  const deadline = Date.now() + 180_000;
   let lastError: unknown;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
+    if (child.exitCode !== null || child.signalCode !== null) {
       throw new Error("browser fixture server exited before readiness" +
         (lastError instanceof Error ? ": " + lastError.message : ""));
     }
@@ -23,13 +23,26 @@ const waitForServer = async (child: ReturnType<typeof spawn>, childReady: () => 
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error("browser fixture server did not become ready within 600 seconds");
+  throw new Error("browser fixture server did not become ready within 180 seconds");
 };
 
 const stopServer = async (child: ReturnType<typeof spawn>): Promise<void> => {
-  if (child.exitCode !== null) return;
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   child.kill("SIGTERM");
-  await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([exited, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("browser fixture did not prove graceful shutdown")), 20_000);
+    })]);
+  } catch (error) {
+    // Fail the case, preserving the unproved fixture custody record.
+    child.kill("SIGKILL");
+    await exited;
+    throw error;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 };
 
 export const test = base.extend<{ browserFixture: void }>({
@@ -43,9 +56,11 @@ export const test = base.extend<{ browserFixture: void }>({
     // A responding port is insufficient: await the selected child reporting
     // its own private fixture identity after successfully binding the daemon.
     let stdout = "";
+    let outputTail = "";
     let ready = false;
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
+      outputTail = (outputTail + chunk).slice(-12_000);
       stdout += chunk;
       let newline: number;
       while ((newline = stdout.indexOf("\n")) !== -1) {
@@ -66,12 +81,12 @@ export const test = base.extend<{ browserFixture: void }>({
       await waitForServer(child, () => ready);
       await use();
     } catch (error) {
-      if (stderr.length > 0 && error instanceof Error) {
-        error.message += "\n" + stderr;
+      if (error instanceof Error) {
+        error.message += "\nFixture stdout:\n" + outputTail + "\nFixture stderr:\n" + stderr;
       }
       throw error;
     } finally {
       await stopServer(child);
     }
-  }, { auto: true }],
+  }, { auto: true, timeout: 210_000 }],
 });

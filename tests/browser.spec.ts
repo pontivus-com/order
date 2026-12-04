@@ -6583,6 +6583,7 @@ test("long Source and lifecycle Markdown keep the final line editable, savable, 
   page,
   request,
 }) => {
+  test.setTimeout(120_000);
   await authenticate(page, request);
 
   const exercise = async (

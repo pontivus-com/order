@@ -2074,7 +2074,7 @@ describe("Order cross-boundary certification", () => {
     expect(config).toContain("baseURL,");
     expect(config).not.toContain("webServer:");
     expect(read("tests/browser-fixture.ts")).toContain("base.extend");
-    expect(read("tests/browser-fixture.ts")).toContain("{ auto: true }");
+    expect(read("tests/browser-fixture.ts")).toContain("{ auto: true, timeout: 210_000 }");
 
     const readme = read("README.md");
     for (const required of [
