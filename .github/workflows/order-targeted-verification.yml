@@ -1,0 +1,88 @@
+name: Order targeted verification
+on:
+  pull_request_review:
+    types: [submitted]
+permissions:
+  contents: read
+concurrency:
+  group: order-targeted-verification-96
+  cancel-in-progress: false
+jobs:
+  selected:
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order F06 EVIDENCE for a926d90c827cf2e4010120f7759a8a62c122da0e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout pinned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin a926d90c827cf2e4010120f7759a8a62c122da0e
+          git checkout --detach a926d90c827cf2e4010120f7759a8a62c122da0e
+          test "$(git rev-parse HEAD)" = "a926d90c827cf2e4010120f7759a8a62c122da0e"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: dependency-lock
+        run: bun ci
+      - name: Typecheck candidate
+        run: bun run tsc --noEmit
+      - name: Install exact OpenCode and Drive
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.4.4
+          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.4.4"
+          echo "PONTIVUS_ORDER_OPENCODE_BIN=/tmp/pontivus-order-opencode/bin/opencode" >> "$GITHUB_ENV"
+          mkdir -p /tmp/pontivus-order-opencode-drive
+          cd /tmp/pontivus-order-opencode-drive
+          printf '{"private":true,"type":"module"}\n' > package.json
+          bun add --exact opencode-drive@2.4.1 effect@4.0.1
+          echo "PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT=/tmp/pontivus-order-opencode-drive" >> "$GITHUB_ENV"
+      - name: Selected exact F06 EVIDENCE certification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/order-certification"
+          export TMPDIR="$RUNNER_TEMP/order-certification"
+          export ORDER_REQUIRED_CANDIDATE_SHA="a926d90c827cf2e4010120f7759a8a62c122da0e"
+          bun tests/run-required-verification.ts --case tests/productive-certification.test.ts 'Order required certification F06-EVIDENCE'
+      - name: Retain exact case report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: order-selected-a926d90-f06-evidence
+          path: |
+            ${{ runner.temp }}/order-certification/required-case-report-*/candidate.json
+            ${{ runner.temp }}/order-certification/required-case-report-*/selection.json
+            ${{ runner.temp }}/order-certification/required-case-report-*/vitest.json
+            ${{ runner.temp }}/order-certification/required-case-report-*/standalone.json
+          if-no-files-found: warn
+          retention-days: 14
