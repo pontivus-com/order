@@ -1942,7 +1942,7 @@ describe("daemon control plane", () => {
         if (!hasQuestions||!text.includes(fixture.plan)||!text.includes(fixture.design)) {
           output=JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:"F02 exact review inputs missing",evidence:[]}]);
         } else if (!existsSync(bindingFile)) {
-          output=JSON.stringify([fixture.proposal]);
+          output=JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:"Review the proposed R3 output before completing.",evidence:[]},fixture.proposal]);
         } else {
           const id=readFileSync(bindingFile,"utf8").trim();
           if (!text.includes(id)||!text.includes(fixture.review)) throw Error("F02 exact R3 completion binding missing");
