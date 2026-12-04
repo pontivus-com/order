@@ -486,6 +486,59 @@ export const waitForExecutionDrains = async (
   }
 };
 
+const recoveryOwnerIsAvailable = (
+  runtime: CoordinatorRuntime,
+  taskId: ExecutionTaskId,
+  workItemId: WorkItemId,
+  roots: readonly string[],
+): boolean => {
+  const owner = getWorkItem(runtime, workItemId);
+  return executionAdmissionHasCapacity(runtime) && !runtime.executionDrives.has(taskId) &&
+    roots.includes(owner.repositoryRoot) && !runtime.repositorySourceEffects.has(owner.repositoryRoot) &&
+    !runtime.repositorySourceAttention.has(owner.repositoryRoot) && !runtime.operatorMutations.has(workItemId);
+};
+
+// Shared by cold recovery and the ordinary bounded decision pass. Signed
+// material is reconstructed only after the durable owner/root is admitted.
+const recoverExactRunningTask = async (
+  runtime: CoordinatorRuntime,
+  taskId: ExecutionTaskId,
+  workItemId: WorkItemId,
+  roots: readonly string[],
+): Promise<RunningExecutionTask | null> => {
+  if (!recoveryOwnerIsAvailable(runtime, taskId, workItemId, roots)) return null;
+  if (runHistoryForTask(runtime, taskId).length === 0)
+    throw new TypeError("RUNNING ExecutionTask has no Run history");
+  let running = await runningTaskById(runtime, taskId);
+  if (running === null || running.workItem.id !== workItemId ||
+      !recoveryOwnerIsAvailable(runtime, taskId, workItemId, roots)) return null;
+  const abandoned = activeExecutionRun(runtime, taskId);
+  if (abandoned !== null) {
+    await recoverInterruptedExecutionRun(runtime, abandoned, running.approval, running.task);
+    running = await runningTaskById(runtime, taskId);
+  }
+  return running;
+};
+
+// No productive launch here. Already-admitted interrupted work must settle
+// even when provider readiness prevents a replacement Run from starting.
+const settleInterruptedExecutionOwners = async (
+  runtime: CoordinatorRuntime,
+  roots: readonly string[],
+): Promise<void> => {
+  for (const [taskId,,workItemId] of loadRunningExecutionTaskLinks(runtime.database)) {
+    if (!executionAdmissionHasCapacity(runtime)) break;
+    if (!recoveryOwnerIsAvailable(runtime, taskId, workItemId, roots) ||
+        activeExecutionRun(runtime, taskId) === null) continue;
+    try {
+      await recoverExactRunningTask(runtime, taskId, workItemId, roots);
+    } catch (error) {
+      rethrowUnprovedInfrastructureFailure(runtime, error);
+      console.error("Order deferred exact execution owner", taskId, error);
+    }
+  }
+};
+
 export const runCoordinatorTick = async (
   runtime: CoordinatorRuntime,
   reconciliationRoots: readonly string[] = runtime.config.repositoryRoots,
@@ -500,6 +553,7 @@ export const runCoordinatorTick = async (
     const repositoryRoots = productiveRoots === undefined
       ? reconciliationRoots : await productiveRoots();
     requireRuntimeInfrastructureSound(runtime);
+    await settleInterruptedExecutionOwners(runtime, reconciliationRoots.filter(root => !repositoryRoots.includes(root)));
     if (runtime.schedulerStopped || repositoryRoots.length === 0)
       return { result: "NO_WORK", executionTaskId: null, runId: null };
     let dispatched: Readonly<{
@@ -520,23 +574,11 @@ export const runCoordinatorTick = async (
         if (!executionAdmissionHasCapacity(runtime)) break;
         if (attempted.has(taskId) || runtime.executionDrives.has(taskId) || refused.has(taskId) ||
             (firstTraversal && admittedFirstTraversal.has(workItemId))) continue;
-        const owner = getWorkItem(runtime, workItemId);
-        if (!repositoryRoots.includes(owner.repositoryRoot) ||
-            runtime.repositorySourceEffects.has(owner.repositoryRoot) ||
-            runtime.repositorySourceAttention.has(owner.repositoryRoot) ||
-            runtime.operatorMutations.has(workItemId)) continue;
+        if (!recoveryOwnerIsAvailable(runtime, taskId, workItemId, repositoryRoots)) continue;
         attempted.add(taskId);
         try {
-          if (runHistoryForTask(runtime, taskId).length === 0)
-            throw new TypeError("RUNNING ExecutionTask has no Run history");
-          let running = await runningTaskById(runtime, taskId);
-          if (running === null) continue;
-          const abandoned = activeExecutionRun(runtime, taskId);
-          if (abandoned !== null) {
-            await recoverInterruptedExecutionRun(runtime, abandoned, running.approval, running.task);
-            running = await runningTaskById(runtime, taskId);
-            if (running === null) continue;
-          }
+          const running = await recoverExactRunningTask(runtime, taskId, workItemId, repositoryRoots);
+          if (running === null || !recoveryOwnerIsAvailable(runtime, taskId, workItemId, repositoryRoots)) continue;
           const continuation = await continuationForLiveRunningTask(runtime, running);
           if (continuation === null) continue;
           trackExecutionDrive(runtime, taskId, repositoryRoots, continuation);
@@ -626,11 +668,22 @@ export const startCurrentExecutionTask = (
 
 export const recoverInterruptedRuns = async (
   runtime: CoordinatorRuntime,
+  repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
 ): Promise<void> => {
-  await reconcilePendingArtifactProposals(runtime);
-  for (const run of loadRunningRuns(runtime.database)) {
-    if (run.role !== "STAGE") continue; // bounded decision pass owns post-signoff recovery
-    withTransaction(runtime.database, () => settleInterruptedStageRun(runtime, run.id));
+  if (runtime.tickActive) throw new TypeError("TICK_ALREADY_ACTIVE");
+  runtime.tickActive = true;
+  try {
+    await reconcilePendingArtifactProposals(runtime, repositoryRoots);
+    for (const run of loadRunningRuns(runtime.database)) {
+      if (run.role !== "STAGE") continue;
+      withTransaction(runtime.database, () => settleInterruptedStageRun(runtime, run.id));
+    }
+    await settleInterruptedExecutionOwners(runtime, repositoryRoots);
+  } catch (error) {
+    rethrowUnprovedInfrastructureFailure(runtime, error);
+    throw error;
+  } finally {
+    releaseCoordinatorDecision(runtime);
   }
 };
 

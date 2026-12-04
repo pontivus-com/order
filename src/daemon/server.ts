@@ -1504,7 +1504,7 @@ export const startOrderDaemon = async (
 
     const readyRoots = await readyRepositoryRoots(config);
     await reconcileCoherentRepositorySources(initial, readyRoots);
-    await recoverInterruptedRuns(initial);
+    await recoverInterruptedRuns(initial, readyRoots);
     await resumeSchedulerForReadiness(owner);
 
     http = startDaemonServer(owner, daemonToken);

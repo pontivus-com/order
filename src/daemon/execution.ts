@@ -507,10 +507,11 @@ export const publishCandidate = (
   });
 };
 
-export const reconcileInterruptedCandidate = async (
+const reconcileInterruptedCandidate = async (
   runtime: CoordinatorRuntime,
   run: Run,
   approval: Approval,
+  assertOwner: () => void,
 ): Promise<boolean> => {
   if (run.role !== "BUILDER" && run.role !== "REMEDIATOR") return false;
   const orphanPatch = observeRunEvidenceBytes(runtime.stateRoot, run.id, "candidate/patch.diff");
@@ -523,8 +524,8 @@ export const reconcileInterruptedCandidate = async (
   if (await resolveHeadCommit(workspace) !== approval.baselineCommit ||
       !byteEqual(orphanPatch, capture.patch))
     throw new TypeError("retained orphan candidate does not match exact captured workspace");
-  if (!runAcceptsFinalization(runtime, run.id, approval.id) ||
-      listRunEvents(runtime, run.id).some(value => value.event.tag === "CANDIDATE_STATE_RECORDED"))
+  assertOwner();
+  if (listRunEvents(runtime, run.id).some(value => value.event.tag === "CANDIDATE_STATE_RECORDED"))
     throw new TypeError("interrupted candidate owner or publication identity is unproved");
   publishCandidate(runtime, run, capture);
   return true;
@@ -538,17 +539,31 @@ export const recoverInterruptedExecutionRun = async (
   approval: Approval,
   task: ExecutionTask,
 ): Promise<void> => {
-  if (run.executionTaskId !== task.id || task.approvalId !== approval.id || run.role === "STAGE" ||
-      runtime.executionDrives.has(task.id) || runtime.activeProviders.has(run.id) ||
-      runtime.activeProviderDrains.has(run.id) || runtime.executionGateAborts.has(run.id) ||
-      !runAcceptsFinalization(runtime, run.id, approval.id))
-    throw new TypeError("interrupted execution owner or drain is unproved");
+  const owner = getWorkItem(runtime, run.workItemId);
+  const events = canonicalJson(listRunEvents(runtime, run.id));
+  const history = canonicalJson(runHistoryForTask(runtime, task.id));
+  const assertOwner = (): void => {
+    if (run.executionTaskId !== task.id || task.approvalId !== approval.id || run.role === "STAGE" ||
+        !executionAdmissionHasCapacity(runtime) || runtime.executionDrives.has(task.id) ||
+        runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id) ||
+        runtime.executionGateAborts.has(run.id) || runtime.operatorMutations.has(owner.id) ||
+        runtime.repositorySourceEffects.has(owner.repositoryRoot) ||
+        runtime.repositorySourceAttention.has(owner.repositoryRoot) ||
+        !runAcceptsFinalization(runtime, run.id, approval.id) ||
+        canonicalJson(getWorkItem(runtime, owner.id)) !== canonicalJson(owner) ||
+        canonicalJson(currentApprovalForWorkItem(runtime, owner.id)) !== canonicalJson(approval) ||
+        canonicalJson(getRun(runtime, run.id)) !== canonicalJson(run) ||
+        canonicalJson(listRunEvents(runtime, run.id)) !== events ||
+        canonicalJson(runHistoryForTask(runtime, task.id)) !== history)
+      throw new TypeError("interrupted execution owner or drain is unproved");
+  };
+  assertOwner();
   await verifyApprovalClosureBytes(runtime, approval);
   const plan = await signedPlanBytes(runtime, approval);
-  if (await reconcileInterruptedCandidate(runtime, run, approval)) return;
+  assertOwner();
+  if (await reconcileInterruptedCandidate(runtime, run, approval, assertOwner)) return;
   withTransaction(runtime.database, () => {
-    if (!runAcceptsFinalization(runtime, run.id, approval.id))
-      throw new TypeError("interrupted execution identity changed before settlement");
+    assertOwner();
     if (listRunEvents(runtime, run.id).some(value => value.event.tag === "CANDIDATE_STATE_RECORDED"))
       throw new TypeError("active interrupted Run already contains a candidate publication");
     updateRun(runtime, run.id, {

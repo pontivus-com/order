@@ -1866,6 +1866,47 @@ describe("daemon control plane", () => {
     expect(genuine.error).toMatch(/no Run history/);
   });
 
+  it("U2-P06-RECOVERY-REFILL-COLD-READINESS settles interrupted work without productive readiness", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-cold-readiness-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const task = (await coord.listExecutionTasks(runtime, work))[0];
+      const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
+      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(task.id);
+      const abandoned = {
+        id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
+        stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
+        status: "RUNNING", attempt: 1, baselineCommit: approval.baselineCommit,
+        contextHash: context.contextHash, providerSessionId: null, terminalClassification: null,
+        startedAt: rt.nowIsoDateTime(), endedAt: null,
+      };
+      runStore.insertRun(runtime, abandoned);
+      const snapshot = () => ({
+        runs: runStore.listRuns(runtime, work).filter(run => run.executionTaskId === task.id),
+        task: sql.loadTaskStatesForApproval(database, approval.id),
+        drives: runtime.executionDrives.size,
+        providers: runtime.activeProviders.size,
+      });
+      await coord.recoverInterruptedRuns(runtime, [repositoryRoot]);
+      const cold = snapshot();
+      const unready = await coord.runCoordinatorTick(runtime, [repositoryRoot], async () => []);
+      const after = snapshot();
+      console.log(JSON.stringify({ cold, after, unready }));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+      cold: {runs: {status:string;terminalClassification:string}[];task: unknown;drives:number;providers:number};
+      after: unknown; unready: {result:string};
+    };
+    expect(output.cold.runs).toHaveLength(1);
+    expect(output.cold.runs[0]).toMatchObject({status:"FAILED",terminalClassification:"COORDINATOR_INTERRUPTED"});
+    expect(output.cold.drives).toBe(0);
+    expect(output.cold.providers).toBe(0);
+    expect(JSON.stringify(output.cold.task)).toContain("RUNNING");
+    expect(output.after).toEqual(output.cold);
+    expect(output.unready.result).toBe("NO_WORK");
+  });
+
   it("defers an unproved orphan candidate without relaunching its interrupted Run", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-orphan-candidate-");
