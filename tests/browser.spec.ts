@@ -16,7 +16,8 @@ import {
   WorkItemSourceSnapshotSchema,
   WorkItemDocumentationGitStatusSchema,
 } from "../src/core/contracts.ts";
-import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { test } from "./browser-fixture.ts";
 
 const chooseToolbarTheme = async (page: Page, label: "System" | "Light" | "Dark"): Promise<void> => {
   const toolbar = page.getByTestId("workbench-toolbar");
@@ -45,7 +46,7 @@ const addresses = existsSync(addressPath)
   };
 const baseURL = addresses.baseURL;
 const fixtureControlURL = addresses.fixtureControlURL;
-const daemonToken = readFileSync(join(stateRoot, "daemon-token"), "utf8").trim();
+const daemonToken = (): string => readFileSync(join(stateRoot, "daemon-token"), "utf8").trim();
 const repositoryRoot = stateRoot + "-e2e-project";
 
 const renderedAcceptanceDir = process.env.PONTIVUS_ORDER_RENDERED_ACCEPTANCE_DIR;
@@ -982,7 +983,7 @@ const mintConnectToken = async (
   request: APIRequestContext,
 ): Promise<string> => {
   const response = await request.post("/api/auth/connect-token", {
-    headers: { authorization: "Bearer " + daemonToken },
+    headers: { authorization: "Bearer " + daemonToken() },
     data: {},
   });
   expect(response.status()).toBe(200);
@@ -1006,23 +1007,11 @@ const rowFor = (page: Page, title: string) =>
     has: page.locator(".order-queue-primary strong").and(page.getByText(title,{exact:true})),
   }).first();
 
-const recoveryFixtureEventIds = new Map([
-  ["Workflow retry action", "event_00000000-0000-4000-8000-000000000001"],
-  ["Workflow resume action", "event_00000000-0000-4000-8000-000000000002"],
-] as const);
-const recoveryFixtureRoutes = new WeakMap<Page, Set<string>>();
-
 const ensureCanonicalRecoveryFixture = async (
   page: Page,
   title: string,
 ): Promise<void> => {
-  const syntheticEventId = recoveryFixtureEventIds.get(
-    title as "Workflow retry action" | "Workflow resume action",
-  );
-  if (syntheticEventId === undefined) return;
-
-  const installed = recoveryFixtureRoutes.get(page) ?? new Set<string>();
-  if (installed.has(title)) return;
+  if (title !== "Workflow retry action" && title !== "Workflow resume action") return;
 
   const workItemsResponse = await page.context().request.get("/api/work-items");
   expect(workItemsResponse.status()).toBe(200);
@@ -1046,39 +1035,7 @@ const ensureCanonicalRecoveryFixture = async (
   );
   expect(eventsResponse.status()).toBe(200);
   const events = RunEventSchema.array().parse(await eventsResponse.json());
-  const canonicalEvents = events.some((event) => event.event.tag === "STAGE_STARTED")
-    ? events
-    : [
-        RunEventSchema.parse({
-          id: syntheticEventId,
-          runId: run!.id,
-          sequence: 1,
-          occurredAt: run!.startedAt,
-          event: {
-            tag: "STAGE_STARTED",
-            stage: "PLAN",
-            mode: "INTERACTIVE",
-            contextHash: run!.contextHash,
-          },
-        }),
-        ...events.map((event) => RunEventSchema.parse({
-          ...event,
-          sequence: event.sequence + 1,
-        })),
-      ];
-
-  await page.route(
-    "**/api/runs/" + run!.id + "/events*",
-    async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(canonicalEvents),
-      });
-    },
-  );
-  installed.add(title);
-  recoveryFixtureRoutes.set(page, installed);
+  expect(events.some((event) => event.event.tag === "STAGE_STARTED")).toBe(true);
 };
 
 const openWorkItem = async (page: Page, title: string): Promise<void> => {

@@ -2072,10 +2072,9 @@ describe("Order cross-boundary certification", () => {
     expect(config).toContain("PONTIVUS_ORDER_E2E_FIXTURE_PORT");
     expect(config).toContain("PONTIVUS_ORDER_TEST_STATE_ROOT");
     expect(config).toContain("baseURL,");
-    expect(config).toContain('command: "bun tests/e2e-server.ts"');
-    expect(config).toContain('url: baseURL + "/api/health"');
-    expect(config).toContain("reuseExistingServer: false");
-    expect(config).toContain("timeout: 600_000");
+    expect(config).not.toContain("webServer:");
+    expect(read("tests/browser-fixture.ts")).toContain("base.extend");
+    expect(read("tests/browser-fixture.ts")).toContain("{ auto: true }");
 
     const readme = read("README.md");
     for (const required of [
@@ -3119,6 +3118,7 @@ describe("public release delivery certification", () => {
     const browserHarness = read("tests/e2e-server.ts");
     expect(browserHarness).toContain('providerID: "opencode", id: "glm-5.3-flash-free"');
     expect(browserHarness).not.toContain('id: "gpt-5.6"');
+    expect(read("tests/browser.spec.ts")).not.toContain('page.route(\n    "**/api/runs/');
 
     expect(read("scripts/verify-release.ts")).toContain(
       "ordinary work PRs must not change package.json.version",

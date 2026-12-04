@@ -1608,6 +1608,85 @@ describe("daemon control plane", () => {
     expect(output).toEqual({first:"ACTIVE",rolledBack:"ACTIVE",rollbackTask:"TODO",final:"BLOCKED"});
   });
 
+  it("U2-P06-ATOMIC-SETTLEMENT", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-atomic-settlement-");
+    writeFileSync(join(repository, "docs", "plan.md"),
+      multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]));
+    runGit(repository, "add", "docs/plan.md");
+    runGit(repository, "commit", "--amend", "--no-edit");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const exec = await import("./src/daemon/execution.ts");
+      const validation = await import("./src/daemon/validation.ts");
+      const tasks = await authority.canonicalTasksForApproval(runtime, approval);
+      const runs = sql.withTransaction(database, () => tasks.map(task => {
+        exec.markTaskState(runtime, task.id, "RUNNING");
+        return runStore.insertRun(runtime, {
+          id:rt.newRunId(),workItemId:work,executionTaskId:task.id,stage:"EXECUTION",mode:"UNATTENDED",
+          role:"BUILDER",triggerEventId:null,status:"RUNNING",attempt:1,baselineCommit:approval.baselineCommit,
+          contextHash:rt.sha256Text("atomic settlement fixture"),providerSessionId:null,terminalClassification:null,
+          startedAt:timestamp,endedAt:null
+        });
+      }));
+      const running = await authority.canonicalTasksForApproval(runtime, approval);
+      const before = {
+        work:coord.getWorkItem(runtime, work).status,
+        tasks:(await coord.listExecutionTasks(runtime, work)).map(task => task.state),
+        events:runs.map(run => coord.listRunEvents(runtime, run.id).length),
+      };
+      const plan = await authority.signedPlanBytes(runtime, approval);
+      let rolledBack = false;
+      try {
+        sql.withTransaction(database, () => {
+          exec.markTaskState(runtime, tasks[0].id, "BLOCKED");
+          exec.applyExecutionBlockDecision(runtime, approval, plan);
+          throw new Error("commit uncertainty probe");
+        });
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "commit uncertainty probe") throw error;
+        rolledBack = true;
+      }
+      const afterRollback = {
+        work:coord.getWorkItem(runtime, work).status,
+        tasks:(await coord.listExecutionTasks(runtime, work)).map(task => task.state),
+        events:runs.map(run => coord.listRunEvents(runtime, run.id).length),
+      };
+      await exec.reviewFailureReaction(runtime, runs[0], approval, running[0],
+        validation.validationFailure("V2", "SCOPE_BREACH", "atomic owner failure"));
+      const settled = {
+        work:{status:coord.getWorkItem(runtime, work).status,stage:coord.getWorkItem(runtime, work).stage},
+        tasks:sql.loadTaskStatesForApproval(database, approval.id).map(row => row[1]),
+        runs:runs.map(run => [coord.getRun(runtime, run.id).status, coord.getRun(runtime, run.id).terminalClassification]),
+        events:runs.map(run => coord.listRunEvents(runtime, run.id).map(value => value.event.tag)),
+        activeProviders:runtime.activeProviders.size,
+        activeProviderDrains:runtime.activeProviderDrains.size,
+      };
+      const historyBeforeLate = JSON.stringify(settled);
+      await exec.reviewFailureReaction(runtime, runs[1], approval, running[1],
+        validation.validationFailure("V2", "SCOPE_BREACH", "retired owner must refuse"));
+      console.log(JSON.stringify({before,rolledBack,afterRollback,settled,lateUnchanged:historyBeforeLate===JSON.stringify(settled)}));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+      before: {work:string; tasks:string[]; events:number[]};
+      rolledBack: boolean;
+      afterRollback: {work:string; tasks:string[]; events:number[]};
+      settled: {work:{status:string; stage:string}; tasks:string[]; runs:string[][]; events:string[][];
+        activeProviders:number; activeProviderDrains:number};
+      lateUnchanged: boolean;
+    };
+    expect(output.before).toEqual({work:"ACTIVE",tasks:["RUNNING","RUNNING"],events:[0,0]});
+    expect(output.rolledBack).toBe(true);
+    expect(output.afterRollback).toEqual(output.before);
+    expect(output.settled.work).toEqual({status:"ACTIVE",stage:"PLAN"});
+    expect(output.settled.tasks).toEqual(["BLOCKED","BLOCKED"]);
+    expect(output.settled.runs).toEqual([["BLOCKED","SCOPE_BREACH"],["CANCELLED",null]]);
+    expect(output.settled.events).toEqual([["VALIDATION_FAILED"],[]]);
+    expect(output.settled.activeProviders).toBe(0);
+    expect(output.settled.activeProviderDrains).toBe(0);
+    expect(output.lateUnchanged).toBe(true);
+  });
+
   it("keeps the owner ACTIVE while an eligible sibling can progress after a task-local block", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-active-mixed-");

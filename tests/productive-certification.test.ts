@@ -1523,10 +1523,12 @@ describe(mandatoryTitle, () => {
     const proof=f06Evidence("modelEvidenceProof",modelEvidenceProofSchema);
     expect(proof.prepared.relativePath).toMatch(/^provider\/[^/]+\/prepared\.json$/);
     expect(proof.submitted.relativePath).toMatch(/^provider\/[^/]+\/submitted\.json$/);
-    for(const row of [proof.prepared,proof.submitted,proof.retry.prepared,proof.retry.submitted]){
+    for(const row of [proof.prepared,proof.retry.prepared]){
       expect(row.model).toEqual(proof.retained.model);
       expect(row.origin).toBe(proof.retained.origin);
     }
+    for(const row of [proof.submitted,proof.retry.submitted])
+      expect(row.status).toBe("CONFIRMED");
     expect(proof.submitted.preparedSha256).toBe(proof.prepared.sha256);
     expect(proof.retry.prepared.request.sha256).toBe(proof.prepared.request.sha256);
     expect(proof.retry.submitted.preparedSha256).toBe(proof.retry.prepared.sha256);

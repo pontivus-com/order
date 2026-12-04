@@ -1,5 +1,4 @@
 import { defineConfig } from "@playwright/test";
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,7 +8,11 @@ import { join } from "node:path";
 // invocations with separate state roots can run concurrently. The original
 // fixed pair remains the default only for the legacy shared state root.
 const legacyStateRoot = "/tmp/pontivus-order-browser-state";
-const stateRoot = process.env.PONTIVUS_ORDER_TEST_STATE_ROOT ?? mkdtempSync(join(tmpdir(), "pontivus-order-browser-"));
+// The test-scoped fixture creates and owns this root. Configuration discovery
+// must remain side-effect free so a selected case cannot inherit a global
+// server or a pre-created shared fixture.
+const stateRoot = process.env.PONTIVUS_ORDER_TEST_STATE_ROOT ??
+  join(tmpdir(), "pontivus-order-browser-" + process.pid);
 function portFrom(seed: string): number {
   let hash = 2166136261;
   for (const character of seed) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
@@ -29,7 +32,7 @@ if (parsedBind === null || !Number.isInteger(daemonPort) || daemonPort < 1 || da
   throw new Error("browser harness requires two distinct loopback ports");
 }
 const baseURL = "http://" + bind;
-// Workers and the web server inherit these resolved values; browser.spec.ts
+// The test-scoped browser fixture inherits these resolved values; browser.spec.ts
 // additionally reads the address descriptor written by tests/e2e-server.ts.
 process.env.PONTIVUS_ORDER_TEST_STATE_ROOT = stateRoot;
 process.env.PONTIVUS_ORDER_BROWSER_BIND = bind;
@@ -49,17 +52,4 @@ export default defineConfig({
       use: { browserName: "chromium" },
     },
   ],
-  webServer: {
-    command: "bun tests/e2e-server.ts",
-    url: baseURL + "/api/health",
-    env: {
-      PONTIVUS_ORDER_TEST_STATE_ROOT: stateRoot,
-      PONTIVUS_ORDER_BROWSER_BIND: bind,
-      PONTIVUS_ORDER_E2E_FIXTURE_PORT: String(fixturePort),
-    },
-    reuseExistingServer: false,
-    // Fixture provisioning window only. This bounds daemon/Git fixture setup
-    // before the first test starts; it is not a pass condition for any case.
-    timeout: 600_000,
-  },
 });
