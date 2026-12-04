@@ -347,17 +347,28 @@ describe("daemon control plane", () => {
         const config = instructions.parseAgentInstructionsConfig(fs.readFileSync("resources/agent-instructions.json"));
         const before = runs.listRuns(runtime,workItem.id);
         const readiness = runs.projectInstructionModelReadiness(runtime,config);
-        console.log(JSON.stringify({continued:continued.id,independent:independent.id,
-          unchanged:JSON.stringify(before)===JSON.stringify(runs.listRuns(runtime,workItem.id)),
+        const unchanged=JSON.stringify(before)===JSON.stringify(runs.listRuns(runtime,workItem.id));
+        // An explicit continuation must not silently replace retained selection.
+        const changed = add(4,"CANCELLED",continued,{...model,id:"changed-linked-model"});
+        const corruptBefore = JSON.stringify(runs.listRuns(runtime,workItem.id));
+        let changedRefused = false;
+        try { runs.projectInstructionModelReadiness(runtime,config); }
+        catch(error) { changedRefused = error.message.includes("changed its method or selected model"); }
+        console.log(JSON.stringify({continued:continued.id,independent:independent.id,changed:changed.id,
+          unchanged, changedRefused, corruptUnchanged:corruptBefore===JSON.stringify(runs.listRuns(runtime,workItem.id)),
           chains:readiness.retainedChains}));
       } finally { database.close(); }
     `) as {
       continued: string;
       independent: string;
       unchanged: boolean;
+      changedRefused: boolean;
+      corruptUnchanged: boolean;
       chains: readonly { rootRunId: string; status: string; selectedModel: { id: string } }[];
     };
     expect(output.unchanged).toBe(true);
+    expect(output.changedRefused).toBe(true);
+    expect(output.corruptUnchanged).toBe(true);
     expect(output.chains).toHaveLength(2);
     expect(output.chains).toEqual(expect.arrayContaining([
       expect.objectContaining({rootRunId:output.continued,status:"CANCELLED",

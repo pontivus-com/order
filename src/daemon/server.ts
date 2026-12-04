@@ -65,7 +65,7 @@ import {
   settleStateRootCustody,
   secureTokenHex,
 } from "../shell/runtime.ts";
-import { closeOrderDatabase, loadApprovalsForWorkItem, loadTaskStatesForApproval, openOrderDatabase } from "../shell/sqlite.ts";
+import { closeOrderDatabase, openOrderDatabase } from "../shell/sqlite.ts";
 import { gitVersion } from "../shell/repository.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
 import { retainUnprovedProcessSettlement, requireRuntimeProcessSettlement, requireRepositorySourceAvailable } from "./runtime.ts";
@@ -161,7 +161,7 @@ import {
   updateReferenceRoots,
   type CoordinatorRuntimeOwner,
 } from "./settings.ts";
-import { readRunModelSelection } from "./run.ts";
+import { originalInstructionApprovalId, readRunModelSelection } from "./run.ts";
 import { requireDurableCoordinatorOwnership } from "./authority.ts";
 
 const connectTokenLifetimeMillis = 60_000;
@@ -1258,19 +1258,7 @@ const routeApi = async (
       // for mutation, re-resolved or replayed.
       if (url.searchParams.get("view") === "model-selection") {
         const run = getRun(runtime, runId);
-        if (run.role === "STAGE" && run.executionTaskId === null) {
-          return jsonResponse(readRunModelSelection(runtime, run, null));
-        }
-        if (run.executionTaskId === null || run.role === "STAGE") {
-          throw new TypeError("selected Run has no valid execution-task owner");
-        }
-        const approvals = loadApprovalsForWorkItem(runtime.database, run.workItemId)
-          .filter(approval => loadTaskStatesForApproval(runtime.database, approval.id)
-            .some(([taskId]) => taskId === run.executionTaskId));
-        if (approvals.length !== 1 || approvals[0]!.baselineCommit !== run.baselineCommit) {
-          throw new TypeError("selected Run has no unique original Approval");
-        }
-        return jsonResponse(readRunModelSelection(runtime, run, approvals[0]!.id));
+        return jsonResponse(readRunModelSelection(runtime, run, originalInstructionApprovalId(runtime, run)));
       }
       const path = url.searchParams.get("path");
       if (path === null) throw badRequest("evidence path query parameter is required");
