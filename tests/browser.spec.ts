@@ -16,6 +16,7 @@ import {
   WorkItemSourceSnapshotSchema,
   WorkItemDocumentationGitStatusSchema,
 } from "../src/core/contracts.ts";
+import { workItemDocumentPath } from "../src/core/work-item-source.ts";
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { test } from "./browser-fixture.ts";
 
@@ -8634,7 +8635,9 @@ test("dirty Markdown navigation is explicit, preserves the buffer when cancelled
   await page.getByRole("button", { name: "Context" }).click();
   await expect(page.getByTestId("selected-view-context")).toContainText("Implementation plan");
   await expect(page.getByTestId("selected-view-context")).toContainText("Governed document");
-  await expect(page.getByTestId("selected-view-context")).toContainText("docs/plan.md");
+  await expect(page.getByTestId("selected-view-context")).toContainText(
+    workItemDocumentPath("docs/order/work-items", currentItem.id, "PLAN"),
+  );
   await expect(page.getByRole("button", { name: "Sign off exact package" })).toHaveCount(0);
 });
 

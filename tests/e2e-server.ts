@@ -809,16 +809,18 @@ const seedConformance = async (
 };
 
 
-// This exact rendered editor case needs only its own four WorkItems and
-// committed lifecycle documents. Do not construct native QA, proposals,
-// candidate history or unrelated historical approval fixtures for it.
-if (process.env.PONTIVUS_ORDER_E2E_CASE === "long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths") {
-  const selectedItems = [
-    workItem("Long source editing workbench wide", "AWAITING_SIGNOFF", "ACTIVE", null),
-    workItem("Long lifecycle editing workbench wide", "AWAITING_SIGNOFF", "ACTIVE", null),
-    workItem("Long source editing workbench narrow", "AWAITING_SIGNOFF", "ACTIVE", null),
-    workItem("Long lifecycle editing workbench narrow", "AWAITING_SIGNOFF", "ACTIVE", null),
-  ];
+// The editor cases require only their selected WorkItems and committed
+// lifecycle documents, not native QA, proposals or candidate history.
+const selectedEditorCase = process.env.PONTIVUS_ORDER_E2E_CASE;
+if (selectedEditorCase === "long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths" ||
+    selectedEditorCase === "dirty Markdown navigation is explicit, preserves the buffer when cancelled, restores queue focus when discarded, and PLAN/R3 editing remains correct") {
+  const titles = selectedEditorCase === "long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths" ? [
+    "Long source editing workbench wide",
+    "Long lifecycle editing workbench wide",
+    "Long source editing workbench narrow",
+    "Long lifecycle editing workbench narrow",
+  ] : ["Lifecycle editing workbench"];
+  const selectedItems = titles.map(title => workItem(title, "AWAITING_SIGNOFF", "ACTIVE", null));
   const documents = [
     { stage: "R1", layer: "P1", markdown: researchText, completion: { stage: "R1", outcome: "CONFIRMED" } },
     { stage: "R2", layer: "P3", markdown: requirementsText, completion: { stage: "R2", outcome: "ACCEPTED" } },
