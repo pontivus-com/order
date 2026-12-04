@@ -470,6 +470,180 @@ describe("daemon control plane", () => {
     ]));
   });
 
+  const recoverGovernanceIntent = (boundary: "before-stage" | "after-publish" | "conflict" | "shared-transaction") => {
+    const repository = createRepository();
+    writeFileSync(join(repository, "docs", "product.md"), "# product\n");
+    writeFileSync(join(repository, "pontivus-order.toml"),
+      fixtureManifest.replace("p2 = []", 'p2 = ["docs/product.md"]'));
+    runGit(repository, "add", ".");
+    runGit(repository, "commit", "--amend", "--no-edit");
+    const state = tempDir("order-daemon-intent-recovery-");
+    return bunEval(`
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const stateRoot = ${JSON.stringify(state)};
+      const repositoryRoot = ${JSON.stringify(repository)};
+      const boundary = ${JSON.stringify(boundary)};
+      const config = {
+        version:4, model:{providerID:"opencode",id:"glm-5.3-flash-free"},
+        repositoryRoots:[repositoryRoot], referenceRoots:[],
+      };
+      rt.claimStateRootCustody(stateRoot);
+      let database = sql.openOrderDatabase(stateRoot);
+      let runtime = coord.createCoordinatorRuntime(database,stateRoot,process.env,config);
+      const reopen = async () => {
+        await sql.closeOrderDatabase(stateRoot,database);
+        rt.claimStateRootCustody(stateRoot);
+        database = sql.openOrderDatabase(stateRoot);
+        runtime = coord.createCoordinatorRuntime(database,stateRoot,process.env,config);
+      };
+      try {
+        const created = await coord.createWorkItem(runtime,{
+          projectId:"fixture",schemaId:"change-v1",title:"exact intent recovery",concernIds:["shell"],
+        });
+        sql.updateWorkItemLifecycle(database,created.id,{stage:"R2",status:"ACTIVE",outcome:null});
+        const work = coord.getWorkItem(runtime,created.id);
+        const run = runStore.insertRun(runtime,{
+          id:rt.newRunId(),workItemId:work.id,executionTaskId:null,stage:"R2",mode:"INTERACTIVE",
+          role:"STAGE",triggerEventId:null,status:"RUNNING",attempt:1,
+          baselineCommit:await repo.resolveHeadCommit(repositoryRoot),contextHash:rt.sha256Text("intent recovery"),
+          providerSessionId:null,terminalClassification:null,startedAt:rt.nowIsoDateTime(),endedAt:null,
+        });
+        runStore.appendRunEvent(runtime,run.id,{tag:"STAGE_STARTED",stage:"R2",mode:"INTERACTIVE",contextHash:run.contextHash});
+        runStore.appendRunEvent(runtime,run.id,{tag:"AGENT_MESSAGE_FINAL",text:"Exact product proposal",evidence:[]});
+        const targetPath = "docs/product.md";
+        const target = repositoryRoot + "/" + targetPath;
+        const before = "# product\\n";
+        const after = "# product adopted\\n";
+        const base = rt.sha256Text(before);
+        const patch = "--- a/docs/product.md\\n+++ b/docs/product.md\\n@@ -1 +1 @@\\n-# product\\n+# product adopted\\n";
+        const proposal = runStore.appendRunEvent(runtime,run.id,{tag:"ARTIFACT_PROPOSAL_CREATED",
+          targetPath,baseSha256:base,role:"GOVERNANCE",authorityLayer:"P2",unifiedDiff:patch,rationale:"Adopt exact product decision"});
+        const verified = await repo.verifyProposalPatchAdoption(repositoryRoot,targetPath,base,patch);
+        const intentId = rt.newRunEventId();
+        repo.requireProposalIntentStagingAbsent(repositoryRoot,targetPath,intentId);
+        const intent = runStore.appendRunEvent(runtime,run.id,{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+          proposalEventId:proposal.id,baseGitMode:verified.baseGitMode,postimageSha256:verified.postimageSha256},intentId);
+        const temporary = repositoryRoot + "/docs/.order-write-" + intent.id + ".tmp";
+        if (boundary === "after-publish") {
+          await repo.adoptProposalPatch(repositoryRoot,targetPath,base,patch,intent,verified);
+        } else if (boundary === "conflict") {
+          fs.writeFileSync(target,"unrelated external bytes\\n");
+        }
+        const initialBytes = fs.readFileSync(target,"utf8");
+        const initialInode = fs.statSync(target).ino;
+        const originalEvents = JSON.stringify(coord.listRunEvents(runtime,run.id));
+        const originalArtifacts = JSON.stringify(sql.loadArtifactsForWorkItem(database,work.id));
+        const originalWork = JSON.stringify(coord.getWorkItem(runtime,work.id));
+
+        // Controlled interruption at the exact persisted boundary. There is
+        // no live provider or gate; relinquish and reacquire actual custody
+        // before invoking the production cold-recovery owner.
+        await reopen();
+        if (boundary === "shared-transaction") {
+          database.exec("CREATE TEMP TRIGGER refuse_intent_artifact BEFORE INSERT ON artifactRefs BEGIN SELECT RAISE(ABORT, 'fixture shared settlement failure'); END;");
+        }
+        let refused = false;
+        try { await coord.recoverInterruptedRuns(runtime); }
+        catch (error) {
+          if (boundary !== "shared-transaction") throw error;
+          refused = true;
+        }
+        const failureObservation = {
+          refused, latched:runtime.infrastructureFault !== null, schedulerStopped:runtime.schedulerStopped,
+          eventsUnchanged:JSON.stringify(coord.listRunEvents(runtime,run.id)) === originalEvents,
+          artifactsUnchanged:JSON.stringify(sql.loadArtifactsForWorkItem(database,work.id)) === originalArtifacts,
+          workUnchanged:JSON.stringify(coord.getWorkItem(runtime,work.id)) === originalWork,
+          runStatus:coord.getRun(runtime,run.id).status,
+          bytes:fs.readFileSync(target,"utf8"), staging:fs.existsSync(temporary),
+        };
+        const settledInode = fs.statSync(target).ino;
+        if (boundary === "conflict") fs.writeFileSync(target,before);
+        await reopen(); // also removes the deliberately local temporary SQL trigger
+        await coord.recoverInterruptedRuns(runtime);
+        const events = coord.listRunEvents(runtime,run.id);
+        const dispositions = events.filter(e=>e.event.tag==="ARTIFACT_PROPOSAL_DISPOSITIONED" && e.event.proposalEventId===proposal.id);
+        const artifact = dispositions.length===1 ? sql.loadArtifact(database,dispositions[0].event.adoptedArtifactRefId) : null;
+        const finalRun = coord.getRun(runtime,run.id);
+        const finalBytes = fs.readFileSync(target,"utf8");
+        const finalInode = fs.statSync(target).ino;
+        const finalEvents = JSON.stringify(events);
+        const finalArtifacts = JSON.stringify(sql.loadArtifactsForWorkItem(database,work.id));
+        await reopen();
+        await coord.recoverInterruptedRuns(runtime);
+        console.log(JSON.stringify({
+          initialBytes, initialInode, settledInode, finalInode, failureObservation,
+          intentCount:events.filter(e=>e.event.tag==="ARTIFACT_PROPOSAL_ADOPTION_REQUESTED").length,
+          dispositionCount:dispositions.length,
+          adopted:dispositions[0]?.event.disposition,
+          artifactMatches:artifact?.sha256===verified.postimageSha256 && artifact?.repositoryPath===targetPath && artifact?.workItemId===work.id,
+          finalBytes, finalStatus:finalRun.status, finalClassification:finalRun.terminalClassification,
+          staging:fs.existsSync(temporary),
+          repeatedUnchanged:JSON.stringify(coord.listRunEvents(runtime,run.id))===finalEvents &&
+            JSON.stringify(sql.loadArtifactsForWorkItem(database,work.id))===finalArtifacts &&
+            fs.statSync(target).ino===finalInode && fs.readFileSync(target,"utf8")===after &&
+            JSON.stringify(coord.getRun(runtime,run.id))===JSON.stringify(finalRun),
+        }));
+      } finally {
+        await sql.closeOrderDatabase(stateRoot,database);
+      }
+    `) as {
+      initialBytes:string; initialInode:number; settledInode:number; finalInode:number;
+      failureObservation:{refused:boolean;latched:boolean;schedulerStopped:boolean;eventsUnchanged:boolean;
+        artifactsUnchanged:boolean;workUnchanged:boolean;runStatus:string;bytes:string;staging:boolean};
+      intentCount:number;dispositionCount:number;adopted:string;artifactMatches:boolean;
+      finalBytes:string;finalStatus:string;finalClassification:string;staging:boolean;repeatedUnchanged:boolean;
+    };
+  };
+
+  const expectRecoveredGovernanceIntent = (output: ReturnType<typeof recoverGovernanceIntent>) => {
+    expect(output).toMatchObject({
+      intentCount:1,dispositionCount:1,adopted:"ADOPTED",artifactMatches:true,
+      finalBytes:"# product adopted\n",finalStatus:"FAILED",finalClassification:"COORDINATOR_INTERRUPTED",
+      staging:false,repeatedUnchanged:true,
+    });
+  };
+
+  it("U2-P03-INTENT-BEFORE-STAGE", () => {
+    const output = recoverGovernanceIntent("before-stage");
+    expect(output.initialBytes).toBe("# product\n");
+    expect(output.failureObservation).toMatchObject({refused:false,latched:false,runStatus:"FAILED",bytes:"# product adopted\n",staging:false});
+    expectRecoveredGovernanceIntent(output);
+  });
+
+  it("U2-P03-INTENT-AFTER-PUBLISH", () => {
+    const output = recoverGovernanceIntent("after-publish");
+    expect(output.initialBytes).toBe("# product adopted\n");
+    expect(output.initialInode).toBe(output.finalInode);
+    expect(output.failureObservation).toMatchObject({refused:false,latched:false,runStatus:"FAILED",staging:false});
+    expectRecoveredGovernanceIntent(output);
+  });
+
+  it("U2-P03-INTENT-CONFLICT", () => {
+    const output = recoverGovernanceIntent("conflict");
+    expect(output.failureObservation).toEqual({
+      refused:false,latched:false,schedulerStopped:false,eventsUnchanged:true,
+      artifactsUnchanged:true,workUnchanged:true,runStatus:"RUNNING",
+      bytes:"unrelated external bytes\n",staging:false,
+    });
+    expectRecoveredGovernanceIntent(output);
+  });
+
+  it("U2-P03-INTENT-CONFLICT-SHARED-TRANSACTION", () => {
+    const output = recoverGovernanceIntent("shared-transaction");
+    expect(output.failureObservation).toEqual({
+      refused:true,latched:true,schedulerStopped:true,eventsUnchanged:true,
+      artifactsUnchanged:true,workUnchanged:true,runStatus:"RUNNING",
+      bytes:"# product adopted\n",staging:false,
+    });
+    expect(output.settledInode).toBe(output.finalInode);
+    expectRecoveredGovernanceIntent(output);
+  });
+
   it("U2-P03-INTENT-PARTIAL-STAGE", () => {
     const repository = createRepository();
     const output = bunEval(`

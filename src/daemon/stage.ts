@@ -1921,8 +1921,11 @@ export const reconcilePendingArtifactProposals = async (
         if (proposalDisposition(runtime, proposal) !== null) continue;
         try {
           await adoptArtifactProposal(runtime, proposal.id);
-        } catch {
-          // An unresolved intent is retained as an actionable safety conflict.
+        } catch (error) {
+          // Shared transaction or physical-settlement uncertainty is not a
+          // task-local proposal conflict and must stop productive admission.
+          rethrowUnprovedInfrastructureFailure(runtime, error);
+          // An unresolved local intent is retained as an actionable conflict.
           // Cold recovery must not retire its owning Run or fabricate a result.
         }
       }
