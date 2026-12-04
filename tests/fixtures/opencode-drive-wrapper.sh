@@ -136,6 +136,9 @@ if [[ "${1:-}" == "serve" ]]; then
     ' "${claimed}")" || { echo "Invalid Drive registration" >&2; exit 92; }
     [[ -d "${selected}" ]]
     root="${selected}"
+    test ! -e "${root}/registration.json"
+    cp -- "${claimed}" "${root}/registration.json.tmp"
+    mv -- "${root}/registration.json.tmp" "${root}/registration.json"
     claimAccepted=1
     touch "${root}/provider-started"
   fi

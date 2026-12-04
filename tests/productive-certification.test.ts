@@ -67,7 +67,8 @@ import {
   SignoffPackageSchema,
 } from "../src/core/contracts.ts";
 import { driveScenarioSchema, drivePromptObservationSchema, executionIntervalSchema,
-  peakObservedExecutionTasks, requireMatchedCapacityWorkload } from "./drive-scenario-contract.ts";
+  driveRegistrationSchema, driveSessionReadbackSchema, driveHeldRequestSchema,
+  matchedSeedSchema, matchedTaskKeySchema, requireMatchedCapacityWorkload } from "./drive-scenario-contract.ts";
 import {
   consoleSkillMarker,
   consoleMcpResultMarker,
@@ -448,50 +449,41 @@ const qualificationPackageSchema = z.strictObject({
   ),
   packageSha256: Sha256Schema,
 });
-const matchedArmSchema = z.strictObject({
-  id: z.string().min(1),
-  candidate: candidatePackageIdentitySchema,
-  control: qualificationPackageSchema,
-  readiness: InstallationReadinessSchema,
-  setupExit: z.literal(0),
-  ignoredStillExists: z.literal(true),
-  model: OpenCodeModelRefSchema,
-  providerSessionId: z.string().min(1),
-  method: z.string().min(1),
+const matchedRoleProofSchema = z.strictObject({
+  run: RunSchema, events: z.array(RunEventSchema).min(1),
+  preparedRequest: EvidenceRefSchema, submittedRequest: EvidenceRefSchema, request: EvidenceRefSchema,
+  controllerObserved: drivePromptObservationSchema.strict(),
+  registration: driveRegistrationSchema, readback: driveSessionReadbackSchema,
+  model: OpenCodeModelRefSchema, method: Sha256Schema,
   projectAuthority: z.array(z.strictObject({ artifact: ArtifactRefSchema, included: z.boolean() })).min(1),
   selectedMethodRefs: z.array(z.string().min(1)),
   extraMethodRefs: z.array(z.string().min(1)),
-  preparedRequest: EvidenceRefSchema,
-  submittedRequest: EvidenceRefSchema,
-  request: EvidenceRefSchema,
-  controllerObserved: drivePromptObservationSchema.strict(),
-  run: RunSchema,
-  events: z.array(RunEventSchema).min(1),
-  task: ExecutionTaskSchema,
-  role: RunRoleSchema,
-  triggerRunEventId: z.string().min(1),
-  gateIds: z.array(z.string().min(1)),
+});
+const matchedTaskProofSchema = z.strictObject({
+  key: matchedTaskKeySchema, task: ExecutionTaskSchema, approval: ApprovalSchema,
+  closure: z.array(ArtifactRefSchema).min(1), roles: z.array(matchedRoleProofSchema).length(2),
   acceptance: z.strictObject({
-    approval: ApprovalSchema,
-    history: z.array(CandidateReviewEventSchema),
-    accepted: CandidateReviewEventSchema,
+    history: z.array(CandidateReviewEventSchema).min(1),
+    opened: CandidateReviewEventSchema, member: RunEventSchema,
   }),
-  patch: z.strictObject({
-    sha256: Sha256Schema,
-    changedPaths: z.array(z.string()),
-  }),
-  settled: z.literal(true),
-  executionIntervals: z.array(executionIntervalSchema).min(1),
-  inFlightTasks: z.number().int().positive(),
+  patch: z.strictObject({ sha256: Sha256Schema, changedPaths: z.array(z.string()).min(1) }),
+});
+const matchedArmSchema = z.strictObject({
+  id: z.string().min(1), candidate: candidatePackageIdentitySchema, control: qualificationPackageSchema,
+  readiness: InstallationReadinessSchema, setupExit: z.literal(0), ignoredStillExists: z.literal(true),
+  seed: matchedSeedSchema, seedDigest: Sha256Schema, evidenceDestination: z.string().min(1),
+  configurationSha256: Sha256Schema,
+  tasks: z.array(matchedTaskProofSchema).length(4),
+  barrier: z.array(z.strictObject({
+    registration: driveRegistrationSchema, readback: driveSessionReadbackSchema,
+    observed: driveHeldRequestSchema,
+  })).min(1),
+  executionIntervals: z.array(executionIntervalSchema).min(1), inFlightTasks: z.number().int().positive(),
 });
 const matchedControlEvidenceSchema = z.strictObject({
-  caseId: z.enum([
-    "PV-CONTEXT",
-    "PV-METHODS",
-    "PV-CAPACITY",
-    "PV-QUALIFICATION",
-  ]),
+  caseId: z.enum(["PV-CONTEXT", "PV-METHODS", "PV-CAPACITY", "PV-QUALIFICATION"]),
   candidate: candidatePackageIdentitySchema.omit({ app: true }),
+  seed: matchedSeedSchema, seedDigest: Sha256Schema,
   arms: z.array(matchedArmSchema).length(2),
   candidateIsolation: candidatePackageIdentitySchema.omit({ app: true }),
 });
@@ -1271,7 +1263,11 @@ const matchedControlEvidence = (id: string) => {
     expectedArms!.map((arm) => arm.id).sort(),
   );
   expect(new Set(proof.arms.map((arm) => arm.id)).size).toBe(2);
-  expect(new Set(proof.arms.map((arm) => arm.run.workItemId)).size).toBe(2);
+  expect(new Set(proof.seed.items.map(item => item.work.id)).size).toBe(2);
+  expect(proof.seed.items.flatMap(item => item.keys).sort()).toEqual(["a1","a2","b1","b2"]);
+  expect(proof.seed.items.every(item => item.work.stage === "AWAITING_SIGNOFF" &&
+    item.signoff.baselineCommit === proof.seed.baseline && item.signoff.sourceSha256 === item.work.sourceSha256 &&
+    item.signoff.taskBlock.tasks.length === 2 && item.history.every(run => run.endedAt !== null && run.role === "STAGE"))).toBe(true);
   for (const arm of proof.arms) {
     const expectedArm = expectedArms!.find((value) => value.id === arm.id)!;
     validateCandidateIdentity(arm.candidate);
@@ -1299,91 +1295,113 @@ const matchedControlEvidence = (id: string) => {
     if (arm.control.variant === "S4")
       expect(arm.control.sourceCommit).toBe(arm.control.baseline);
     else expect(arm.control.sourceCommit).not.toBe(arm.control.baseline);
-    expect(arm.controllerObserved.receivedModel).toEqual(arm.model);
-    expect(arm.controllerObserved.promptSha256).toBe(arm.request.sha256);
-    expect(arm.controllerObserved.index).toBe(0);
-    expect(arm.inFlightTasks).toBe(id === "PV-CAPACITY"
-      ? requireMatchedCapacityWorkload(arm.executionIntervals)
-      : peakObservedExecutionTasks(arm.executionIntervals));
-    expect(arm.run.providerSessionId).toBe(arm.providerSessionId);
-    expect(arm.run.status).toBe("COMPLETED");
-    expect(arm.run.endedAt).not.toBeNull();
-    expect(arm.run.executionTaskId).toBe(arm.task.id);
-    expect(arm.run.role).toBe(arm.role);
-    if (arm.run.triggerEventId === null)
-      expect(arm.triggerRunEventId).toMatch(/\S/);
-    else expect(arm.run.triggerEventId).toBe(arm.triggerRunEventId);
-    expect(arm.gateIds).toEqual(arm.task.gateIds);
-    expect(arm.task.approvalId).toBe(arm.acceptance.approval.id);
-    expect(arm.acceptance.accepted.approvalId).toBe(arm.acceptance.approval.id);
-    expect(arm.acceptance.accepted.event.tag).toBe("ACCEPT");
-    expect(
-      arm.acceptance.history.some(
-        (event) => event.id === arm.acceptance.accepted.id,
-      ),
-    ).toBe(true);
-    expect(
-      arm.acceptance.history.map((event) => event.sequence),
-    ).toEqual(
-      [...arm.acceptance.history]
-        .map((event) => event.sequence)
-        .sort((left, right) => left - right),
-    );
-    expect(
-      arm.acceptance.history.every(
-        (event) => event.approvalId === arm.acceptance.approval.id,
-      ),
-    ).toBe(true);
-    expect(arm.events.every((event) => event.runId === arm.run.id)).toBe(true);
-    expect(arm.request.relativePath).toMatch(/^provider\/[^/]+\/request\.txt$/);
-    expect(Date.parse(arm.controllerObserved.requestSettledAt)).toBeGreaterThanOrEqual(
-      Date.parse(arm.controllerObserved.requestStartedAt));
-    expect(arm.preparedRequest.relativePath).toMatch(
-      /^provider\/[^/]+\/prepared\.json$/,
-    );
-    expect(arm.submittedRequest.relativePath).toMatch(
-      /^provider\/[^/]+\/submitted\.json$/,
-    );
-    const preparedPrompt = arm.preparedRequest.relativePath.match(
-      /^provider\/([^/]+)\/prepared\.json$/,
-    )![1];
-    const submittedPrompt = arm.submittedRequest.relativePath.match(
-      /^provider\/([^/]+)\/submitted\.json$/,
-    )![1];
-    expect(submittedPrompt).toBe(preparedPrompt);
-    expect(arm.preparedRequest.sha256).not.toBe(arm.submittedRequest.sha256);
-    const providerEvidence = arm.events.flatMap((event) =>
-      event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
-        ? event.event.evidence
-        : [],
-    );
-    expect(providerEvidence).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          relativePath: arm.preparedRequest.relativePath,
-          sha256: arm.preparedRequest.sha256,
-        }),
-        expect.objectContaining({
-          relativePath: arm.submittedRequest.relativePath,
-          sha256: arm.submittedRequest.sha256,
-        }),
-      ]),
-    );
-    expect(arm.patch.sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
-    expect(new Set(arm.projectAuthority.map(member => member.artifact.id)).size)
-      .toBe(arm.projectAuthority.length);
-    expect(arm.projectAuthority.every(member => member.artifact.workItemId === arm.run.workItemId &&
-      member.artifact.role === "GOVERNANCE" && member.artifact.orderSource === undefined)).toBe(true);
-    expect(new Set(arm.selectedMethodRefs).size).toBe(
-      arm.selectedMethodRefs.length,
-    );
-    expect(new Set(arm.extraMethodRefs).size).toBe(arm.extraMethodRefs.length);
-    expect(arm.selectedMethodRefs.filter(ref => arm.extraMethodRefs.includes(ref))).toEqual([]);
-    expect(new Set(arm.patch.changedPaths).size).toBe(
-      arm.patch.changedPaths.length,
-    );
-    expect(arm.acceptance.approval.workItemId).toBe(arm.run.workItemId);
-    expect(arm.task.approvalId).toBe(arm.acceptance.approval.id);
+    expect(arm.seed).toEqual(proof.seed);
+    expect(arm.seedDigest).toBe(proof.seedDigest);
+    expect(existsSync(arm.evidenceDestination)).toBe(true);
+    expect(arm.inFlightTasks).toBe(requireMatchedCapacityWorkload(arm.executionIntervals));
+    expect(arm.barrier.length).toBe(arm.inFlightTasks);
+    expect(new Set(arm.barrier.map(row => row.readback.sessionId)).size).toBe(arm.inFlightTasks);
+    expect(new Set(arm.barrier.map(row => row.readback.workspacePath)).size).toBe(arm.inFlightTasks);
+    expect(arm.tasks.map(row => row.key).sort()).toEqual(["a1","a2","b1","b2"]);
+    const allRoles = arm.tasks.flatMap(row => row.roles);
+    expect(new Set(allRoles.map(row => row.run.id)).size).toBe(8);
+    expect(new Set(allRoles.map(row => row.readback.sessionId)).size).toBe(8);
+    expect(new Set(allRoles.map(row => row.readback.workspacePath)).size).toBe(8);
+    expect(arm.executionIntervals.map(row => row.runId).sort()).toEqual(allRoles.map(row => row.run.id).sort());
+    for (const barrier of arm.barrier) {
+      const role = allRoles.find(row => row.run.id === barrier.registration.lineage.runId)!;
+      expect(role).toBeDefined();
+      expect(role.run.role).toBe("BUILDER");
+      expect(barrier.registration).toEqual(role.registration);
+      expect(barrier.readback).toEqual(role.readback);
+      expect(barrier.observed.requestId).toBe(role.controllerObserved.requestId);
+      expect(barrier.observed.promptSha256).toBe(role.request.sha256);
+      expect(barrier.observed.contextSha256).toBe(role.controllerObserved.contextSha256);
+      expect(barrier.observed.model).toEqual(role.model);
+      expect(barrier.observed.observedAt).toBe(role.controllerObserved.requestStartedAt);
+    }
+    // All initial requests were held at the same actual controller boundary.
+    expect(Math.max(...arm.barrier.map(row => Date.parse(row.observed.observedAt)))).toBeLessThanOrEqual(
+      Math.min(...arm.barrier.map(row => Date.parse(allRoles.find(role =>
+        role.run.id === row.registration.lineage.runId)!.controllerObserved.requestSettledAt))));
+    for (const entry of arm.tasks) {
+      const { task, key, approval, closure, roles, acceptance, patch } = entry;
+      const seedItem = proof.seed.items.find(item => item.keys.includes(key))!;
+      expect(seedItem).toBeDefined();
+      expect(approval.workItemId).toBe(seedItem.work.id);
+      expect(approval.baselineCommit).toBe(proof.seed.baseline);
+      expect(approval.packageHash).toBe(seedItem.signoff.packageHash);
+      expect(approval.sourceSha256).toBe(seedItem.work.sourceSha256);
+      expect(task.approvalId).toBe(approval.id);
+      expect(task.scope).toEqual(["src/" + key + ".ts"]);
+      expect(task.changeSurface).toEqual(task.scope);
+      expect(task.concernIds).toEqual(["shell", key]);
+      expect(task.dependsOn).toEqual([]);
+      expect(task.gateIds).toEqual(["test", "test-" + key]);
+      expect(task.authorityRefs).toEqual(["GW-FR-CERTIFICATION-" + key.toUpperCase()]);
+      expect(task.acceptanceRefs).toEqual(task.authorityRefs);
+      expect(closure.every(artifact => artifact.workItemId === approval.workItemId)).toBe(true);
+      expect(patch.changedPaths).toEqual(task.scope);
+      const builder = roles.find(role => role.run.role === "BUILDER")!;
+      const reviewer = roles.find(role => role.run.role === "REVIEWER")!;
+      expect(builder).toBeDefined(); expect(reviewer).toBeDefined();
+      const candidate = builder.events.find(event => event.event.tag === "CANDIDATE_STATE_RECORDED");
+      expect(candidate?.event.tag).toBe("CANDIDATE_STATE_RECORDED");
+      if (candidate?.event.tag !== "CANDIDATE_STATE_RECORDED") throw Error("missing exact patch event");
+      expect(candidate.event.patch.sha256).toBe(patch.sha256);
+      expect(candidate.event.changedPaths).toEqual(patch.changedPaths);
+      expect(reviewer.run.triggerEventId).toBe(candidate.id);
+      expect(acceptance.member.event.tag).toBe("CANDIDATE_RECORDED");
+      expect(reviewer.events).toContainEqual(acceptance.member);
+      if (acceptance.member.event.tag !== "CANDIDATE_RECORDED") throw Error("missing exact member");
+      expect(acceptance.member.event.validationEventIds.map(id => {
+        const event = reviewer.events.find(event => event.id === id)?.event;
+        return event?.tag === "VALIDATION_PASSED" ? event.stage : null;
+      })).toEqual(["V0","V1","V2","V3","V4","V5","V6","V7"]);
+      for (const gate of [...task.gateIds, "architecture"]) expect(reviewer.events.some(event =>
+        event.event.tag === "GATE_PASSED" && event.event.gateId === gate)).toBe(true);
+      expect(acceptance.opened.event.tag).toBe("OPENED");
+      expect(acceptance.history).toContainEqual(acceptance.opened);
+      expect(acceptance.history.every(event => event.approvalId === approval.id)).toBe(true);
+      for (const role of roles) {
+        expect(role.run.status).toBe("COMPLETED");
+        expect(role.run.executionTaskId).toBe(task.id);
+        expect(role.run.workItemId).toBe(approval.workItemId);
+        expect(role.run.baselineCommit).toBe(approval.baselineCommit);
+        expect(role.run.providerSessionId).toBe(role.readback.sessionId);
+        expect(role.registration.lineage).toEqual(role.readback.lineage);
+        expect(role.registration.lineage).toMatchObject({
+          runId: role.run.id, workItemId: approval.workItemId, approvalId: approval.id,
+          executionTaskId: task.id, role: role.run.role, triggerEventId: role.run.triggerEventId,
+          attempt: role.run.attempt, workspacePath: role.readback.workspacePath,
+        });
+        expect(role.registration.claim.cwd).toBe(role.readback.workspacePath);
+        expect(role.registration.expectedModel).toEqual(role.model);
+        expect(role.controllerObserved.receivedModel).toEqual(role.model);
+        expect(role.controllerObserved.promptSha256).toBe(role.request.sha256);
+        expect(role.controllerObserved.index).toBe(0);
+        expect(role.events.every(event => event.runId === role.run.id)).toBe(true);
+        const interval = arm.executionIntervals.find(row => row.runId === role.run.id)!;
+        expect(interval).toEqual({ runId: role.run.id, workItemId: role.run.workItemId, taskId: task.id,
+          providerSessionId: role.run.providerSessionId, startedAt: role.run.startedAt, endedAt: role.run.endedAt });
+        const prefix = role.preparedRequest.relativePath.replace(/\/prepared\.json$/, "");
+        expect(role.preparedRequest.relativePath).toMatch(/^provider\/[^/]+\/prepared\.json$/);
+        expect(role.submittedRequest.relativePath).toBe(prefix + "/submitted.json");
+        expect(role.request.relativePath).toBe(prefix + "/request.txt");
+        const refs = role.events.flatMap(event => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" ? event.event.evidence : []);
+        expect(refs).toEqual(expect.arrayContaining([role.preparedRequest, role.submittedRequest, role.request]));
+        expect(new Set(role.projectAuthority.map(member => member.artifact.id)).size).toBe(role.projectAuthority.length);
+        expect(role.projectAuthority.every(member => member.artifact.role === "GOVERNANCE" &&
+          member.artifact.orderSource === undefined && closure.some(artifact => artifact.id === member.artifact.id))).toBe(true);
+        expect(role.projectAuthority.some(member => member.artifact.repositoryPath === "docs/" + key + ".md" && member.included)).toBe(true);
+        const sibling = seedItem.keys.find(other => other !== key)!;
+        expect(role.projectAuthority.some(member => member.artifact.repositoryPath === "docs/" + sibling + ".md" &&
+          member.included === (arm.control.variant === "A1"))).toBe(true);
+        expect(new Set(role.selectedMethodRefs).size).toBe(role.selectedMethodRefs.length);
+        expect(new Set(role.extraMethodRefs).size).toBe(role.extraMethodRefs.length);
+        expect(role.selectedMethodRefs.filter(ref => role.extraMethodRefs.includes(ref))).toEqual([]);
+      }
+    }
     expect(existsSync(arm.control.app)).toBe(true);
     expect(existsSync(arm.control.archive)).toBe(true);
     const release = z
@@ -1405,9 +1423,10 @@ const matchedControlEvidence = (id: string) => {
   }
   expect(proof.candidateIsolation).toEqual(proof.candidate);
   expect(proof.arms[0]!.control.app).not.toBe(proof.arms[1]!.control.app);
-  expect(proof.arms[0]!.control.archive).not.toBe(
-    proof.arms[1]!.control.archive,
-  );
+  expect(proof.arms[0]!.control.archive).not.toBe(proof.arms[1]!.control.archive);
+  expect(proof.arms[0]!.evidenceDestination).not.toBe(proof.arms[1]!.evidenceDestination);
+  expect(new Set(proof.arms.flatMap(arm => arm.tasks.flatMap(row => row.roles.map(role => role.run.id)))).size).toBe(16);
+  expect(new Set(proof.arms.flatMap(arm => arm.tasks.map(row => row.task.id))).size).toBe(8);
   return proof;
 };
 // A standalone F06 case parses only its own evidence field. The harness emits
@@ -4117,68 +4136,76 @@ describe(mandatoryTitle, () => {
   });
   it("PV-CONTEXT", () => {
     const proof = matchedControlEvidence("PV-CONTEXT");
-    expect(proof.caseId).toBe("PV-CONTEXT");
-    expect(proof.arms.map((arm) => arm.id).sort()).toEqual(["A1", "S1"]);
-    const broad = proof.arms.find((arm) => arm.id === "A1")!;
-    const selected = proof.arms.find((arm) => arm.id === "S1")!;
-    const identity = (member: typeof broad.projectAuthority[number]) =>
-      JSON.stringify([member.artifact.repositoryPath, member.artifact.role,
-        member.artifact.authorityLayer, member.artifact.sha256]);
-    const all = (arm: typeof broad) => arm.projectAuthority.map(identity).sort();
-    const included = (arm: typeof broad) => arm.projectAuthority.filter(member => member.included).map(identity).sort();
-    expect(all(broad)).toEqual(all(selected));
-    expect(included(broad)).toEqual(all(broad));
-    expect(included(selected).length).toBeGreaterThan(0);
-    expect(included(broad).filter(value => !included(selected).includes(value)).length).toBeGreaterThan(0);
-    expect(broad.selectedMethodRefs).toEqual(selected.selectedMethodRefs);
-    expect(broad.extraMethodRefs).toEqual(selected.extraMethodRefs);
-    expect(broad.control.variant).toBe("A1");
-    expect(selected.control.variant).toBe("S1");
+    const broad = proof.arms.find(arm => arm.id === "A1")!;
+    const selected = proof.arms.find(arm => arm.id === "S1")!;
+    expect(broad.control.variant).toBe("A1"); expect(selected.control.variant).toBe("S1");
+    expect(broad.configurationSha256).toBe(selected.configurationSha256);
+    for (const entry of broad.tasks) for (const role of entry.roles) {
+      const other = selected.tasks.find(row => row.key === entry.key)!.roles.find(row => row.run.role === role.run.role)!;
+      const identity = (member: typeof role.projectAuthority[number]) =>
+        JSON.stringify([member.artifact.repositoryPath, member.artifact.role, member.artifact.authorityLayer, member.artifact.sha256]);
+      expect(role.projectAuthority.map(identity).sort()).toEqual(other.projectAuthority.map(identity).sort());
+      expect(role.projectAuthority.every(member => member.included)).toBe(true);
+      expect(other.projectAuthority.some(member => !member.included)).toBe(true);
+      expect(role.model).toEqual(other.model);
+      expect(role.method).toBe(other.method);
+    }
   });
   it("PV-METHODS", () => {
     const proof = matchedControlEvidence("PV-METHODS");
-    expect(proof.caseId).toBe("PV-METHODS");
-    expect(proof.arms.map(arm => arm.id).sort()).toEqual(["S1-broad", "S1-selected"]);
     const broad = proof.arms.find(arm => arm.id === "S1-broad")!;
     const selected = proof.arms.find(arm => arm.id === "S1-selected")!;
-    expect([...broad.selectedMethodRefs].sort()).toEqual([...selected.selectedMethodRefs].sort());
-    expect(broad.extraMethodRefs.length).toBeGreaterThan(0);
-    expect(selected.extraMethodRefs).toEqual([]);
-    expect(broad.method).not.toBe(selected.method);
-    const authority = (arm: typeof broad) => arm.projectAuthority.map(member =>
-      [member.artifact.repositoryPath, member.artifact.sha256, member.included]).sort();
-    expect(authority(broad)).toEqual(authority(selected));
-    expect(
-      new Set(proof.arms.map((arm) => JSON.stringify(arm.model))).size,
-    ).toBe(1);
+    expect(broad.configurationSha256).not.toBe(selected.configurationSha256);
+    for (const entry of broad.tasks) for (const role of entry.roles) {
+      const other = selected.tasks.find(row => row.key === entry.key)!.roles.find(row => row.run.role === role.run.role)!;
+      expect([...role.selectedMethodRefs].sort()).toEqual([...other.selectedMethodRefs].sort());
+      expect(role.extraMethodRefs.length).toBeGreaterThan(0);
+      expect(other.extraMethodRefs).toEqual([]);
+      expect(role.method).not.toBe(other.method);
+      const authority = (value: typeof role) => value.projectAuthority.map(member =>
+        JSON.stringify([member.artifact.repositoryPath, member.artifact.sha256, member.included])).sort();
+      expect(authority(role)).toEqual(authority(other));
+      expect(role.model).toEqual(other.model);
+    }
   });
   it("PV-CAPACITY", () => {
     const proof = matchedControlEvidence("PV-CAPACITY");
-    expect(proof.caseId).toBe("PV-CAPACITY");
-    expect(proof.arms.map((arm) => arm.id).sort()).toEqual(["S1", "S4"]);
-    expect(proof.arms.find((arm) => arm.id === "S1")!.inFlightTasks).toBe(1);
-    expect(proof.arms.find((arm) => arm.id === "S4")!.inFlightTasks).toBe(4);
-    expect(proof.arms.find((arm) => arm.id === "S1")!.control.variant).toBe(
-      "S1",
-    );
-    expect(proof.arms.find((arm) => arm.id === "S4")!.control.variant).toBe(
-      "S4",
-    );
-    expect(
-      proof.arms.every(arm => arm.extraMethodRefs.length === 0),
-    ).toBe(true);
+    const serial = proof.arms.find(arm => arm.id === "S1")!;
+    const parallel = proof.arms.find(arm => arm.id === "S4")!;
+    expect(serial.inFlightTasks).toBe(1);
+    expect(parallel.inFlightTasks).toBe(4);
+    expect(serial.control.variant).toBe("S1");
+    expect(parallel.control.variant).toBe("S4");
+    expect(serial.configurationSha256).toBe(parallel.configurationSha256);
+    for (const entry of serial.tasks) for (const role of entry.roles) {
+      const other = parallel.tasks.find(row => row.key === entry.key)!.roles.find(row => row.run.role === role.run.role)!;
+      expect(role.method).toBe(other.method);
+      expect(role.extraMethodRefs).toEqual([]);
+      expect(other.extraMethodRefs).toEqual([]);
+      expect(role.model).toEqual(other.model);
+      const authority = (value: typeof role) => value.projectAuthority.map(member =>
+        JSON.stringify([member.artifact.repositoryPath, member.artifact.sha256, member.included])).sort();
+      expect(authority(role)).toEqual(authority(other));
+    }
   });
   it("PV-QUALIFICATION", () => {
     const proof = matchedControlEvidence("PV-QUALIFICATION");
-    expect(proof.caseId).toBe("PV-QUALIFICATION");
-    expect(proof.arms.every((arm) => arm.id.startsWith("S4-"))).toBe(true);
-    expect(new Set(proof.arms.map((arm) => arm.method)).size).toBe(2);
-    const authority = (arm: typeof proof.arms[number]) => arm.projectAuthority.map(member =>
-      [member.artifact.repositoryPath, member.artifact.sha256, member.included]).sort();
-    expect(authority(proof.arms[0]!)).toEqual(authority(proof.arms[1]!));
-    expect(
-      new Set(proof.arms.map((arm) => JSON.stringify(arm.model))).size,
-    ).toBe(1);
+    const prior = proof.arms.find(arm => arm.id === "S4-prior")!;
+    const enriched = proof.arms.find(arm => arm.id === "S4-enriched")!;
+    expect(prior.control.variant).toBe("S4");
+    expect(enriched.control.variant).toBe("S4");
+    expect(prior.inFlightTasks).toBe(4); expect(enriched.inFlightTasks).toBe(4);
+    expect(prior.configurationSha256).not.toBe(enriched.configurationSha256);
+    const differences = [];
+    for (const entry of prior.tasks) for (const role of entry.roles) {
+      const other = enriched.tasks.find(row => row.key === entry.key)!.roles.find(row => row.run.role === role.run.role)!;
+      const authority = (value: typeof role) => value.projectAuthority.map(member =>
+        JSON.stringify([member.artifact.repositoryPath, member.artifact.sha256, member.included])).sort();
+      expect(authority(role)).toEqual(authority(other));
+      expect(role.model).toEqual(other.model);
+      differences.push(role.method !== other.method);
+    }
+    expect(differences.some(Boolean)).toBe(true);
   });
   it("PV-V0", () => {
     const result = stageEvidence(),

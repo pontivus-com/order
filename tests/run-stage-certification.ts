@@ -10,6 +10,9 @@ import {
   rmSync,
   symlinkSync,
   readdirSync,
+  cpSync,
+  lstatSync,
+  readlinkSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,6 +34,9 @@ import {
   InstructionBindingSchema,
   Sha256Schema,
   type AgentInstructionsConfig,
+  type ExecutionTask,
+  type Approval,
+  type ArtifactRef,
   ConnectedRepositoryStateSchema,
   OrderConfigStateSchema,
   OpenCodeModelRefSchema,
@@ -61,8 +67,13 @@ import {
 import {
   driveScenarioSchema,
   driveLineageFromRun,
+  driveClaimSchema,
+  driveRegistrationSchema,
+  driveSessionReadbackSchema,
+  driveHeldRequestSchema,
+  matchedSeedSchema,
+  matchedTaskKeySchema,
   executionIntervalSchema,
-  peakObservedExecutionTasks,
   requireMatchedCapacityWorkload,
   selectDrivePromptObservation,
   type DriveScenario,
@@ -114,6 +125,8 @@ const caseId =
     : undefined;
 const matchedArmId =
   mode === "--matched-arm-child" ? process.argv[5] : undefined;
+const matchedSeedPhase = mode === "--matched-arm-child" && process.argv[7] === "seed";
+const matchedExecuting = mode === "--matched-arm-child" && process.argv[7] === "execute";
 if (
   mode === "--case" &&
   (!caseId || !/^(?:OC-\d{2}|PV-[A-Z]+|F06-[A-Z]+)$/.test(caseId))
@@ -245,8 +258,27 @@ if (
   mode !== "--case"
 )
   throw new Error("Unknown certification mode");
+// Matched arms share one drained, actual pre-signoff seed at the same
+// absolute adopter/state paths. Package and arm evidence remain outside it.
+const snapshotDigest = (directory: string): string => {
+  const digest = createHash("sha256");
+  const walk = (path: string, relative: string) => {
+    const stat = lstatSync(path);
+    digest.update(JSON.stringify([relative, stat.mode]) + "\n");
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(path).sort())
+        walk(join(path, name), relative + "/" + name);
+    } else if (stat.isSymbolicLink()) {
+      digest.update(JSON.stringify(readlinkSync(path)));
+    } else if (stat.isFile()) {
+      digest.update(createHash("sha256").update(readFileSync(path)).digest());
+    } else throw new Error("Unsettled or unsupported matched seed entry: " + path);
+  };
+  walk(directory, ".");
+  return "sha256:" + digest.digest("hex");
+};
 // Matched controls are dispatched before ordinary candidate packaging, daemon
-// setup or lifecycle execution. Each arm owns its actual packaged daemon.
+// setup or lifecycle execution.
 if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
   const definitions = qualificationArmsForCase(caseId);
   if (mode === "--case") {
@@ -261,48 +293,69 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
       patchSha256: before.patchSha256,
       changedPaths: before.changedPaths,
     };
-    const arms = [];
+    const packages = [];
     for (const definition of definitions) {
-      const { id, package: armPackage } = await packageQualificationArm(
+      const packaged = await packageQualificationArm(
         join(root, "matched-package-" + definition.id), source, caseId, definition.id,
       );
-      const armRoot = join(root, "matched-arm-" + id);
-      mkdirSync(armRoot, { mode: 0o700 });
-      const descriptor = join(armRoot, "candidate.json");
       const expectedCandidate = {
-        app: armPackage.app,
-        sourceCommit: armPackage.sourceCommit,
-        baseline: armPackage.baseline,
-        patchSha256: armPackage.sourcePatchSha256,
-        changedPaths: armPackage.sourceChangedPaths,
+        app: packaged.package.app,
+        sourceCommit: packaged.package.sourceCommit,
+        baseline: packaged.package.baseline,
+        patchSha256: packaged.package.sourcePatchSha256,
+        changedPaths: packaged.package.sourceChangedPaths,
       };
+      const descriptor = join(root, "matched-candidate-" + definition.id + ".json");
       writeFileSync(descriptor, JSON.stringify(expectedCandidate), { mode: 0o600 });
+      packages.push({ ...packaged, descriptor, expectedCandidate });
+    }
+    const workload = join(root, "matched-workload");
+    const frozenSeed = join(root, "matched-seed");
+    const runChild = async (entry: typeof packages[number], phase: "seed" | "execute") => {
       const child = Bun.spawn([
-        "bun", resolve("tests/run-stage-certification.ts"), armRoot,
-        "--matched-arm-child", caseId, id, descriptor,
+        "bun", resolve("tests/run-stage-certification.ts"), workload,
+        "--matched-arm-child", caseId, entry.id, entry.descriptor, phase,
       ], { stdout: "pipe", stderr: "inherit" });
-      const deadline = setTimeout(() => child.kill("SIGKILL"), 480_000);
       try {
         const [output, exit] = await Promise.all([
           new Response(child.stdout).text(), child.exited,
         ]);
-        if (exit !== 0) throw new Error("matched arm " + id + " failed: " + output.trim());
-        const result = z.strictObject({
-          case: z.literal(caseId),
-          matchedArm: z.object({
-            id: z.literal(id),
-            candidate: candidateSchema,
-          }).passthrough(),
-        }).parse(JSON.parse(output.trim().split("\n").at(-1)!));
-        if (JSON.stringify(result.matchedArm.candidate) !== JSON.stringify(expectedCandidate))
-          throw new Error("matched arm executed package identity mismatch");
-        arms.push({ ...result.matchedArm, control: armPackage });
+        if (exit !== 0) throw new Error("matched " + phase + " " + entry.id + " failed: " + output.trim());
+        return JSON.parse(output.trim().split("\n").at(-1)!) as unknown;
       } finally {
-        clearTimeout(deadline);
         if (child.exitCode === null) child.kill();
         await child.exited;
       }
+    };
+    mkdirSync(workload, { mode: 0o700 });
+    const seed = z.strictObject({ case: z.literal(caseId), matchedSeed: matchedSeedSchema })
+      .parse(await runChild(packages[0]!, "seed")).matchedSeed;
+    const seedDigest = snapshotDigest(workload);
+    cpSync(workload, frozenSeed, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+    if (snapshotDigest(frozenSeed) !== seedDigest) throw new Error("matched seed copy differs");
+    const arms = [];
+    for (const entry of packages) {
+      rmSync(workload, { recursive: true, force: true });
+      cpSync(frozenSeed, workload, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+      if (snapshotDigest(workload) !== seedDigest || snapshotDigest(frozenSeed) !== seedDigest)
+        throw new Error("matched seed restore differs");
+      const result = z.strictObject({
+        case: z.literal(caseId),
+        matchedArm: z.object({
+          id: z.literal(entry.id),
+          candidate: candidateSchema,
+          seed: matchedSeedSchema,
+        }).passthrough(),
+      }).parse(await runChild(entry, "execute"));
+      if (JSON.stringify(result.matchedArm.candidate) !== JSON.stringify(entry.expectedCandidate) ||
+          JSON.stringify(result.matchedArm.seed) !== JSON.stringify(seed))
+        throw new Error("matched arm executed foreign package or pre-signoff seed");
+      const evidenceDestination = join(root, "matched-arm-" + entry.id);
+      // Retain each arm's actual evidence separately; never reuse its post-signoff state.
+      renameSync(workload, evidenceDestination);
+      arms.push({ ...result.matchedArm, control: entry.package, evidenceDestination, seedDigest });
     }
+    if (snapshotDigest(frozenSeed) !== seedDigest) throw new Error("frozen seed changed during comparison");
     const after = await captureCandidate(source);
     const current = await resolveHeadCommit(source);
     const candidateIsolation = {
@@ -315,11 +368,12 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
       throw new Error("frozen candidate changed during matched control execution");
     console.log(JSON.stringify({
       case: caseId,
-      matchedControl: { caseId, candidate, arms, candidateIsolation },
+      matchedControl: { caseId, candidate, seed, seedDigest, arms, candidateIsolation },
     }));
     process.exit(0);
   }
-  if (mode !== "--matched-arm-child" || process.argv.length !== 7 ||
+  if (mode !== "--matched-arm-child" || process.argv.length !== 8 ||
+      !(matchedSeedPhase || matchedExecuting) ||
       !definitions.some(definition => definition.id === matchedArmId))
     throw new Error("Unknown or incomplete matched arm identity");
 } else if (mode === "--matched-arm-child") {
@@ -384,6 +438,20 @@ const target = join(root, "adopter"),
   state = join(root, "state"),
   harness = join(root, "drive"),
   home = join(root, "home");
+const restoredSeed = matchedExecuting ? matchedSeedSchema.parse(JSON.parse(readFileSync(join(root, "seed.json"), "utf8"))) : null;
+const taskKeys = matchedTaskKeySchema.options;
+type MatchedTaskKey = typeof taskKeys[number];
+const taskRef = (key: MatchedTaskKey) => "GW-FR-CERTIFICATION-" + key.toUpperCase();
+const taskPath = (key: MatchedTaskKey) => "src/" + key + ".ts";
+const taskDoc = (key: MatchedTaskKey) => "docs/" + key + ".md";
+// Matched cases use exact claim registration; legacy single-scenario callers retain their existing launch boundary.
+const project = mode === "--matched-arm-child" ? "order" : "productive-adopter";
+const sourceMarker = "CERTIFICATION_ADOPTER_ROOT_AUTHORITY";
+const productMarker = "CERTIFICATION_ADOPTER_PRODUCT_REQUIREMENT";
+const dependencyMarker = "CERTIFICATION_IGNORED_RECHARTS_INSTRUCTIONS";
+const ignored =
+  "node_modules/.pnpm/recharts@3.0.0/node_modules/recharts/AGENTS.md";
+if (!matchedExecuting) {
 for (const path of [
   target,
   state,
@@ -393,17 +461,6 @@ for (const path of [
   join(target, "src"),
 ])
   mkdirSync(path);
-// The queued-provider ledger is private to the execution phase. The provider
-// wrapper prefers case-queue over active-case whenever that file exists, so an
-// empty ledger created here would make every non-queued productive launch (the
-// stall/disconnect fault cases included) fail before Drive can attach. It is
-// created inside the execution scope, immediately before the queued launches.
-const project = mode === "--matched-arm-child" ? "order" : "productive-adopter";
-const sourceMarker = "CERTIFICATION_ADOPTER_ROOT_AUTHORITY";
-const productMarker = "CERTIFICATION_ADOPTER_PRODUCT_REQUIREMENT";
-const dependencyMarker = "CERTIFICATION_IGNORED_RECHARTS_INSTRUCTIONS";
-const ignored =
-  "node_modules/.pnpm/recharts@3.0.0/node_modules/recharts/AGENTS.md";
 writeFileSync(join(target, "AGENTS.md"), "# " + sourceMarker + "\n");
 writeFileSync(
   join(target, "src/AGENTS.md"),
@@ -413,7 +470,12 @@ writeFileSync(
   join(target, "docs/product.md"),
   "# " + productMarker + "\n\nThe target must export value 2.\n",
 );
-writeFileSync(join(target, "src/value.ts"), "export const value = 1;\n");
+if (matchedSeedPhase) {
+  for (const key of taskKeys) {
+    writeFileSync(join(target, taskPath(key)), "export const value = 1;\n");
+    writeFileSync(join(target, taskDoc(key)), "# " + taskRef(key) + "\n\nOnly " + taskPath(key) + " must export value 2.\n");
+  }
+} else writeFileSync(join(target, "src/value.ts"), "export const value = 1;\n");
 writeFileSync(join(target, ".gitignore"), "/node_modules/\n");
 writeFileSync(
   join(target, "pontivus-order.toml"),
@@ -424,13 +486,14 @@ writeFileSync(
     "[authority]",
     'p1 = ["AGENTS.md","src/AGENTS.md"]',
     "p2 = []",
-    'p3 = ["docs/product.md"]',
+    matchedSeedPhase ? 'p3 = ' + JSON.stringify(["docs/product.md", ...taskKeys.map(taskDoc)]) : 'p3 = ["docs/product.md"]',
     "p4 = []",
     "p5 = []",
     "p6 = []",
     "",
     "[refs]",
     'GW-FR-CERTIFICATION = "docs/product.md"',
+    ...(matchedSeedPhase ? taskKeys.map(key => taskRef(key) + ' = ' + JSON.stringify(taskDoc(key))) : []),
     "",
     "[governance.fitness]",
     'GW-P1-FCIS = ["architecture"]',
@@ -440,12 +503,25 @@ writeFileSync(
     'paths = ["src/**"]',
     'gates = ["test"]',
     "",
+    ...(matchedSeedPhase ? taskKeys.flatMap(key => [
+      '[concerns.' + key + ']',
+      'authority = ' + JSON.stringify([taskDoc(key)]),
+      'paths = ' + JSON.stringify([taskPath(key)]),
+      'gates = ' + JSON.stringify(['test-' + key]),
+      '',
+      '[verification.test-' + key + ']',
+      'argv = ' + JSON.stringify(['bash', '-c', "grep -Fxq 'export const value = 2;' " + taskPath(key)]),
+      'cwd = "."', 'timeoutSeconds = 30', 'inheritEnv = ["PATH"]',
+      'materialRefs = ' + JSON.stringify([taskDoc(key)]), '',
+    ]) : []),
     "[verification.test]",
     "argv = " +
       JSON.stringify([
         "bash",
         "-c",
-        "grep -Fxq 'export const value = 2;' src/value.ts",
+        matchedSeedPhase
+          ? "grep -Fxq '# " + sourceMarker + "' AGENTS.md && grep -Fxq '# Exact nested project instruction' src/AGENTS.md && test $(find src -type f | wc -l) -eq 5"
+          : "grep -Fxq 'export const value = 2;' src/value.ts",
       ]),
     'cwd = "."',
     "timeoutSeconds = 30",
@@ -457,7 +533,7 @@ writeFileSync(
       JSON.stringify([
         "bash",
         "-c",
-        "test -f AGENTS.md && test -f src/AGENTS.md && test $(find src -type f | wc -l) -eq 2",
+        "test -f AGENTS.md && test -f src/AGENTS.md && test $(find src -type f | wc -l) -eq " + (matchedSeedPhase ? 5 : 2),
       ]),
     'cwd = "."',
     "timeoutSeconds = 30",
@@ -487,6 +563,12 @@ mkdirSync(join(target, ignored.slice(0, ignored.lastIndexOf("/"))), {
   recursive: true,
 });
 writeFileSync(join(target, ignored), dependencyMarker + "\n");
+} else {
+  assert(restoredSeed !== null && command(target, ["git", "rev-parse", "HEAD"]) === restoredSeed.baseline,
+    "restored adopter baseline differs");
+  rmSync(harness, { recursive: true, force: true });
+  mkdirSync(harness, { mode: 0o700 });
+}
 const wrapper = join(harness, "opencode");
 const driveRegistry = join(harness, "drive-registry");
 mkdirSync(driveRegistry, { mode: 0o700 });
@@ -1375,6 +1457,8 @@ if (mode === "--console-child") {
   process.exit(0);
 }
 const model = { providerID: "simulation", id: "order-sim-model" };
+let setupExit: number;
+if (!matchedExecuting) {
 // Seed only the isolated provider credential prerequisite through the real
 // pinned integration API. This is controlled simulation, not live OAuth.
 runtime.claimStateRootCustody(state);
@@ -1417,7 +1501,7 @@ config.writeOrderConfig(state, {
   referenceRoots: [],
 });
 let setupOutput = "";
-const setupExit = await cli.runCli(
+setupExit = await cli.runCli(
   ["setup", "--reconfigure"],
   env,
   (text) => {
@@ -1440,6 +1524,10 @@ assert(
   setupExit === 0 && setupOutput.includes("Order configuration complete"),
   "real setup reconfiguration failed",
 );
+} else {
+  assert(restoredSeed !== null, "matched seed absent");
+  setupExit = restoredSeed.setupExit;
+}
 let daemon = await server.startOrderDaemon(env);
 const base = "http://" + bind;
 let cookie = "";
@@ -1596,98 +1684,79 @@ const launchRegistered = (value: unknown) => {
   ui.stop(true);
   backend.stop(true);
   let child: ReturnType<typeof Bun.spawn> | null = null;
-  let started = false;
-  const start = () => {
-    if (started) return;
-    started = true;
-    writeFileSync(
-      join(dir, "scenario.json"),
-      JSON.stringify({
-        ...scenario,
-        autoSettle: scenario.autoSettle ?? true,
-      }),
-    );
+  const register = async (run: Run, approvalId: string | null = null, hold = false) => {
+    assert(child === null && scenario.role === run.role &&
+      (scenario.task?.id ?? null) === run.executionTaskId &&
+      (scenario.task?.approvalId ?? null) === approvalId,
+      "registered scenario does not own the persisted Run");
+    const expectedRoot = join(runtime.statePaths(state).workspaces, run.id);
+    const claim = await wait("exact Drive claim for " + run.id, async () => {
+      const claimsDir = join(driveRegistry, "claims");
+      const candidates = existsSync(claimsDir) ? readdirSync(claimsDir)
+        .filter(name => /^claim-\d+\.json$/.test(name))
+        .filter(name => !existsSync(join(claimsDir, name.replace(/\.json$/, ".claimed.json"))))
+        .map(name => driveClaimSchema.parse(JSON.parse(readFileSync(join(claimsDir, name), "utf8"))))
+        .filter(value => value.cwd === expectedRoot || (run.role === "STAGE" &&
+          value.cwd.startsWith(expectedRoot + "-stage-") && value.cwd.endsWith("/checkout"))) : [];
+      assert(candidates.length <= 1, "ambiguous Drive claims for " + run.id);
+      if (candidates.length === 1) return candidates[0]!;
+      const current = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
+        .find(value => value.id === run.id);
+      assert(current !== undefined && ["PENDING", "RUNNING"].includes(current.status),
+        "Run stopped before its Drive claim: " + JSON.stringify(current));
+      return null;
+    }, 150_000);
+    assert(claim.registryRoot === driveRegistry && claim.claimPath ===
+      join(driveRegistry, "claims", "claim-" + claim.processId + ".json"),
+      "foreign Drive claim");
+    const lineage = driveLineageFromRun(run, approvalId, claim.cwd);
+    const registration = driveRegistrationSchema.parse({
+      version: 1, scenarioRoot: dir, expectedModel: scenario.expectedModel, lineage, claim,
+    });
+    writeFileSync(join(dir, "scenario.json"),
+      JSON.stringify({ ...scenario, expectedLineage: lineage, autoSettle: true }), { flag: "wx" });
     child = Bun.spawn(["bun", resolve("tests/opencode-drive-controller.ts")], {
-      env: {
-        ...process.env,
-        PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: driveRoot,
-        ORDER_SD20_BACKEND_ENDPOINT: endpoints.backend,
-        ORDER_DRIVE_SCENARIO_ROOT: dir,
-        ORDER_DRIVE_QUEUED: "0",
-      },
-      stdout: "ignore",
-      stderr: "inherit",
+      env: { ...process.env, PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: driveRoot,
+        ORDER_SD20_BACKEND_ENDPOINT: endpoints.backend, ORDER_DRIVE_SCENARIO_ROOT: dir,
+        ORDER_DRIVE_REGISTERED: "1", ORDER_DRIVE_QUEUED: "0" },
+      stdout: "ignore", stderr: "inherit",
     });
     children.add(child);
+    const registrationPath = claim.claimPath.replace(/\.json$/, ".registration.json");
+    const temp = registrationPath + ".tmp";
+    writeFileSync(temp, JSON.stringify(registration), { flag: "wx" });
+    renameSync(temp, registrationPath);
+    // Controller holds its first actual received request until independent
+    // live provider readback is correlated with the persisted Run and claim.
+    await wait("held first request for " + run.id, async () => {
+      assert(child?.exitCode === null, "registered Drive controller exited before request");
+      return existsSync(join(dir, "request-held.json")) ? true : null;
+    }, 150_000);
+    const active = daemon.coordinator.activeProviders.get(run.id);
+    assert(active !== undefined && active.server.workspace === claim.cwd,
+      "active provider workspace differs from observed claim");
+    const observed = await active.server.client.session.get({ sessionID: active.sessionId });
+    const admitted = await op.readAdmittedSessionModel(active.server, observed.id);
+    const persisted = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
+      .find(value => value.id === run.id);
+    assert(persisted?.providerSessionId === observed.id && observed.id === active.sessionId &&
+      canonicalJson(admitted) === canonicalJson(scenario.expectedModel),
+      "provider session/model readback differs from the exact persisted Run");
+    const readback = driveSessionReadbackSchema.parse({
+      version: 1, sessionId: observed.id, workspacePath: active.server.workspace, lineage,
+    });
+    writeFileSync(join(dir, "session-readback.json"), JSON.stringify(readback), { flag: "wx" });
+    if (!hold) release();
+    return { registration, readback, admitted };
   };
-  const register = async (run: Run, approvalId: null | string = null) => {
-    // STAGE admission allocates a fresh run-stage checkout below the run
-    // workspace root. Its random suffix is daemon-owned, so registration must
-    // bind to the observed claim rather than predict or create a path before
-    // the provider starts.
-    start();
-    const deadline = Date.now() + 150_000;
-    let claim: Record<string, unknown> | undefined;
-    while (Date.now() < deadline) {
-      const claimsDir = join(driveRegistry, "claims");
-      if (existsSync(claimsDir)) {
-        for (const name of readdirSync(claimsDir)) {
-          if (
-            !name.endsWith(".json") ||
-            name.endsWith(".registration.json") ||
-            name.endsWith(".claimed.json")
-          )
-            continue;
-          const path = join(claimsDir, name);
-          const candidate = z
-            .record(z.string(), z.unknown())
-            .parse(JSON.parse(readFileSync(path, "utf8")));
-          const workspaceRoot = runtime.statePaths(state).workspaces;
-          const claimedCwd = z.string().parse(candidate.cwd);
-          if (
-            claimedCwd.startsWith(workspaceRoot + "/") &&
-            claimedCwd.includes(run.id)
-          ) {
-            claim = candidate;
-            break;
-          }
-        }
-      }
-      if (claim !== undefined) break;
-      const current = RunSchema.array().parse(
-        await json("GET", workPath(run.workItemId) + "/runs"),
-      ).find((value) => value.id === run.id);
-      if (!current || !["PENDING", "RUNNING"].includes(current.status)) {
-        throw new Error("Run stopped before Drive claim: " + JSON.stringify(current) + "\n" + JSON.stringify(await events(run)));
-      }
-      await Bun.sleep(100);
-    }
-    if (claim === undefined)
-      throw new Error("Drive claim was not observed for Run " + run.id);
-    const claimPath = z.string().parse(claim.claimPath);
-    const workspacePath = z.string().parse(claim.cwd);
-    const lineage = driveLineageFromRun(run, approvalId, workspacePath);
-    writeFileSync(
-      claimPath.replace(/\.json$/, ".registration.json"),
-      JSON.stringify({
-        version: 1,
-        scenarioRoot: dir,
-        expectedModel: scenario.expectedModel,
-        lineage,
-        claim,
-      }),
-    );
-    return { claim, lineage };
-  };
+  const release = () => writeFileSync(join(dir, "release-first-request"), "release\n", { flag: "wx" });
   return {
     dir,
-    start,
     get child() {
-      if (child === null) throw new Error("Drive controller was not started");
+      if (child === null) throw new Error("Drive controller was not registered");
       return child;
     },
-    scenario,
-    register,
+    scenario, register, release,
   };
 };
 const settle = async (caseRun: ReturnType<typeof launch>) => {
@@ -1721,7 +1790,7 @@ const settle = async (caseRun: ReturnType<typeof launch>) => {
   );
   return entries;
 };
-const create = async (title: string) =>
+const create = async (title: string, concernIds: readonly string[] = ["shell"]) =>
   WorkItemSchema.parse(
     await json(
       "POST",
@@ -1730,7 +1799,7 @@ const create = async (title: string) =>
         projectId: project,
         schemaId: "change-v2",
         title,
-        concernIds: ["shell"],
+        concernIds,
       },
       201,
     ),
@@ -1747,12 +1816,13 @@ const input = async (run: Run, text: string, requestEventId: string | null) =>
       requestEventId,
     }),
   );
-const stageMarkdown = (stage: StageCompletion["stage"]): string => {
+const stageMarkdown = (stage: StageCompletion["stage"], keys?: readonly MatchedTaskKey[]): string => {
   const template = sources.stageTemplateForSchema("change-v2", stage);
   if (template === null) throw new Error("stage template missing");
   let text = template.replace(
     /^## (.+)$/gm,
-    "## $1\n\nCertified fixture proposition for " + stage + ".",
+    "## $1\n\n" + (keys === undefined ? "Certified fixture proposition for " + stage + "." :
+      "Each of " + keys.map(taskPath).join(", ") + " independently exports 2 from the committed baseline; no shared mutation or candidate-byte transfer. The common and exact task-local gates prove each isolated result."),
   );
   if (stage === "R2")
     text = text
@@ -1767,7 +1837,7 @@ const stageMarkdown = (stage: StageCompletion["stage"]): string => {
       "\n\n```order-tasks\n" +
       JSON.stringify({
         version: 1,
-        tasks: [
+        tasks: keys === undefined ? [
           {
             id: "T1",
             objective: "Change exact export value to 2",
@@ -1780,9 +1850,17 @@ const stageMarkdown = (stage: StageCompletion["stage"]): string => {
             authorityRefs: ["GW-FR-CERTIFICATION"],
             concernIds: ["shell"],
           },
-        ],
+        ] : keys.map((key, index) => ({
+          id: "T" + (index + 1), objective: "Change exact export of " + taskPath(key) + " to 2",
+          dependsOn: [], scope: [taskPath(key)], exclusions: [], acceptanceRefs: [taskRef(key)],
+          changeSurface: [taskPath(key)], gateIds: ["test", "test-" + key],
+          authorityRefs: [taskRef(key)], concernIds: ["shell", key],
+        })),
       }) +
       "\n```";
+  if (keys !== undefined && stage === "PLAN") text = text.replace("|  |  |  |  |  |  |", keys.map((key, index) =>
+    "| T" + (index + 1) + " | yes | " + taskRef(key) + " / shell, " + key + " | none | " + taskPath(key) + " only | test and test-" + key + " independent |").join("\n"));
+  if (keys !== undefined && stage === "R3") text = text.replace("|  |  |  |", "| T1 / T2 | none | separate source and exact task gates |").replace("|  |  |  |", "| none | none | no transfer |");
   return text.trimEnd() + "\n";
 };
 const patchFor = (path: string, text: string) =>
@@ -1801,6 +1879,253 @@ const patchFor = (path: string, text: string) =>
     .map((line) => "+" + line)
     .join("\n") +
   "\n";
+const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[]) => {
+  let work = initial;
+  const stageResults = [];
+  for (const stage of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) {
+    const path = sources.workItemDocumentPath(
+      "docs/order/work-items",
+      work.id,
+      stage,
+    );
+    const markdown = stageMarkdown(stage, keys);
+    const layer =
+      stage === "R1"
+        ? "P1"
+        : stage === "R2"
+          ? "P3"
+          : stage === "DESIGN"
+            ? "P6"
+            : "P7";
+    const proposal = [
+      {
+        tag: "AGENT_MESSAGE_FINAL",
+        text: "Review the exact proposed " + stage + " artifact",
+        evidence: [],
+      },
+      {
+        tag: "ARTIFACT_PROPOSAL_CREATED",
+        targetPath: path,
+        baseSha256: null,
+        role: stage,
+        authorityLayer: layer,
+        unifiedDiff: patchFor(path, markdown),
+        rationale: "Exact stage fixture",
+      },
+    ];
+    const requiredContext = [
+      "Order authority (read-only):",
+      "GW-DOC-LIFECYCLE-CONTEXT-V2",
+      sourceMarker,
+      productMarker,
+    ];
+    const firstTurn = {
+      prompt: "Order lifecycle stage: " + stage,
+      requiredContext,
+      forbiddenContext: [dependencyMarker],
+      steps:
+        stage === "R1"
+          ? [
+              {
+                tool: "read",
+                input: { path: "AGENTS.md" },
+                required: [sourceMarker],
+                forbidden: [],
+              },
+              {
+                tool: "read",
+                input: { path: ignored },
+                required: ["File not found"],
+                forbidden: [dependencyMarker],
+              },
+            ]
+          : [],
+      finalEvents:
+        stage === "R1" && keys === undefined
+          ? [
+              {
+                tag: "HUMAN_INPUT_REQUESTED",
+                category: "INFORMATION",
+                question: "Confirm the intended export.",
+              },
+            ]
+          : proposal,
+      continuations:
+        stage === "R1" && keys === undefined
+          ? [
+              {
+                prompt: "Human input: Confirm export value 2.",
+                requiredContext,
+                forbiddenContext: [dependencyMarker],
+                steps: [],
+                finalEvents: proposal,
+              },
+            ]
+          : [],
+    };
+    const proposalCase = keys === undefined ? launch(firstTurn) : launchRegistered(firstTurn);
+    const proposing = await begin(work);
+    if ("register" in proposalCase) await proposalCase.register(proposing);
+    assert(proposing.stage === stage, "wrong owning stage");
+    let initialSession: string | null = null;
+    if (stage === "R1" && keys === undefined) {
+      const waiting = await waitRun(work, proposing, "WAITING_FOR_INPUT");
+      initialSession = waiting.providerSessionId;
+      const question = await waitEvent(
+        work,
+        proposing,
+        "HUMAN_INPUT_REQUESTED",
+      );
+      assert(
+        initialSession !== null,
+        "Research did not bind a provider session",
+      );
+      const received = await input(
+        proposing,
+        "Confirm export value 2.",
+        question.id,
+      );
+      assert(
+        received.event.tag === "HUMAN_INPUT_RECEIVED",
+        "human input was not persisted",
+      );
+    }
+    const proposed = await waitEvent(
+      work,
+      proposing,
+      "ARTIFACT_PROPOSAL_CREATED",
+    );
+    const proposalTrace = await settle(proposalCase);
+    const current = await currentRun(work, proposing);
+    assert(
+      current.providerSessionId !== null &&
+        (initialSession === null ||
+          initialSession === current.providerSessionId),
+      "same-context continuation did not retain exact session",
+    );
+    assert(
+      !existsSync(join(target, path)),
+      "proposal mutated canonical document before adoption",
+    );
+    const baseResult = await request(
+      "GET",
+      "/api/run-events/" + proposed.id + "/proposal-target",
+    );
+    assert(
+      baseResult.status === 200 && (await baseResult.text()) === "",
+      "absent proposal target did not prove absence",
+    );
+    const adopted = ArtifactRefSchema.parse(
+      await json("POST", "/api/run-events/" + proposed.id + "/adopt", {}),
+    );
+    assert(
+      adopted.sha256 === hash(markdown) &&
+        readFileSync(join(target, path), "utf8") === markdown,
+      "adopted bytes differ from controlled proposal",
+    );
+    const disposition = await waitEvent(
+      work,
+      proposing,
+      "ARTIFACT_PROPOSAL_DISPOSITIONED",
+    );
+    assert(
+      disposition.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        disposition.event.adoptedArtifactRefId === adopted.id,
+      "wrong adoption lineage",
+    );
+    // Adoption changed project material; the old session must not silently
+    // continue. Close it through the actual stale/precondition reaction.
+    if (stage === "R1" && keys === undefined) {
+      await input(proposing, "Continue after canonical adoption.", null);
+      const failed = await waitRun(work, proposing, "FAILED");
+      assert(
+        failed.terminalClassification === "PRECONDITION_FAILED",
+        "adoption did not invalidate old STAGE session",
+      );
+      assert(
+        (await events(proposing)).some(
+          (event) => event.event.tag === "PRODUCTIVE_INVOCATION_FAILED",
+        ),
+        "stale continuation lacks durable cause",
+      );
+    } else {
+      const cancelled = RunSchema.parse(
+        await json("POST", "/api/runs/" + proposing.id + "/cancel", {}),
+      );
+      assert(
+        cancelled.status === "CANCELLED",
+        "proposal session was not explicitly closed",
+      );
+    }
+    work = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+    const completion = StageCompletionSchema.parse({
+      stage,
+      outcome:
+        stage === "R1"
+          ? "CONFIRMED"
+          : stage === "R3"
+            ? "READY_FOR_SIGNOFF"
+            : "ACCEPTED",
+    });
+    const completionScenario = {
+      prompt: "Order lifecycle stage: " + stage,
+      requiredContext,
+      forbiddenContext: [dependencyMarker],
+      steps: [],
+      completion: { completion, path, sha256: adopted.sha256 },
+      finalEvents: [{ tag: "AGENT_MESSAGE_FINAL", text: "Exact adopted output " + path + " at " + adopted.sha256 + " resolves the selected stage and prior feedback. Each declared task is independent on the committed baseline.", evidence: [] }],
+    };
+    const completeCase = keys === undefined ? launch(completionScenario) : launchRegistered(completionScenario);
+    await wait("terminal stage predecessor drained", async () => !daemon.coordinator.stageTurnTasks.has(proposing.id) &&
+      !daemon.coordinator.activeProviders.has(proposing.id) && !daemon.coordinator.activeProviderDrains.has(proposing.id) ? true : null);
+    const completing = await begin(work, { mode: "INTERACTIVE", expectedTerminalRunId: proposing.id });
+    if ("register" in completeCase) await completeCase.register(completing);
+    const completed = await waitRun(work, completing, "COMPLETED");
+    const completionTrace = await settle(completeCase);
+    const history = await events(completing);
+    assert(
+      completed.providerSessionId !== null &&
+        completed.providerSessionId !== current.providerSessionId,
+      "new Run did not get a new productive session",
+    );
+    assert(
+      history.some(
+        (event) =>
+          event.event.tag === "CONFORMANCE_PASSED" &&
+          event.event.outputArtifactRefIds.includes(adopted.id),
+      ),
+      "actual conformance did not bind adopted output",
+    );
+    assert(
+      history.some(
+        (event) =>
+          event.event.tag === "STAGE_COMPLETED" &&
+          event.event.completion.stage === stage,
+      ),
+      "actual completion absent",
+    );
+    work = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+    const next = {
+      R1: "R2",
+      R2: "DESIGN",
+      DESIGN: "PLAN",
+      PLAN: "R3",
+      R3: "AWAITING_SIGNOFF",
+    }[stage];
+    assert(work.stage === next, "actual lifecycle promotion failed");
+    stageResults.push({
+      stage,
+      next,
+      proposing: current,
+      completed,
+      adopted,
+      proposalTrace,
+      completionTrace,
+      history,
+    });
+  }
+  return { work, stageResults };
+};
 try {
   try {
     const anonymous = await request("GET", "/api/work-items");
@@ -1966,7 +2291,7 @@ try {
     let matchedSelectedConfig: AgentInstructionsConfig | undefined;
     let matchedEffectiveConfig: AgentInstructionsConfig | undefined;
     let matchedConfigurationSha256: string | undefined;
-    if (mode === "--matched-arm-child") {
+    if (matchedExecuting) {
       const current = z.object({
         configuration: AgentInstructionsConfigSchema,
         sha256: Sha256Schema,
@@ -2020,6 +2345,273 @@ try {
         "matched method configuration was not retained exactly");
       matchedEffectiveConfig = readback.configuration;
       matchedConfigurationSha256 = readback.sha256;
+    }
+    if (matchedSeedPhase) {
+      const authored = [];
+      for (const keys of [["a1", "a2"], ["b1", "b2"]] as const) {
+        const item = await create("Matched independent " + keys[0][0]!.toUpperCase(), ["shell", ...keys]);
+        const result = await authorStages(item, keys);
+        const documentation = WorkItemDocumentationGitStatusSchema.parse(
+          await json("GET", workPath(item.id) + "/documentation-git-status"));
+        assert(documentation.blockers.length === 0, "matched documentation Git admission blocked");
+        await json("POST", workPath(item.id) + "/documentation-commit", {
+          expectedHeadCommit: documentation.headCommit,
+          expectedPaths: documentation.paths.map(path => ({ repositoryPath: path.repositoryPath, sha256: path.workingTreeSha256 })),
+        });
+        authored.push({ work: result.work, keys });
+      }
+      const baseline = await resolveHeadCommit(target);
+      const items = await Promise.all(authored.map(async ({ work, keys }) => ({
+        work: WorkItemSchema.parse(await json("GET", workPath(work.id))),
+        signoff: SignoffPackageSchema.parse(await json("GET", workPath(work.id) + "/signoff-package")),
+        history: await runs(work), keys,
+      })));
+      const seed = matchedSeedSchema.parse({ baseline, setupExit, items });
+      assert(seed.items.every(item => item.work.stage === "AWAITING_SIGNOFF" &&
+        item.signoff.baselineCommit === baseline &&
+        item.history.every(run => run.endedAt !== null)),
+        "matched seed lacks terminal pre-signoff conformance");
+      assert(daemon.coordinator.executionDrives.size === 0 && daemon.coordinator.activeProviders.size === 0 &&
+        daemon.coordinator.activeProviderDrains.size === 0 && daemon.coordinator.stageTurnTasks.size === 0 &&
+        children.size === 0, "matched seed still owns an active effect");
+      writeFileSync(join(root, "seed.json"), JSON.stringify(seed), { flag: "wx" });
+      throw new CaseScopeComplete({ matchedSeed: seed });
+    }
+    if (matchedExecuting) {
+      assert(restoredSeed !== null && matchedSelectedConfig !== undefined && matchedEffectiveConfig !== undefined &&
+        matchedConfigurationSha256 !== undefined && matchedArmId !== undefined && caseId !== undefined,
+        "matched execution input absent");
+      const seed = restoredSeed;
+      const selectedConfig = matchedSelectedConfig;
+      const effectiveConfig = matchedEffectiveConfig;
+      const configurationSha256 = matchedConfigurationSha256;
+      const readEvidence = async (run: Run, ref: { relativePath: string; sha256: string }) => {
+        const response = await request("GET", "/api/runs/" + run.id + "/evidence?path=" + encodeURIComponent(ref.relativePath));
+        assert(response.ok, "matched evidence read failed: " + ref.relativePath);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        assert("sha256:" + createHash("sha256").update(bytes).digest("hex") === ref.sha256,
+          "matched evidence hash differs: " + ref.relativePath);
+        return bytes;
+      };
+      const readJson = async (run: Run, ref: { relativePath: string; sha256: string }) =>
+        JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readEvidence(run, ref))) as unknown;
+      for (const item of seed.items) {
+        const current = WorkItemSchema.parse(await json("GET", workPath(item.work.id)));
+        const signoff = SignoffPackageSchema.parse(await json("GET", workPath(item.work.id) + "/signoff-package"));
+        assert(canonicalJson(current) === canonicalJson(item.work) &&
+          canonicalJson(signoff) === canonicalJson(item.signoff) &&
+          canonicalJson(await runs(current)) === canonicalJson(item.history) &&
+          ApprovalSchema.array().parse(await json("GET", workPath(current.id) + "/approvals")).length === 0,
+          "restored pre-signoff authority or history differs");
+      }
+      assert(daemon.coordinator.activeProviders.size === 0 && daemon.coordinator.executionDrives.size === 0,
+        "restored seed has active execution");
+      const signed: { work: WorkItem; approval: Approval; tasks: readonly ExecutionTask[]; closure: readonly ArtifactRef[] }[] = [];
+      for (const item of seed.items) {
+        const approval = ApprovalSchema.parse(await json("POST", workPath(item.work.id) + "/signoff", {
+          expectedPackageHash: item.signoff.packageHash, approvedBy: "certification operator",
+        }));
+        const tasks = ExecutionTaskSchema.array().parse(await json("GET", workPath(item.work.id) + "/tasks"));
+        const closure = ArtifactRefSchema.array().parse(await json("GET", workPath(item.work.id) + "/approvals/" + approval.id + "/artifacts"));
+        assert(approval.baselineCommit === seed.baseline && approval.packageHash === item.signoff.packageHash &&
+          tasks.length === 2 && item.keys.every(key => tasks.some(task => task.scope.length === 1 &&
+            task.scope[0] === taskPath(key) && canonicalJson(task.changeSurface) === canonicalJson([taskPath(key)]) &&
+            task.dependsOn.length === 0 && task.acceptanceRefs.includes(taskRef(key)) &&
+            task.gateIds.includes("test-" + key))) &&
+          item.keys.every(key => closure.some(artifact => artifact.repositoryPath === taskDoc(key) && artifact.role === "GOVERNANCE")),
+          "signed matched workload differs from seed");
+        signed.push({ work: item.work, approval, tasks, closure });
+      }
+      const expectedCapacity = qualificationArmsForCase(caseId).find(arm => arm.id === matchedArmId)?.variant === "S4" ? 4 : 1;
+      const observationsByRun = new Map<string, { drive: ReturnType<typeof launchRegistered>; registration: z.infer<typeof driveRegistrationSchema>; readback: z.infer<typeof driveSessionReadbackSchema>; admitted: OpenCodeModelRef }>();
+      const actualRuns = async () => (await Promise.all(signed.map(async owner =>
+        (await runs(owner.work)).filter(run => run.executionTaskId !== null).map(run => ({ owner, run }))))).flat();
+      const registerRun = async ({ owner, run }: Awaited<ReturnType<typeof actualRuns>>[number], hold: boolean) => {
+        const task = owner.tasks.find(value => value.id === run.executionTaskId);
+        assert(task !== undefined && (run.role === "BUILDER" || run.role === "REVIEWER"),
+          "unexpected matched execution owner/role");
+        const path = task.scope[0]!;
+        const steps = run.role === "BUILDER" ? [
+          { tool: "read", input: { path }, required: ["export const value = 1;"], forbidden: [] },
+          { tool: "edit", input: { path, oldString: "export const value = 1;", newString: "export const value = 2;" }, required: ["Edited"], forbidden: [] },
+        ] : [
+          { tool: "read", input: { path }, required: ["export const value = 2;"], forbidden: [] },
+        ];
+        const drive = launchRegistered({
+          role: run.role, task, prompt: "Order execution role: " + run.role,
+          requiredContext: [productMarker], forbiddenContext: [dependencyMarker], steps,
+          finalEvents: run.role === "BUILDER" ?
+            [{ tag: "AGENT_MESSAGE_FINAL", text: "Exact isolated source correction complete.", evidence: [] }] :
+            [{ tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, evidence: [] }],
+        });
+        const proof = await drive.register(run, owner.approval.id, hold);
+        observationsByRun.set(run.id, { drive, ...proof });
+        return { run, drive, ...proof };
+      };
+      const tick = await request("POST", "/api/tick", {}, { Authorization: "Bearer " + token });
+      assert(tick.ok || tick.status === 409, "matched execution admission failed: " + await tick.text());
+      const first = await wait("matched initial admitted builders", async () => {
+        const active = (await actualRuns()).filter(row => row.run.status === "RUNNING");
+        assert(active.length <= expectedCapacity && active.every(row => row.run.role === "BUILDER"),
+          "initial execution capacity or role differs");
+        return active.length === expectedCapacity ? active : null;
+      }, 150_000);
+      const held = await Promise.all(first.map(row => registerRun(row, true)));
+      const barrier = held.map(row => ({ registration: row.registration, readback: row.readback,
+        observed: driveHeldRequestSchema.parse(JSON.parse(readFileSync(join(row.drive.dir, "request-held.json"), "utf8"))) }));
+      assert(new Set(held.map(row => row.readback.sessionId)).size === expectedCapacity &&
+        new Set(held.map(row => row.readback.workspacePath)).size === expectedCapacity &&
+        daemon.coordinator.executionDrives.size === expectedCapacity &&
+        (await actualRuns()).filter(row => row.run.status === "RUNNING").length === expectedCapacity,
+        "matched live request barrier did not prove distinct in-flight task owners");
+      for (const row of held) row.drive.release();
+      await Promise.all(held.map(row => settle(row.drive)));
+      await wait("matched task execution and Acceptance readiness", async () => {
+        const rows = await actualRuns();
+        assert(rows.every(row => !["FAILED", "BLOCKED", "CANCELLED"].includes(row.run.status)),
+          "matched execution failed: " + JSON.stringify(rows.map(row => row.run)));
+        const pending = rows.filter(row => row.run.status === "RUNNING" && !observationsByRun.has(row.run.id));
+        if (pending.length > 0) {
+          const registered = await Promise.all(pending.map(row => registerRun(row, false)));
+          await Promise.all(registered.map(row => settle(row.drive)));
+        }
+        const current = await Promise.all(signed.map(owner => json("GET", workPath(owner.work.id)).then(value => WorkItemSchema.parse(value))));
+        return current.every(work => work.stage === "AWAITING_ACCEPTANCE") &&
+          daemon.coordinator.executionDrives.size === 0 ? true : null;
+      }, 480_000);
+      const historyRows = await actualRuns();
+      const executionIntervals = historyRows.map(({ run }) => executionIntervalSchema.parse({
+        runId: run.id, workItemId: run.workItemId, taskId: run.executionTaskId,
+        providerSessionId: run.providerSessionId, startedAt: run.startedAt, endedAt: run.endedAt,
+      }));
+      const inFlightTasks = requireMatchedCapacityWorkload(executionIntervals);
+      assert(inFlightTasks === expectedCapacity && observationsByRun.size === historyRows.length,
+        "matched settled workload or observed overlap differs");
+      const taskProofs = [];
+      for (const owner of signed) {
+        const qaBase = workPath(owner.work.id) + "/approvals/" + owner.approval.id;
+        const history = CandidateReviewEventSchema.array().parse(await json("GET", qaBase + "/qa-events"));
+        const opened = history.find(event => event.event.tag === "OPENED");
+        assert(opened?.event.tag === "OPENED", "matched acceptance membership was not opened");
+        for (const task of owner.tasks) {
+          const key = taskKeys.find(key => task.scope[0] === taskPath(key));
+          assert(key !== undefined, "foreign matched task scope");
+          const taskRuns = historyRows.filter(row => row.run.executionTaskId === task.id).map(row => row.run);
+          assert(taskRuns.length === 2 && taskRuns.every(run => run.status === "COMPLETED"),
+            "matched task must have a completed Builder and independent Reviewer");
+          const builder = taskRuns.find(run => run.role === "BUILDER");
+          const reviewer = taskRuns.find(run => run.role === "REVIEWER");
+          assert(builder !== undefined && reviewer !== undefined, "matched task roles absent");
+          const builderEvents = await events(builder), reviewerEvents = await events(reviewer);
+          const patchEvent = builderEvents.find(event => event.event.tag === "CANDIDATE_STATE_RECORDED");
+          const member = reviewerEvents.find(event => event.event.tag === "CANDIDATE_RECORDED");
+          assert(patchEvent?.event.tag === "CANDIDATE_STATE_RECORDED" && member?.event.tag === "CANDIDATE_RECORDED" &&
+            reviewer.triggerEventId === patchEvent.id &&
+            canonicalJson(patchEvent.event.changedPaths) === canonicalJson([taskPath(key)]),
+            "matched candidate/Reviewer lineage or patch scope differs");
+          await readEvidence(builder, patchEvent.event.patch);
+          const validations = member.event.validationEventIds.map(id =>
+            reviewerEvents.find(event => event.id === id)?.event);
+          assert(canonicalJson(validations.map(event => event?.tag === "VALIDATION_PASSED" ? event.stage : null)) ===
+            canonicalJson(["V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7"]),
+            "matched independent validation evidence incomplete");
+          for (const gate of [...task.gateIds, "architecture"]) assert(reviewerEvents.some(event =>
+            event.event.tag === "GATE_PASSED" && event.event.gateId === gate), "matched required gate missing: " + gate);
+          const copy = z.string().parse(await json("POST", qaBase + "/qa/prepare-test-copy", {
+            expectedCandidateHash: opened.event.candidateHash,
+            expectedReviewSequence: opened.sequence, taskId: task.id, candidateEventId: member.id,
+          }));
+          assert(copy !== target && taskKeys.every(other =>
+            readFileSync(join(copy, taskPath(other)), "utf8") === "export const value = " + (key === other ? 2 : 1) + ";\n" &&
+            readFileSync(join(target, taskPath(other)), "utf8") === "export const value = 1;\n"),
+            "matched isolated candidate replay differs or canonical baseline mutated");
+          const evidenceOf = (rows: readonly RunEvent[]) => rows.flatMap(event =>
+            event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" ? event.event.evidence : []);
+          const rootBinding = evidenceOf(builderEvents).find(ref => ref.relativePath === "instructions/binding.json");
+          assert(rootBinding !== undefined, "matched Builder has no retained instruction binding");
+          const binding = InstructionBindingSchema.parse(await readJson(builder, rootBinding));
+          assert(binding.runId === builder.id && binding.workItemId === owner.work.id &&
+            binding.executionTaskId === task.id && binding.approvalId === owner.approval.id &&
+            binding.configurationSha256 === configurationSha256, "matched instruction binding custody differs");
+          const roleProofs = [];
+          for (const [run, runEvents] of [[builder, builderEvents], [reviewer, reviewerEvents]] as const) {
+            const evidence = evidenceOf(runEvents);
+            const preparedRequest = evidence.find(ref => ref.relativePath.endsWith("/prepared.json"));
+            const submittedRequest = evidence.find(ref => ref.relativePath.endsWith("/submitted.json"));
+            assert(preparedRequest !== undefined && submittedRequest !== undefined, "matched provider evidence absent");
+            const prepared = ProviderPreparedRequestSchema.parse(await readJson(run, preparedRequest));
+            const submitted = ProviderSubmissionSchema.parse(await readJson(run, submittedRequest));
+            assert(prepared.version === 2 && prepared.kind === "PRODUCTIVE" && prepared.runId === run.id &&
+              prepared.rootRunId === builder.id && prepared.bindingSha256 === rootBinding.sha256 &&
+              prepared.providerSessionId === run.providerSessionId && submitted.runId === run.id &&
+              submitted.promptId === prepared.promptId && submitted.status === "CONFIRMED" &&
+              submitted.preparedSha256 === preparedRequest.sha256,
+              "matched prepared/submitted/binding lineage differs");
+            const received = observationsByRun.get(run.id);
+            assert(received !== undefined && received.readback.sessionId === run.providerSessionId &&
+              canonicalJson(received.admitted) === canonicalJson(prepared.admittedModel), "matched independent session readback differs");
+            const trace = readFileSync(join(received.drive.dir, "request-observations.jsonl"), "utf8").trim().split("\n").filter(Boolean)
+              .map(line => JSON.parse(line) as Record<string, unknown>);
+            const registered = trace.filter(row => row.kind === "registration");
+            const correlated = trace.filter(row => row.kind === "session-correlation");
+            assert(registered.length === 1 && canonicalJson(registered[0]!.registration) === canonicalJson(received.registration) &&
+              correlated.length === 1 && correlated[0]!.sessionId === received.readback.sessionId &&
+              canonicalJson(correlated[0]!.lineage) === canonicalJson(received.readback.lineage) &&
+              trace.filter(row => row.kind === "settlement").length === 1, "controller registration/settlement lineage differs");
+            const controllerObserved = selectDrivePromptObservation(trace, prepared.request.sha256, prepared.admittedModel);
+            const requestText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readEvidence(run, prepared.request));
+            const method = binding.methods.find(value => value.stage === "EXECUTION" && value.role === run.role && !value.qa);
+            assert(method !== undefined && requestText.includes(renderInstructionMethod(method).trimEnd()), "retained method bytes not consumed");
+            const resolveMethod = (configuration: AgentInstructionsConfig) => resolveInstructionMethod({
+              config: configuration, kind: method.kind, stage: method.stage, role: method.role, qa: method.qa,
+              projectId: project, concernIds: task.concernIds, configuredDefault: prepared.admittedModel,
+              sha256Text: value => Sha256Schema.parse(hash(value)),
+            });
+            assert(canonicalJson(method) === canonicalJson(resolveMethod(effectiveConfig)), "retained method differs from Settings");
+            const selected = resolveMethod(selectedConfig);
+            const identity = (skill: { id: string; sha256: string }) => skill.id + ":" + skill.sha256;
+            const applicable = new Set(selected.skills.map(identity));
+            const actual = method.skills.map(identity);
+            const selectedMethodRefs = actual.filter(value => applicable.has(value));
+            const extraMethodRefs = actual.filter(value => !applicable.has(value));
+            if (caseId === "PV-METHODS") assert(selectedMethodRefs.length === applicable.size,
+              "matched broad method lost applicable material");
+            const projectAuthority = owner.closure.filter(artifact => artifact.role === "GOVERNANCE" && artifact.orderSource === undefined)
+              .map(artifact => {
+                const bytes = Bun.spawnSync(["git", "show", owner.approval.baselineCommit + ":" + artifact.repositoryPath], { cwd: target });
+                assert(bytes.exitCode === 0 && "sha256:" + createHash("sha256").update(bytes.stdout).digest("hex") === artifact.sha256,
+                  "signed project authority bytes differ");
+                const header = "--- " + artifact.repositoryPath + " [" + artifact.role + "/" + (artifact.authorityLayer ?? "none") + "] ---\n";
+                const first = requestText.indexOf(header);
+                const included = first !== -1;
+                assert(!included || (first === requestText.lastIndexOf(header) && requestText.startsWith(header +
+                  new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.stdout), first)),
+                  "ambiguous or altered rendered project authority");
+                return { artifact, included };
+              });
+            assert(projectAuthority.some(row => row.artifact.repositoryPath === taskDoc(key) && row.included) &&
+              projectAuthority.some(row => row.artifact.repositoryPath === "docs/product.md" && row.included) &&
+              owner.tasks.filter(other => other.id !== task.id).every(other => {
+                const sibling = taskKeys.find(key => other.scope[0] === taskPath(key));
+                return sibling !== undefined && projectAuthority.some(row => row.artifact.repositoryPath === taskDoc(sibling) &&
+                  row.included === (matchedArmId === "A1"));
+              }), "matched own/sibling project authority selection differs");
+            roleProofs.push({ run, events: runEvents, preparedRequest, submittedRequest, request: prepared.request,
+              controllerObserved, registration: received.registration, readback: received.readback,
+              model: prepared.admittedModel, method: hash(renderInstructionMethod(method)),
+              projectAuthority, selectedMethodRefs, extraMethodRefs });
+          }
+          taskProofs.push({ key, task, approval: owner.approval, closure: owner.closure, roles: roleProofs,
+            acceptance: { history, opened, member }, patch: { sha256: patchEvent.event.patch.sha256, changedPaths: patchEvent.event.changedPaths } });
+        }
+      }
+      assert(children.size === 0 && daemon.coordinator.activeProviders.size === 0 &&
+        daemon.coordinator.activeProviderDrains.size === 0 && daemon.coordinator.executionDrives.size === 0 &&
+        await resolveHeadCommit(target) === seed.baseline, "matched arm did not settle cleanly");
+      throw new CaseScopeComplete({ matchedArm: {
+        id: matchedArmId, candidate, readiness, setupExit, ignoredStillExists: existsSync(join(target, ignored)),
+        seed, configurationSha256, tasks: taskProofs, barrier, executionIntervals, inFlightTasks,
+      } });
     }
     // F06 (D06): each identity owns one bounded, case-local Settings/Run/provider
     // journey. The producer reads the exact packaged daemon's persisted evidence;
@@ -2266,7 +2858,6 @@ try {
         ) => {
           const item = await create(title),
             drive = launchRegistered(scenario);
-          drive.start();
           const run = await begin(item);
           await drive.register(run, null);
           const waiting = await waitRun(item, run, "WAITING_FOR_INPUT");
@@ -2279,7 +2870,6 @@ try {
           expectedModel: OpenCodeModelRef,
         ) => {
           const drive = launchRegistered(waitingScenario(expectedModel));
-          drive.start();
           const run = await begin(item, {
             mode: "INTERACTIVE",
             continueFromRunId: predecessor.id,
@@ -2346,7 +2936,6 @@ try {
           ]);
           const rootItem = await create("F06 retained root"),
             rootDrive = launchRegistered(rootScenario);
-          rootDrive.start();
           const rootStarted = await begin(rootItem);
           await rootDrive.register(rootStarted, null);
           const rootWaiting = await waitRun(
@@ -2960,8 +3549,6 @@ try {
           );
           const changeDrive = launchRegistered(waitingScenario(alternateModel));
           const defectDrive = launchRegistered(waitingScenario(defaultModel));
-          changeDrive.start();
-          defectDrive.start();
           const [changeRun, defectRun] = await Promise.all([
             begin(change),
             begin(defect),
@@ -2977,20 +3564,10 @@ try {
           await Promise.all([settle(changeDrive), settle(defectDrive)]);
           const changeBinding = await bindingFor(changeWaiting),
             defectBinding = await bindingFor(defectWaiting);
-          const changeRequests = readFileSync(
-            join(changeDrive.dir, "request-observations.jsonl"),
-            "utf8",
-          )
-            .trim()
-            .split("\n")
-            .filter(Boolean);
-          const defectRequests = readFileSync(
-            join(defectDrive.dir, "request-observations.jsonl"),
-            "utf8",
-          )
-            .trim()
-            .split("\n")
-            .filter(Boolean);
+          const changeRequests = readFileSync(join(changeDrive.dir, "request-observations.jsonl"), "utf8")
+            .trim().split("\n").filter(line => JSON.parse(line).kind === "request");
+          const defectRequests = readFileSync(join(defectDrive.dir, "request-observations.jsonl"), "utf8")
+            .trim().split("\n").filter(line => JSON.parse(line).kind === "request");
           assert(
             changeRequests.length === 1 && defectRequests.length === 1,
             "F06 concurrent prompt observation count differs",
@@ -5150,243 +5727,9 @@ CREATE TABLE candidateReviewEvents (
         ignoredStillExists: existsSync(join(target, ignored)),
         providerFailures,
       });
-      const stageResults = [];
-      for (const stage of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) {
-        const path = sources.workItemDocumentPath(
-          "docs/order/work-items",
-          work.id,
-          stage,
-        );
-        const markdown = stageMarkdown(stage);
-        const layer =
-          stage === "R1"
-            ? "P1"
-            : stage === "R2"
-              ? "P3"
-              : stage === "DESIGN"
-                ? "P6"
-                : "P7";
-        const proposal = [
-          {
-            tag: "AGENT_MESSAGE_FINAL",
-            text: "Review the exact proposed " + stage + " artifact",
-            evidence: [],
-          },
-          {
-            tag: "ARTIFACT_PROPOSAL_CREATED",
-            targetPath: path,
-            baseSha256: null,
-            role: stage,
-            authorityLayer: layer,
-            unifiedDiff: patchFor(path, markdown),
-            rationale: "Exact stage fixture",
-          },
-        ];
-        const requiredContext = [
-          "Order authority (read-only):",
-          "GW-DOC-LIFECYCLE-CONTEXT-V2",
-          sourceMarker,
-          productMarker,
-        ];
-        const firstTurn = {
-          prompt: "Order lifecycle stage: " + stage,
-          requiredContext,
-          forbiddenContext: [dependencyMarker],
-          steps:
-            stage === "R1"
-              ? [
-                  {
-                    tool: "read",
-                    input: { path: "AGENTS.md" },
-                    required: [sourceMarker],
-                    forbidden: [],
-                  },
-                  {
-                    tool: "read",
-                    input: { path: ignored },
-                    required: ["File not found"],
-                    forbidden: [dependencyMarker],
-                  },
-                ]
-              : [],
-          finalEvents:
-            stage === "R1"
-              ? [
-                  {
-                    tag: "HUMAN_INPUT_REQUESTED",
-                    category: "INFORMATION",
-                    question: "Confirm the intended export.",
-                  },
-                ]
-              : proposal,
-          continuations:
-            stage === "R1"
-              ? [
-                  {
-                    prompt: "Human input: Confirm export value 2.",
-                    requiredContext,
-                    forbiddenContext: [dependencyMarker],
-                    steps: [],
-                    finalEvents: proposal,
-                  },
-                ]
-              : [],
-        };
-        const proposalCase = launch(firstTurn);
-        const proposing = await begin(work);
-        assert(proposing.stage === stage, "wrong owning stage");
-        let initialSession: string | null = null;
-        if (stage === "R1") {
-          const waiting = await waitRun(work, proposing, "WAITING_FOR_INPUT");
-          initialSession = waiting.providerSessionId;
-          const question = await waitEvent(
-            work,
-            proposing,
-            "HUMAN_INPUT_REQUESTED",
-          );
-          assert(
-            initialSession !== null,
-            "Research did not bind a provider session",
-          );
-          const received = await input(
-            proposing,
-            "Confirm export value 2.",
-            question.id,
-          );
-          assert(
-            received.event.tag === "HUMAN_INPUT_RECEIVED",
-            "human input was not persisted",
-          );
-        }
-        const proposed = await waitEvent(
-          work,
-          proposing,
-          "ARTIFACT_PROPOSAL_CREATED",
-        );
-        const proposalTrace = await settle(proposalCase);
-        const current = await currentRun(work, proposing);
-        assert(
-          current.providerSessionId !== null &&
-            (initialSession === null ||
-              initialSession === current.providerSessionId),
-          "same-context continuation did not retain exact session",
-        );
-        assert(
-          !existsSync(join(target, path)),
-          "proposal mutated canonical document before adoption",
-        );
-        const baseResult = await request(
-          "GET",
-          "/api/run-events/" + proposed.id + "/proposal-target",
-        );
-        assert(
-          baseResult.status === 200 && (await baseResult.text()) === "",
-          "absent proposal target did not prove absence",
-        );
-        const adopted = ArtifactRefSchema.parse(
-          await json("POST", "/api/run-events/" + proposed.id + "/adopt", {}),
-        );
-        assert(
-          adopted.sha256 === hash(markdown) &&
-            readFileSync(join(target, path), "utf8") === markdown,
-          "adopted bytes differ from controlled proposal",
-        );
-        const disposition = await waitEvent(
-          work,
-          proposing,
-          "ARTIFACT_PROPOSAL_DISPOSITIONED",
-        );
-        assert(
-          disposition.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-            disposition.event.adoptedArtifactRefId === adopted.id,
-          "wrong adoption lineage",
-        );
-        // Adoption changed project material; the old session must not silently
-        // continue. Close it through the actual stale/precondition reaction.
-        if (stage === "R1") {
-          await input(proposing, "Continue after canonical adoption.", null);
-          const failed = await waitRun(work, proposing, "FAILED");
-          assert(
-            failed.terminalClassification === "PRECONDITION_FAILED",
-            "adoption did not invalidate old STAGE session",
-          );
-          assert(
-            (await events(proposing)).some(
-              (event) => event.event.tag === "PRODUCTIVE_INVOCATION_FAILED",
-            ),
-            "stale continuation lacks durable cause",
-          );
-        } else {
-          const cancelled = RunSchema.parse(
-            await json("POST", "/api/runs/" + proposing.id + "/cancel", {}),
-          );
-          assert(
-            cancelled.status === "CANCELLED",
-            "proposal session was not explicitly closed",
-          );
-        }
-        work = WorkItemSchema.parse(await json("GET", workPath(work.id)));
-        const completion = StageCompletionSchema.parse({
-          stage,
-          outcome:
-            stage === "R1"
-              ? "CONFIRMED"
-              : stage === "R3"
-                ? "READY_FOR_SIGNOFF"
-                : "ACCEPTED",
-        });
-        const completeCase = launch({
-          prompt: "Order lifecycle stage: " + stage,
-          requiredContext,
-          forbiddenContext: [dependencyMarker],
-          steps: [],
-          completion: { completion, path, sha256: adopted.sha256 },
-        });
-        const completing = await begin(work);
-        const completed = await waitRun(work, completing, "COMPLETED");
-        const completionTrace = await settle(completeCase);
-        const history = await events(completing);
-        assert(
-          completed.providerSessionId !== null &&
-            completed.providerSessionId !== current.providerSessionId,
-          "new Run did not get a new productive session",
-        );
-        assert(
-          history.some(
-            (event) =>
-              event.event.tag === "CONFORMANCE_PASSED" &&
-              event.event.outputArtifactRefIds.includes(adopted.id),
-          ),
-          "actual conformance did not bind adopted output",
-        );
-        assert(
-          history.some(
-            (event) =>
-              event.event.tag === "STAGE_COMPLETED" &&
-              event.event.completion.stage === stage,
-          ),
-          "actual completion absent",
-        );
-        work = WorkItemSchema.parse(await json("GET", workPath(work.id)));
-        const next = {
-          R1: "R2",
-          R2: "DESIGN",
-          DESIGN: "PLAN",
-          PLAN: "R3",
-          R3: "AWAITING_SIGNOFF",
-        }[stage];
-        assert(work.stage === next, "actual lifecycle promotion failed");
-        stageResults.push({
-          stage,
-          next,
-          proposing: current,
-          completed,
-          adopted,
-          proposalTrace,
-          completionTrace,
-          history,
-        });
-      }
+      const authored = await authorStages(work);
+      work = authored.work;
+      const stageResults = authored.stageResults;
       stopAt("stage", {
         candidate,
         readiness,
@@ -5664,8 +6007,7 @@ CREATE TABLE candidateReviewEvents (
       let executionEvidence: Record<string, unknown> | undefined;
       if (
         caseScope === "full" ||
-        caseScope === "execution" ||
-        mode === "--matched-arm-child"
+        caseScope === "execution"
       ) {
         writeFileSync(join(harness, "case-queue"), "");
         const edit = (from: number, to: number) => ({
@@ -6111,219 +6453,6 @@ CREATE TABLE candidateReviewEvents (
           staleQaObservation,
           staleSubmit,
         } = executionEvidence);
-      }
-      if (caseScope === "matched-control") {
-        if (mode !== "--matched-arm-child" || matchedArmId === undefined)
-          throw new Error("matched evidence must come from an isolated arm child");
-        if (
-          executionEvidence === undefined ||
-          allExecutionHistory === undefined ||
-          task === undefined ||
-          approval === undefined ||
-          accepted === undefined
-        )
-          throw new Error(
-            "matched control requires the completed productive task and acceptance lineage",
-          );
-        const historyRows = (
-          allExecutionHistory as readonly {
-            run: Run;
-            events: readonly RunEvent[];
-          }[]
-        ).filter((row) => row.run.providerSessionId !== null);
-        if (historyRows.length === 0)
-          throw new Error("matched arm lacks an admitted productive provider Run");
-        const readEvidenceBytes = async (
-          run: Run,
-          ref: { relativePath: string; sha256: string },
-        ) => {
-          const response = await request(
-            "GET",
-            "/api/runs/" +
-              run.id +
-              "/evidence?path=" +
-              encodeURIComponent(ref.relativePath),
-          );
-          if (!response.ok)
-            throw new Error(
-              "matched evidence read failed: " + ref.relativePath,
-            );
-          const bytes = new Uint8Array(await response.arrayBuffer());
-          assert(
-            "sha256:" + createHash("sha256").update(bytes).digest("hex") ===
-              ref.sha256,
-            "matched evidence hash mismatch: " + ref.relativePath,
-          );
-          return bytes;
-        };
-        const readEvidenceRef = async (
-          run: Run,
-          ref: { relativePath: string; sha256: string },
-        ) =>
-          JSON.parse(
-            new TextDecoder().decode(await readEvidenceBytes(run, ref)),
-          ) as Record<string, unknown>;
-        const armFor = async (row: {
-          run: Run;
-          events: readonly RunEvent[];
-        }) => {
-          const evidence = row.events.flatMap((event) =>
-            event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
-              ? event.event.evidence
-              : [],
-          );
-          const preparedRef = evidence.find((ref) =>
-            ref.relativePath.endsWith("/prepared.json"),
-          );
-          const submittedRef = evidence.find((ref) =>
-            ref.relativePath.endsWith("/submitted.json"),
-          );
-          const bindingRef = evidence.find(
-            (ref) => ref.relativePath === "instructions/binding.json",
-          );
-          if (
-            preparedRef === undefined ||
-            submittedRef === undefined ||
-            bindingRef === undefined
-          )
-            throw new Error(
-              "matched Run lacks persisted provider/binding evidence",
-            );
-          const prepared = ProviderPreparedRequestSchema.parse(await readEvidenceRef(row.run, preparedRef));
-          const submitted = ProviderSubmissionSchema.parse(await readEvidenceRef(row.run, submittedRef));
-          const binding = InstructionBindingSchema.parse(await readEvidenceRef(row.run, bindingRef));
-          assert(prepared.version === 2 && prepared.kind === "PRODUCTIVE" &&
-            prepared.runId === row.run.id && prepared.rootRunId === binding.runId &&
-            prepared.bindingSha256 === bindingRef.sha256 &&
-            prepared.providerSessionId === row.run.providerSessionId &&
-            binding.workItemId === row.run.workItemId && binding.executionTaskId === task.id &&
-            binding.approvalId === approval.id &&
-            binding.configurationSha256 === matchedConfigurationSha256 &&
-            submitted.runId === row.run.id && submitted.promptId === prepared.promptId &&
-            submitted.status === "CONFIRMED" && submitted.preparedSha256 === preparedRef.sha256,
-            "matched prepared/submitted/binding lineage does not agree");
-          const model = prepared.admittedModel;
-          const providerSessionId = prepared.providerSessionId;
-          const request = prepared.request;
-          const requestBytes = await readEvidenceBytes(row.run, request);
-          const requestText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(requestBytes);
-          const driveRows = readdirSync(harness).flatMap(name => {
-            if (!name.startsWith("case-")) return [];
-            const path = join(harness, name, "request-observations.jsonl");
-            return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n")
-              .filter(Boolean).map(line => JSON.parse(line) as unknown) : [];
-          });
-          const controllerObserved = selectDrivePromptObservation(driveRows, request.sha256, model);
-          const method = binding.methods.find(value => value.stage === "EXECUTION" &&
-            value.role === row.run.role && !value.qa);
-          assert(method !== undefined && matchedSelectedConfig !== undefined &&
-            matchedEffectiveConfig !== undefined,
-            "matched Run has no exact applicable retained method");
-          assert(requestText.includes(renderInstructionMethod(method).trimEnd()),
-            "matched request did not consume the retained method bytes");
-          const signedTask = ExecutionTaskSchema.parse(task);
-          const resolveMethod = (configuration: AgentInstructionsConfig) => resolveInstructionMethod({
-            config: configuration, kind: method.kind, stage: method.stage, role: method.role,
-            qa: method.qa, projectId: project, concernIds: signedTask.concernIds,
-            configuredDefault: model, sha256Text: value => Sha256Schema.parse(hash(value)),
-          });
-          assert(canonicalJson(method) === canonicalJson(resolveMethod(matchedEffectiveConfig)),
-            "retained method differs from the exact Settings configuration");
-          const selectedMethod = resolveMethod(matchedSelectedConfig);
-          const methodIdentity = (skill: { id: string; sha256: string }) => skill.id + ":" + skill.sha256;
-          const applicable = new Set(selectedMethod.skills.map(methodIdentity));
-          const actual = method.skills.map(methodIdentity);
-          const selectedMethodRefs = actual.filter(identity => applicable.has(identity));
-          const extraMethodRefs = actual.filter(identity => !applicable.has(identity));
-          if (caseId === "PV-METHODS") {
-            assert(selectedMethodRefs.length === applicable.size &&
-              selectedMethodRefs.every(identity => applicable.has(identity)),
-              "matched method control lost applicable method material");
-          }
-          // Bind the project authority observation to signed member bytes.
-          const projectMembers = closure.filter(artifact =>
-            artifact.role === "GOVERNANCE" && artifact.orderSource === undefined);
-          const projectAuthority = projectMembers.map(artifact => {
-            const result = Bun.spawnSync(["git", "show",
-              (artifact.gitCommit ?? approval.baselineCommit) + ":" + artifact.repositoryPath], { cwd: target });
-            assert(result.exitCode === 0, "signed project authority is unavailable");
-            const bytes = result.stdout;
-            assert("sha256:" + createHash("sha256").update(bytes).digest("hex") === artifact.sha256,
-              "signed project authority bytes differ");
-            const header = "--- " + artifact.repositoryPath + " [" + artifact.role + "/" +
-              (artifact.authorityLayer ?? "none") + "] ---\n";
-            const rendered = header + new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-            const first = requestText.indexOf(header);
-            const included = first !== -1;
-            assert(!included || (first === requestText.lastIndexOf(header) &&
-              requestText.startsWith(rendered, first)), "ambiguous or altered rendered project authority");
-            return { artifact, included };
-          });
-          const patchEvent = row.events.find(
-            (event) => event.event.tag === "CANDIDATE_STATE_RECORDED",
-          );
-          const patch =
-            patchEvent?.event.tag === "CANDIDATE_STATE_RECORDED"
-              ? {
-                  ref: patchEvent.event.patch,
-                  changedPaths: patchEvent.event.changedPaths,
-                }
-              : null;
-          if (patch === null)
-            throw new Error("matched Run lacks candidate patch evidence");
-          const executionIntervals = historyRows.map(({ run }) => executionIntervalSchema.parse({
-            runId: run.id, workItemId: run.workItemId, taskId: run.executionTaskId,
-            providerSessionId: run.providerSessionId, startedAt: run.startedAt, endedAt: run.endedAt,
-          }));
-          const inFlightTasks = caseId === "PV-CAPACITY"
-            ? requireMatchedCapacityWorkload(executionIntervals)
-            : peakObservedExecutionTasks(executionIntervals);
-          const terminal = [
-            "COMPLETED",
-            "FAILED",
-            "BLOCKED",
-            "CANCELLED",
-          ].includes(row.run.status);
-          assert(terminal, "matched arm Run was not observed settled");
-          return {
-            id: matchedArmId,
-            candidate,
-            readiness,
-            setupExit,
-            ignoredStillExists: existsSync(join(target, ignored)),
-            model,
-            providerSessionId,
-            method: hash(renderInstructionMethod(method)),
-            projectAuthority,
-            selectedMethodRefs,
-            extraMethodRefs,
-            preparedRequest: preparedRef,
-            submittedRequest: submittedRef,
-            request,
-            controllerObserved,
-            run: row.run,
-            events: row.events,
-            task,
-            role: row.run.role,
-            triggerRunEventId: row.run.triggerEventId ?? row.events[0]!.id,
-            gateIds: [...task.gateIds],
-            acceptance: { approval, history: finalQaHistory, accepted },
-            patch: {
-              sha256: patch.ref.sha256,
-              changedPaths: patch.changedPaths,
-            },
-            settled: true as const,
-            executionIntervals,
-            inFlightTasks,
-          };
-        };
-        const row =
-          historyRows.find((value) =>
-            value.events.some(
-              (event) => event.event.tag === "CANDIDATE_STATE_RECORDED",
-            ),
-          ) ?? historyRows.at(-1)!;
-        throw new CaseScopeComplete({ matchedArm: await armFor(row) });
       }
       const failureCases: Record<
         string,

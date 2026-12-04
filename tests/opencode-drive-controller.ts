@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { completionOutput, driveRegistrationSchema, driveRequestSchema, driveScenarioSchema, driveSessionReadbackSchema, nativeResult, type DriveRegistration, type DriveRequest } from "./drive-scenario-contract.ts";
+import { completionOutput, driveHeldRequestSchema, driveRegistrationSchema, driveRequestSchema, driveScenarioSchema, driveSessionReadbackSchema, nativeResult, type DriveRegistration, type DriveRequest } from "./drive-scenario-contract.ts";
 
 const driveRoot = process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT;
 const endpoint = process.env.ORDER_SD20_BACKEND_ENDPOINT;
@@ -31,7 +31,7 @@ const waitForRegistration=async():Promise<DriveRegistration> => {
     throw new Error("Drive registration claim is not for the expected workspace");
   return registration;
 };
-const registration=scenario.expectedLineage===undefined ? undefined : await waitForRegistration();
+const registration=process.env.ORDER_DRIVE_REGISTERED==="1" ? await waitForRegistration() : undefined;
 const moduleUrl = (path: string): string => pathToFileURL(join(driveRoot, path)).href;
 const { Effect, Llm } = await import(moduleUrl("node_modules/opencode-drive/src/index.ts"));
 const SimulationConnector = await import(moduleUrl("node_modules/opencode-drive/src/simulation/connector.ts"));
@@ -112,6 +112,24 @@ const response=(request:{id:string;url:string;body:unknown},index:number)=>{
       .map(message=>textContent(message.content)).filter(text=>text.includes(turn.prompt)).at(-1);
     if(userText===undefined)throw new Error("Latest model input does not match the independently selected turn");
     const context=JSON.stringify(parsed.messages);
+    if(registration!==undefined && index===0){
+      const held=driveHeldRequestSchema.parse({
+        requestId:request.id,promptSha256:"sha256:"+createHash("sha256").update(userText).digest("hex"),
+        contextSha256:"sha256:"+createHash("sha256").update(context).digest("hex"),
+        model:{providerID:scenario.expectedModel.providerID,id:parsed.model},observedAt:requestStartedAt,
+      });
+      const heldPath=join(harness,"request-held.json");
+      writeFileSync(heldPath+".tmp",JSON.stringify(held),{flag:"wx"});
+      renameSync(heldPath+".tmp",heldPath);
+      const releasePath=join(harness,"release-first-request");
+      const deadline=Date.now()+faultBudget;
+      while(!existsSync(releasePath)&&Date.now()<deadline)Bun.sleepSync(10);
+      if(!existsSync(releasePath)||readFileSync(releasePath,"utf8")!=="release\n")
+        throw new Error("Registered first request was not released after independent readback");
+      const readback=driveSessionReadbackSchema.parse(JSON.parse(readFileSync(sessionReadbackPath,"utf8")));
+      if(!sameLineage(readback.lineage,registration.lineage)||readback.workspacePath!==registration.claim.cwd)
+        throw new Error("Held request readback belongs to a foreign Run/workspace");
+    }
     for(const required of turn.requiredContext)if(!context.includes(required))
       throw new Error("Required canonical material omitted from model request: "+required);
     for(const forbidden of turn.forbiddenContext)if(context.includes(forbidden))throw new Error("Unexpected material in model context");

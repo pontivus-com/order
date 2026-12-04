@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApprovalIdSchema, ArtifactRefIdSchema, ExecutionTaskIdSchema, ExecutionTaskSchema, OpenCodeModelRefSchema, RepositoryPathSchema, RunEventIdSchema, RunEventPayloadSchema, RunIdSchema, RunRoleSchema, Sha256Schema, StageCompletionSchema, WorkItemIdSchema, type ApprovalId, type Run } from "../src/core/contracts.ts";
+import { ApprovalIdSchema, ArtifactRefIdSchema, ExecutionTaskIdSchema, ExecutionTaskSchema, OpenCodeModelRefSchema, RepositoryPathSchema, RunEventIdSchema, RunEventPayloadSchema, RunIdSchema, RunRoleSchema, Sha256Schema, StageCompletionSchema, WorkItemIdSchema, WorkItemSchema, SignoffPackageSchema, RunSchema, type ApprovalId, type Run } from "../src/core/contracts.ts";
 import { isAbsolute } from "node:path";
 
 const absolutePathSchema = z.string().min(1).refine(isAbsolute, "path must be absolute");
@@ -55,6 +55,22 @@ export const driveSessionReadbackSchema = z.strictObject({
   lineage: driveLineageSchema,
 });
 export type DriveSessionReadback = z.infer<typeof driveSessionReadbackSchema>;
+export const matchedTaskKeySchema = z.enum(["a1", "a2", "b1", "b2"]);
+export const matchedSeedSchema = z.strictObject({
+  baseline: z.string().regex(/^[0-9a-f]{40}$/),
+  setupExit: z.literal(0),
+  items: z.array(z.strictObject({
+    work: WorkItemSchema, signoff: SignoffPackageSchema,
+    history: z.array(RunSchema).min(1), keys: z.array(matchedTaskKeySchema).length(2),
+  })).length(2),
+});
+export const driveHeldRequestSchema = z.strictObject({
+  requestId: z.string().min(1),
+  promptSha256: Sha256Schema,
+  contextSha256: Sha256Schema,
+  model: driveModelSchema,
+  observedAt: z.string().datetime({ offset: true }),
+});
 
 // Drive owns received-request observations; the packaged daemon separately
 // owns persisted Runs and prepared/submitted records.
@@ -179,7 +195,7 @@ export const completionOutput = (turn:DriveTurn,userText:string):string => {
   const admitted=bindings.filter(binding=>binding.repositoryPath===selection.path&&
     binding.sha256===selection.sha256&&binding.role===selection.completion.stage);
   if(admitted.length!==1)throw new Error("Expected exact current output ArtifactRef in actual model request");
-  return JSON.stringify([RunEventPayloadSchema.parse({tag:"STAGE_COMPLETED",completion:selection.completion,
+  return JSON.stringify([...turn.finalEvents, RunEventPayloadSchema.parse({tag:"STAGE_COMPLETED",completion:selection.completion,
     artifactRefIds:[admitted[0]!.id]})]);
 };
 const messageSchema=z.object({
