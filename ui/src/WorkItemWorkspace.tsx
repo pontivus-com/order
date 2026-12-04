@@ -739,6 +739,15 @@ export const WorkItemWorkspace = ({
     (currentness.tag === "STALE" && !activeRunOwnsAuthoring) ||
     validationObservationError !== null;
 
+  const dirtyArtifact = dirty && explicitMaterial?.kind === "STAGE_DOCUMENT"
+    ? inspectionArtifacts.find(artifact => artifact.id === explicitMaterial.artifactId) : undefined;
+  const refreshedDirtyArtifact = dirtyArtifact === undefined ? undefined :
+    artifacts.find(artifact => artifact.workItemId === dirtyArtifact.workItemId &&
+      artifact.repositoryPath === dirtyArtifact.repositoryPath && artifact.role === dirtyArtifact.role);
+  // This is current observation of the same document, not a new target for
+  // the submitted buffer. MarkdownEditor retains the original loaded hash.
+  const observedExplicitMaterial: WorkflowMaterial | null = refreshedDirtyArtifact === undefined
+    ? explicitMaterial : {kind:"STAGE_DOCUMENT",artifactId:refreshedDirtyArtifact.id};
   const resolvedMaterial = resolveWorkflowMaterial({
     workItem,
     selectedStep,
@@ -755,7 +764,7 @@ export const WorkItemWorkspace = ({
     tasks: selectedStep === "EXECUTION" ? inspectionTasks : tasks,
     selectedTaskId,
     selectedRunId,
-    explicitSelection: explicitMaterial,
+    explicitSelection: observedExplicitMaterial,
     dirtyDocument: dirty,
   });
   const material: WorkflowMaterial = resolvedMaterial.kind === "EXECUTION_TASK" && executionApprovalId !== null
@@ -1067,7 +1076,7 @@ export const WorkItemWorkspace = ({
 
   const start = useMutation({
     mutationFn: (independent: Run["id"] | null = null) => {
-      if (interactionMutationsDisabled || dirty || !authorityRecoveryReady || currentness.tag === "STALE")
+      if (workflowMutationsDisabled || dirty || !authorityRecoveryReady || currentness.tag === "STALE")
         throw new TypeError("workflow observation is not ready for Start");
       if (independent !== null && independent !== currentStageRun?.id) throw new TypeError("stage predecessor changed");
       if (currentStageRun !== null) {
@@ -1101,8 +1110,8 @@ export const WorkItemWorkspace = ({
 
   const resumeCurrent = useMutation({
     mutationFn: () => {
-      if (mutationsDisabled) {
-        throw new TypeError("workflow observation is converging");
+      if (workflowMutationsDisabled || dirty) {
+        throw new TypeError("workflow observation is not ready for Resume");
       }
       return api.resumeWorkItem(workItem.id);
     },
@@ -1318,14 +1327,14 @@ export const WorkItemWorkspace = ({
 
   const currentStepSelected = selectedStep === workItem.stage;
   const canStart =
-    preSignoff.has(workItem.stage) && authorityReady &&
+    sourceSettlement === null && preSignoff.has(workItem.stage) && authorityReady &&
     currentAttention === "ACTIONABLE";
   const canRetry =
-    !interactionMutationsDisabled && authorityRecoveryReady &&
+    !interactionMutationsDisabled && sourceSettlement === null && authorityRecoveryReady &&
     proposalDecision.tag === "NONE" &&
     (recovery.tag === "RETRY_CURRENT_STAGE" || recovery.tag === "START_NEW_STAGE_ATTEMPT" || recovery.tag === "CONTINUE_CURRENT_STAGE");
   const canResume =
-    !interactionMutationsDisabled && authorityReady &&
+    !interactionMutationsDisabled && sourceSettlement === null && !dirty && authorityReady &&
     recovery.tag === "RESUME_CURRENT_OWNER" && workItem.stage !== "EXECUTION";
   const canReconcile =
     !interactionMutationsDisabled &&
@@ -1472,7 +1481,10 @@ export const WorkItemWorkspace = ({
     ) : null;
 
   const currentMaterialAction =
-    titleEditing && !sourceAuthorityRequiresReconciliation ? undefined : inspectedHistorical ? (
+    titleEditing && !sourceAuthorityRequiresReconciliation ? undefined :
+    sourceSettlement !== null && canReconcile && dirty &&
+      (material.kind === "SOURCE_DOCUMENT" || material.kind === "STAGE_DOCUMENT") ? currentOwnerAction ?? undefined :
+    inspectedHistorical ? (
       <WorkbenchAction
         label={"Return to " + workflow.label}
         tone="primary"

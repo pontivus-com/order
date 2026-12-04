@@ -32,6 +32,7 @@ export type MarkdownEditorProps = Readonly<{
   markdown: string;
   readOnly: boolean;
   saveDisabled?: boolean;
+  currentReadbackUnavailable?: boolean;
   onSave: (expectedSha256: Sha256, markdown: string) => Promise<ExpectedHashWriteResult>;
   onDirtyChange?: (dirty: boolean, loadedSha256?: Sha256) => void;
   externalDirty?: boolean;
@@ -90,6 +91,7 @@ export const MarkdownEditor = ({
   markdown,
   readOnly,
   saveDisabled = false,
+  currentReadbackUnavailable = false,
   onSave,
   onDirtyChange,
   externalDirty = false,
@@ -116,9 +118,10 @@ export const MarkdownEditor = ({
 
   const textDirty = buffer !== loadedMarkdown;
   const dirty = textDirty || externalDirty;
-  const hasConflict = conflicted || externalConflict || settlementRequired;
+  const hasConflict = conflicted || externalConflict || settlementRequired ||
+    (dirty && sha256 !== loadedSha256 && !currentReadbackUnavailable);
   const sourceVisible = editing && presentationMode !== "PREVIEW";
-  const formattingDisabled = readOnly || hasConflict || saving || !sourceVisible;
+  const formattingDisabled = readOnly || saveDisabled || hasConflict || saving || !sourceVisible;
 
   useEffect(() => {
     onDirtyChangeRef.current?.(textDirty, loadedSha256);
@@ -129,12 +132,15 @@ export const MarkdownEditor = ({
   useEffect(() => () => onDirtyChangeRef.current?.(false), []);
 
   useEffect(() => {
-    if (readOnly && !dirty && !hasConflict && !saving) setEditing(false);
-    setPresentationMode(editablePresentationMode.current);
-  }, [readOnly, dirty, hasConflict, saving]);
+    if ((readOnly || currentReadbackUnavailable) && !dirty && !hasConflict && !saving) setEditing(false);
+  }, [readOnly, currentReadbackUnavailable, dirty, hasConflict, saving]);
 
   useEffect(() => {
-    if (saving) return;
+    setPresentationMode(editablePresentationMode.current);
+  }, [readOnly]);
+
+  useEffect(() => {
+    if (saving || currentReadbackUnavailable) return;
     if (submittedMutation !== null) {
       const readbackMatches = submittedMutation.resultSha256 !== null &&
         sha256 === submittedMutation.resultSha256 &&
@@ -163,7 +169,7 @@ export const MarkdownEditor = ({
     setLoadedSha256(sha256);
     setLoadedMarkdown(markdown);
     setBuffer(markdown);
-  }, [dirty, hasConflict, loadedSha256, markdown, saving, sha256, submittedMutation]);
+  }, [currentReadbackUnavailable, dirty, hasConflict, loadedSha256, markdown, saving, sha256, submittedMutation]);
 
   const reloadCurrent = (): void => {
     setLoadedSha256(sha256);
@@ -306,6 +312,7 @@ export const MarkdownEditor = ({
               <WorkbenchAction
                 label="Edit"
                 tone="secondary"
+                disabled={saveDisabled || currentReadbackUnavailable}
                 onClick={() => {
                   editablePresentationMode.current = "SPLIT";
                   setPresentationMode("SPLIT");
@@ -347,7 +354,10 @@ export const MarkdownEditor = ({
       </div>
 
       <div className="order-editor-notices">
-        {dirty && !saveDisabled && !hasConflict && saveConsequence !== undefined ? (
+        {currentReadbackUnavailable ? (
+          <WorkbenchNotice tone="warning" title="Current document readback unavailable" description="The exact loaded document and unsaved buffer are retained. Saving and reloading are unavailable until the current identity is observed." />
+        ) : null}
+        {dirty && !readOnly && !saveDisabled && !hasConflict && saveConsequence !== undefined ? (
           <WorkbenchNotice tone="info" title="Effect of saving" description={saveConsequence} />
         ) : null}
         {hasConflict ? (
@@ -355,7 +365,7 @@ export const MarkdownEditor = ({
             tone="danger"
             title={settlementRequired ? "Source settlement required" : "Canonical document changed"}
             description={settlementRequired ? "The submitted buffer is retained. Reconcile the source before retrying, or explicitly discard the buffer and reload." : "The canonical file changed while this buffer was open. The local buffer was not rebased or overwritten."}
-            action={<WorkbenchAction label="Reload current" onClick={reloadCurrent} />}
+            action={<WorkbenchAction label="Reload current" disabled={currentReadbackUnavailable} onClick={reloadCurrent} />}
           />
         ) : null}
         {saveError ? (
@@ -378,7 +388,7 @@ export const MarkdownEditor = ({
           <MarkdownSourceEditor
             ref={sourceEditorRef}
             value={buffer}
-            disabled={readOnly || hasConflict || saving}
+            disabled={readOnly || saveDisabled || hasConflict || saving}
             ariaLabel={sourceLabel + " Markdown source"}
             onChange={setBuffer}
           />

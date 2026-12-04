@@ -736,6 +736,25 @@ describe("workflow presentation policy", () => {
     })).toEqual({ kind: "STAGE_DOCUMENT", artifactId: plan.id });
   });
 
+  it("U2-C10.02-DIRTY-DOCUMENT-IDENTITY", () => {
+    const plan = artifact("PLAN", uuidB);
+    const refreshed = artifact("PLAN", uuidC);
+    const explicit: WorkflowMaterial = {kind:"STAGE_DOCUMENT",artifactId:plan.id};
+    const input = {
+      reachedStages: reachedAll,
+      workItem: workItem("PLAN"),
+      selectedStep: "PLAN" as const,
+      runs: [],
+      artifacts: [],
+      explicitSelection: explicit,
+      currentAttention: "CONVERGING" as const,
+    };
+    expect(resolveFixtureMaterial({...input,dirtyDocument:true})).toEqual(explicit);
+    expect(resolveFixtureMaterial({...input,dirtyDocument:false})).toEqual({kind:"STEP_STATE"});
+    expect(resolveFixtureMaterial({...input,dirtyDocument:true,artifacts:[refreshed]}))
+      .toEqual({kind:"STAGE_DOCUMENT",artifactId:refreshed.id});
+  });
+
   it("preserves available explicit selection independently of current attention", () => {
     const research = artifact("R1", uuidB);
     const running = stageRun("R1", "RUNNING", 1, uuidC);

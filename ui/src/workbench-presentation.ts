@@ -871,6 +871,13 @@ export const resolveWorkflowMaterial = (
       explicit?.kind === "SUPPORTING_DOCUMENT"
     );
 
+  // An unavailable current artifact after Save or external drift must not
+  // silently replace the document whose buffer owns the pending edit.
+  if (input.dirtyDocument === true && explicit?.kind === "STAGE_DOCUMENT" &&
+      ["R1", "R2", "DESIGN", "PLAN"].includes(input.selectedStep) &&
+      !explicitIsAvailable && stepState !== "UNREACHED" &&
+      stageArtifact(input.artifacts, input.selectedStep) === null) return explicit;
+
   if (input.selectedStep === "IDEA") {
     return explicitIsAvailable && explicit?.kind === "SOURCE_DOCUMENT"
       ? explicit

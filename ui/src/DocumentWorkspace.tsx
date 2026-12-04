@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -370,7 +370,7 @@ export const SourceDocumentMaterial = ({
   }
 
   if (
-    git.sourceQuery.isError ||
+    (git.sourceQuery.isError && !dirty) ||
     git.sourceQuery.data === undefined ||
     schemasQuery.isError ||
     schemasQuery.data === undefined
@@ -483,7 +483,8 @@ export const SourceDocumentMaterial = ({
               sha256={source.sha256}
               markdown={source.bodyMarkdown}
               readOnly={sourceReadOnly}
-              saveDisabled={mutationsDisabled}
+              saveDisabled={mutationsDisabled || git.sourceQuery.isError}
+              currentReadbackUnavailable={git.sourceQuery.isError}
               saveConsequence={workItem.stage === "IDEA" ? undefined : "Saving a changed Work request returns workflow ownership to Research and invalidates affected downstream conformance. Prior material remains available for inspection."}
               onDirtyChange={(value) => {
                 setDirty(value);
@@ -550,21 +551,39 @@ export const LifecycleDocumentMaterial = ({
     queryFn: () => api.listLifecycleArtifacts(workItem.id),
     enabled: historicalArtifact === undefined,
   });
-  const selectedArtifact =
+  const observedArtifact =
     historicalArtifact ??
     (artifactsQuery.data ?? []).find((artifact) => artifact.id === artifactId) ??
     null;
   const contentQuery = useQuery({
-    queryKey: workbenchQueryKeys.artifactContent(selectedArtifact?.id ?? null),
+    queryKey: workbenchQueryKeys.artifactContent(observedArtifact?.id ?? null),
     queryFn: () => {
-      if (selectedArtifact === null) {
+      if (observedArtifact === null) {
         throw new TypeError("lifecycle artifact selection required");
       }
-      return api.readArtifactContent(selectedArtifact.id);
+      return api.readArtifactContent(observedArtifact.id);
     },
-    enabled: selectedArtifact !== null,
+    enabled: observedArtifact !== null,
   });
-
+  // Retain only the last successfully observed exact artifact and its bytes,
+  // never relabel those bytes with a newly selected ArtifactRef or hash.
+  const retainedDocument = useRef<Readonly<{ artifact: ArtifactRef; bytes: Uint8Array }> | null>(null);
+  const retained = retainedDocument.current;
+  const sameDocumentOwner = retained === null || (observedArtifact !== null &&
+    observedArtifact.workItemId === retained.artifact.workItemId &&
+    observedArtifact.repositoryPath === retained.artifact.repositoryPath &&
+    observedArtifact.role === retained.artifact.role);
+  const currentDocument = observedArtifact !== null && contentQuery.isSuccess &&
+      (historicalArtifact !== undefined || artifactsQuery.isSuccess) &&
+      (!dirty || sameDocumentOwner)
+    ? { artifact: observedArtifact, bytes: contentQuery.data } : null;
+  useEffect(() => {
+    if (currentDocument !== null) retainedDocument.current = currentDocument;
+  }, [observedArtifact, contentQuery.data, contentQuery.isSuccess, artifactsQuery.isSuccess, historicalArtifact, dirty, sameDocumentOwner]);
+  const retainingDirtyDocument = dirty && currentDocument === null && retained !== null &&
+    retained.artifact.workItemId === workItem.id;
+  const document = currentDocument ?? (retainingDirtyDocument ? retained : null);
+  const selectedArtifact = document?.artifact ?? observedArtifact;
   const selectedRepositoryPath = selectedArtifact?.repositoryPath ?? null;
   const git = useDocumentationGitProjection(
     workItem,
@@ -586,8 +605,10 @@ export const LifecycleDocumentMaterial = ({
   ]);
 
   if (
-    (historicalArtifact === undefined && artifactsQuery.isPending) ||
-    (selectedArtifact !== null && contentQuery.isPending)
+    document === null && (
+      (historicalArtifact === undefined && artifactsQuery.isPending) ||
+      (observedArtifact !== null && contentQuery.isPending)
+    )
   ) {
     return (
       <div className="order-document-material" data-testid="lifecycle-document-material">
@@ -597,8 +618,10 @@ export const LifecycleDocumentMaterial = ({
   }
 
   if (
-    (historicalArtifact === undefined && artifactsQuery.isError) ||
-    contentQuery.isError
+    document === null && (
+      (historicalArtifact === undefined && artifactsQuery.isError) ||
+      contentQuery.isError
+    )
   ) {
     const error = historicalArtifact === undefined
       ? artifactsQuery.error ?? contentQuery.error
@@ -614,7 +637,7 @@ export const LifecycleDocumentMaterial = ({
     );
   }
 
-  if (selectedArtifact === null || contentQuery.data === undefined) {
+  if (selectedArtifact === null || document === null) {
     return (
       <div className="order-document-material" data-testid="lifecycle-document-material">
         <WorkbenchState
@@ -625,7 +648,7 @@ export const LifecycleDocumentMaterial = ({
     );
   }
 
-  const contentBytes = contentQuery.data;
+  const contentBytes = document.bytes;
   const markdown = decodeCanonicalMarkdown(contentBytes);
   const planTasks = selectedArtifact.role === "PLAN" ? (() => {
     try {
@@ -638,6 +661,7 @@ export const LifecycleDocumentMaterial = ({
   const artifactReadOnly =
     readOnly ||
     historicalArtifact !== undefined ||
+    retainingDirtyDocument ||
     materialState === null ||
     materialState?.tag === "DRAFT" ||
     materialState?.tag === "HISTORICAL" ||
@@ -688,7 +712,8 @@ export const LifecycleDocumentMaterial = ({
         sha256={selectedArtifact.sha256}
         markdown={markdown}
         readOnly={artifactReadOnly}
-        saveDisabled={mutationsDisabled}
+        saveDisabled={mutationsDisabled || retainingDirtyDocument}
+        currentReadbackUnavailable={retainingDirtyDocument}
         saveConsequence={"Saving a changed document returns workflow ownership to " + workflowPresentation(artifactReturnOwner(selectedArtifact)).label + " and invalidates affected downstream conformance. Prior material remains available for inspection."}
         onDirtyChange={(value) => {
           setDirty(value);
