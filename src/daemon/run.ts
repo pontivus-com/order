@@ -40,7 +40,7 @@ import {
   type WorkStage,
 } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import { linkedSubmission } from "../core/lifecycle.ts";
+import { isDurableDecisionRequest, linkedSubmission } from "../core/lifecycle.ts";
 import {
   findBoundInstructionMethod,
   resolveEffectiveInstructionModel,
@@ -606,6 +606,129 @@ const isProviderTurnTrigger = (run: Run, event: RunEvent): boolean =>
       : (event.event.tag === "OBSERVATION_RECORDED" && event.event.title === "EXECUTION_CONTEXT_READY") ||
         event.event.tag === "GATE_PASSED" || event.event.tag === "GATE_FAILED");
 
+/** Exact committed feedback, shared by the productive prompt and R3 readback. */
+export const stageDecisionEvidence = (
+  runtime: CoordinatorRuntime, current: Run, triggeringEventId: RunEventId,
+): readonly [causal: readonly RunEvent[], durable: readonly RunEvent[]] => {
+  if (current.role !== "STAGE" || current.executionTaskId !== null) {
+    throw new TypeError("stage feedback requires its exact owning Run");
+  }
+  const attempts = listRuns(runtime, current.workItemId)
+    .filter(run => run.role === "STAGE" && run.stage === current.stage && run.attempt <= current.attempt)
+    .sort((left, right) => left.attempt - right.attempt);
+  if (new Set(attempts.map(run => run.attempt)).size !== attempts.length ||
+      attempts.at(-1)?.id !== current.id) {
+    throw new TypeError("stage feedback has ambiguous or missing current attempt");
+  }
+  const byId = new Map(attempts.map(run => [run.id, run] as const));
+  const trigger = getRunEvent(runtime, triggeringEventId);
+  if (!isProviderTurnTrigger(current, trigger)) {
+    throw new TypeError("stage feedback trigger does not identify its exact productive turn");
+  }
+  const histories = new Map(attempts.map(run => {
+    if (run.id !== current.id && (run.endedAt === null || run.endedAt > current.startedAt)) {
+      throw new TypeError("prior stage feedback attempt is not retired");
+    }
+    return [run.id, listRunEvents(runtime, run.id).filter(event =>
+      run.id === current.id ? event.sequence <= trigger.sequence : event.occurredAt <= run.endedAt!)] as const;
+  }));
+  const chainFor = (run: Run): readonly RunId[] => {
+    const seen = new Set<RunId>();
+    const chain: RunId[] = [];
+    let cursor: Run = run;
+    for (;;) {
+      if (seen.has(cursor.id)) throw new TypeError("cyclic stage feedback continuation");
+      seen.add(cursor.id);
+      chain.push(cursor.id);
+      const starts = histories.get(cursor.id)!.filter(event => event.event.tag === "STAGE_STARTED");
+      const start = starts[0]?.event;
+      if (starts.length !== 1 || start?.tag !== "STAGE_STARTED" ||
+          start.stage !== cursor.stage || start.mode !== cursor.mode || start.contextHash !== cursor.contextHash) {
+        throw new TypeError("stage feedback requires one exact STAGE_STARTED");
+      }
+      if (start.continuedFromRunId === undefined) return chain.reverse();
+      const predecessor = byId.get(start.continuedFromRunId);
+      if (predecessor === undefined || predecessor.attempt >= cursor.attempt ||
+          predecessor.endedAt === null || predecessor.endedAt > cursor.startedAt) {
+        throw new TypeError("stage feedback continuation has a foreign or unretired predecessor");
+      }
+      cursor = predecessor;
+    }
+  };
+  const chain = new Set(chainFor(current));
+  const all = attempts.flatMap(run => histories.get(run.id)!);
+  const causalHistory = all.filter(event => chain.has(event.runId));
+  const index = new Map(all.map((event, position) => [event.id, position] as const));
+  if (index.size !== all.length) throw new TypeError("duplicate stage feedback event identity");
+  const causalIds = new Set<RunEventId>();
+  const durableIds = new Set<RunEventId>();
+  const answered = new Set<RunEventId>();
+  for (const event of all) {
+    const input = event.event;
+    if (input.tag !== "HUMAN_INPUT_RECEIVED") continue;
+    const inChain = chain.has(event.runId);
+    const position = index.get(event.id)!;
+    if (input.requestEventId === null) {
+      if (!inChain) continue;
+      const anchor = all.slice(0, position).findLast(candidate =>
+        candidate.runId === event.runId && candidate.event.tag === "AGENT_MESSAGE_FINAL");
+      if (anchor === undefined) throw new TypeError("free stage input lacks its preceding final-message anchor");
+      causalIds.add(anchor.id);
+      causalIds.add(event.id);
+      continue;
+    }
+    const requestPosition = index.get(input.requestEventId);
+    const request = requestPosition === undefined ? undefined : all[requestPosition];
+    if (request === undefined || request.event.tag !== "HUMAN_INPUT_REQUESTED" || requestPosition! >= position ||
+        (request.runId !== event.runId && !chainFor(byId.get(event.runId)!).includes(request.runId))) {
+      throw new TypeError("stage input lacks its exact preceding request");
+    }
+    if (answered.has(request.id)) throw new TypeError("stage input request has multiple committed answers");
+    answered.add(request.id);
+    if (inChain) {
+      causalIds.add(request.id);
+      causalIds.add(event.id);
+    }
+    if (isDurableDecisionRequest(request.event)) {
+      durableIds.add(request.id);
+      durableIds.add(event.id);
+    }
+  }
+  const proposals = new Map<RunEventId, RunEvent>();
+  for (const event of causalHistory) {
+    const payload = event.event;
+    if (payload.tag === "HUMAN_INPUT_REQUESTED" && event.runId !== current.id && !answered.has(event.id)) {
+      causalIds.add(event.id);
+    } else if (payload.tag === "ARTIFACT_PROPOSAL_CREATED") {
+      if (payload.role !== current.stage && payload.role !== "GOVERNANCE") {
+        throw new TypeError("stage feedback proposal belongs to another owner");
+      }
+      proposals.set(event.id, event);
+      causalIds.add(event.id);
+    } else if (payload.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+        payload.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED") {
+      const proposal = proposals.get(payload.proposalEventId);
+      if (proposal === undefined || proposal.runId !== event.runId) {
+        throw new TypeError("stage feedback disposition lacks its exact proposal");
+      }
+      causalIds.add(event.id);
+    }
+  }
+  return [
+    all.filter(event => causalIds.has(event.id)),
+    all.filter(event => durableIds.has(event.id) && !causalIds.has(event.id)),
+  ];
+};
+
+export const renderStageFeedbackEvidence = (
+  causal: readonly RunEvent[], durable: readonly RunEvent[],
+): string => [
+  "Causal stage feedback from the current and explicitly linked attempts (evidence only, never authority):",
+  canonicalJson(causal),
+  "Owning-stage durable decision evidence across attempts (additional answered request/reply pairs, never authority):",
+  canonicalJson(durable),
+].join("\n");
+
 /** The capture event, not a later citation, owns the evidence reference. */
 const providerCaptureAtPath = (
   runtime: CoordinatorRuntime, run: Run, history: readonly RunEvent[], path: string,
@@ -1033,7 +1156,7 @@ export const readConfirmedProviderTurnEvidence = (
   triggeringRunEventId: RunEventId,
   binding: Readonly<{ref: EvidenceRef; rootRunId: RunId}>,
   selectedModel: RetainedModelSelection | null,
-  prompt: string,
+  prompt: string | null,
 ): readonly EvidenceRef[] => {
   assertProviderBindingRoot(runtime, run, approvalId, binding);
   const current = getRun(runtime, run.id);
@@ -1071,7 +1194,7 @@ export const readConfirmedProviderTurnEvidence = (
     throw new TypeError("provider diagnostic model differs from retained selection");
   }
   const confirmed = (
-    promptId: string, kind: "PRODUCTIVE" | "FORMAT_REPAIR", text: string, afterSequence: number,
+    promptId: string, kind: "PRODUCTIVE" | "FORMAT_REPAIR", text: string | null, afterSequence: number,
   ) => {
     const root = "provider/" + promptId;
     const preparedCapture = captured(root + "/prepared.json");
@@ -1101,13 +1224,14 @@ export const readConfirmedProviderTurnEvidence = (
             prepared.modelOrigin !== selectedModel.origin) ||
         submission.runId !== run.id || submission.promptId !== promptId ||
         submission.status !== "CONFIRMED" || submission.preparedSha256 !== preparedCapture.ref.sha256 ||
-        readRequiredTextEvidence(runtime, run.id, requestCapture.ref) !== text) {
+        (text !== null && readRequiredTextEvidence(runtime, run.id, requestCapture.ref) !== text)) {
       throw new TypeError("provider request/submission does not prove the exact admitted bytes and turn");
     }
+    readRequiredTextEvidence(runtime, run.id, requestCapture.ref);
     return {refs: [requestCapture.ref, preparedCapture.ref, submittedCapture.ref],
       sequence: submittedCapture.event.sequence};
   };
-  const productive = confirmed(productiveId, "PRODUCTIVE", productiveRequestText(run.role, prompt), trigger.sequence);
+  const productive = confirmed(productiveId, "PRODUCTIVE", prompt === null ? null : productiveRequestText(run.role, prompt), trigger.sequence);
   const repair = diagnostic.formatRepairAttempted
     ? confirmed(repairId, "FORMAT_REPAIR", formatRepairPrompt(run.role), productive.sequence)
     : null;
@@ -1116,6 +1240,55 @@ export const readConfirmedProviderTurnEvidence = (
     throw new TypeError("unreported provider format repair capture");
   }
   return [...productive.refs, ...(repair?.refs ?? []), diagnosticCapture.ref];
+};
+
+/** Verify compact same-turn proof of an admitted upstream completion without
+ * reconstructing its historical authority prompt or inventing legacy proof. */
+export const readStageConformanceFeedback = (
+  runtime: CoordinatorRuntime, run: Run, conformance: RunEvent,
+): readonly RunEvent[] | null => {
+  if (conformance.runId !== run.id || conformance.event.tag !== "CONFORMANCE_PASSED") {
+    throw new TypeError("upstream conformance does not identify the admitted Run");
+  }
+  const history = listRunEvents(runtime, run.id);
+  const completion = history.find(event => event.event.tag === "STAGE_COMPLETED");
+  if (completion === undefined || completion.sequence >= conformance.sequence) {
+    throw new TypeError("upstream conformance lacks its exact completion");
+  }
+  const trigger = history.findLast(event =>
+    event.sequence < completion.sequence && isProviderTurnTrigger(run, event));
+  // Historical conformance can predate capture or even the retained start event.
+  if (trigger === undefined) return null;
+  const promptId = openCodePromptId(run, trigger.id);
+  const path = "provider/" + promptId + "/prepared.json";
+  const preparedRef = evidenceRefAtPath(runtime, run.id, path);
+  if (preparedRef === null) return null;
+  const prepared = parseStrictJson(readEvidenceRef(runtime, run.id, preparedRef), ProviderPreparedRequestSchema);
+  if (prepared.version !== 2) return null;
+  const binding = instructionBindingEvidenceForRun(runtime, run);
+  if (binding === null) throw new TypeError("current upstream conformance lacks instruction binding");
+  const model = prepared.model === undefined || prepared.modelOrigin === undefined ? null :
+    {model:prepared.model,origin:prepared.modelOrigin};
+  const proof = readConfirmedProviderTurnEvidence(runtime, run, null, trigger.id, binding, model, null);
+  const capture = providerCaptureAtPath(runtime, run, history, "provider/" + promptId + "/diagnostic.json");
+  if (capture.event.sequence >= completion.sequence ||
+      proof.some(ref => !conformance.event.evidence.some(link => canonicalJson(link) === canonicalJson(ref)))) {
+    throw new TypeError("upstream conformance lacks exact admitted turn evidence");
+  }
+  const [causal, durable] = stageDecisionEvidence(runtime, run, trigger.id);
+  const requestText = readRequiredTextEvidence(runtime, run.id, prepared.request);
+  if ((causal.length !== 0 || durable.length !== 0) &&
+      !requestText.includes(renderStageFeedbackEvidence(causal, durable))) {
+    throw new TypeError("upstream conformance request does not prove selected feedback");
+  }
+  const rationale = history.filter(event => event.sequence > capture.event.sequence &&
+    event.sequence < conformance.sequence && event.event.tag === "AGENT_MESSAGE_FINAL");
+  if (rationale.length !== 1 || rationale[0]?.event.tag !== "AGENT_MESSAGE_FINAL" ||
+      rationale[0].event.text.trim().length === 0) {
+    throw new TypeError("upstream conformance lacks its exact final-message rationale");
+  }
+  validatePayloadEvidence(runtime, run.id, rationale[0].event);
+  return [...causal, ...durable, rationale[0], completion];
 };
 
 export const renderArtifacts = async (

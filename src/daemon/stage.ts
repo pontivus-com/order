@@ -35,7 +35,6 @@ import {
 import {
   artifactReturnOwner,
   deriveProposalDecision,
-  isDurableDecisionRequest,
   stageInputIsAdmitted,
   stageProviderBatchRejectionCode,
   stageRunInteraction,
@@ -126,6 +125,9 @@ import {
   recordStageProviderBatchAdmissionDiagnostic,
   resolveBoundInstructionMethod,
   resolveRetainedModelForRun,
+  stageDecisionEvidence,
+  renderStageFeedbackEvidence,
+  readConfirmedProviderTurnEvidence,
   validatePayloadEvidence,
   renderArtifacts,
   stopActiveProvider,
@@ -369,86 +371,13 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
   ],
 };
 
-const stageDecisionEvidence = (
-  runtime: CoordinatorRuntime,
-  workItem: WorkItem,
-  stage: PreSignoffStage,
-  currentRun?: Run,
-  triggeringEventId?: RunEventId,
-): readonly RunEvent[] => {
-  const allAttempts = listRuns(runtime, workItem.id)
-    .filter((run) => run.role === "STAGE" && run.stage === stage);
-  const attempts = currentRun === undefined
-    ? allAttempts.sort((left, right) => left.attempt - right.attempt || left.id.localeCompare(right.id))
-    : (() => {
-        const byId = new Map(allAttempts.map((run) => [run.id, run] as const));
-        const chain: Run[] = [];
-        const seen = new Set<RunId>();
-        let cursor: Run | undefined = currentRun;
-        while (cursor !== undefined && !seen.has(cursor.id)) {
-          seen.add(cursor.id);
-          chain.push(cursor);
-          const started: RunEvent | undefined = listRunEvents(runtime, cursor.id).find((event) =>
-            event.event.tag === "STAGE_STARTED" && event.event.continuedFromRunId !== undefined
-          );
-          cursor = started?.event.tag === "STAGE_STARTED"
-            ? byId.get(started.event.continuedFromRunId!)
-            : undefined;
-        }
-        // A fresh Run has no continuation link, but its owning-stage history
-        // remains admissible evidence. Only linked continuations are narrowed
-        // to their explicit causal chain.
-        return chain.length > 1
-          ? chain.reverse()
-          : allAttempts.filter((attempt) => attempt.attempt <= currentRun.attempt);
-      })();
-  const evidence: RunEvent[] = [];
-  for (const attempt of attempts) {
-    const triggerSequence = attempt.id === currentRun?.id && triggeringEventId !== undefined
-      ? listRunEvents(runtime, attempt.id).find((event) => event.id === triggeringEventId)?.sequence ?? Number.MAX_SAFE_INTEGER
-      : Number.MAX_SAFE_INTEGER;
-    const events = listRunEvents(runtime, attempt.id)
-      .filter((event) => event.sequence <= triggerSequence);
-    const requests = events.filter((event) => isDurableDecisionRequest(event.event));
-    const answers = events.filter((event) => {
-      const payload = event.event;
-      return payload.tag === "HUMAN_INPUT_RECEIVED" && requests.some(
-        (request) => request.id === payload.requestEventId && request.sequence < event.sequence,
-      );
-    });
-    const answeredIds = new Set(answers.flatMap((event) =>
-      event.event.tag === "HUMAN_INPUT_RECEIVED" && event.event.requestEventId !== null
-        ? [event.event.requestEventId] : [],
-    ));
-    const answerIds = new Set(answers.map((event) => event.id));
-    evidence.push(...events.filter((event) => {
-      if (answeredIds.has(event.id) || answerIds.has(event.id)) return true;
-      if (
-        event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
-        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
-        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
-      ) return true;
-      if (event.event.tag !== "AGENT_MESSAGE_FINAL") return false;
-      return events.some((candidate) => {
-        const input = candidate.event;
-        if (input.tag !== "HUMAN_INPUT_RECEIVED") return false;
-        const requestEventId = input.requestEventId;
-        return candidate.sequence > event.sequence &&
-          requestEventId !== null &&
-          requests.some((request) => request.id === requestEventId);
-      });
-    }));
-  }
-  return [...new Map(evidence.map((event) => [event.id, event] as const)).values()];
-};
-
 export const stagePrompt = async (
   workItem: WorkItem,
   stage: PreSignoffStage,
   context: ResolvedContext,
   currentStageDrafts: readonly ArtifactRef[],
   referenceRoots: readonly string[],
-  userInput?: string,
+  causalFeedback: readonly RunEvent[] = [],
   completionArtifacts: readonly ArtifactRef[] = currentStageDrafts,
   decisionEvidence: readonly RunEvent[] = [],
   adoptedDecisionArtifacts: readonly ArtifactRef[] = [],
@@ -499,7 +428,7 @@ export const stagePrompt = async (
     [
       "Stage conformance questions:",
       ...stageConformanceQuestions[stage].map((question) => "- " + question),
-      "- For every applicable answered durable decision in the owning-stage history, is its material intent represented in the exact current canonical source or adopted authority? Identify the current path/hash that covers it and explain any superseded decision using current durable authority. A new attempt, unrelated adoption or prior chat answer alone is not coverage. Do not complete while material coverage is absent; seek governed correction or clarification.",
+      "- For every selected input, identify the exact input/request identity and explain its disposition in the final-message rationale accompanying completion. Distinguish nonmaterial explanatory feedback, material intent already represented in the exact current canonical source or adopted authority (cite current path/hash), and explicit supersession using current durable authority. A new attempt, unrelated adoption or prior chat answer alone is not coverage. Do not complete while material coverage is absent; seek governed correction or clarification.",
       ...(workItem.schemaId.endsWith("-v2") ? [
         "- Does the exact pinned first-line authority declaration include every materially governing ref, encoded canonically, plus all required refs? Structured R2/PLAN references are also governing inputs. Never rely on prose mentions.",
         "- If a newly declared governing input was absent from the producing Run's context, do not claim conformance until a fresh productive turn resolves that input.",
@@ -518,10 +447,9 @@ export const stagePrompt = async (
             ? "Completion is not yet admissible: no exact current completion binding exists."
             : "If and only if the stage is conformant, STAGE_COMPLETED.artifactRefIds must contain exactly one id from the binding above for the canonical output path.",
         ].join("\n"),
-    decisionEvidence.length === 0 ? "" : [
-      "Owning-stage durable decision evidence across attempts (evidence only, never authority):",
-      "Request/reply and proposal intent/disposition chronology is retained; historical adoption identities do not prove current bytes or semantic coverage.",
-      canonicalJson(decisionEvidence),
+    causalFeedback.length === 0 && decisionEvidence.length === 0 ? "" : [
+      renderStageFeedbackEvidence(causalFeedback, decisionEvidence),
+      "Historical adoption identities do not prove current bytes or semantic coverage.",
       "Exact historical adopted ArtifactRefs:",
       canonicalJson(adoptedDecisionArtifacts),
       "Current canonical material identities for coverage:",
@@ -537,7 +465,6 @@ export const stagePrompt = async (
           "Review/adopt only the current R3 output. A material upstream deficiency returns to its owning stage; do not rewrite upstream output here.",
         ].join("\n")
       : "",
-    userInput === undefined ? "" : `Human input: ${userInput}`,
     referenceRoots.length === 0
       ? ""
       : [
@@ -559,7 +486,7 @@ const persistStageCompletionBatch = async (
   payloads: readonly RunEventPayload[],
   completionPayload: Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }>,
   offeredArtifacts: readonly ArtifactRef[],
-  triggeringEventId: RunEventId | null = null,
+  confirmTurn: () => readonly EvidenceRef[],
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
   const completion = completionPayload.completion;
   if (!isPreSignoffStage(run.stage) || completion.stage !== run.stage) {
@@ -703,6 +630,12 @@ const persistStageCompletionBatch = async (
       !allowedR1Completions.includes(completion.outcome)
     );
 
+  const currentBeforeSettlement = getRun(runtime, run.id);
+  if (currentBeforeSettlement.status === "CANCELLED") return {run:currentBeforeSettlement,persisted:[]};
+  const currentMaterial = await stageSessionMaterialIsCurrent(runtime, workItem, currentBeforeSettlement, current.context);
+  if (!currentMaterial && staleReturnTo === null && outputConformanceFailure === null) {
+    throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("stage material changed before conformance settlement"));
+  }
   return withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
     if (currentRun.status === "CANCELLED") {
@@ -715,7 +648,8 @@ const persistStageCompletionBatch = async (
     }
 
     const currentWorkItem = getWorkItem(runtime, run.workItemId);
-    if (currentWorkItem.stage !== workItem.stage || currentRun.contextHash !== run.contextHash) {
+    if (currentWorkItem.stage !== workItem.stage || currentWorkItem.status !== "ACTIVE" ||
+        currentRun.contextHash !== run.contextHash) {
       throw new TypeError("stage completion owner changed during the productive turn");
     }
     if (outputConformanceFailure === null && producingOutput !== null) {
@@ -727,16 +661,11 @@ const persistStageCompletionBatch = async (
         outputConformanceFailure = "stage completion binding changed after the productive prompt";
       }
     }
-    const persisted = persistProviderEvents(runtime, currentRun, payloads);
-    const triggerSequence = triggeringEventId === null
-      ? 0
-      : listRunEvents(runtime, run.id).find((event) => event.id === triggeringEventId)?.sequence ?? 0;
     const completionEvidence = [...new Map(
-      listRunEvents(runtime, run.id)
-        .filter((event) => event.sequence > triggerSequence)
-        .flatMap((event) => evidenceRefsInPayload(event.event))
-        .map((ref) => [ref.relativePath + "\0" + ref.sha256, ref] as const),
+      [...confirmTurn(), ...payloads.flatMap(evidenceRefsInPayload)]
+        .map(ref => [ref.relativePath + "\0" + ref.sha256, ref] as const),
     ).values()];
+    const persisted = persistProviderEvents(runtime, currentRun, payloads);
 
     if (staleReturnTo !== null) {
       const transition = transitionWorkItem(currentWorkItem, {
@@ -846,7 +775,8 @@ const persistAndReactStageBatch = async (
   run: Run,
   payloads: readonly RunEventPayload[],
   offeredArtifacts: readonly ArtifactRef[],
-  triggeringEventId: RunEventId | null = null,
+  assertOwner: () => void,
+  confirmTurn: () => readonly EvidenceRef[],
   historicalDecisionEvidence: readonly RunEvent[] = [],
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
   const currentRun = getRun(runtime, run.id);
@@ -921,7 +851,7 @@ const persistAndReactStageBatch = async (
       payloads,
       completion,
       offeredArtifacts,
-      triggeringEventId,
+      confirmTurn,
     );
   }
 
@@ -936,6 +866,7 @@ const persistAndReactStageBatch = async (
       );
     }
 
+    assertOwner();
     const persisted = persistProviderEvents(runtime, recheckedRun, payloads);
     const requested = persisted.findLast(
       (event) => event.event.tag === "HUMAN_INPUT_REQUESTED",
@@ -1004,7 +935,6 @@ export const runStageTurn = async (
   run: Run,
   triggeringEventId: RunEventId,
   context: ResolvedContext,
-  userInput?: string,
 ): Promise<Run> => {
   if (!isPreSignoffStage(run.stage)) {
     throw new TypeError("STAGE Run must use a pre-signoff lifecycle stage");
@@ -1111,20 +1041,39 @@ export const runStageTurn = async (
       return failRunForProductiveInvocation(runtime,run.id,"PRECONDITION_FAILED",
         new TypeError("STAGE context changed before the productive prompt; retry after re-resolution"));
     }
-    const decisionEvidence = stageDecisionEvidence(
-      runtime,
-      workItem,
-      run.stage,
-      run,
-      triggeringEventId,
-    );
-    const adoptedDecisionArtifacts = decisionEvidence.flatMap((event) => {
+    const [causalFeedback, decisionEvidence] = stageDecisionEvidence(runtime, run, triggeringEventId);
+    const adoptedDecisionArtifacts = causalFeedback.flatMap((event) => {
       const payload = event.event;
       return payload.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && payload.adoptedArtifactRefId !== null
         ? [getArtifact(runtime, payload.adoptedArtifactRefId)] : [];
     });
     const drafts = await currentStageDraftArtifacts(runtime, workItem, run.stage);
     const offeredArtifacts = currentStageCompletionArtifacts(runtime, workItem, run.stage);
+    const prompt = await stagePrompt(
+      workItem, run.stage, context, drafts, runtime.config.referenceRoots,
+      causalFeedback, offeredArtifacts, decisionEvidence, adoptedDecisionArtifacts, runtime.stateRoot,
+      resolveBoundInstructionMethod(runtime, run, null, key),
+    );
+    const binding = instructionBindingEvidenceForRun(runtime, run);
+    if (binding === null) throw new TypeError("productive stage requires exact instruction binding");
+    const assertOwner = (): void => {
+      const current = getRun(runtime, run.id);
+      const owner = getWorkItem(runtime, workItem.id);
+      if (runtime.schedulerStopped || current.status !== "RUNNING" ||
+          owner.stage !== runStage || owner.status !== "ACTIVE" ||
+          current.providerSessionId !== active.sessionId ||
+          runtime.activeProviders.get(run.id) !== active || runtime.activeProviderDrains.has(run.id)) {
+        throw new TypeError("stage transport owner retired");
+      }
+    };
+    const confirmTurn = (): readonly EvidenceRef[] => {
+      assertOwner();
+      if (canonicalJson(stageDecisionEvidence(runtime, run, triggeringEventId)) !==
+          canonicalJson([causalFeedback, decisionEvidence])) {
+        throw new TypeError("stage feedback changed after productive prompt assembly");
+      }
+      return readConfirmedProviderTurnEvidence(runtime, run, null, triggeringEventId, binding, retainedModel, prompt);
+    };
     const events = await runOpenCodeTurn(
       active.server,
       active.sessionId,
@@ -1133,26 +1082,7 @@ export const runStageTurn = async (
       "STAGE",
       null,
       runtime.config.referenceRoots,
-      await stagePrompt(
-        workItem,
-        run.stage,
-        context,
-        drafts,
-        runtime.config.referenceRoots,
-        userInput,
-        offeredArtifacts,
-        decisionEvidence,
-        adoptedDecisionArtifacts,
-        runtime.stateRoot,
-        hasInstructionBinding(runtime, run)
-          ? resolveBoundInstructionMethod(runtime, run, null, {
-              kind: workItemKindForSchema(workItem.schemaId),
-              stage: run.stage,
-              role: "STAGE",
-              qa: false,
-            })
-          : null,
-      ),
+      prompt,
       retainedModel,
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(
@@ -1163,27 +1093,20 @@ export const runStageTurn = async (
         );
       },
       createAgentActivityRecorder(runtime, run.id),
-      (() => {
-        const binding = instructionBindingEvidenceForRun(runtime, run);
-        if (binding === null) return undefined;
-        return createInvocationEvidenceSink(runtime, run, null, triggeringEventId, binding, retainedModel);
-      })(),
-      () => {
-        const current = getRun(runtime, run.id);
-        const owner = getWorkItem(runtime, workItem.id);
-        if (runtime.schedulerStopped || current.status !== "RUNNING" ||
-            owner.stage !== runStage || owner.status !== "ACTIVE" ||
-            current.providerSessionId !== active.sessionId ||
-            runtime.activeProviders.get(run.id) !== active || runtime.activeProviderDrains.has(run.id)) {
-          throw new TypeError("stage transport owner retired");
-        }
-      },
+      createInvocationEvidenceSink(runtime, run, null, triggeringEventId, binding, retainedModel),
+      assertOwner,
       active.cancellation.signal,
     );
+    const cancelled = cancelledStageRun(runtime, run.id);
+    if (cancelled !== null) return cancelled;
+    assertOwner();
     const [, currentAuthority] = await resolveCurrentStageAuthority(
       workItem,
       runStage,
     );
+    const cancelledAfterAuthority = cancelledStageRun(runtime, run.id);
+    if (cancelledAfterAuthority !== null) return cancelledAfterAuthority;
+    assertOwner();
     const rejection = stageProviderBatchRejectionCode(
       getRun(runtime, run.id),
       listRunEvents(runtime, run.id),
@@ -1216,8 +1139,9 @@ export const runStageTurn = async (
       run,
       events,
       offeredArtifacts,
-      triggeringEventId,
-      decisionEvidence.filter((event) => event.runId !== run.id),
+      assertOwner,
+      confirmTurn,
+      [...causalFeedback, ...decisionEvidence].filter((event) => event.runId !== run.id),
     );
     const reacted = reaction.run;
     if (!activeRunStatuses.has(reacted.status)) {
@@ -1245,15 +1169,8 @@ const scheduleStageTurn = (
   run: Run,
   triggeringEventId: RunEventId,
   context: ResolvedContext,
-  userInput?: string,
 ): void => {
-  const task = runStageTurn(
-    runtime,
-    run,
-    triggeringEventId,
-    context,
-    userInput,
-  );
+  const task = runStageTurn(runtime, run, triggeringEventId, context);
   runtime.stageTurnTasks.set(run.id, task);
   void task.then(
     () => {
@@ -1686,7 +1603,6 @@ const submitRunInputUnlocked = async (
     getRun(runtime, run.id),
     received.id,
     context,
-    text,
   );
   return received;
 };

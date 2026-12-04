@@ -145,7 +145,7 @@ import {
   requireRepositorySourceAvailable,
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
-import { getRun, getRunEvent, listRunEvents, listRuns, renderRequiredQaEvidence, validatePayloadEvidence } from "./run.ts";
+import { getRun, getRunEvent, listRunEvents, listRuns, readStageConformanceFeedback, renderRequiredQaEvidence, validatePayloadEvidence } from "./run.ts";
 import {
   currentWorkItemSource,
   requireSelectedRepositorySourcePaths,
@@ -916,6 +916,8 @@ export type StageUpstreamConformance = Readonly<{
   contextHash: Sha256;
   outputArtifactRefIds: readonly ArtifactRefId[];
   evidence: readonly EvidenceRef[];
+  /** null denotes historical proof that was never captured. */
+  feedback: readonly RunEvent[] | null;
 }>;
 
 const resolvedContext = (
@@ -1497,6 +1499,7 @@ export const resolveStageConformanceState = async (
         contextHash: conformanceEvent.event.contextHash,
         outputArtifactRefIds: conformanceEvent.event.outputArtifactRefIds,
         evidence: conformanceEvent.event.evidence,
+        feedback: readStageConformanceFeedback(runtime, latestRun!, conformanceEvent),
       }
     : undefined;
   // A bare CONFORMANCE_PASSED event is not admitted lifecycle authority.

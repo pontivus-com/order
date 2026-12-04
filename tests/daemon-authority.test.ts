@@ -1553,7 +1553,7 @@ describe("daemon control plane", () => {
     expect(output.workItem).toMatchObject({ stage: "R1", status: "ACTIVE" });
   });
 
-  it("carries exact owning-stage decisions and adoption chronology into a fresh Run after explicit source Save", () => {
+  it("U2-P01-FEEDBACK-PROMPT", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-decision-history-");
     const binary = addStageCompletionRationale(createFakeOpenCode("stage-durable-history"));
@@ -1655,13 +1655,14 @@ describe("daemon control plane", () => {
     for (const evidence of [
       "historical decision alpha", "historical decision beta", "superseding decision gamma",
       "original decision question", "second decision question", "superseding decision question",
-      output.firstAnswerId, output.artifactId, output.artifactHash, output.sourceHash,
-      "unrelated adoption rationale", "Durable authority: superseding decision gamma.",
+      output.firstAnswerId, output.sourceHash,
+      "Durable authority: superseding decision gamma.",
       "A new attempt, unrelated adoption or prior chat answer alone is not coverage",
-      "explain any superseded decision using current durable authority",
+      "explicit supersession using current durable authority",
     ]) expect(output.prompt).toContain(evidence);
     for (const excluded of [
       "ordinary information only", "ordinary evidence only", "unanswered question excluded",
+      "unrelated adoption rationale", output.artifactId,
       "foreign-stage decision", "foreign-item decision",
     ]) expect(output.prompt).not.toContain(excluded);
   });
