@@ -77,6 +77,7 @@ import {
   requireRuntimeInfrastructureSound,
   requireRepositorySourceAvailable,
   requireRepositoryMutationAvailable,
+  overlappingDurableAdoption,
   withRepositoryMutation,
   type CoordinatorRuntime,
   withWorkItemOperatorMutation,
@@ -289,6 +290,11 @@ const materializeLifecycleDrafts = async (
       workItem.id,
       role,
     );
+    // Cold/source reconciliation must never publish a second lifecycle
+    // snapshot of an unresolved adoption postimage. Only its exact intent
+    // owner may dispose it; unrelated draft material remains observable.
+    if (overlappingDurableAdoption(runtime, project.repositoryRoot, [repositoryPath], null))
+      continue;
     const bytes = readWorkingTreeFileIfPresent(project.repositoryRoot, repositoryPath);
     const digest = bytes === null ? null : sha256(bytes);
     observedDrafts.set(repositoryPath, digest);
@@ -527,7 +533,8 @@ export const reconcileWorkItemSources = async (
     throw new TypeError("exact repository reconciliation does not own its exclusion");
   for (const root of roots) {
     if (root !== heldRoot && runtime.repositorySourceEffects.has(root)) throw new TypeError("repository source operation is active");
-    if (operator) requireRepositoryMutationAvailable(runtime, root, ["."]);
+    if (operator || runtime.repositoryPathMutations.has(root))
+      requireRepositoryMutationAvailable(runtime, root, ["."]);
     if (loadWorkItems(runtime.database).some(item => item.repositoryRoot === root && runtime.operatorMutations.has(item.id)))
       throw new TypeError("repository source reconciliation conflicts with an active mutation");
   }

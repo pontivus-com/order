@@ -995,18 +995,29 @@ describe("daemon control plane", () => {
       try { coord.readArtifactProposalTarget(runtime, proposal.id); } catch { existingRejected = true; }
       if (!existingRejected) throw new Error("pending new target existence concealed");
       fs.rmSync(absoluteProposal);
-      runStore.appendRunEvent(runtime, run.id, {
+      const proof = await repo.verifyProposalPatchAdoption(
+        ${JSON.stringify(repository)}, proposalPath, null, diff,
+      );
+      const intentId = rt.newRunEventId();
+      repo.requireProposalIntentStagingAbsent(${JSON.stringify(repository)}, proposalPath, intentId);
+      const intent = runStore.appendRunEvent(runtime, run.id, {
         tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
         proposalEventId: proposal.id,
-      });
+        baseGitMode: proof.baseGitMode,
+        postimageSha256: proof.postimageSha256,
+      }, intentId);
       await repo.adoptProposalPatch(
-        ${JSON.stringify(repository)},
-        proposalPath,
-        null,
-        diff,
+        ${JSON.stringify(repository)}, proposalPath, null, diff, intent, proof,
       );
 
-      database.close();
+      // The actual source reconciliation runs before cold intent recovery.
+      // It must not fabricate a settled lifecycle ArtifactRef from bytes
+      // published by the unresolved intent.
+      await coord.reconcileSources(runtime);
+      const preRecoveryRefs = sql.loadArtifactsForWorkItem(database,workItem.id)
+        .filter(artifact=>artifact.repositoryPath===proposalPath);
+      if (preRecoveryRefs.length!==0) throw new Error("unsettled postimage acquired a second ArtifactRef");
+      await sql.closeOrderDatabase(${JSON.stringify(state)},database);
       const daemon = await srv.startOrderDaemon({
         ...process.env,
         PONTIVUS_ORDER_STATE_ROOT: ${JSON.stringify(state)},
@@ -1020,6 +1031,9 @@ describe("daemon control plane", () => {
         console.log(JSON.stringify({
           startupRecovered: disposition !== undefined,
           disposition: disposition?.event ?? null,
+          exactRefs: sql.loadArtifactsForWorkItem(daemon.database,workItem.id)
+            .filter(artifact=>artifact.repositoryPath===proposalPath).map(artifact=>artifact.id),
+          runStatus:coord.getRun(daemon.coordinator,run.id).status,
           content: await Bun.file(absoluteProposal).text(),
           stage: coord.getWorkItem(daemon.coordinator, workItem.id).stage,
           proposalPath,
@@ -1029,7 +1043,9 @@ describe("daemon control plane", () => {
       }
     `) as {
       startupRecovered: boolean;
-      disposition: { tag: string; disposition: string } | null;
+      disposition: { tag: string; disposition: string; adoptedArtifactRefId: string } | null;
+      exactRefs:string[];
+      runStatus:string;
       content: string;
       stage: string;
       proposalPath: string;
@@ -1040,6 +1056,8 @@ describe("daemon control plane", () => {
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
       disposition: "ADOPTED",
     });
+    expect(output.exactRefs).toEqual([output.disposition?.adoptedArtifactRefId]);
+    expect(output.runStatus).toBe("FAILED");
     expect(output.content).toBe("accepted\n");
     expect(output.proposalPath).toMatch(/\/research\.md$/);
     expect(output.stage).toBe("R1");

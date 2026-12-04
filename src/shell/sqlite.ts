@@ -912,10 +912,52 @@ export const closeOrderDatabase = async (
   await settleStateRootCustody(stateRoot);
 };
 
+// The SQLite owner is the only layer that can distinguish a callback
+// rejection with proved rollback from an unproved transaction boundary.
+// These are ephemeral facts about the actual exception, not durable state.
+const rolledBackTransactionErrors = new WeakSet<object>();
+
+export const transactionRollbackProved = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && rolledBackTransactionErrors.has(error);
+
+export const transactionSettlementUnproved = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && "orderCode" in error &&
+  error.orderCode === "TRANSACTION_SETTLEMENT_UNPROVED";
+
 export const withTransaction = <T>(
   database: Database,
   operation: () => T,
-): T => database.transaction(operation)();
+): T => {
+  const nested = database.inTransaction;
+  let callbackRejected = false;
+  let callbackError: unknown;
+  try {
+    return database.transaction(() => {
+      try {
+        return operation();
+      } catch (error) {
+        callbackRejected = true;
+        callbackError = error;
+        throw error;
+      }
+    })();
+  } catch (error) {
+    // The transaction wrapper has returned the original callback exception
+    // after rollback (or savepoint rollback/release) with the expected
+    // transaction state restored. Never infer this from SQLITE_* alone.
+    let restored = false;
+    try { restored = database.inTransaction === nested; } catch { /* no proof */ }
+    if (callbackRejected && error === callbackError && restored &&
+        !transactionSettlementUnproved(error)) {
+      if (typeof error === "object" && error !== null)
+        rolledBackTransactionErrors.add(error);
+      throw error;
+    }
+    throw Object.assign(new Error("SQLite transaction settlement remains unproved", { cause: error }), {
+      orderCode: "TRANSACTION_SETTLEMENT_UNPROVED" as const,
+    });
+  }
+};
 
 
 const persistedJson = (value: unknown): unknown => {

@@ -670,10 +670,12 @@ describe("daemon control plane", () => {
     expectRecoveredGovernanceIntent(output);
   });
 
-  it("U2-P03-INTENT-CONFLICT-SHARED-TRANSACTION", () => {
+  it("U2-P03-INTENT-CONFLICT-ROLLED-BACK-TRANSACTION", () => {
+    // RAISE(ABORT) rejects the callback and the transaction owner proves
+    // rollback. This is not a simulation of uncertain COMMIT or corruption.
     const output = recoverGovernanceIntent("shared-transaction");
     expect(output.failureObservation).toEqual({
-      refused:true,latched:true,schedulerStopped:true,eventsUnchanged:true,
+      refused:false,latched:false,schedulerStopped:false,eventsUnchanged:true,
       artifactsUnchanged:true,workUnchanged:true,runStatus:"RUNNING",
       bytes:"# product adopted\n",staging:false,
     });

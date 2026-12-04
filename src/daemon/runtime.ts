@@ -22,7 +22,7 @@ import {
 } from "../shell/opencode.ts";
 
 import { processSettlementUnproved } from "../shell/process.ts";
-import { loadWorkItems, loadRunsForWorkItem, loadRunEvents } from "../shell/sqlite.ts";
+import { loadWorkItems, loadRunsForWorkItem, loadRunEvents, transactionRollbackProved, transactionSettlementUnproved } from "../shell/sqlite.ts";
 import { deriveProposalDecision } from "../core/lifecycle.ts";
 
 export type ActiveProvider = Readonly<{
@@ -132,6 +132,12 @@ export const rethrowUnprovedInfrastructureFailure = (runtime: CoordinatorRuntime
   const databaseFailure = (value: unknown): boolean => {
     if (typeof value !== "object" || value === null || seen.has(value)) return false;
     seen.add(value);
+    if (transactionSettlementUnproved(value)) return true;
+    if (transactionRollbackProved(value)) {
+      // A wrapper may retain a genuinely unproved inner effect as its cause.
+      return (value instanceof AggregateError && value.errors.some(databaseFailure)) ||
+        ("cause" in value && databaseFailure(value.cause));
+    }
     if (value instanceof Error && value.name === "SQLiteError") return true;
     if ("code" in value && typeof value.code === "string" && value.code.startsWith("SQLITE_")) return true;
     if (value instanceof AggregateError && value.errors.some(databaseFailure)) return true;
@@ -162,7 +168,7 @@ const repositoryPathsOverlap = (left: RepositoryPath, right: RepositoryPath): bo
   left === "." || right === "." || left === right ||
   left.startsWith(right + "/") || right.startsWith(left + "/");
 
-const overlappingDurableAdoption = (
+export const overlappingDurableAdoption = (
   runtime: CoordinatorRuntime,
   repositoryRoot: string,
   paths: readonly RepositoryPath[],
