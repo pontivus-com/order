@@ -81,7 +81,7 @@ import {
   updateStoredRun,
   withTransaction,
 } from "../shell/sqlite.ts";
-import { latchRuntimeInfrastructureFault, type CoordinatorRuntime } from "./runtime.ts";
+import { latchRuntimeInfrastructureFault, requireRuntimeInfrastructureSound, type CoordinatorRuntime } from "./runtime.ts";
 
 export const activeRunStatuses = new Set(["RUNNING", "WAITING_FOR_INPUT"]);
 
@@ -95,6 +95,7 @@ export const getRun = (
 export const runAcceptsFinalization = (
   runtime: CoordinatorRuntime, runId: RunId, approvalId: ApprovalId,
 ): boolean => {
+  if (runtime.infrastructureFault !== null) return false;
   const run = getRun(runtime, runId);
   if (run.status !== "RUNNING" || run.executionTaskId === null || run.role === "STAGE") return false;
   const workItem = loadWorkItem(runtime.database, run.workItemId);
@@ -145,6 +146,7 @@ export const appendRunEvent = (
   event: RunEventPayload,
   eventId: RunEventId = newRunEventId(),
 ): RunEvent => {
+  requireRuntimeInfrastructureSound(runtime);
   const value = RunEventSchema.parse({
     id: eventId,
     runId,
@@ -167,6 +169,7 @@ export const updateRun = (
     contextHash?: Run["contextHash"];
   }>,
 ): Run => {
+  requireRuntimeInfrastructureSound(runtime);
   const current = getRun(runtime, runId);
   const next = RunSchema.parse({ ...current, ...update });
   updateStoredRun(runtime.database, next);
@@ -180,6 +183,7 @@ export const writeRunEvidence = (
   bytes: Uint8Array,
   mediaType: string,
 ): EvidenceRef => {
+  requireRuntimeInfrastructureSound(runtime);
   const path = EvidencePathSchema.parse(relativePath);
   if (mediaType.length === 0) throw new TypeError("evidence mediaType must be non-empty");
   const digest = writeRunEvidenceBytes(runtime.stateRoot, runId, path, bytes);
@@ -1357,6 +1361,7 @@ export const insertRun = (
   runtime: CoordinatorRuntime,
   value: Run,
 ): Run => {
+  requireRuntimeInfrastructureSound(runtime);
   const run = RunSchema.parse(value);
   storeRun(runtime.database, run);
   return run;

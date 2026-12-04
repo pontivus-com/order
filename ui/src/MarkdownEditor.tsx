@@ -118,7 +118,7 @@ export const MarkdownEditor = ({
   const dirty = textDirty || externalDirty;
   const hasConflict = conflicted || externalConflict || settlementRequired;
   const sourceVisible = editing && presentationMode !== "PREVIEW";
-  const formattingDisabled = hasConflict || saving || !sourceVisible;
+  const formattingDisabled = readOnly || hasConflict || saving || !sourceVisible;
 
   useEffect(() => {
     onDirtyChangeRef.current?.(textDirty, loadedSha256);
@@ -129,9 +129,9 @@ export const MarkdownEditor = ({
   useEffect(() => () => onDirtyChangeRef.current?.(false), []);
 
   useEffect(() => {
-    if (readOnly) setEditing(false);
+    if (readOnly && !dirty && !hasConflict && !saving) setEditing(false);
     setPresentationMode(editablePresentationMode.current);
-  }, [readOnly]);
+  }, [readOnly, dirty, hasConflict, saving]);
 
   useEffect(() => {
     if (saving) return;
@@ -225,7 +225,7 @@ export const MarkdownEditor = ({
       className={readOnly ? "order-markdown-readonly" : "order-markdown-preview"}
     >
       <Markdown contentWidth="var(--order-prose-max-width)" contentAlign="start">
-        {presentationMarkdown(readOnly ? markdown : buffer)}
+        {presentationMarkdown(readOnly && !editing ? markdown : buffer)}
       </Markdown>
     </div>
   );
@@ -336,7 +336,7 @@ export const MarkdownEditor = ({
             label={saving ? "Saving…" : "Save"}
             tone="primary"
             loading={saving}
-            disabled={saveDisabled || !dirty || hasConflict || saving}
+            disabled={readOnly || saveDisabled || !dirty || hasConflict || saving}
           />
           <WorkbenchAction
             label="Cancel"
@@ -378,7 +378,7 @@ export const MarkdownEditor = ({
           <MarkdownSourceEditor
             ref={sourceEditorRef}
             value={buffer}
-            disabled={hasConflict || saving}
+            disabled={readOnly || hasConflict || saving}
             ariaLabel={sourceLabel + " Markdown source"}
             onChange={setBuffer}
           />

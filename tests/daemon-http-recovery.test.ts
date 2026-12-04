@@ -131,13 +131,23 @@ describe("daemon control plane", () => {
           unproved:sql.transactionSettlementUnproved(runtime.infrastructureFault),inTransaction:database.inTransaction,
           mutationReleased:runtime.operatorMutations.size===0};
         database.exec("DROP TRIGGER refuse_cancel_commit");
+        // Exercise the existing shared writers after a real fault, simulating
+        // a provider callback already admitted before the HTTP transaction.
+        const refuses = operation => { try { operation(); return false; } catch(error) { return error.message.includes("infrastructure custody"); } };
+        const late = {
+          event:refuses(()=>runStore.appendRunEvent(runtime,run.id,{tag:"AGENT_MESSAGE_FINAL",text:"late result",evidence:[]})),
+          terminal:refuses(()=>runStore.updateRun(runtime,run.id,{status:"FAILED",terminalClassification:"COORDINATOR_INTERRUPTED",endedAt:rt.nowIsoDateTime()})),
+          run:refuses(()=>runStore.insertRun(runtime,{...run,id:rt.newRunId(),attempt:2})),
+          evidence:refuses(()=>runStore.writeRunEvidence(runtime,run.id,"late.txt",new TextEncoder().encode("late"),"text/plain")),
+        };
         const second=await cancel();
         const secondBody=await second.json();
-        console.log(JSON.stringify({first:first.status,firstBody,afterFailure,second:second.status,secondBody,stillUnchanged:snapshot()===before}));
+        console.log(JSON.stringify({first:first.status,firstBody,afterFailure,late,second:second.status,secondBody,stillUnchanged:snapshot()===before}));
       } finally { await http.stop(); database.close(); }
     `);
     expect(output).toMatchObject({first:500,firstBody:{code:"INTERNAL_ERROR"},
       afterFailure:{unchanged:true,latched:true,stopped:true,unproved:true,inTransaction:false,mutationReleased:true},
+      late:{event:true,terminal:true,run:true,evidence:true},
       second:500,secondBody:{code:"INTERNAL_ERROR"},stillUnchanged:true});
   });
 

@@ -734,7 +734,7 @@ export const WorkItemWorkspace = ({
       ? "Document authoring is unavailable until the current workflow state is reconciled."
       : undefined;
   const workflowMutationsDisabled =
-    interactionMutationsDisabled ||
+    interactionMutationsDisabled || sourceSettlement !== null ||
     (stageAuthorityRequired && !authorityReady && proposalDecision.tag === "NONE") ||
     (currentness.tag === "STALE" && !activeRunOwnsAuthoring) ||
     validationObservationError !== null;

@@ -639,7 +639,6 @@ export const LifecycleDocumentMaterial = ({
     readOnly ||
     historicalArtifact !== undefined ||
     materialState === null ||
-    mutationsDisabled ||
     materialState?.tag === "DRAFT" ||
     materialState?.tag === "HISTORICAL" ||
     materialState?.tag === "SIGNED_LOCKED" ||
