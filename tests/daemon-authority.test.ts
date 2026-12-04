@@ -300,6 +300,102 @@ describe("daemon control plane", () => {
     expect(output.foreignLegacyOwner).toBe(true);
   });
 
+  it("U2-P08-RETAINED-BINDING-LEGACY-ROLE", () => {
+    const repository = createRepository();
+    const state = tempDir("order-legacy-role-binding-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const exec = await import("./src/daemon/execution.ts");
+      const instructions = await import("./src/core/agent-instructions.ts");
+      const config = await import("./src/shell/agent-instructions-config.ts");
+      const promptIds = await import("./src/shell/opencode.ts");
+      const canonical = await import("./src/core/canonical.ts");
+      const owner = coord.getWorkItem(runtime,work);
+      const task = (await authority.canonicalTasksForApproval(runtime,approval))[0];
+      const key = role => ({kind:"CHANGE",stage:"EXECUTION",role,qa:false});
+      const defaultModel = runtime.config.model;
+      const originalModel = {...defaultModel,id:"legacy-actual-builder"};
+      const differentModel = {...defaultModel,id:"changed-default"};
+      const edited = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
+        ...runtime.config,model:differentModel,
+      });
+      const methodConfig = config.readAgentInstructionsState(runtime.stateRoot);
+      const methods = instructions.resolveTaskInstructionMethods({
+        config:methodConfig.configuration,kind:"CHANGE",projectId:owner.projectId,
+        concernIds:task.concernIds??[],configuredDefault:defaultModel,sha256Text:rt.sha256Text,
+      }).map(({model,modelOrigin,...method})=>method);
+      const root = runStore.insertRun(runtime,{
+        id:rt.newRunId(),workItemId:work,executionTaskId:task.id,stage:"EXECUTION",mode:"UNATTENDED",
+        role:"BUILDER",triggerEventId:null,status:"RUNNING",attempt:1,baselineCommit:approval.baselineCommit,
+        contextHash:rt.sha256Text("legacy bound context"),providerSessionId:"legacy-builder-session",
+        terminalClassification:null,startedAt:rt.nowIsoDateTime(),endedAt:null,
+      });
+      const legacyRoot = {version:1,runId:root.id,workItemId:work,approvalId:approval.id,
+        executionTaskId:task.id,baselineCommit:approval.baselineCommit,configurationSha256:methodConfig.sha256,
+        origin:"NEW_TASK",legacyPredecessorRunId:null,legacyTriggerEventId:null,methods};
+      const rootRef = runStore.writeRunEvidence(runtime,root.id,"instructions/binding.json",
+        new TextEncoder().encode(canonical.canonicalJson(legacyRoot)),"application/json");
+      runStore.appendRunEvent(runtime,root.id,{tag:"PROVIDER_DIAGNOSTICS_RECORDED",evidence:[rootRef]});
+      const trigger = runStore.appendRunEvent(runtime,root.id,{tag:"OBSERVATION_RECORDED",
+        title:"EXECUTION_CONTEXT_READY",detail:"retained workspace",evidence:[]});
+      const originalPrompt = promptIds.openCodePromptId(root,trigger.id);
+      const diag = {providerId:originalModel.providerID,modelId:originalModel.id,
+        providerSessionId:"legacy-builder-session",promptId:originalPrompt,
+        startedAt:rt.nowIsoDateTime(),endedAt:rt.nowIsoDateTime(),
+        outcome:"SUCCEEDED",failurePhase:null,exceptionMessage:null,
+        formatRepairAttempted:false,formatRepairSucceeded:null};
+      const admit = (runtime,role,triggerId=null) => sql.withTransaction(database,()=>
+        exec.createExecutionRun(runtime,owner,task,approval,role,triggerId,root.contextHash,false));
+      const refuse = action=>{try{action();return false;}catch{return true;}};
+      const retire = (run, status="CANCELLED")=>runStore.updateRun(runtime,run.id,{
+        status,endedAt:rt.nowIsoDateTime(),terminalClassification:null,
+      });
+      retire(root);
+      const withoutProofBefore = JSON.stringify(runStore.listRuns(runtime,work));
+      const unprovedRefused = refuse(()=>admit(edited,"BUILDER"));
+      const rollbackUnchanged = withoutProofBefore===JSON.stringify(runStore.listRuns(runtime,work));
+      runStore.recordProviderDiagnostics(runtime,root.id,diag,null);
+      const builder = admit(edited,"BUILDER");
+      const builderSelection = runStore.resolveRetainedModelForRun(edited,builder,approval.id,key("BUILDER"));
+      retire(builder);
+      // A later admitted role gets only the centralized default, not an editable
+      // role override; its retry retains that original selection even before transport.
+      const patch = runStore.writeRunEvidence(runtime,builder.id,"candidate.patch",new Uint8Array(),"text/plain");
+      const candidate = runStore.appendRunEvent(runtime,builder.id,{
+        tag:"CANDIDATE_STATE_RECORDED",patch,changedPaths:[],
+      });
+      const reviewer = admit(runtime,"REVIEWER",candidate.id);
+      const reviewerSelection = runStore.resolveRetainedModelForRun(runtime,reviewer,approval.id,key("REVIEWER"));
+      retire(reviewer);
+      const retry = admit(edited,"REVIEWER",candidate.id);
+      const retrySelection = runStore.resolveRetainedModelForRun(edited,retry,approval.id,key("REVIEWER"));
+      const readiness = runStore.projectInstructionModelReadiness(edited,methodConfig.configuration);
+      const foreignApprovalRefused = refuse(()=>runStore.resolveRetainedModelForRun(edited,retry,
+        "approval_11111111-1111-4111-8111-111111111111",key("REVIEWER")));
+      console.log(JSON.stringify({unprovedRefused,rollbackUnchanged,builderSelection,reviewerSelection,
+        retrySelection,foreignApprovalRefused,defaultModel,originalModel,
+        rootUnchanged:new TextDecoder().decode(runStore.readEvidenceRef(runtime,root.id,rootRef))===canonical.canonicalJson(legacyRoot),
+        models:readiness.retainedChains.filter(value=>value.executionTaskId===task.id&&value.selectedModel!==null)
+          .map(value=>({role:value.role,qa:value.qa,model:value.selectedModel,origin:value.origin}))}));
+      database.close();
+    `, providerEnvironment(createFakeOpenCode("fix"),state)) as {
+      unprovedRefused:boolean; rollbackUnchanged:boolean; foreignApprovalRefused:boolean; rootUnchanged:boolean;
+      builderSelection:unknown; reviewerSelection:unknown; retrySelection:unknown;
+      defaultModel:unknown; originalModel:unknown; models:unknown[];
+    };
+    expect(output.unprovedRefused).toBe(true);
+    expect(output.rollbackUnchanged).toBe(true);
+    expect(output.foreignApprovalRefused).toBe(true);
+    expect(output.rootUnchanged).toBe(true);
+    expect(output.builderSelection).toEqual({model:output.originalModel,origin:"LEGACY_PROVEN"});
+    expect(output.reviewerSelection).toEqual({model:output.defaultModel,origin:"LEGACY_DEFAULT"});
+    expect(output.retrySelection).toEqual({model:output.defaultModel,origin:"LEGACY_PROVEN"});
+    expect(output.models).toEqual(expect.arrayContaining([
+      {role:"BUILDER",qa:false,model:output.originalModel,origin:"LEGACY_PROVEN"},
+      {role:"REVIEWER",qa:false,model:output.defaultModel,origin:"LEGACY_PROVEN"},
+    ]));
+  });
+
   it("projects retained model readiness by explicit STAGE continuation, not null task identity", () => {
     const repository = createRepository();
     const state = tempDir("order-retained-stage-chain-");

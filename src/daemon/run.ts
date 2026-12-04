@@ -393,7 +393,7 @@ export const recordInstructionBindingReference = (
   if (
     root.workItemId !== run.workItemId ||
     root.executionTaskId !== run.executionTaskId ||
-    root.baselineCommit !== run.baselineCommit
+    root.baselineCommit !== run.baselineCommit || root.attempt >= run.attempt
   ) {
     throw new TypeError("retained instruction binding reference root belongs to another causal chain");
   }
@@ -407,7 +407,13 @@ export const recordInstructionBindingReference = (
       (reference.version === 2) !== (method.model === undefined)) {
     throw new TypeError("retained instruction reference version or method does not match root");
   }
-  if (reference.version === 2) validateLegacyReferenceSelection(runtime, run, reference);
+  if (reference.version === 2) {
+    validateLegacyReferenceSelection(runtime, run, reference);
+    if (reference.modelOrigin === "LEGACY_DEFAULT" &&
+        canonicalJson(reference.model) !== canonicalJson(runtime.config.model)) {
+      throw new TypeError("new legacy role must retain the admitted centralized default");
+    }
+  }
   const ref = writeRunEvidence(
     runtime,
     run.id,
@@ -501,7 +507,8 @@ export const readInstructionBindingRoot = (
   if (
     root.workItemId !== run.workItemId ||
     !sameNullable(root.executionTaskId, run.executionTaskId) ||
-    root.baselineCommit !== run.baselineCommit
+    root.baselineCommit !== run.baselineCommit || root.attempt >= run.attempt ||
+    originalInstructionApprovalId(runtime, run) !== approvalId
   ) {
     throw new TypeError("retained instruction binding root belongs to another causal chain");
   }
@@ -613,20 +620,18 @@ const providerCaptureAtPath = (
   return matches[0]!;
 };
 
-/** Recover actual model evidence from the exact legacy Run, never current settings. */
-const proveLegacyRunModel = (
+/** Collect exact admitted-model observations, independently of a selected model claim. */
+const legacyRunModelClaims = (
   runtime: CoordinatorRuntime, run: Run,
   binding: Readonly<{ref: EvidenceRef; rootRunId: RunId}>,
-  observedLegacyModel?: OpenCodeModelRef,
-): OpenCodeModelRef => {
+): readonly OpenCodeModelRef[] => {
   const events = listRunEvents(runtime, run.id);
   const triggers = new Map(events.filter(event => isProviderTurnTrigger(run, event))
     .map(event => [openCodePromptId(run, event.id), event] as const));
-  const claims: OpenCodeModelRef[] = observedLegacyModel === undefined ? [] :
-    [OpenCodeModelRefSchema.parse(observedLegacyModel)];
+  const claims: OpenCodeModelRef[] = [];
   const refs = events.flatMap(event => evidenceRefsInPayload(event.event));
   const preparedTurns = new Map<string, Readonly<{
-    session: string; sequence: number; admitted: OpenCodeModelRef | null;
+    session: string; sequence: number;
   }>>();
   for (const path of new Set(refs.map(ref => ref.relativePath))) {
     if (!/^provider\/[^/]+\/prepared\.json$/.test(path)) continue;
@@ -661,7 +666,7 @@ const proveLegacyRunModel = (
       }
     }
     preparedTurns.set(prepared.promptId, {session: prepared.providerSessionId,
-      sequence: capture.event.sequence, admitted: prepared.version === 2 ? prepared.admittedModel : null});
+      sequence: capture.event.sequence});
     if (prepared.version === 2) claims.push(prepared.admittedModel);
   }
   for (const path of new Set(refs.map(ref => ref.relativePath))) {
@@ -675,18 +680,40 @@ const proveLegacyRunModel = (
     }
     if (diagnostic.outcome !== "SUCCEEDED" || diagnostic.failurePhase !== null) continue;
     const prepared = preparedTurns.get(diagnostic.promptId);
-    const session = prepared?.session ?? run.providerSessionId;
+    const session = prepared?.session ?? getRun(runtime, run.id).providerSessionId;
     if (session === null || diagnostic.providerSessionId !== session ||
         (prepared !== undefined && capture.event.sequence <= prepared.sequence)) {
       throw new TypeError("legacy successful diagnostic has no exact session proof");
     }
     claims.push(OpenCodeModelRefSchema.parse({providerID: diagnostic.providerId, id: diagnostic.modelId}));
   }
+  return claims;
+};
+
+/** Recover actual model evidence from the exact legacy Run, never current settings. */
+const proveLegacyRunModel = (
+  runtime: CoordinatorRuntime, run: Run,
+  binding: Readonly<{ref: EvidenceRef; rootRunId: RunId}>,
+  observedLegacyModel?: OpenCodeModelRef,
+): OpenCodeModelRef => {
+  const claims = [
+    ...legacyRunModelClaims(runtime, run, binding),
+    ...(observedLegacyModel === undefined ? [] : [OpenCodeModelRefSchema.parse(observedLegacyModel)]),
+  ];
   const first = claims[0];
   if (first === undefined || claims.some(claim => canonicalJson(claim) !== canonicalJson(first))) {
     throw new TypeError("legacy Run has no unique proved prior model");
   }
   return first;
+};
+
+const assertLegacyReferenceModelEvidence = (
+  runtime: CoordinatorRuntime, run: Run, reference: Extract<InstructionBindingReference, {version: 2}>,
+): void => {
+  const claims = legacyRunModelClaims(runtime, run, {ref: reference.binding, rootRunId: reference.rootRunId});
+  if (claims.some(claim => canonicalJson(claim) !== canonicalJson(reference.model))) {
+    throw new TypeError("legacy reference model disagrees with actual admission evidence");
+  }
 };
 
 /** D06.2/D06.3: resolve retained selection, or recover exact legacy Run proof. */
@@ -704,6 +731,7 @@ export const resolveRetainedModelForRun = (
     const reference = parseStrictJson(readEvidenceRef(runtime, run.id, referenceRef), InstructionBindingReferenceSchema);
     if (reference.version === 2) {
       validateLegacyReferenceSelection(runtime, run, reference);
+      assertLegacyReferenceModelEvidence(runtime, run, reference);
       return {model: reference.model, origin: reference.modelOrigin};
     }
   }
@@ -738,6 +766,7 @@ const priorLegacyRoleModel = (
     const referenceRef = evidenceRefAtPath(runtime, candidate.id, INSTRUCTION_BINDING_REFERENCE_PATH);
     const reference = referenceRef === null ? null : parseStrictJson(
       readEvidenceRef(runtime, candidate.id, referenceRef), InstructionBindingReferenceSchema);
+    if (reference?.version === 2) assertLegacyReferenceModelEvidence(runtime, candidate, reference);
     const next = reference?.version === 2 ? reference.model :
       proveLegacyRunModel(runtime, candidate, instructionBindingEvidenceForRun(runtime, candidate)!);
     if (reference?.version === 2 &&
