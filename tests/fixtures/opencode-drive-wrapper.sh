@@ -72,10 +72,9 @@ if [[ "${1:-}" == "serve" ]]; then
   # Account and model-catalog control processes must never attach to the
   # productive scenario or consume its exchanges.
   if [[ -z "${OPENCODE_CONFIG_DIR:-}" ]]; then
-    # OpenCode 2.4.4's simulation service graph intentionally has no
-    # provider catalog. Account control must use the configured provider
-    # graph so model availability remains an actual admission check.
-    unset OPENCODE_SIMULATE OPENCODE_DRIVE
+    # Account control must remain on the isolated simulation catalog while
+    # staying detached from the productive Drive exchange.
+    unset OPENCODE_DRIVE
     printf '%s\n' "$PWD" >> "${root}/account-control-workspaces"
     if [[ -f "${root}/account-control-failure" ]]; then
       echo "Certification: isolated account-control startup fault" >&2
