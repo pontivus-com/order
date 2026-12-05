@@ -2376,15 +2376,30 @@ describe("Order cross-boundary certification", () => {
     expect(config).toContain('testMatch: "browser.spec.ts"');
     expect(config).toContain("workers: 1");
     expect(config).toContain("retries: 0");
-    expect(config).toContain("PONTIVUS_ORDER_BROWSER_BIND");
-    expect(config).toContain("PONTIVUS_ORDER_E2E_FIXTURE_PORT");
-    expect(config).toContain("PONTIVUS_ORDER_TEST_STATE_ROOT");
-    expect(config).toContain("baseURL,");
     expect(config).not.toContain("webServer:");
-    expect(read("tests/browser-fixture.ts")).toContain("base.extend");
-    expect(read("tests/browser-fixture.ts")).toContain(
+    expect(config).not.toContain("process.env.");
+    const browserFixture = read("tests/browser-fixture.ts");
+    for (const owned of [
+      "PONTIVUS_ORDER_BROWSER_BIND",
+      "PONTIVUS_ORDER_E2E_FIXTURE_PORT",
+      "PONTIVUS_ORDER_TEST_STATE_ROOT",
+      'mkdtempSync(join(options.namespace, "case-"))',
+      "baseURL: async ({ browserFixture }, use)",
+      'await use(browserFixture.baseURL)',
+      'report.repositoryRoot === repositoryRoot',
+      'report.case === selectedCase',
+      '"browser-addresses.json"',
+      '"daemon-token"',
+      "detached: true",
+      "groupIsPresent(pid)",
+      "rmSync(ownedRoot",
+      "base.extend",
       "{ auto: true, timeout: 210_000 }",
-    );
+    ]) expect(browserFixture).toContain(owned);
+    const browserSpec = read("tests/browser.spec.ts");
+    expect(browserSpec).not.toContain("process.env.PONTIVUS_ORDER_TEST_STATE_ROOT");
+    expect(browserSpec).toContain("fixture.daemonToken");
+    expect(browserSpec).toContain("fixture.fixtureControlURL");
 
     const readme = read("README.md");
     for (const required of [

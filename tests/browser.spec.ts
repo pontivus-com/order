@@ -23,7 +23,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import { test } from "./browser-fixture.ts";
+import { test, type BrowserFixture } from "./browser-fixture.ts";
 
 const chooseToolbarTheme = async (
   page: Page,
@@ -38,33 +38,6 @@ const chooseToolbarTheme = async (
     await toolbar.getByRole("radio", { name: label, exact: true }).click();
   }
 };
-
-const stateRoot = process.env.PONTIVUS_ORDER_TEST_STATE_ROOT;
-if (stateRoot === undefined || stateRoot.length === 0) {
-  throw new TypeError("PONTIVUS_ORDER_TEST_STATE_ROOT is required");
-}
-// The server publishes its invocation-local addresses in the same state root.
-// Falling back to the resolved environment keeps a directly started server
-// usable while never pinning a fixed port in this suite.
-const addressPath = join(stateRoot, "browser-addresses.json");
-const addresses = existsSync(addressPath)
-  ? (JSON.parse(readFileSync(addressPath, "utf8")) as {
-      baseURL: string;
-      fixtureControlURL: string;
-    })
-  : {
-      baseURL:
-        "http://" +
-        (process.env.PONTIVUS_ORDER_BROWSER_BIND ?? "127.0.0.1:17347"),
-      fixtureControlURL:
-        "http://127.0.0.1:" +
-        (process.env.PONTIVUS_ORDER_E2E_FIXTURE_PORT ?? "17348"),
-    };
-const baseURL = addresses.baseURL;
-const fixtureControlURL = addresses.fixtureControlURL;
-const daemonToken = (): string =>
-  readFileSync(join(stateRoot, "daemon-token"), "utf8").trim();
-const repositoryRoot = stateRoot + "-e2e-project";
 
 const renderedAcceptanceDir =
   process.env.PONTIVUS_ORDER_RENDERED_ACCEPTANCE_DIR;
@@ -1352,6 +1325,7 @@ const captureRenderedAcceptance = async (
 };
 
 const fixtureMutation = async (
+  fixture: BrowserFixture,
   request: APIRequestContext,
   action:
     | "/start-stage"
@@ -1361,16 +1335,17 @@ const fixtureMutation = async (
     | "/expire-connect-token",
   data: Record<string, unknown>,
 ): Promise<unknown> => {
-  const response = await request.post(fixtureControlURL + action, { data });
+  const response = await request.post(fixture.fixtureControlURL + action, { data });
   expect(response.ok()).toBe(true);
   return response.json();
 };
 
 const mintConnectToken = async (
+  fixture: BrowserFixture,
   request: APIRequestContext,
 ): Promise<string> => {
   const response = await request.post("/api/auth/connect-token", {
-    headers: { authorization: "Bearer " + daemonToken() },
+    headers: { authorization: "Bearer " + fixture.daemonToken },
     data: {},
   });
   expect(response.status()).toBe(200);
@@ -1380,10 +1355,11 @@ const mintConnectToken = async (
 };
 
 const authenticate = async (
+  fixture: BrowserFixture,
   page: Page,
   request: APIRequestContext,
 ): Promise<void> => {
-  const token = await mintConnectToken(request);
+  const token = await mintConnectToken(fixture, request);
   await page.goto("/connect?token=" + token);
   await expect(page).toHaveURL((url) => url.pathname === "/");
   await expect(page.getByText("Order", { exact: true })).toBeVisible();
@@ -1569,11 +1545,12 @@ const workItemForTitle = async (page: Page, title: string) => {
 test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expiry-aware", async ({
   page,
   request,
+  browserFixture,
 }) => {
   const unauthenticated = await request.get("/api/work-items");
   expect(unauthenticated.status()).toBe(401);
 
-  const headerToken = await mintConnectToken(request);
+  const headerToken = await mintConnectToken(browserFixture, request);
   const connect = await request.get("/connect?token=" + headerToken, {
     maxRedirects: 0,
   });
@@ -1589,7 +1566,7 @@ test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expi
   });
   expect(reused.status()).toBe(401);
 
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const cookies = await page.context().cookies();
   const session = cookies.find(
     (cookie) => cookie.name === "pontivus_order_session",
@@ -1611,8 +1588,8 @@ test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expi
   });
   expect(wrongOrigin.status()).toBe(401);
 
-  const expiringToken = await mintConnectToken(request);
-  await fixtureMutation(request, "/expire-connect-token", {
+  const expiringToken = await mintConnectToken(browserFixture, request);
+  await fixtureMutation(browserFixture, request, "/expire-connect-token", {
     token: expiringToken,
   });
   const expired = await request.get("/connect?token=" + expiringToken, {
@@ -1624,9 +1601,10 @@ test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expi
 test("appearance uses a direct compact mode switcher, follows system mode, and persists explicit overrides", async ({
   page,
   request,
+  browserFixture,
 }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   const root = page.locator("html");
   const layout = page.getByTestId("workbench-app-shell");
@@ -1838,9 +1816,10 @@ const keyboardOverflowObservation = async (
 test("VR-01 constrained workflow rail keyboard reach and historical selection", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.setTimeout(120_000);
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const stages = [
     "Work request",
     "Research",
@@ -1963,6 +1942,7 @@ test("VR-01 constrained workflow rail keyboard reach and historical selection", 
 test("UAT T01 pinned header rendered feasibility", async ({
   page,
   request,
+  browserFixture,
 }, testInfo) => {
   test.setTimeout(240_000);
   const second = "other-e2e-project-with-a-deliberately-long-identifier";
@@ -2012,7 +1992,7 @@ test("UAT T01 pinned header rendered feasibility", async ({
     });
     await route.fulfill({ status: 200, json: state });
   });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const toolbar = page.getByTestId("workbench-toolbar");
   const project = toolbar.getByTestId("project-queue-link");
   const switcher = toolbar.getByRole("button", {
@@ -2204,6 +2184,7 @@ test("UAT T01 pinned header rendered feasibility", async ({
 test("UAT T02 project navigation preserves destination, dirty edits and history", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.setTimeout(120_000);
   const other = "other-e2e";
@@ -2220,7 +2201,7 @@ test("UAT T02 project navigation preserves destination, dirty edits and history"
       ],
     });
   });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const toolbar = page.getByTestId("workbench-toolbar");
   const project = toolbar.getByTestId("project-queue-link");
   const switcher = toolbar.getByRole("button", {
@@ -2329,9 +2310,10 @@ test("UAT T02 project navigation preserves destination, dirty edits and history"
 test("VR-02 constrained application toolbar keyboard destinations and theme choices", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.setTimeout(120_000);
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const toolbar = page.getByTestId("workbench-toolbar");
   const project = toolbar.getByTestId("project-queue-link");
   const account = toolbar.getByTestId("opencode-account-trigger");
@@ -2390,10 +2372,11 @@ test("VR-02 constrained application toolbar keyboard destinations and theme choi
 test("System, Light and Dark preserve representative Workbench semantic roles", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.setTimeout(300_000);
   await page.emulateMedia({ colorScheme: "dark" });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await page.setViewportSize({ width: 1280, height: 800 });
 
   const assertAttentionFree = async (root: Locator) => {
@@ -2515,8 +2498,9 @@ test("System, Light and Dark preserve representative Workbench semantic roles", 
 test("Settings uses stable native-history destinations and daemon-owned readiness", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page).toHaveURL(
@@ -2567,7 +2551,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   });
   const repositoryRow = repositoryTable.getByRole("row").nth(1);
   await expect(repositoryRow).toBeVisible();
-  await expect(repositoryRow).toContainText(repositoryRoot);
+  await expect(repositoryRow).toContainText(browserFixture.repositoryRoot);
   await expect(repositoryRow).toContainText("docs/order/work-items");
   await expect(
     repositories.getByRole("button", {
@@ -2599,7 +2583,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   const disconnectDialog = page.getByRole("alertdialog", {
     name: "Disconnect repository?",
   });
-  await expect(disconnectDialog).toContainText(repositoryRoot);
+  await expect(disconnectDialog).toContainText(browserFixture.repositoryRoot);
   await expect(disconnectDialog).toContainText(
     "This removes only Order's connection.",
   );
@@ -3011,6 +2995,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
 test("global OpenCode account utility switches, renames, signs in, blocks during active Runs, and remains responsive", async ({
   page,
   request,
+  browserFixture,
 }) => {
   const loginAttemptId = "00000000-0000-4000-8000-000000000001";
   let pollCount = 0;
@@ -3190,7 +3175,7 @@ test("global OpenCode account utility switches, renames, signs in, blocks during
     await route.fallback();
   });
 
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const trigger = page.getByTestId("opencode-account-trigger");
   await expect(trigger).toContainText("alpha@example.com");
   await trigger.click();
@@ -3305,6 +3290,7 @@ test("global OpenCode account utility switches, renames, signs in, blocks during
 test("P6 installation readiness exposes every blocker owner and OpenCode login terminal states stay bounded", async ({
   page,
   request,
+  browserFixture,
 }) => {
   await page.route("**/api/settings/readiness", async (route) => {
     await route.fulfill({
@@ -3322,7 +3308,7 @@ test("P6 installation readiness exposes every blocker owner and OpenCode login t
       }),
     });
   });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   const readiness = page
     .getByText("Setup requires attention", { exact: true })
@@ -3432,9 +3418,10 @@ test("P6 installation readiness exposes every blocker owner and OpenCode login t
 test("CodeMirror editor preserves exact source, formats Markdown, previews one buffer, and follows the Order theme", async ({
   page,
   request,
+  browserFixture,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Lifecycle editing workbench");
   await selectWorkflowStep(page, "Implementation plan");
 
@@ -3545,8 +3532,9 @@ test("CodeMirror editor preserves exact source, formats Markdown, previews one b
 test("browser surfaces the canonical typed API failure message", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   await page.route("**/api/work-items", async (route) => {
     await route.fulfill({
@@ -3575,9 +3563,10 @@ test("browser surfaces the canonical typed API failure message", async ({
 test("Approval consumes the real typed stale authority owner and returns to the exact canonical owner", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.slow();
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const workItem = await workItemForTitle(page, "Stale approval recovery");
 
   await openWorkItem(page, "Stale approval recovery");
@@ -3644,9 +3633,10 @@ test("Approval consumes the real typed stale authority owner and returns to the 
 test("valid external Work request drift keeps source reconciliation distinct from Approval authority reconciliation", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.slow();
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const workItem = await workItemForTitle(page, "Awaiting sign-off");
   const sourceResponse = await page
     .context()
@@ -3722,8 +3712,9 @@ test("valid external Work request drift keeps source reconciliation distinct fro
 test("queue opens a primary workspace, keeps context compact, preserves URL history, responds with a Drawer, and creates real WorkItems", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   const websocketUrls: string[] = [];
   const eventStreamUrls: string[] = [];
@@ -4205,6 +4196,7 @@ const validateSignedPhaseEvidence = (
 test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.skip(
     renderedAcceptanceDir === undefined ||
@@ -4328,7 +4320,7 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
   });
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await chooseToolbarTheme(page, "Light");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(page.getByTestId("work-item-queue")).toBeVisible();
@@ -5630,6 +5622,7 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
 test("rendered acceptance IA26 captures downstream Workbench", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.skip(
     renderedAcceptanceDir === undefined || signedRenderedPhase === "IA27_28",
@@ -5768,7 +5761,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
   });
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await chooseToolbarTheme(page, "Light");
 
   const entries: RenderedAcceptanceEntry[] = [];
@@ -6801,7 +6794,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     const sourceSnapshot = WorkItemSourceSnapshotSchema.parse(
       await sourceResponse.json(),
     );
-    const sourceFilePath = join(repositoryRoot, sourceSnapshot.path);
+    const sourceFilePath = join(browserFixture.repositoryRoot, sourceSnapshot.path);
     const canonicalSourceBeforeConflict = readFileSync(sourceFilePath, "utf8");
     writeFileSync(
       sourceFilePath,
@@ -7242,7 +7235,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       page,
       "Research processing attention visual",
     );
-    await fixtureMutation(request, "/start-stage", {
+    await fixtureMutation(browserFixture, request, "/start-stage", {
       workItemId: processingDialogueItem.id,
     });
     await openWorkItem(page, "Research processing attention visual");
@@ -7772,7 +7765,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       page,
       "Implementation action ready",
     );
-    await fixtureMutation(request, "/tick", {
+    await fixtureMutation(browserFixture, request, "/tick", {
       workItemId: processingImplementation.id,
     });
     await page.reload();
@@ -9073,7 +9066,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
         const repositories = page.getByTestId("settings-repositories");
         const repoRow = repositories
           .getByRole("row")
-          .filter({ hasText: repositoryRoot })
+          .filter({ hasText: browserFixture.repositoryRoot })
           .first();
         const guardUrl = new URL(
           "/api/settings/repositories/disconnect",
@@ -9171,7 +9164,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
         ).href;
         expectedAcceptanceFaultUrls.add(proofUrl);
         const observation = await fixtureMutation(
-          request,
+          browserFixture, request,
           "/acceptance-proof-fault",
           { workItemId: item.id, fault },
         );
@@ -9610,6 +9603,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
 test("queue filtering composes archive dataset, project and search exactly once", async ({
   page,
   request,
+  browserFixture,
 }) => {
   const activeId = "work_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const archivedId = "work_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -9643,7 +9637,7 @@ test("queue filtering composes archive dataset, project and search exactly once"
       ...template,
       id: activeId,
       projectId: "other-e2e",
-      repositoryRoot: repositoryRoot + "-other",
+      repositoryRoot: browserFixture.repositoryRoot + "-other",
       title: "Matrix active other",
       archived: false,
     });
@@ -9651,7 +9645,7 @@ test("queue filtering composes archive dataset, project and search exactly once"
       ...template,
       id: archivedId,
       projectId: "other-e2e",
-      repositoryRoot: repositoryRoot + "-other",
+      repositoryRoot: browserFixture.repositoryRoot + "-other",
       title: "Matrix archived other",
       archived: true,
     });
@@ -9686,14 +9680,14 @@ test("queue filtering composes archive dataset, project and search exactly once"
         ...repositories,
         {
           ...first,
-          repositoryRoot: repositoryRoot + "-other",
+          repositoryRoot: browserFixture.repositoryRoot + "-other",
           projectId: "other-e2e",
         },
       ]),
     });
   });
 
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await expect(rowFor(page, "Matrix active other")).toHaveCount(0);
   await expect(rowFor(page, "Matrix archived other")).toHaveCount(0);
   await expect(rowFor(page, "Change work type")).toBeVisible();
@@ -9735,8 +9729,9 @@ test("queue filtering composes archive dataset, project and search exactly once"
 test("repository-native WorkItem management keeps project, Git, title, and archive state explicit", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   await page.getByRole("button", { name: "New work item" }).click();
   const createDialog = page.getByRole("dialog", { name: "Create work item" });
@@ -9823,7 +9818,7 @@ test("repository-native WorkItem management keeps project, Git, title, and archi
         .request.get("/api/work-items/" + renamed.id + "/source")
     ).json(),
   );
-  const titleSourcePath = join(repositoryRoot, titleSource.path);
+  const titleSourcePath = join(browserFixture.repositoryRoot, titleSource.path);
   await page.getByRole("button", { name: "Edit title" }).click();
   await page.getByLabel("Work item title").fill("Retained stale title");
   const foreignSource =
@@ -9890,8 +9885,9 @@ test("repository-native WorkItem management keeps project, Git, title, and archi
 test("documentation Git blockers remain canonical and visible in the browser", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const item = await workItemForTitle(page, "Source editing workbench");
   const statusResponse = await page
     .context()
@@ -9963,9 +9959,10 @@ test("documentation Git blockers remain canonical and visible in the browser", a
 test("documentation Git consent retains the exact reviewed paths and hashes across a rejected commit and refreshed status", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.slow();
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const item = await workItemForTitle(page, "Source editing workbench");
   const statusUrl = "/api/work-items/" + item.id + "/documentation-git-status";
   const response = await page.context().request.get(statusUrl);
@@ -10072,9 +10069,10 @@ test("documentation Git consent retains the exact reviewed paths and hashes acro
 test("long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.setTimeout(120_000);
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   const exercise = async (
     width: number,
@@ -10191,9 +10189,10 @@ test("long Source and lifecycle Markdown keep the final line editable, savable, 
 test("workflow-step geometry gives the selected task the canvas and recomposes narrow queue rows", async ({
   page,
   request,
+  browserFixture,
 }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   await openWorkItem(page, "Lifecycle editing workbench");
   await selectWorkflowStep(page, "Implementation plan");
@@ -10265,9 +10264,10 @@ test("workflow-step geometry gives the selected task the canvas and recomposes n
 test("narrow workflow work index returns focus and preserves dirty material across recomposition", async ({
   page,
   request,
+  browserFixture,
 }) => {
   await page.setViewportSize({ width: 700, height: 800 });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Lifecycle editing workbench");
   await selectWorkflowStep(page, "Implementation plan");
 
@@ -10320,9 +10320,10 @@ test("narrow workflow work index returns focus and preserves dirty material acro
 test("workflow step owns Run history, dialogue, responsive detail, and technical feedback", async ({
   page,
   request,
+  browserFixture,
 }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   await openWorkItem(page, "Proposal adoption in progress");
   const adoptionReview = page.getByTestId("proposal-review-workspace");
@@ -10405,8 +10406,9 @@ test("workflow step owns Run history, dialogue, responsive detail, and technical
 test("completed pre-signoff history never suppresses the canonical next-stage action", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   const cases = [
     {
@@ -10514,8 +10516,9 @@ test("completed pre-signoff history never suppresses the canonical next-stage ac
 test("historical inspection keeps return navigation bounded and current mutations on the current owner", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   for (const [title, attentionText, currentAction] of [
     ["Workflow input required", "Waiting for you", null],
@@ -10584,9 +10587,9 @@ test("historical inspection keeps return navigation bounded and current mutation
   ).toBeVisible();
 });
 
-test("U2-P10 provider failure detail", async ({ page, request }) => {
+test("U2-P10 provider failure detail", async ({ page, request, browserFixture }) => {
   test.setTimeout(120_000);
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Research provider quota failure");
   const detail = "Free usage limit reached [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]";
   const path = "provider/msg_" + "b".repeat(64) + "/diagnostic.json";
@@ -10693,8 +10696,9 @@ test("U2-P10 provider failure detail", async ({ page, request }) => {
 test("canonical Run feedback remains visible in the owning workflow context without synthetic progress", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   await openWorkItem(page, "Workflow input required");
   await expect(page.getByTestId("workflow-step-summary")).toHaveCount(0);
@@ -10848,8 +10852,9 @@ test("canonical Run feedback remains visible in the owning workflow context with
 test("workflow mutations lock their owning controls while pending and keep failures local", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   const failNext = async (
     pattern: string,
@@ -11028,9 +11033,10 @@ test("workflow mutations lock their owning controls while pending and keep failu
 test("P5 keeps current execution ownership independent from historical selection across responsive classes", async ({
   page,
   request,
+  browserFixture,
 }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Implementation historical selection");
 
   const workItem = await workItemForTitle(
@@ -11131,7 +11137,7 @@ test("P5 keeps current execution ownership independent from historical selection
   });
   await page.route("**" + currentStartPath, async (route) => {
     const run = RunSchema.parse(
-      await fixtureMutation(page.context().request, "/tick", {
+      await fixtureMutation(browserFixture, page.context().request, "/tick", {
         workItemId: workItem.id,
         taskId: currentTask!.id,
       }),
@@ -11216,8 +11222,9 @@ test("P5 keeps current execution ownership independent from historical selection
 test("mutation conflict remains primary until the selected WorkItem refresh succeeds", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Requirements ready after Research");
   const workItem = await workItemForTitle(
     page,
@@ -11281,13 +11288,14 @@ test("mutation conflict remains primary until the selected WorkItem refresh succ
 test("successful workflow mutations reconcile to refreshed canonical state without provider-dependent browser work", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   await openWorkItem(page, "Work request start success");
   const startItem = await workItemForTitle(page, "Work request start success");
   const researchRun = RunSchema.parse(
-    await fixtureMutation(page.context().request, "/start-stage", {
+    await fixtureMutation(browserFixture, page.context().request, "/start-stage", {
       workItemId: startItem.id,
     }),
   );
@@ -11347,7 +11355,7 @@ test("successful workflow mutations reconcile to refreshed canonical state witho
   const inputPattern = "**/api/runs/" + inputRun!.id + "/input";
   await page.route(inputPattern, async (route) => {
     const received = RunEventSchema.parse(
-      await fixtureMutation(page.context().request, "/submit-input", {
+      await fixtureMutation(browserFixture, page.context().request, "/submit-input", {
         runId: inputRun!.id,
         requestEventId: requested!.id,
         text: "Keep the approved constraint.",
@@ -11398,7 +11406,7 @@ test("successful workflow mutations reconcile to refreshed canonical state witho
       return;
     }
     const retryRun = RunSchema.parse(
-      await fixtureMutation(page.context().request, "/start-stage", {
+      await fixtureMutation(browserFixture, page.context().request, "/start-stage", {
         workItemId: retryItem.id,
       }),
     );
@@ -11464,7 +11472,7 @@ test("successful workflow mutations reconcile to refreshed canonical state witho
     "/start";
   await page.route("**" + startPath, async (route) => {
     const run = RunSchema.parse(
-      await fixtureMutation(page.context().request, "/tick", {
+      await fixtureMutation(browserFixture, page.context().request, "/tick", {
         workItemId: executionItem.id,
       }),
     );
@@ -11499,9 +11507,10 @@ test("successful workflow mutations reconcile to refreshed canonical state witho
 test("all nine workflow steps keep their canonical summary/material grammar and supporting context local", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.slow();
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Lifecycle editing workbench");
 
   const cases = [
@@ -11579,8 +11588,9 @@ test("all nine workflow steps keep their canonical summary/material grammar and 
 test("OPEN continuation keeps the agent anchor visible and admits exactly one current reply composer", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Research open continuation");
   const detail = page.getByTestId("activity-detail");
   await expect(detail).toBeVisible();
@@ -11680,13 +11690,14 @@ test("OPEN continuation keeps the agent anchor visible and admits exactly one cu
 test("PROCESSING dialogue state is visibly distinct and has no reply composer", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const item = await workItemForTitle(
     page,
     "Research processing attention visual",
   );
-  await fixtureMutation(request, "/start-stage", { workItemId: item.id });
+  await fixtureMutation(browserFixture, request, "/start-stage", { workItemId: item.id });
   await openWorkItem(page, "Research processing attention visual");
 
   await expect(page.getByTestId("workflow-step-summary")).toHaveCount(0);
@@ -11699,13 +11710,14 @@ test("PROCESSING dialogue state is visibly distinct and has no reply composer", 
 test("active agent ownership keeps title and lifecycle authoring read-only while workflow interaction remains available", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const item = await workItemForTitle(
     page,
     "Implementation plan document visual",
   );
-  await fixtureMutation(request, "/start-stage", { workItemId: item.id });
+  await fixtureMutation(browserFixture, request, "/start-stage", { workItemId: item.id });
   await openWorkItem(page, "Implementation plan document visual");
 
   await expect(page.getByTestId("workflow-step-summary")).toHaveCount(0);
@@ -11752,9 +11764,10 @@ test("active agent ownership keeps title and lifecycle authoring read-only while
 test("work-type variants preserve their canonical Work request information contracts in one shared shell", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.setTimeout(60_000);
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const variants = [
     {
       title: "Change work type",
@@ -11961,9 +11974,10 @@ test("work-type variants preserve their canonical Work request information contr
 test("Readiness verdict follows typed R3 outcome independently from material currentness", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.slow();
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   for (const [title, verdict] of [
     ["Readiness returned to Research", "Return to Research"],
@@ -12031,8 +12045,9 @@ test("Readiness verdict follows typed R3 outcome independently from material cur
 test("Readiness required input exposes the exact current question without sign-off", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Readiness input required");
   await expect(page.getByTestId("workflow-step-summary")).toHaveCount(0);
   await expect(
@@ -12061,8 +12076,9 @@ test("Readiness required input exposes the exact current question without sign-o
 test("Readiness keeps verdict and findings primary while subordinate material changes", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Readiness ready after Plan");
   const review = page.getByTestId("review-workspace");
   await expect(review).toBeVisible();
@@ -12110,9 +12126,10 @@ test("Readiness keeps verdict and findings primary while subordinate material ch
 test("Approval retains the inspected package when a different prospective hash is observed", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.slow();
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Awaiting sign-off");
   const review = page.getByTestId("review-workspace");
   await expect(review.getByTestId("review-verdict")).toContainText(
@@ -12249,8 +12266,9 @@ test("Approval retains the inspected package when a different prospective hash i
 test("UAT T03 rejects unavailable or contradictory pending proposal base without an Adopt request", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const path = "**/api/run-events/*/proposal-target";
   let targetMode: "contradictory" | "unavailable" | "actual" = "contradictory";
   await page.route(path, async (route) => {
@@ -12320,8 +12338,9 @@ test("UAT T03 rejects unavailable or contradictory pending proposal base without
 test("UAT T03 proposal decisions are primary and mutation-safe", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Proposal review");
 
   await expect(page.getByTestId("workflow-step-summary")).toHaveCount(0);
@@ -12454,8 +12473,9 @@ test("UAT T03 proposal decisions are primary and mutation-safe", async ({
 test("UAT T03 renders complete independent Markdown units and keeps unsafe constructs exact", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Structured proposal review");
   const review = page.getByTestId("proposal-review-workspace");
   await expect(review).toBeVisible();
@@ -12533,9 +12553,10 @@ test("UAT T03 renders complete independent Markdown units and keeps unsafe const
 test("Approval keeps sign-off attached to selected material", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.slow();
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Awaiting sign-off");
   const approvalReview = page.getByTestId("review-workspace");
   await expect(approvalReview).toBeVisible();
@@ -12685,8 +12706,9 @@ test("Approval keeps sign-off attached to selected material", async ({
 test("historical pre-signoff inspection returns to the current owner before offering current mutations", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Requirements ready after Research");
   await expect(
     page.getByRole("button", { name: "Start Requirements", exact: true }),
@@ -12720,9 +12742,10 @@ test("historical pre-signoff inspection returns to the current owner before offe
 test("source editor preserves stale buffers, never overwrites newer source, and returns work visibly to R1", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.slow();
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Source editing workbench");
   await expect(
     page.getByRole("button", { name: "Sign off exact package" }),
@@ -12777,7 +12800,7 @@ test("source editor preserves stale buffers, never overwrites newer source, and 
   const source = WorkItemSourceSnapshotSchema.parse(
     await sourceResponse.json(),
   );
-  const sourcePath = join(repositoryRoot, source.path);
+  const sourcePath = join(browserFixture.repositoryRoot, source.path);
   const external = readFileSync(sourcePath, "utf8").replace(
     "# Source editing workbench",
     "# Source editing externally changed",
@@ -12851,8 +12874,9 @@ test("source editor preserves stale buffers, never overwrites newer source, and 
 test("dirty Markdown navigation is explicit, preserves the buffer when cancelled, restores queue focus when discarded, and PLAN/R3 editing remains correct", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Lifecycle editing workbench");
 
   const workflowMutations: string[] = [];
@@ -13037,8 +13061,9 @@ test("dirty Markdown navigation is explicit, preserves the buffer when cancelled
 test("Requirements keeps governed content primary and routes artifact mechanics to Context", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Requirements document visual");
   await expect(
     page.getByText("Requirements document", { exact: true }).first(),
@@ -13088,8 +13113,9 @@ test("Requirements keeps governed content primary and routes artifact mechanics 
 test("invalid lifecycle Markdown stays inspection-only and exact bytes open in the Evidence workspace", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Invalid lifecycle Markdown");
   await selectWorkflowStep(page, "Research");
   await expect(
@@ -13126,8 +13152,9 @@ test("invalid lifecycle Markdown stays inspection-only and exact bytes open in t
 test("terminal investigation and audit results remain closed and linked remediation offers only CHANGE or DEFECT", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
 
   const assertNoDelivery = async (title: string) => {
     const item = await workItemForTitle(page, title);
@@ -13294,8 +13321,9 @@ test("terminal investigation and audit results remain closed and linked remediat
 test("all schema-admitted terminal investigation and audit outcomes expose the canonical linked-remediation action", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   for (const [title, outcome] of [
     ["Duplicate investigation", "DUPLICATE"],
     ["Already satisfied investigation", "ALREADY_SATISFIED"],
@@ -13332,8 +13360,9 @@ test("all schema-admitted terminal investigation and audit outcomes expose the c
 test("all non-delivery terminal classifications render under Complete without invented remediation", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   for (const [title, outcome] of [
     ["Disproven work", "Disproven"],
     ["Duplicate work", "Duplicate"],
@@ -13351,8 +13380,9 @@ test("all non-delivery terminal classifications render under Complete without in
 test("candidate Complete surface and reached Implementation expose V0-V7, exact evidence, and never execute evidence markup", async ({
   page,
   request,
+  browserFixture,
 }) => {
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Verified candidate");
 
   await expect(page.getByTestId("result-workspace")).toContainText(
@@ -13546,9 +13576,10 @@ test("candidate Complete surface and reached Implementation expose V0-V7, exact 
 test("native Acceptance uses one exact current decision and historical round stays read-only", async ({
   page,
   request,
+  browserFixture,
 }) => {
   test.slow();
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Native Acceptance review");
   const rail = page.getByTestId("workflow-rail");
   await expect(
@@ -13844,6 +13875,7 @@ test("native Acceptance uses one exact current decision and historical round sta
 test("queue task activity observes only visible execution rows through the existing task and approval keys", async ({
   page,
   request,
+  browserFixture,
 }) => {
   // Capture from the first queue render: the connect navigation lands on the
   // queue before authenticate() resolves.
@@ -13862,7 +13894,7 @@ test("queue task activity observes only visible execution rows through the exist
       eventPaths.push(url.pathname);
   });
 
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   const workItems = WorkItemSchema.array().parse(
     await (await page.context().request.get("/api/work-items")).json(),
   );
@@ -13915,9 +13947,10 @@ test("queue task activity observes only visible execution rows through the exist
 test("selected Run technical context reports retained instruction evidence read-only", async ({
   page,
   request,
+  browserFixture,
 }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
-  await authenticate(page, request);
+  await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Implementation historical selection");
   await selectWorkflowStep(page, "Implementation");
   const attempts = page.getByRole("navigation", { name: "Approved tasks" });
