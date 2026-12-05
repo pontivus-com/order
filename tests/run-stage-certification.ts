@@ -318,6 +318,7 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
         "bun", resolve("tests/run-stage-certification.ts"), workload,
         "--matched-arm-child", caseId, entry.id, entry.descriptor, phase,
       ], { stdout: "pipe", stderr: "inherit" });
+      const deadline = setTimeout(() => child.kill("SIGKILL"), 480_000);
       try {
         const [output, exit] = await Promise.all([
           new Response(child.stdout).text(), child.exited,
@@ -325,6 +326,7 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
         if (exit !== 0) throw new Error("matched " + phase + " " + entry.id + " failed: " + output.trim());
         return JSON.parse(output.trim().split("\n").at(-1)!) as unknown;
       } finally {
+        clearTimeout(deadline);
         if (child.exitCode === null) child.kill();
         await child.exited;
       }
@@ -7967,14 +7969,11 @@ CREATE TABLE candidateReviewEvents (
       );
     }
   } finally {
-    try {
-      await daemon.stop();
-    } finally {
-      for (const child of children) {
-        child.kill();
-        await child.exited;
-      }
+    for (const child of children) {
+      child.kill();
+      await child.exited;
     }
+    await daemon.stop();
   }
 } catch (error) {
   // Case-local scopes emit only the evidence their proposition requires. Any
