@@ -1,0 +1,91 @@
+name: Order targeted verification
+on:
+  pull_request_review:
+    types: [submitted]
+permissions:
+  contents: read
+concurrency:
+  group: order-targeted-verification-96
+  cancel-in-progress: false
+jobs:
+  selected:
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order browser Settings diagnostic for 6348ae77cee890468661ab3638a16ad691b7531a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: "1"
+      PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
+      PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-settings-${{ github.run_id }}-${{ github.run_attempt }}
+      ORDER_REQUIRED_CANDIDATE_SHA: 6348ae77cee890468661ab3638a16ad691b7531a
+    steps:
+      - name: Checkout pinned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin 6348ae77cee890468661ab3638a16ad691b7531a
+          git checkout --detach 6348ae77cee890468661ab3638a16ad691b7531a
+          test "$(git rev-parse HEAD)" = "6348ae77cee890468661ab3638a16ad691b7531a"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: dependency-lock
+        run: bun ci
+      - name: Typecheck candidate
+        run: bun run tsc --noEmit
+      - name: Install exact OpenCode
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/pontivus-order-opencode
+          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.4.4
+          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.4.4"
+
+      - name: Install Playwright Chromium
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+
+      - name: Exact Settings browser regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/order-exact"
+          git rev-parse HEAD > "${RUNNER_TEMP}/order-exact/candidate.txt"
+          git diff --exit-code
+          git diff --cached --exit-code
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="${RUNNER_TEMP}/order-exact/playwright.json"
+          node node_modules/@playwright/test/cli.js test tests/browser.spec.ts --grep '^chromium browser.spec.ts Settings uses stable native-history destinations and daemon-owned readiness$' --timeout=120000 --trace=retain-on-failure --reporter=line,json
+          node --input-type=module -e 'import fs from "node:fs";const report=JSON.parse(fs.readFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE,"utf8"));const specs=[];function visit(s){specs.push(...(s.specs??[]));for(const child of s.suites??[])visit(child)};for(const suite of report.suites)visit(suite);const tests=specs.flatMap(spec=>spec.tests.map(test=>({title:spec.title,...test})));if(tests.length!==1||tests[0].title!=="Settings uses stable native-history destinations and daemon-owned readiness"||tests[0].projectName!=="chromium"||tests[0].status!=="expected"||tests[0].results.length!==1||tests[0].results[0].status!=="passed")throw Error("Invalid exact browser report");console.log(JSON.stringify({candidate:process.env.ORDER_REQUIRED_CANDIDATE_SHA,passed:tests[0].title}));'
+      - name: Retain exact required report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: order-exact-browser-settings-diagnostic
+          path: |
+            ${{ runner.temp }}/order-exact/
+            test-results/
+          if-no-files-found: warn
+          retention-days: 14
