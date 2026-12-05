@@ -2779,13 +2779,13 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   const workflows = page.getByTestId("settings-workflows");
   const workflowDetail = workflows.getByTestId("workflow-detail");
   await expect(workflowDetail).toBeVisible();
-  await expect(workflowDetail).toContainText("Workflow binding");
+  await expect(workflowDetail.getByLabel("Workflow binding", { exact: true })).toContainText("Assignment key");
   await expect(workflowDetail).toContainText("Conditional skill references");
   await expect(workflowDetail).toContainText("Model selection");
-  await expect(workflowDetail).toContainText("Effective model reference");
+  await expect(workflowDetail.getByLabel("Effective model reference", { exact: true })).toContainText("Effective model for this assignment");
   await expect(workflowDetail).toContainText("Other assignments using this prompt");
-  await expect(workflowDetail.getByTestId("workflow-affected-assignments")).toContainText(
-    "Assignments affected",
+  await expect(workflowDetail.getByTestId("workflow-affected-assignments").getByLabel("Assignments affected by the pending model edit", { exact: true })).toContainText(
+    "No pending edit",
   );
 
   // Exercise reset of a staged reference mutation before making the persisted
