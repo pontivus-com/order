@@ -77,6 +77,10 @@ export const preflightExecutionRun = async (
   approval: Approval,
   task: ExecutionTask,
 ): Promise<readonly [readonly RunEvent[], PendingValidationFailure | null] | null> => {
+  if (run.workItemId !== approval.workItemId || run.executionTaskId !== task.id ||
+      task.approvalId !== approval.id || run.baselineCommit !== approval.baselineCommit) {
+    throw new TypeError("execution preflight lacks exact Run, task and Approval identity");
+  }
   const events: RunEvent[] = [];
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
   try {
@@ -241,6 +245,7 @@ export const runCheckpointGate = async (
 ): Promise<RunEvent | PendingValidationFailure | null> => {
   if (run.role !== "BUILDER") throw new TypeError("checkpoint gates are admitted only for BUILDER Runs");
   if (task.approvalId !== approval.id || task.id !== run.executionTaskId ||
+      run.workItemId !== approval.workItemId || run.baselineCommit !== approval.baselineCommit ||
       !task.gateIds.includes(gateId)) throw new TypeError("checkpoint is not an admitted signed task gate");
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
   const signed = await requireSignedGateTask(runtime, run, approval, task);
@@ -261,7 +266,7 @@ export const runCheckpointGate = async (
       stdout: new TextDecoder().decode(result.stdout), stderr: new TextDecoder().decode(result.stderr),
     })), "application/json",
   );
-  const after = await gateRefusal(runtime, run, approval, "V1");
+  const after = await gateRefusal(runtime, run, approval, "V1", workspace);
   if (after === "RETIRED" || runtime.schedulerStopped) return null;
   if (after !== null) return after;
   const passed = result.exitCode === 0 && !result.timedOut && !result.cancelled;
@@ -285,6 +290,8 @@ export const runRequiredGates = async (
   if (run.role !== "REVIEWER") throw new TypeError("required validation gates are admitted only for REVIEWER Runs");
   if (task.approvalId !== approval.id || task.id !== run.executionTaskId)
     throw new TypeError("required gates lack exact signed task identity");
+  if (run.workItemId !== approval.workItemId || run.baselineCommit !== approval.baselineCommit)
+    throw new TypeError("required gates lack exact Run and Approval identity");
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
   const signed = await requireSignedGateTask(runtime, run, approval, task);
   const manifest = await signedGateManifest(runtime, approval);
@@ -301,7 +308,7 @@ export const runRequiredGates = async (
     if (beforeEvidence !== null) return [beforeEvidence, []];
     const ref = gateEvidence(runtime, run, stage, gateId, result, index + 1);
     evidence.push(ref);
-    const after = await gateRefusal(runtime, run, approval, stage);
+    const after = await gateRefusal(runtime, run, approval, stage, workspace);
     if (after === "RETIRED" || runtime.schedulerStopped) return null;
     if (after !== null) return [after, []];
     const classification = stage === "V5" ? "GOVERNANCE_BREACH" : "TEST_FAILURE";
@@ -314,7 +321,7 @@ export const runRequiredGates = async (
         ? appendRunEvent(runtime, run.id, { tag: "GATE_PASSED", gateId, evidence: [ref] }) : null);
     if (persisted === null) return null;
   }
-  const final = await gateRefusal(runtime, run, approval, stage);
+  const final = await gateRefusal(runtime, run, approval, stage, workspace);
   if (final === "RETIRED" || runtime.schedulerStopped) return null;
   if (final !== null) return [final, []];
   return withTransaction(runtime.database, () =>

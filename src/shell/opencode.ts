@@ -1597,18 +1597,50 @@ type ProviderTurnFailure = TypeError &
     providerFailurePhase: ProviderFailurePhase;
   }>;
 
-const providerErrorMessage = (error: unknown): string => {
-  const message = error instanceof Error ? error.message : String(error);
-  if (error === null || typeof error !== "object") return message;
-  const records = [error as Record<string, unknown>];
-  const root = records[0];
-  for (const key of ["data", "cause", "error"]) {
-    const value = root[key];
-    if (value !== null && typeof value === "object") records.push(value as Record<string, unknown>);
+const providerErrorRecords = (error: unknown): readonly Record<string, unknown>[] => {
+  if (error === null || typeof error !== "object") return [];
+  const records: Record<string, unknown>[] = [];
+  const pending: unknown[] = [error];
+  const seen = new Set<object>();
+  while (pending.length > 0) {
+    const value = pending.shift();
+    if (value === null || typeof value !== "object" || seen.has(value)) continue;
+    seen.add(value);
+    const record = value as Record<string, unknown>;
+    records.push(record);
+    for (const key of ["data", "cause", "error", "response"]) {
+      const nested = record[key];
+      if (nested !== null && typeof nested === "object") pending.push(nested);
+    }
+    const body = (record.response as Record<string, unknown> | undefined)?.body;
+    if (
+      typeof body === "string" &&
+      body.length <= diagnosticLineCharacterLimit
+    ) {
+      try {
+        pending.push(JSON.parse(body));
+      } catch {
+        // Provider response bodies are diagnostic input, not a second protocol.
+      }
+    }
   }
+  return records;
+};
+
+const providerErrorMessage = (error: unknown): string => {
+  const message =
+    error instanceof Error
+      ? error.message
+      : error !== null &&
+          typeof error === "object" &&
+          typeof (error as Record<string, unknown>).message === "string"
+        ? (error as Record<string, unknown>).message as string
+        : String(error);
+  const records = providerErrorRecords(error);
   const details: string[] = [];
   const detailCharacterLimit = 512;
   for (const key of [
+    "type",
     "code",
     "status",
     "statusCode",
@@ -1618,6 +1650,7 @@ const providerErrorMessage = (error: unknown): string => {
     "retry_after",
     "retry-after",
     "retryAfterSeconds",
+    "retryAfterMs",
   ]) {
     const value = records.find((record) => record[key] !== undefined)?.[key];
     if ((typeof value === "string" && value.length > 0) || typeof value === "number") {
@@ -1635,14 +1668,7 @@ const providerErrorMessage = (error: unknown): string => {
 };
 
 const providerErrorHasStructuredMetadata = (error: unknown): boolean => {
-  if (error === null || typeof error !== "object") return false;
-  const records = [error as Record<string, unknown>];
-  for (const key of ["data", "cause", "error"]) {
-    const value = records[0][key];
-    if (value !== null && typeof value === "object") {
-      records.push(value as Record<string, unknown>);
-    }
-  }
+  const records = providerErrorRecords(error);
   return records.some((record) =>
     [
       "code",
@@ -1654,6 +1680,7 @@ const providerErrorHasStructuredMetadata = (error: unknown): boolean => {
       "retry_after",
       "retry-after",
       "retryAfterSeconds",
+      "retryAfterMs",
     ].some((key) => record[key] !== undefined),
   );
 };
@@ -1701,7 +1728,11 @@ const pollForTerminal = async (
   cancellationSignal?: AbortSignal,
 ): Promise<SessionInfo> => {
   while (Date.now() < deadline) {
-    cancellationSignal?.throwIfAborted();
+    try {
+      cancellationSignal?.throwIfAborted();
+    } catch (error) {
+      throw providerTurnFailure("INTERRUPTED", "ADMISSION", error);
+    }
     let session: SessionInfo;
     try {
       session = await client.session.get(
@@ -1709,6 +1740,12 @@ const pollForTerminal = async (
         { signal: cancellationSignal },
       );
     } catch (error) {
+      if (cancellationSignal?.aborted)
+        throw providerTurnFailure(
+          "INTERRUPTED",
+          "ADMISSION",
+          cancellationSignal.reason,
+        );
       throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
     }
     if (
@@ -1869,6 +1906,78 @@ const completedAssistantText = (
     );
   }
   return text;
+};
+
+const failedProviderContextError = (
+  context: readonly SessionMessageInfo[],
+  promptId: string,
+  outcome: "failed" | "interrupted",
+  expectedModel: OpenCodeModelRef,
+): unknown | null => {
+  const promptIndex = context.findIndex(
+    (message) => message.type === "user" && message.id === promptId,
+  );
+  if (promptIndex === -1) return null;
+
+  let assistantError: unknown | null = null;
+  for (const message of context.slice(promptIndex + 1)) {
+    if (message.type === "user") break;
+    if (
+      message.type === "idle" &&
+      message.outcome === outcome &&
+      message.error !== undefined
+    ) {
+      return message.error;
+    }
+    if (
+      message.type === "assistant" &&
+      message.model.providerID === expectedModel.providerID &&
+      message.model.id === expectedModel.id &&
+      message.error !== undefined
+    ) {
+      assistantError = message.error;
+    }
+  }
+  return assistantError;
+};
+
+const failFromTerminalProviderContext = async (
+  client: OpenCodeClient,
+  sessionID: string,
+  promptId: string,
+  outcome: "failed" | "interrupted",
+  expectedModel: OpenCodeModelRef,
+  cancellationSignal?: AbortSignal,
+): Promise<never> => {
+  let context: readonly SessionMessageInfo[] | null = null;
+  try {
+    context = await client.session.context(
+      { sessionID },
+      { signal: cancellationSignal },
+    );
+  } catch {
+    if (cancellationSignal?.aborted)
+      throw providerTurnFailure(
+        "INTERRUPTED",
+        "ADMISSION",
+        cancellationSignal.reason,
+      );
+  }
+  const providerError =
+    context === null
+      ? null
+      : failedProviderContextError(
+          context,
+          promptId,
+          outcome,
+          expectedModel,
+        );
+  throw providerTurnFailure(
+    outcome === "interrupted" ? "INTERRUPTED" : "FAILED",
+    "PROVIDER",
+    providerError ??
+      new TypeError(`OpenCode productive turn ended with outcome ${outcome}`),
+  );
 };
 
 const parseProviderJsonArray = (text: string): readonly unknown[] => {
@@ -2136,6 +2245,12 @@ const runPromptToText = async (
       { signal: cancellationSignal },
     );
   } catch (error) {
+    if (cancellationSignal?.aborted)
+      throw providerTurnFailure(
+        "INTERRUPTED",
+        "ADMISSION",
+        cancellationSignal.reason,
+      );
     throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
   }
 
@@ -2213,15 +2328,31 @@ const runPromptToText = async (
       terminal = afterInterrupt;
     }
 
-    if (terminal.outcome !== "succeeded") {
+    try {
+      if (terminal.id !== sessionID)
+        throw new TypeError("OpenCode terminal readback belongs to another session");
+      requireSessionBinding(terminal, expectedModel, expectedPermissions);
+    } catch (error) {
+      throw providerTurnFailure("FAILED", "ADMISSION", error);
+    }
+
+    const terminalOutcome = terminal.outcome;
+    if (terminalOutcome === undefined) {
       throw providerTurnFailure(
-        terminal.outcome === "interrupted" ? "INTERRUPTED" : "FAILED",
-        "PROVIDER",
-        new TypeError(
-          `OpenCode productive turn ended with outcome ${terminal.outcome}`,
-        ),
+        "FAILED",
+        "COMPLETION",
+        new TypeError("OpenCode terminal readback omitted its outcome"),
       );
     }
+    if (terminalOutcome !== "succeeded")
+      await failFromTerminalProviderContext(
+        client,
+        sessionID,
+        promptId,
+        terminalOutcome,
+        expectedModel,
+        cancellationSignal,
+      );
 
     let context: readonly SessionMessageInfo[];
     try {
@@ -2294,6 +2425,12 @@ export const runOpenCodeTurn = async (
       assertAdmittedOwner?.();
       cancellationSignal?.throwIfAborted();
     } catch (error) {
+      if (cancellationSignal?.aborted)
+        throw providerTurnFailure(
+          "INTERRUPTED",
+          "ADMISSION",
+          cancellationSignal.reason,
+        );
       throw providerTurnFailure("FAILED", "ADMISSION", error);
     }
   };

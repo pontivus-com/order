@@ -2213,6 +2213,15 @@ type RunFailurePayload = Extract<
   { tag: "PROVIDER_FAILED" | "PRODUCTIVE_INVOCATION_FAILED" }
 >;
 
+const runFailureDetailLimit = 16 * 1024;
+const boundedRunFailureDetail = (detail: string): string => {
+  if (detail.length <= runFailureDetailLimit) return detail;
+  const marker = "...[failure detail truncated]...";
+  const available = runFailureDetailLimit - marker.length;
+  const head = Math.floor(available / 2);
+  return detail.slice(0, head) + marker + detail.slice(-available + head);
+};
+
 // Synchronous writer for an existing mutation transaction. Execution alone
 // owns the corresponding task/budget/aggregate settlement.
 export const persistRunFailure = (
@@ -2250,7 +2259,9 @@ export const runFailurePayload = (
   error: unknown,
   evidence: readonly EvidenceRef[] = [],
 ): RunFailurePayload => {
-  const detail = error instanceof Error ? error.message : String(error);
+  const detail = boundedRunFailureDetail(
+    error instanceof Error ? error.message : String(error),
+  );
   return classification === null
     ? {
         tag: "PROVIDER_FAILED",

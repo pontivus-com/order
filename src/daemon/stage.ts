@@ -492,6 +492,7 @@ const persistStageCompletionBatch = async (
   payloads: readonly RunEventPayload[],
   completionPayload: Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }>,
   offeredArtifacts: readonly ArtifactRef[],
+  assertOwner: () => void,
   confirmTurn: () => readonly EvidenceRef[],
   historicalDecisionEvidence: readonly RunEvent[] = [],
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
@@ -639,6 +640,7 @@ const persistStageCompletionBatch = async (
 
   const currentBeforeSettlement = getRun(runtime, run.id);
   if (currentBeforeSettlement.status === "CANCELLED") return {run:currentBeforeSettlement,persisted:[]};
+  assertOwner();
   const currentMaterial = await stageSessionMaterialIsCurrent(runtime, workItem, currentBeforeSettlement, current.context);
   if (!currentMaterial && staleReturnTo === null && outputConformanceFailure === null) {
     throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("stage material changed before conformance settlement"));
@@ -660,6 +662,7 @@ const persistStageCompletionBatch = async (
         `STAGE Run cannot accept provider result from status ${currentRun.status}`,
       );
     }
+    assertOwner();
 
     const currentWorkItem = getWorkItem(runtime, run.workItemId);
     if (currentWorkItem.stage !== workItem.stage || currentWorkItem.status !== "ACTIVE" ||
@@ -688,6 +691,7 @@ const persistStageCompletionBatch = async (
       [...confirmTurn(), ...payloads.flatMap(evidenceRefsInPayload)]
         .map(ref => [ref.relativePath + "\0" + ref.sha256, ref] as const),
     ).values()];
+    assertOwner();
     const persisted = persistProviderEvents(runtime, currentRun, payloads);
     if (!durableDecisionCompletionIsAdmitted(
       currentRun,
@@ -875,6 +879,7 @@ const persistAndReactStageBatch = async (
       payloads,
       completion,
       offeredArtifacts,
+      assertOwner,
       confirmTurn,
       historicalDecisionEvidence,
     );

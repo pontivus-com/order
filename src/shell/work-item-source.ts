@@ -33,7 +33,7 @@ import { createRegularFileExclusive, fsyncParent, removeRegularFileExpectedHash,
 export { isFilePublicationUncertain } from "./file-write.ts";
 import { sha256 } from "./runtime.ts";
 
-const decodeUtf8 = new TextDecoder("utf-8", { fatal: true });
+const decodeUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const WORK_ITEM_ROOT_ACCESS_FAILURE = "WORK_ITEM_ROOT_ACCESS_FAILURE";
 
@@ -205,12 +205,19 @@ export const scanWorkItemSources = (
   for (const entry of readdirSync(root, { withFileTypes: true }).sort((a, b) =>
     a.name.localeCompare(b.name)
   )) {
-    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
     const id = WorkItemIdSchema.safeParse(entry.name);
     if (!id.success) continue;
     const path = workItemSourcePathForId(workItemsRoot, id.data);
-    const target = resolve(repositoryRoot, path);
-    if (!existsSync(target)) continue;
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      diagnostics.push(WorkItemSourceDiagnosticSchema.parse({
+        projectId,
+        path,
+        workItemId: id.data,
+        code: "INVALID_SOURCE",
+        detail: "WorkItem source directory must be a regular directory",
+      }));
+      continue;
+    }
     try {
       const source = readWorkItemSource(repositoryRoot, path);
       if (source.metadata.id !== id.data) {
@@ -264,7 +271,7 @@ export const createWorkItemSourceFile = (
   const path = workItemSourcePathForId(workItemsRoot, workItemId);
   const root = workItemsDirectory(repositoryRoot, workItemsRoot, true);
   const directory = join(root, workItemId);
-  if (!existsSync(directory)) {
+  if (lstatSync(directory, { throwIfNoEntry: false }) === undefined) {
     mkdirSync(directory, { mode: 0o755 });
     fsyncParent(directory);
   }
@@ -285,27 +292,26 @@ const archiveMarkerTarget = (
   workItemId: Parameters<typeof workItemArchiveMarkerPath>[1],
 ): string => {
   const repository = canonicalRoot(repositoryRoot);
+  workItemsDirectory(repository, workItemsRoot, false);
   const markerPath = workItemArchiveMarkerPath(workItemsRoot, workItemId);
   const target = resolve(repository, markerPath);
   if (!target.startsWith(repository + sep)) {
     throw new TypeError("WorkItem archive marker escapes repository");
   }
   const parent = resolve(target, "..");
-  if (existsSync(parent)) {
-    const parentStat = lstatSync(parent);
-    if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
-      throw new TypeError("WorkItem archive marker parent must be a regular directory");
-    }
+  const parentStat = lstatSync(parent, { throwIfNoEntry: false });
+  if (parentStat !== undefined && (parentStat.isSymbolicLink() || !parentStat.isDirectory())) {
+    throw new TypeError("WorkItem archive marker parent must be a regular directory");
   }
   return target;
 };
 
 const requireArchiveMarkerParent = (target: string): void => {
   const parent = resolve(target, "..");
-  if (!existsSync(parent)) {
+  const parentStat = lstatSync(parent, { throwIfNoEntry: false });
+  if (parentStat === undefined) {
     throw new TypeError("WorkItem directory does not exist for archive marker");
   }
-  const parentStat = lstatSync(parent);
   if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
     throw new TypeError("WorkItem archive marker parent must be a regular directory");
   }
@@ -317,8 +323,8 @@ export const readWorkItemArchived = (
   workItemId: Parameters<typeof workItemArchiveMarkerPath>[1],
 ): boolean => {
   const target = archiveMarkerTarget(repositoryRoot, workItemsRoot, workItemId);
-  if (!existsSync(target)) return false;
-  const stat = lstatSync(target);
+  const stat = lstatSync(target, { throwIfNoEntry: false });
+  if (stat === undefined) return false;
   if (stat.isSymbolicLink() || !stat.isFile()) {
     throw new TypeError("WorkItem archive marker must be a regular non-symlink file");
   }

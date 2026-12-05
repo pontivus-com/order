@@ -268,6 +268,17 @@ const assertEarlierExecutionOwner = (
   }
 };
 
+const assertExecutionRunIdentity = (
+  run: Run,
+  task: ExecutionTask,
+  approval: Approval,
+): void => {
+  if (run.workItemId !== approval.workItemId || run.executionTaskId !== task.id ||
+      task.approvalId !== approval.id || run.baselineCommit !== approval.baselineCommit) {
+    throw new TypeError("execution Run, task and Approval identities do not match");
+  }
+};
+
 const assertCandidateStateOwner = (
   runtime: CoordinatorRuntime, run: Run, approval: Approval, event: RunEvent,
 ): RunEvent => {
@@ -589,6 +600,7 @@ const settleExecutionRunFailure = async (
   error: unknown,
   evidence: readonly EvidenceRef[] = [],
 ): Promise<void> => {
+  assertExecutionRunIdentity(run, task, approval);
   rethrowUnprovedInfrastructureFailure(runtime, error);
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
   const plan = await signedPlanBytes(runtime, approval);
@@ -619,7 +631,7 @@ export const startProviderForExecutionRun = async (
   const workItem = getWorkItem(runtime, run.workItemId);
   const approvalId = task.approvalId;
   if (!runAcceptsFinalization(runtime, run.id, approvalId) || runtime.schedulerStopped ||
-      runtime.activeProviders.has(run.id) || run.executionTaskId !== task.id ||
+      runtime.activeProviders.has(run.id) ||
       run.workItemId !== workItem.id || context.contextHash !== run.contextHash)
     throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("execution provider admission owner changed or already owns a session"));
   const retainedModel = resolveRetainedModelForRun(runtime, run, approvalId, {
@@ -684,6 +696,7 @@ export const executeMutatingRun = async (
   if (run.role !== "BUILDER" && run.role !== "REMEDIATOR") {
     throw new TypeError("mutating execution Run must be BUILDER or REMEDIATOR");
   }
+  assertExecutionRunIdentity(run, task, approval);
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
   const workItem = getWorkItem(runtime, run.workItemId);
   const context = await approvalContextForRun(runtime, approval, task, run);
@@ -938,6 +951,7 @@ export const reviewFailureReaction = async (
   preceding: readonly RunEventPayload[] = [],
   confirmTurn?: () => readonly EvidenceRef[],
 ): Promise<void> => {
+  assertExecutionRunIdentity(run, task, approval);
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
   if (task.id !== run.executionTaskId || task.approvalId !== approval.id)
     throw new TypeError("validation reaction lacks the admitted task identity");
@@ -1042,6 +1056,7 @@ export const executeReviewerRun = async (
   approval: Approval,
 ): Promise<void> => {
   if (run.role !== "REVIEWER") throw new TypeError("review execution Run must be REVIEWER");
+  assertExecutionRunIdentity(run, task, approval);
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
   const candidateEvent = candidateForRun(runtime, run, approval);
   if (candidateEvent === null) throw new TypeError("REVIEWER requires candidate trigger");
@@ -1441,6 +1456,9 @@ export const createExecutionRun = (
   contextHash: Sha256,
   qa = false,
 ): Run => {
+  if (workItem.id !== approval.workItemId || task.approvalId !== approval.id) {
+    throw new TypeError("execution Run admission lacks exact current identity");
+  }
   const run = insertRun(runtime, RunSchema.parse({
     id: newRunId(),
     workItemId: workItem.id,
@@ -1468,6 +1486,9 @@ export const continuationForRunningTask = async (
   task: ExecutionTask,
   approval: Approval,
 ): Promise<Run | null> => {
+  if (workItem.id !== approval.workItemId || task.approvalId !== approval.id) {
+    throw new TypeError("execution continuation lacks exact current identity");
+  }
   if (runtime.schedulerStopped || activeExecutionRun(runtime, task.id) !== null) return null;
   const history = runHistoryForTask(runtime, task.id);
   const last = history.at(-1);
@@ -1686,6 +1707,11 @@ export const startExactExecutionTask = async (
     const currentApproval = currentApprovalForWorkItem(runtime, workItem.id);
     if (currentApproval?.id !== approval.id) {
       throw new TypeError("Approval changed before manual execution start");
+    }
+    const currentTaskState = loadTaskStatesForApproval(runtime.database, approval.id)
+      .find(([id]) => id === task.id)?.[1];
+    if (currentTaskState !== task.state || currentTaskState !== "TODO") {
+      throw new TypeError("execution task changed before manual execution start");
     }
     if (
       !executionAdmissionHasCapacity(runtime) ||
