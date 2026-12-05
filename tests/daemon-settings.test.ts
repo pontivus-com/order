@@ -192,6 +192,22 @@ describe("daemon control plane", () => {
     expect(output.recovered).toBe("structural-recovery");
   });
 
+  it("classifies a configured root without Git metadata as unavailable", () => {
+    const repository = createRepository("settings-missing-git");
+    const output = bunEval(`
+      const settings = await import("./src/daemon/settings.ts");
+      const fs = await import("node:fs");
+      const root = ${JSON.stringify(repository)};
+      fs.rmSync(root + "/.git", { recursive: true, force: true });
+      console.log(JSON.stringify(await settings.inspectRepositoryCandidate(root)));
+    `) as { status: string; attention: string[] };
+
+    expect(output).toMatchObject({
+      status: "ATTENTION",
+      attention: ["REPOSITORY_UNAVAILABLE"],
+    });
+  });
+
   it("activates connected repositories through immutable runtime replacement and rejects stale config identity", () => {
     const repository = createRepository("settings-connect");
     const state = tempDir("order-settings-connect-");

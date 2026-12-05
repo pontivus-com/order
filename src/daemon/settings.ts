@@ -58,7 +58,13 @@ import {
   verifyWorkItemsRootMigration,
   type StagedWorkItemsRootMigration,
 } from "../shell/project-config.ts";
-import { proveRepositoryRoot, repositoryLocalIdentity, repairRepositoryLocalIdentity, restoreRepositoryLocalIdentity } from "../shell/repository.ts";
+import {
+  isRepositoryUnavailableFailure,
+  proveRepositoryRoot,
+  repositoryLocalIdentity,
+  repairRepositoryLocalIdentity,
+  restoreRepositoryLocalIdentity,
+} from "../shell/repository.ts";
 import {
   loadRunsForWorkItem,
   loadWorkItems,
@@ -163,7 +169,7 @@ const repositoryState = async (
         attention: ["REPOSITORY_IDENTITY_INVALID"],
       };
     }
-  } catch {
+  } catch (error) {
     return {
       repositoryRoot,
       status: "ATTENTION",
@@ -172,7 +178,11 @@ const repositoryState = async (
       manifestSha256: null,
       gitIdentity,
       bootstrapManifestSha256: null,
-      attention: ["REPOSITORY_IDENTITY_INVALID"],
+      attention: [
+        isRepositoryUnavailableFailure(error)
+          ? "REPOSITORY_UNAVAILABLE"
+          : "REPOSITORY_IDENTITY_INVALID",
+      ],
     };
   }
 

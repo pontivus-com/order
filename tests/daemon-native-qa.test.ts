@@ -81,6 +81,27 @@ const seedCandidateReviewScript = (repository: string, state: string): string =>
       sql.updateWorkItemLifecycle(database,work,{stage:"AWAITING_ACCEPTANCE",status:"ACTIVE",outcome:null});
 `;
 
+const seedCandidateReviewRetestScript = (repository: string, state: string): string => `
+      ${seedCandidateReviewScript(repository,state)}
+      const reportEvidence=runStore.writeRunEvidence(runtime,reviewer.id,"qa/report.txt",new TextEncoder().encode("exact report evidence"),"text/plain");
+      const reportEvidenceEvent=runStore.appendRunEvent(runtime,reviewer.id,{tag:"PROVIDER_DIAGNOSTICS_RECORDED",evidence:[reportEvidence]});
+      const report=await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,1,"human",{tag:"REPORT",candidateHash:hash,taskId:task.id,candidateEventId:member.id,acceptanceRefs:[],expected:"expected",observed:"observed",reproduction:"steps",impact:"impact",evidence:[reportEvidenceEvent.id]});
+      const submit=await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,2,"human",{tag:"SUBMIT",candidateHash:hash,findingIds:[report.id]});
+      const admission=await execution.startEligibleTask(runtime);
+      if(admission===null) throw new Error("queued QA admission was not created");
+      const qaRun=admission.run;
+      const qaReviewEvidence=runStore.writeRunEvidence(runtime,qaRun.id,"qa/review.txt",new TextEncoder().encode("independent QA evidence"),"text/plain");
+      runStore.appendRunEvent(runtime,qaRun.id,{tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[],qaAssessments:[{findingId:report.id,verdict:"SATISFIED",rationale:"verified",evidence:[qaReviewEvidence]}]});
+      const qaValidations=[];
+      for(const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) qaValidations.push(runStore.appendRunEvent(runtime,qaRun.id,{tag:"VALIDATION_PASSED",stage,evidence:[]}));
+      const qaMember=runStore.appendRunEvent(runtime,qaRun.id,{tag:"CANDIDATE_RECORDED",candidateStateEventId:candidateState.id,validationEventIds:qaValidations.map(value=>value.id)});
+      runStore.updateRun(runtime,qaRun.id,{status:"COMPLETED",terminalClassification:"CANDIDATE_DONE",endedAt:timestamp});
+      sql.setExecutionTaskState(database,task.id,"CANDIDATE_DONE");
+      const replacementHash=rt.sha256Text(core.candidateMembershipCanonicalJson(approval.id,[[task.id,qaMember.id]]));
+      const completed=append(5,null,{tag:"REVIEW_COMPLETED",submissionId:submit.id,candidateHash:replacementHash,candidateEventId:qaMember.id});
+      sql.updateWorkItemLifecycle(database,work,{stage:"AWAITING_ACCEPTANCE",status:"ACTIVE",outcome:null});
+`;
+
 describe("native QA immutable execution context", () => {
   it("U2-P07-REPORT-EVIDENCE", () => {
     const repository = createRepository();
@@ -117,6 +138,86 @@ describe("native QA immutable execution context", () => {
       missing:{code:"CURRENT_STATE_CONFLICT",unchanged:true},
       accepted:true,selectedText:true,
     });
+  });
+
+  it("U2-P07-RETEST-EVIDENCE", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-qa-retest-evidence-");
+    const output = bunEval(`
+      ${seedCandidateReviewRetestScript(repository,state)}
+      const classify=(await import("./src/daemon/server.ts")).classifyHttpFailure;
+      const changes=()=>database.query("SELECT total_changes() AS n").get().n;
+      const qaValid=runStore.writeRunEvidence(runtime,qaRun.id,"qa/retest.txt",new TextEncoder().encode("exact retest evidence"),"text/plain");
+      const qaBinary=runStore.writeRunEvidence(runtime,qaRun.id,"qa/retest.bin",new Uint8Array([255]),"application/octet-stream");
+      const qaMalformed=runStore.writeRunEvidence(runtime,qaRun.id,"qa/retest-malformed.txt",new Uint8Array([255]),"text/plain");
+      const addEvidence=ref=>runStore.appendRunEvent(runtime,qaRun.id,{tag:"PROVIDER_DIAGNOSTICS_RECORDED",evidence:[ref]});
+      const validEvent=addEvidence(qaValid);
+      const binaryEvent=addEvidence(qaBinary);
+      const malformedEvent=addEvidence(qaMalformed);
+      const foreignBuilder=execution.createExecutionRun(runtime,workItem,{...task,state:"RUNNING"},approval,"BUILDER",null,ordinary.contextHash);
+      const foreignEvidence=runStore.writeRunEvidence(runtime,foreignBuilder.id,"qa/foreign.txt",new TextEncoder().encode("foreign retest evidence"),"text/plain");
+      const foreignEvent=runStore.appendRunEvent(runtime,foreignBuilder.id,{tag:"PROVIDER_DIAGNOSTICS_RECORDED",evidence:[foreignEvidence]});
+      runStore.updateRun(runtime,foreignBuilder.id,{status:"COMPLETED",terminalClassification:"CANDIDATE_DONE",endedAt:timestamp});
+      const retest=(findingId,evidence)=>({tag:"RETEST_FAILED",candidateHash:replacementHash,findingId,observed:"still failing",rationale:"reproduced",evidence});
+      const reject=async (candidateHash,sequence,findingId,evidence)=>{
+        const before=changes();
+        try { await coord.recordCandidateReviewDecision(runtime,work,approval.id,candidateHash,sequence,"human",retest(findingId,evidence)); return null; }
+        catch(error) { return {code:classify(error).code,unchanged:changes()===before&&sql.loadCandidateReviewEvents(database,approval.id).length===5}; }
+      };
+      const wrongFinding=await reject(replacementHash,5,rt.newCandidateReviewEventId(),[validEvent.id]);
+      const wrongHash=await reject(hash,5,report.id,[validEvent.id]);
+      const wrongSequence=await reject(replacementHash,4,report.id,[validEvent.id]);
+      const unsupported=await reject(replacementHash,5,report.id,[binaryEvent.id]);
+      const invalidUtf8=await reject(replacementHash,5,report.id,[malformedEvent.id]);
+      const foreign=await reject(replacementHash,5,report.id,[foreignEvent.id]);
+      const accepted=await coord.recordCandidateReviewDecision(runtime,work,approval.id,replacementHash,5,"human",retest(report.id,[validEvent.id]));
+      const rendered=runStore.renderRequiredQaEvidence(runtime,[accepted]);
+      console.log(JSON.stringify({wrongFinding,wrongHash,wrongSequence,unsupported,invalidUtf8,foreign,
+        accepted:accepted.sequence===6&&accepted.event.tag==="RETEST_FAILED"&&accepted.event.evidence[0]===validEvent.id,
+        renderedExact:rendered.includes("exact retest evidence")&&!rendered.includes("foreign retest evidence"),
+        history:sql.loadCandidateReviewEvents(database,approval.id).map(value=>value.event.tag)}));
+      database.close();
+    `) as {
+      wrongFinding:{code:string;unchanged:boolean}; wrongHash:{code:string;unchanged:boolean};
+      wrongSequence:{code:string;unchanged:boolean}; unsupported:{code:string;unchanged:boolean};
+      invalidUtf8:{code:string;unchanged:boolean}; foreign:{code:string;unchanged:boolean};
+      accepted:boolean; renderedExact:boolean; history:string[];
+    };
+    expect(output).toMatchObject({
+      wrongFinding:{code:"CURRENT_STATE_CONFLICT",unchanged:true},
+      wrongHash:{code:"CURRENT_STATE_CONFLICT",unchanged:true},
+      wrongSequence:{code:"CURRENT_STATE_CONFLICT",unchanged:true},
+      unsupported:{code:"CURRENT_STATE_CONFLICT",unchanged:true},
+      invalidUtf8:{code:"CURRENT_STATE_CONFLICT",unchanged:true},
+      foreign:{code:"CURRENT_STATE_CONFLICT",unchanged:true},
+      accepted:true,renderedExact:true,
+    });
+    expect(output.history).toEqual(["OPENED","REPORT","SUBMIT","REVIEW_STARTED","REVIEW_COMPLETED","RETEST_FAILED"]);
+  });
+
+  it("U2-P07-SUBMIT-EVIDENCE", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-qa-submit-evidence-");
+    const output = bunEval(`
+      ${seedCandidateReviewRetestScript(repository,state)}
+      const retestEvidence=runStore.writeRunEvidence(runtime,qaRun.id,"qa/retest.txt",new TextEncoder().encode("exact retest evidence"),"text/plain");
+      const retestEvidenceEvent=runStore.appendRunEvent(runtime,qaRun.id,{tag:"PROVIDER_DIAGNOSTICS_RECORDED",evidence:[retestEvidence]});
+      const retest=await coord.recordCandidateReviewDecision(runtime,work,approval.id,replacementHash,5,"human",{tag:"RETEST_FAILED",candidateHash:replacementHash,findingId:report.id,observed:"still failing",rationale:"reproduced",evidence:[retestEvidenceEvent.id]});
+      const submitted=await coord.recordCandidateReviewDecision(runtime,work,approval.id,replacementHash,6,"human",{tag:"SUBMIT",candidateHash:replacementHash,findingIds:[report.id]});
+      const qa={submissionId:submitted.id,triggerEventId:qaMember.id};
+      const context=await authority.approvalContext(runtime,approval,{...task,state:"CANDIDATE_DONE"},"REVIEWER",qa);
+      const prompt=await execution.executionPrompt(workItem,"REVIEWER",{...task,state:"CANDIDATE_DONE"},context,undefined,undefined,runtime.stateRoot);
+      const rendered=runStore.renderRequiredQaEvidence(runtime,context.qa?.events ?? []);
+      console.log(JSON.stringify({
+        ordered:context.qa?.events.map(value=>value.id),expected:[submitted.id,report.id,retest.id],
+        selectedText:rendered.includes("exact report evidence")&&rendered.includes("exact retest evidence")&&
+          !rendered.includes("foreign retest evidence")&&prompt.includes(report.id)&&prompt.includes(retest.id),
+        sequence:submitted.sequence,history:sql.loadCandidateReviewEvents(database,approval.id).map(value=>value.event.tag),
+      }));
+      database.close();
+    `) as {ordered:string[];expected:string[];selectedText:boolean;sequence:number;history:string[]};
+    expect(output).toMatchObject({ordered:output.expected,selectedText:true,sequence:7,
+      history:["OPENED","REPORT","SUBMIT","REVIEW_STARTED","REVIEW_COMPLETED","RETEST_FAILED","SUBMIT"]});
   });
 
   it("shares exact Acceptance identity admission without making source recovery depend on candidate proof", () => {

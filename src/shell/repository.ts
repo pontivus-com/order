@@ -67,12 +67,19 @@ const runGit = async (
   );
   if (result.timedOut || result.cancelled || result.exitCode !== 0) {
     const detail = utf8.decode(result.stderr).trim();
-    throw new TypeError(
+    const failure = new TypeError(
       `git ${args[0] ?? ""} failed with exit ${result.exitCode}${detail ? `: ${detail}` : ""}`,
     );
+    if (args[0] === "rev-parse" && result.exitCode === 128 && !existsSync(join(cwd, ".git"))) {
+      throw Object.assign(failure, { orderCode: "REPOSITORY_UNAVAILABLE" as const });
+    }
+    throw failure;
   }
   return result.stdout;
 };
+
+export const isRepositoryUnavailableFailure = (error: unknown): boolean =>
+  error instanceof TypeError && "orderCode" in error && error.orderCode === "REPOSITORY_UNAVAILABLE";
 
 const gitText = async (
   cwd: string,

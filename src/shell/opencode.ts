@@ -1040,6 +1040,11 @@ export const listAvailableOpenCodeModels = async (
     sourceEnvironment,
   );
   try {
+    await awaitPluginReadiness(
+      provider.client,
+      provider.workspace,
+      provider.deadline,
+    );
     // OpenCode 2.4.4 publishes the configured provider catalog after the
     // account-control server becomes location-ready. Keep exact availability
     // validation, but do not mistake that bounded startup window for an empty

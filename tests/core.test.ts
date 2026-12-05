@@ -2761,7 +2761,7 @@ describe("closed Workbench workflow-state kernel", () => {
         tag: "RECONCILE_AUTHORITY",
         owner: "R1",
       }),
-    ).toThrow(/active Approval or Acceptance/);
+    ).toThrow(/exact earlier stale owner/);
   });
 
   it("derives PROCESSING, OPEN, REQUIRED_INPUT and CLOSED from canonical Run history", () => {
