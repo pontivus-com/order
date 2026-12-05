@@ -64,44 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           report="$(mktemp)"
-          node node_modules/vitest/vitest.mjs run tests/core.test.ts -t '(^|[ >])U2-P01-STAGE-ADMISSION        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf /tmp/pontivus-order-opencode
-          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.4.4
-          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.4.4"
-
-      - name: Install exact OpenCode Drive verification tooling
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
-          mkdir -p "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
-          cd "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
-          printf '{"private":true,"type":"module"}\n' > package.json
-          bun add --exact opencode-drive@2.4.1 effect@4.0.1
-          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/opencode-drive/package.json').version")" = "2.4.1"
-          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/effect/package.json').version")" = "4.0.1"
-
-      - name: Install Playwright Chromium
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
-
-      - name: Exact PV-PROPOSAL
-        shell: bash
-        run: |
-          set -euo pipefail
-          export TMPDIR="${RUNNER_TEMP}/order-exact"
-          mkdir -p "$TMPDIR"
-          bun tests/run-required-verification.ts --case tests/productive-certification.test.ts 'Order required certification PV-PROPOSAL'
-      - name: Retain exact required report
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: order-exact-pv-proposal
-          path: ${{ runner.temp }}/order-exact/required-case-report-*
-          if-no-files-found: warn
-          retention-days: 14
- --reporter=default --reporter=json --outputFile.json="$report"
+          node node_modules/vitest/vitest.mjs run tests/core.test.ts -t '(^|[ >])U2-P01-STAGE-ADMISSION$' --reporter=default --reporter=json --outputFile.json="$report"
           node -e 'const r=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); if(r.numPassedTests!==1 || r.numFailedTests!==0) process.exit(1)' "$report"
       - name: Install exact OpenCode
         shell: bash
