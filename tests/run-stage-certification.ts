@@ -2271,7 +2271,7 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
         stage === "R1" && keys === undefined
           ? [
               {
-                prompt: "Human input: Confirm export value 2.",
+                prompt: '"tag":"HUMAN_INPUT_RECEIVED","text":"Confirm export value 2."',
                 requiredContext,
                 forbiddenContext: [dependencyMarker],
                 steps: [],
@@ -2687,9 +2687,9 @@ try {
               ? [{tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: questionText}]
               : proposal(markdown)),
             continuations: stage === "R1" ? [
-              turn("Human input: " + answer, proposal(initialMarkdown)),
-              turn("Human input: " + firstFeedback, [{tag: "AGENT_MESSAGE_FINAL", text: firstReply, evidence: []}]),
-              turn("Human input: " + secondFeedback, proposal(markdown)),
+              turn('"tag":"HUMAN_INPUT_RECEIVED","text":' + JSON.stringify(answer), proposal(initialMarkdown)),
+              turn('"tag":"HUMAN_INPUT_RECEIVED","text":' + JSON.stringify(firstFeedback), [{tag: "AGENT_MESSAGE_FINAL", text: firstReply, evidence: []}]),
+              turn('"tag":"HUMAN_INPUT_RECEIVED","text":' + JSON.stringify(secondFeedback), proposal(markdown)),
             ] : [],
           });
           const startLabel = stage === "PLAN" ? "Start Implementation planning" : "Start " + stageLabels[stage];
@@ -3496,7 +3496,7 @@ try {
           await saveAssignment(alternateModel);
           const rootScenario = waitingScenario(alternateModel, [
             {
-              prompt: "Human input: checkpoint the retained model.",
+              prompt: '"tag":"HUMAN_INPUT_RECEIVED","text":"checkpoint the retained model."',
               requiredContext: [sourceMarker],
               forbiddenContext: [dependencyMarker],
               steps: [],
