@@ -2636,13 +2636,22 @@ try {
         await page.goto(base + "/?workItem=" + work.id);
         await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
         const clickCommand = async (button: import("@playwright/test").Locator, path: string, status: number) => {
-          const responsePromise = page.waitForResponse(response =>
-            response.request().method() === "POST" && new URL(response.url()).pathname === path,
-          );
-          await button.click();
-          const response = await responsePromise;
-          assert(response.status() === status, path + " refused: " + await response.text());
-          return response.json();
+          console.info("Rendered proposal command:", path);
+          try {
+            const [response] = await Promise.all([
+              page.waitForResponse(response =>
+                response.request().method() === "POST" && new URL(response.url()).pathname === path,
+              ),
+              button.click(),
+            ]);
+            assert(response.status() === status, path + " refused: " + await response.text());
+            return response.json();
+          } catch (error) {
+            throw new Error("Rendered command failed: " + JSON.stringify({
+              path, mutations, pageErrors,
+              workspace: (await page.evaluate(() => document.body.innerText)).slice(0, 6000),
+            }), {cause: error});
+          }
         };
         const send = async (run: Run, text: string, requestEventId: string | null) => {
           const composer = page.getByTestId("activity-composer");
