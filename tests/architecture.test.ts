@@ -895,6 +895,7 @@ describe("architecture fitness", () => {
       "src/daemon/work-item-documentation.ts": [
         "src/daemon/runtime.ts",
         "src/daemon/authority.ts",
+        "src/daemon/work-item-source.ts", // P4 §30.5: shared source-settlement diagnostic.
       ],
       "src/daemon/work-item-source.ts": [
         "src/daemon/runtime.ts",

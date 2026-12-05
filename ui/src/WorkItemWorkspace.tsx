@@ -1103,7 +1103,7 @@ export const WorkItemWorkspace = ({
     onSuccess: async (run) => {
       setIndependentPredecessor(null);
       // Start is a current-following transition. Do not pin the returned Run
-      // as deliberate inspection or it will hide a later current proposal or
+      // through deliberate inspection; otherwise it will hide a later current proposal or
       // required action.
       followCurrentMaterial();
       queryClient.setQueryData<readonly Run[]>(

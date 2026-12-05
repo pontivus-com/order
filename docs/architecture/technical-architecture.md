@@ -1441,7 +1441,7 @@ Its inputs are canonical state only:
 
 It does not search for semantically similar Markdown.
 
-It calls the existing Git shell boundary to obtain exact path-scoped Git status and to create an explicit documentation commit. UI modules never invoke Git directly.
+It calls the existing Git shell boundary to obtain exact path-scoped Git status and to create an explicit documentation commit. The daemon documentation owner may depend on `work-item-source.ts` for the shared source-settlement diagnostic only; it retains ownership of documentation commit admission and settlement. UI modules never invoke Git directly.
 
 ### 30.6 Exact path-scoped documentation commit
 

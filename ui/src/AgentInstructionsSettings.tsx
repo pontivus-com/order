@@ -177,7 +177,7 @@ export const SkillsSettings = ({
     } catch (error) {
       if (api.isCurrentStateConflict(error)) {
         // A busy admission guard is not evidence of changed canonical bytes.
-        // Require actual readback before classifying this as a stale draft.
+        // Require actual readback before reporting a stale draft.
         const observed = await api.getAgentInstructionsState().catch(() => null);
         if (observed !== null && observed.sha256 === expectedSha256) throw error;
         setConflict(true);
@@ -594,7 +594,7 @@ export const WorkflowsSettings = ({
     } catch (error) {
       if (api.isCurrentStateConflict(error)) {
         // A busy admission guard is not evidence of changed canonical bytes.
-        // Require actual readback before classifying this as a stale draft.
+        // Require actual readback before reporting a stale draft.
         const observed = await api.getAgentInstructionsState().catch(() => null);
         if (observed !== null && observed.sha256 === expectedSha256) throw error;
         setConflict(true);
