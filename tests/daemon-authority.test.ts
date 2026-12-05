@@ -985,9 +985,17 @@ describe("daemon control plane", () => {
         catch { return true; }
       };
       const wrongHash = await refused({...intent,event:{...intent.event,postimageSha256:rt.sha256Text("other")}},verified);
+      fs.writeFileSync(temporary,after,{mode:0o644});
+      fs.chmodSync(temporary,0o644);
+      const stagedInode = fs.statSync(temporary).ino;
       fs.chmodSync(absolute,0o755);
       const wrongMode = await refused(intent,verified);
+      const modeRefusalUnchanged = fs.readFileSync(absolute,"utf8")===before &&
+        (fs.statSync(absolute).mode&0o777)===0o755 &&
+        fs.readFileSync(temporary,"utf8")===after &&
+        fs.statSync(temporary).ino===stagedInode;
       fs.chmodSync(absolute,0o644);
+      fs.unlinkSync(temporary);
       fs.writeFileSync(temporary,"unrelated",{mode:0o600});
       const foreignStage = await refused(intent,verified);
       const unchanged = fs.readFileSync(absolute,"utf8")===before && fs.readFileSync(temporary,"utf8")==="unrelated";
@@ -996,10 +1004,27 @@ describe("daemon control plane", () => {
       const settled = await repo.adoptProposalPatch(root,target,base,patch,intent);
       const repeated = await repo.adoptProposalPatch(root,target,base,patch,intent);
       const legacy = await refused({id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:intent.event.proposalEventId}});
-      console.log(JSON.stringify({wrongHash,wrongMode,foreignStage,unchanged,settled,repeated,expected:verified.postimageSha256,bytes:fs.readFileSync(absolute,"utf8"),staging:fs.existsSync(temporary),legacy}));
+      const partialBytes = fs.readFileSync(absolute,"utf8");
+      const partialStaging = fs.existsSync(temporary);
+      fs.writeFileSync(absolute,before);
+      fs.chmodSync(absolute,0o640);
+      const completeProof = await repo.verifyProposalPatchAdoption(root,target,base,patch);
+      const completeIntent = {id:rt.newRunEventId(),event:{...intent.event,baseGitMode:completeProof.baseGitMode,postimageSha256:completeProof.postimageSha256}};
+      const completeTemporary = path.join(path.dirname(absolute),".order-write-"+completeIntent.id+".tmp");
+      fs.writeFileSync(completeTemporary,after,{mode:0o640});
+      fs.chmodSync(completeTemporary,0o640);
+      const completeInode = fs.statSync(completeTemporary).ino;
+      const completeSettled = await repo.adoptProposalPatch(root,target,base,patch,completeIntent);
+      const completeReplayed = await repo.adoptProposalPatch(root,target,base,patch,completeIntent);
+      const completeRetained = fs.statSync(absolute).ino===completeInode &&
+        (fs.statSync(absolute).mode&0o777)===0o640 &&
+        fs.readFileSync(absolute,"utf8")===after &&
+        !fs.existsSync(completeTemporary);
+      console.log(JSON.stringify({wrongHash,wrongMode,modeRefusalUnchanged,foreignStage,unchanged,settled,repeated,expected:verified.postimageSha256,bytes:partialBytes,staging:partialStaging,legacy,completeSettled,completeReplayed,completeRetained}));
     `) as {
       wrongHash: boolean;
       wrongMode: boolean;
+      modeRefusalUnchanged: boolean;
       foreignStage: boolean;
       unchanged: boolean;
       settled: string;
@@ -1008,10 +1033,15 @@ describe("daemon control plane", () => {
       bytes: string;
       staging: boolean;
       legacy: boolean;
+      completeSettled: string;
+      completeReplayed: string;
+      completeRetained: boolean;
     };
     expect(output).toMatchObject({
       wrongHash: true,
       wrongMode: true,
+      modeRefusalUnchanged: true,
+      completeRetained: true,
       foreignStage: true,
       unchanged: true,
       legacy: true,
@@ -1020,6 +1050,8 @@ describe("daemon control plane", () => {
     });
     expect(output.settled).toBe(output.expected);
     expect(output.repeated).toBe(output.expected);
+    expect(output.completeSettled).toBe(output.expected);
+    expect(output.completeReplayed).toBe(output.expected);
   });
 
   it("U2-P06-BASELINE-TREE", () => {

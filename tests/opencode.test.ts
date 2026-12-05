@@ -1793,7 +1793,7 @@ describe("OpenCode shell", () => {
     expect(output.failure).toContain("provider.free-limit");
   });
 
-  it("OpenCode shell / U2-P10-PROVIDER-FAILURE-DETAIL attributes a failed terminal turn to its exact prompt", () => {
+  const terminalProviderFailure = (attributable: boolean) => {
     const workspace = tempDir("order-opencode-terminal-provider-failure-");
     const state = tempDir("order-opencode-terminal-provider-failure-state-");
     const promptRecordPath = join(workspace, "prompt-record.json");
@@ -1812,7 +1812,7 @@ describe("OpenCode shell", () => {
           code: "foreign.code",
           status: 500,
         },
-        assistantError: {
+        ...(attributable ? { assistantError: {
           message: "provider account limit reached",
           code: "provider.free-limit",
           status: 429,
@@ -1821,7 +1821,7 @@ describe("OpenCode shell", () => {
             retryAfter: 60,
             secret: "must-not-leak",
           },
-        },
+        } } : {}),
       },
       accountConnections: [{
         type: "credential",
@@ -1884,9 +1884,13 @@ describe("OpenCode shell", () => {
       text: "ok",
       evidence: [],
     }]);
-    expect(output.failure).toBe(
-      "provider account limit reached [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]",
-    );
+    expect(output.failure).toBe(attributable
+      ? "provider account limit reached [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]"
+      : "OpenCode productive turn ended with outcome failed");
+    if (!attributable) {
+      expect(output.failure).not.toContain("provider.free-limit");
+      expect(output.failure).not.toContain("status=429");
+    }
     expect(output.failure).not.toContain("previous prompt");
     expect(output.failure).not.toContain("foreign prompt");
     expect(output.failure).not.toContain("must-not-leak");
@@ -1898,6 +1902,14 @@ describe("OpenCode shell", () => {
       exceptionMessage: output.failure,
     });
     expect(promptRecord.count).toBe(2);
+  };
+
+  it("U2-P10-PROVIDER-FAILURE-DETAIL", () => {
+    terminalProviderFailure(true);
+  });
+
+  it("U2-P10-PROVIDER-FAILURE-DETAIL-UNATTRIBUTED", () => {
+    terminalProviderFailure(false);
   });
 
   it("executes guided login without preselecting a provider", () => {

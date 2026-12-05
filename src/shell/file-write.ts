@@ -265,6 +265,9 @@ const inspectProposalTemporary = (
         throw new TypeError("proposal intent staging link custody is unproved");
       }
     }
+    // A recovered complete staging file may predate the original writer's
+    // last synchronization. Establish its durability before publication.
+    if (requireComplete) fsyncSync(descriptor);
     const after = lstatSync(temporary);
     const held = fstatSync(descriptor);
     if (after.dev !== before.dev || after.ino !== before.ino || after.mode !== before.mode ||
@@ -334,7 +337,6 @@ export const settleProposalFilePublication = (
     }
     if (staged !== "COMPLETE") {
       writeTemporary(target, bytes, current.mode, temporary);
-      inspectProposalTemporary(target, temporary, bytes, current.mode, false, false, true);
     }
     const checked = observe();
     if (checked.published || checked.mode !== current.mode) {
@@ -343,24 +345,19 @@ export const settleProposalFilePublication = (
     // The staged inode is now the sole publication input. Re-verify its
     // identity, complete bytes and mode immediately before the effect.
     inspectProposalTemporary(target, temporary, bytes, current.mode, false, false, true);
-    try {
-      if (baseSha256 === null) linkSync(temporary, target);
-      else renameSync(temporary, target);
-    } catch (error) {
-      // A pre-effect refusal leaves the durable intent and staged bytes for
-      // a later exact reconciliation; it is not post-effect uncertainty.
-      throw error;
-    }
+    if (baseSha256 === null) linkSync(temporary, target);
+    else renameSync(temporary, target);
     afterPublicationEffect(() => {
       fsyncParent(target);
       inspectProposalTemporary(target, temporary, bytes, current.mode, true, true);
     });
   }
-  const after = afterPublicationEffect(() => {
+  afterPublicationEffect(() => {
     fsyncParent(target);
-    return observe();
+    if (!observe().published) {
+      throw new TypeError("proposal publication read-back is not the admitted postimage");
+    }
   });
-  if (!after.published) throw new TypeError("proposal publication read-back is not the admitted postimage");
   return postimageSha256;
 };
 

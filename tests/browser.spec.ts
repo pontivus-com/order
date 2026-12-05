@@ -12780,6 +12780,24 @@ test("dirty Markdown navigation is explicit, preserves the buffer when cancelled
     .toContain("unsaved guard");
   expect(workflowMutations).toEqual([]);
 
+  // Returning to the current owner is also deliberate navigation, not a
+  // system successor. Cancel must retain the exact historical editor buffer.
+  const returnToApproval = page.getByRole("button", { name: "Return to Approval", exact: true });
+  await returnToApproval.click();
+  await expect(workflowGuard).toBeVisible();
+  await workflowGuard.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.poll(() => markdownSourceValue(planEditor)).toContain("unsaved guard");
+  await returnToApproval.click();
+  await expect(workflowGuard).toBeVisible();
+  await workflowGuard.getByRole("button", { name: "Discard unsaved changes" }).click();
+  await expect(workflowRail.getByRole("button", { name: "Approval", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await selectWorkflowStep(page, "Implementation plan");
+  const restoredPlanEditor = await openMarkdownEditor(page, "Implementation plan document Markdown source");
+  await expect.poll(() => markdownSourceValue(restoredPlanEditor)).toBe(initial);
+  await replaceMarkdownSource(page, restoredPlanEditor, initial + "\nunsaved guard\n");
+  expect(workflowMutations).toEqual([]);
+
   await page.getByTestId("project-queue-link").click();
   const guard = page.getByRole("alertdialog", {
     name: "Discard unsaved Markdown?",
