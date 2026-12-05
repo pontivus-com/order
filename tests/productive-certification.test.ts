@@ -3316,6 +3316,43 @@ describe(mandatoryTitle, () => {
     expect(verifyRequiredReport(report, process.cwd(), expected, 100)).toEqual(
       [...expected].sort(),
     );
+    const custody = spawnSync(
+      "bun",
+      [
+        "tests/run-stage-certification.ts",
+        root,
+        "--custody-regression",
+        "PV-RUNNER",
+      ],
+      { env, encoding: "utf8" },
+    );
+    expect(custody.error).toBeUndefined();
+    expect(custody.status).toBe(0);
+    expect(JSON.parse(custody.stdout.trim())).toEqual({
+      case: "PV-RUNNER",
+      outcomes: [
+        {
+          name: "scoped-success",
+          status: "success",
+          payload: { case: "PV-RUNNER", completed: true },
+        },
+        {
+          name: "scoped-cleanup-failure",
+          status: "failure",
+          failure: { name: "Error", message: "cleanup failure" },
+        },
+        {
+          name: "normal-success",
+          status: "success",
+          payload: { completed: true },
+        },
+        {
+          name: "execution-and-cleanup-failure",
+          status: "failure",
+          failure: { name: "Error", message: "original execution failure" },
+        },
+      ],
+    });
     expect(() =>
       verifyRequiredReport(
         { ...report, startTime: 99 },

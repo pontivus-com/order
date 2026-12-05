@@ -1906,9 +1906,6 @@ describe("OpenCode shell", () => {
 
   it("U2-P10-PROVIDER-FAILURE-DETAIL", () => {
     terminalProviderFailure(true);
-  });
-
-  it("U2-P10-PROVIDER-FAILURE-DETAIL-UNATTRIBUTED", () => {
     terminalProviderFailure(false);
   });
 

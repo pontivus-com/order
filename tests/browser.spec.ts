@@ -1508,6 +1508,17 @@ const openDisclosureResource = async (
   await action.click();
 };
 
+const inspectProposalFromActivity = async (page: Page): Promise<void> => {
+  const timeline = page.getByTestId("run-event-timeline");
+  const inspect = timeline.getByRole("button", {
+    name: "Inspect proposed document change",
+    exact: true,
+  });
+  await expect(inspect).toBeVisible();
+  await inspect.click();
+  await expect(page.getByTestId("proposal-review-workspace")).toBeVisible();
+};
+
 const markdownSourceValue = async (editor: Locator): Promise<string> =>
   editor.evaluate((node) =>
     Array.from(node.querySelectorAll(".cm-line"))
@@ -2630,7 +2641,14 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   await replaceMarkdownSource(
     page,
     skillEditor,
-    skillSource + "\nBrowser Settings skill readback\n",
+    skillSource + "\nBrowser Settings skill readback",
+  );
+  const skillFinalLine = skillEditor.locator(".cm-line").last();
+  await skillFinalLine.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" final-line");
+  await expect(skillFinalLine).toHaveText(
+    "Browser Settings skill readback final-line",
   );
   await expect(skillDetail.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
   await awaitProviderReadSettlement();
@@ -2638,7 +2656,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   await expect(skills.getByText("Skill saved", { exact: true })).toBeVisible();
   await expect
     .poll(() => markdownSourceValue(skillEditor))
-    .toContain("Browser Settings skill readback");
+    .toContain("Browser Settings skill readback final-line");
 
   const assertSettingsEditorGeometry = async (
     detail: Locator,
@@ -2771,8 +2789,18 @@ test("Settings uses stable native-history destinations and daemon-owned readines
     await expect(skillEditor).toBeVisible();
     await expect
       .poll(() => markdownSourceValue(skillEditor))
-      .toContain("Browser Settings skill readback");
+      .toContain("Browser Settings skill readback final-line");
   }
+
+  await settings.getByRole("link", { name: "Repositories", exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/repositories");
+  await settings.getByRole("link", { name: "Skills", exact: true }).click();
+  const reloadedSkills = page.getByTestId("settings-skills");
+  const reloadedSkillDetail = reloadedSkills.getByTestId("skill-detail");
+  await reloadedSkillDetail.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect
+    .poll(() => markdownSourceValue(reloadedSkillDetail.getByTestId("markdown-source-content")))
+    .toContain("Browser Settings skill readback final-line");
 
   await settings.getByRole("link", { name: "Workflows", exact: true }).click();
   await expect(page).toHaveURL((url) => url.pathname === "/settings/workflows");
@@ -2917,7 +2945,14 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   await replaceMarkdownSource(
     page,
     workflowEditor,
-    workflowSource + "\nBrowser combined workflow Save readback\n",
+    workflowSource + "\nBrowser combined workflow Save readback",
+  );
+  const workflowFinalLine = workflowEditor.locator(".cm-line").last();
+  await workflowFinalLine.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" final-line");
+  await expect(workflowFinalLine).toHaveText(
+    "Browser combined workflow Save readback final-line",
   );
   await expect(workflowDetail.getByText("Effect of saving", { exact: true })).toBeVisible();
   await expect(workflowDetail.getByText(/prompt Markdown together with all staged conditional reference and model-selection changes/)).toBeVisible();
@@ -2926,7 +2961,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   await expect(workflows.getByText("Workflow saved", { exact: true })).toBeVisible();
   await expect
     .poll(() => markdownSourceValue(workflowEditor))
-    .toContain("Browser combined workflow Save readback");
+    .toContain("Browser combined workflow Save readback final-line");
 
   for (const width of [1440, 1000, 700]) {
     await page.setViewportSize({ width, height: 900 });
@@ -2934,7 +2969,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
     await assertSettingsEditorGeometry(workflowDetail, width, "Workflows");
     await expect
       .poll(() => markdownSourceValue(workflowEditor))
-      .toContain("Browser combined workflow Save readback");
+      .toContain("Browser combined workflow Save readback final-line");
   }
 
   await settings.getByRole("link", { name: "Repositories", exact: true }).click();
@@ -2946,7 +2981,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   await reloadedWorkflowDetail.getByRole("button", { name: "Edit", exact: true }).click();
   await expect
     .poll(() => markdownSourceValue(reloadedWorkflowDetail.getByTestId("markdown-source-content")))
-    .toContain("Browser combined workflow Save readback");
+    .toContain("Browser combined workflow Save readback final-line");
   await expect(reloadedWorkflowDetail.getByTestId("conditional-reference")).toHaveCount(
     initialConditionalCount,
   );
@@ -7361,9 +7396,7 @@ const validateSignedPhaseEvidence = (
       });
     } else {
       await selectCurrentWorkflowMaterial(page, "Attempt 1");
-      await page
-        .getByRole("button", { name: "Inspect proposed document change" })
-        .click();
+      await inspectProposalFromActivity(page);
       await capture(
         {
           id: "ia26-proposal-review-adopted-wide-light",
@@ -7389,9 +7422,7 @@ const validateSignedPhaseEvidence = (
     await expect(page.getByTestId("stage-run-material")).toBeVisible({
       timeout: 5_000,
     });
-    await page
-      .getByRole("button", { name: "Inspect proposed document change" })
-      .click();
+    await inspectProposalFromActivity(page);
     await capture(
       {
         id: "ia26-proposal-review-rejected-wide-light",

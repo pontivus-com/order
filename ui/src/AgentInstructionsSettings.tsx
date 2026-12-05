@@ -705,84 +705,86 @@ export const WorkflowsSettings = ({
         description="One prompt and its skill bindings are saved together in one atomic configuration write."
         content={
           <>
-            <WorkbenchFacts label="Workflow binding" items={[
-              { id: "key", label: "Assignment key", value: <code>{assignmentKey(activeAssignment)}</code> },
-              { id: "prompt", label: "Prompt", value: prompt.name + " (" + prompt.id + ")" },
-              { id: "shared", label: "Other assignments using this prompt",
-                value: otherPromptKeys.length === 0 ? "None" : otherPromptKeys.join(", ") },
-              { id: "required", label: "Required skills",
-                value: activeAssignment.required.map((id) =>
-                  config.skills.find((item) => item.id === id)?.name ?? id + " (unavailable)").join(", ") },
-            ]} />
-            <div className="order-settings-workflow-controls">
-              <div className="order-settings-workflow-control-group">
-                <div className="order-settings-control-heading">
-                  <h3>Conditional skill references</h3>
-                  <p>Bind exact skill, project and concern references. Unavailable references remain visible until explicitly removed.</p>
+            <div className="order-settings-workflow-supporting">
+              <WorkbenchFacts label="Workflow binding" items={[
+                { id: "key", label: "Assignment key", value: <code>{assignmentKey(activeAssignment)}</code> },
+                { id: "prompt", label: "Prompt", value: prompt.name + " (" + prompt.id + ")" },
+                { id: "shared", label: "Other assignments using this prompt",
+                  value: otherPromptKeys.length === 0 ? "None" : otherPromptKeys.join(", ") },
+                { id: "required", label: "Required skills",
+                  value: activeAssignment.required.map((id) =>
+                    config.skills.find((item) => item.id === id)?.name ?? id + " (unavailable)").join(", ") },
+              ]} />
+              <div className="order-settings-workflow-controls">
+                <div className="order-settings-workflow-control-group">
+                  <div className="order-settings-control-heading">
+                    <h3>Conditional skill references</h3>
+                    <p>Bind exact skill, project and concern references. Unavailable references remain visible until explicitly removed.</p>
+                  </div>
+                  {conditionalRows}
+                  <div className="order-settings-reference-add">
+                    <Selector label="Skill to bind" options={[
+                      { value: "", label: "Select a skill" },
+                      ...skillOptions,
+                    ]} value={skillChoice} onChange={setSkillChoice}
+                      isDisabled={saving || conflict} />
+                    <Selector label="Project" options={projectOptions}
+                      value={addProject} onChange={setProjectChoice}
+                      isDisabled={saving || conflict || projectOptions.length === 0} />
+                    <Selector label="Concern" options={concernOptions(addProject)}
+                      value={addConcern} onChange={setConcernChoice}
+                      isDisabled={saving || conflict || addConcerns.length === 0} />
+                    <WorkbenchAction
+                      label="Add conditional skill"
+                      disabled={saving || conflict || skillChoice === "" ||
+                        addProject === "" || addConcern === ""}
+                      onClick={addConditional}
+                    />
+                  </div>
                 </div>
-                {conditionalRows}
-                <div className="order-settings-reference-add">
-                  <Selector label="Skill to bind" options={[
-                    { value: "", label: "Select a skill" },
-                    ...skillOptions,
-                  ]} value={skillChoice} onChange={setSkillChoice}
-                    isDisabled={saving || conflict} />
-                  <Selector label="Project" options={projectOptions}
-                    value={addProject} onChange={setProjectChoice}
-                    isDisabled={saving || conflict || projectOptions.length === 0} />
-                  <Selector label="Concern" options={concernOptions(addProject)}
-                    value={addConcern} onChange={setConcernChoice}
-                    isDisabled={saving || conflict || addConcerns.length === 0} />
-                  <WorkbenchAction
-                    label="Add conditional skill"
-                    disabled={saving || conflict || skillChoice === "" ||
-                      addProject === "" || addConcern === ""}
-                    onClick={addConditional}
+                <div className="order-settings-workflow-control-group" data-testid="workflow-model-selection">
+                  <div className="order-settings-control-heading">
+                    <h3>Model selection</h3>
+                    <p>Choose a model for this assignment or inherit the centralized default. This reference saves with the prompt and other staged edits.</p>
+                  </div>
+                  <WorkbenchFacts label="Effective model reference" items={[
+                    { id: "central-model", label: "Centralized default",
+                      value: <code>{modelRefLabel(centralizedDefault)}</code> },
+                    { id: "effective-model", label: "Effective model for this assignment",
+                      value: <code>{modelRefLabel(effectiveModel?.model ?? null)}</code> },
+                    { id: "effective-origin", label: "Origin",
+                      value: <code>{modelOriginLabel(effectiveModel?.origin ?? null)}</code> },
+                  ]} />
+                  <Selector
+                    label="Assignment model"
+                    options={modelOptions}
+                    value={activeModelEntry === null ? "" : modelRefKey(activeModelEntry.model)}
+                    onChange={updateAssignmentModel}
+                    isDisabled={saving || conflict || modelsQuery.isPending || modelsQuery.isError}
                   />
-                </div>
-              </div>
-              <div className="order-settings-workflow-control-group" data-testid="workflow-model-selection">
-                <div className="order-settings-control-heading">
-                  <h3>Model selection</h3>
-                  <p>Choose a model for this assignment or inherit the centralized default. This reference saves with the prompt and other staged edits.</p>
-                </div>
-                <WorkbenchFacts label="Effective model reference" items={[
-                  { id: "central-model", label: "Centralized default",
-                    value: <code>{modelRefLabel(centralizedDefault)}</code> },
-                  { id: "effective-model", label: "Effective model for this assignment",
-                    value: <code>{modelRefLabel(effectiveModel?.model ?? null)}</code> },
-                  { id: "effective-origin", label: "Origin",
-                    value: <code>{modelOriginLabel(effectiveModel?.origin ?? null)}</code> },
-                ]} />
-                <Selector
-                  label="Assignment model"
-                  options={modelOptions}
-                  value={activeModelEntry === null ? "" : modelRefKey(activeModelEntry.model)}
-                  onChange={updateAssignmentModel}
-                  isDisabled={saving || conflict || modelsQuery.isPending || modelsQuery.isError}
-                />
-                {modelsQuery.isError ? (
-                  <WorkbenchNotice tone="warning" title="Configured models unavailable"
-                    description="Model selection is read-only until the existing models API is available; no model is added." />
-                ) : null}
-                {configStateQuery.isError ? (
-                  <WorkbenchNotice tone="warning" title="Centralized default unavailable"
-                    description="Inheritance cannot be presented until the existing configuration read succeeds." />
-                ) : null}
-                <div data-testid="workflow-affected-assignments">
-                  <WorkbenchFacts label="Assignments affected by the pending model edit" items={affectedAssignmentFacts} />
-                </div>
-                <div data-testid="workflow-affected-admitted-work">
-                  <WorkbenchFacts label="Retained work with a different model selection for a new chain"
-                    items={state.modelReadiness === undefined
-                      ? [{ id: "retained-unavailable", label: "Affected retained work", value: "Readiness unavailable" }]
-                      : affectedAdmittedWork.length === 0
-                        ? [{ id: "retained-none", label: "Affected retained work", value: "None for this assignment" }]
-                        : affectedAdmittedWork.map((chain) => ({
-                            id: chain.rootRunId,
-                            label: `${chain.workItemId} · ${chain.status}`,
-                            value: `${chain.rootRunId} · Retains ${modelRefLabel(chain.selectedModel)} · New chain: ${modelRefLabel(effectiveModel?.model ?? null)}`,
-                          }))} />
+                  {modelsQuery.isError ? (
+                    <WorkbenchNotice tone="warning" title="Configured models unavailable"
+                      description="Model selection is read-only until the existing models API is available; no model is added." />
+                  ) : null}
+                  {configStateQuery.isError ? (
+                    <WorkbenchNotice tone="warning" title="Centralized default unavailable"
+                      description="Inheritance cannot be presented until the existing configuration read succeeds." />
+                  ) : null}
+                  <div data-testid="workflow-affected-assignments">
+                    <WorkbenchFacts label="Assignments affected by the pending model edit" items={affectedAssignmentFacts} />
+                  </div>
+                  <div data-testid="workflow-affected-admitted-work">
+                    <WorkbenchFacts label="Retained work with a different model selection for a new chain"
+                      items={state.modelReadiness === undefined
+                        ? [{ id: "retained-unavailable", label: "Affected retained work", value: "Readiness unavailable" }]
+                        : affectedAdmittedWork.length === 0
+                          ? [{ id: "retained-none", label: "Affected retained work", value: "None for this assignment" }]
+                          : affectedAdmittedWork.map((chain) => ({
+                              id: chain.rootRunId,
+                              label: `${chain.workItemId} · ${chain.status}`,
+                              value: `${chain.rootRunId} · Retains ${modelRefLabel(chain.selectedModel)} · New chain: ${modelRefLabel(effectiveModel?.model ?? null)}`,
+                            }))} />
+                  </div>
                 </div>
               </div>
             </div>

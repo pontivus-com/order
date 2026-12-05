@@ -108,6 +108,7 @@ T06	ui/src/MarkdownEditor.tsx
 T06	ui/src/RunEventTimeline.tsx
 T06	ui/src/SettingsWorkspace.tsx
 T06	ui/src/WorkItemContext.tsx
+T06	ui/src/primitives/WorkbenchMasterDetail.tsx
 T06	ui/src/theme.css
 T07	playwright.config.ts
 T07	tests/agent-instructions.test.ts

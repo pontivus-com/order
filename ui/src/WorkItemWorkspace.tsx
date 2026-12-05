@@ -2014,7 +2014,11 @@ export const WorkItemWorkspace = ({
           setPendingReturnSelection(null);
           setDirtyState(false);
           if(acceptanceMaterial!==null)setAcceptanceDiscardVersion(value=>value+1);
-          if (next) commitSelection(next, nextReturn);
+          if (next?.step === workItem.stage && next.material === null) {
+            followCurrentMaterial();
+          } else if (next) {
+            commitSelection(next, nextReturn);
+          }
         }}
       />
     </>

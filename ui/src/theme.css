@@ -1382,11 +1382,8 @@
 .order-settings-primary:has(.order-settings-editor-task) {
   flex: 1 1 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(36rem, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   overflow-y: auto;
-}
-.order-settings-primary:has(.order-settings-workflow-editor-task) {
-  grid-template-rows: auto minmax(48rem, 1fr) auto;
 }
 .order-settings-pane:has(.order-settings-editor-task) {
   grid-template-rows: minmax(0, 1fr);
@@ -1426,17 +1423,22 @@
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
-}
-.order-settings-skill-editor-task > .order-workbench-section > .order-workbench-section-content {
-  grid-template-rows: auto minmax(20rem, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 .order-settings-workflow-editor-task > .order-workbench-section > .order-workbench-section-content {
-  grid-template-rows: auto minmax(8rem, 1fr) minmax(20rem, 2fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 2fr);
 }
 .order-settings-editor-task .order-markdown-editor {
   min-height: 0;
   height: 100%;
+}
+.order-settings-workflow-supporting {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--spacing-3);
+  overflow: hidden;
 }
 .order-settings-workflow-controls,
 .order-settings-workflow-control-group,
@@ -1766,19 +1768,6 @@
 .order-editor-preview-pane .order-markdown-preview {
   padding: var(--spacing-3);
 }
-.order-editor-technical-content {
-  display: grid;
-  gap: var(--spacing-2);
-  max-width: var(--order-context-max-width);
-  font-size: var(--order-font-size-technical-xs);
-}
-.order-editor-technical-content > div {
-  min-width: 0;
-  display: grid;
-}
-.order-editor-technical-content span { color: var(--color-text-secondary); }
-.order-editor-technical-content code { overflow-wrap: anywhere; }
-
 .order-secondary-copy { color: var(--color-text-secondary); }
 
 /* IA33 — explicit exact Evidence inspection. */

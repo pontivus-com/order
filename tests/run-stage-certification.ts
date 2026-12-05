@@ -112,17 +112,125 @@ class CaseScopeComplete extends Error {
   }
 }
 
+type CertificationTerminalState = {
+  failure: unknown;
+  success: unknown;
+};
+
+const newCertificationTerminalState = (): CertificationTerminalState => ({
+  failure: undefined,
+  success: undefined,
+});
+
+const recordCertificationOutcome = (
+  state: CertificationTerminalState,
+  error: unknown,
+  caseId: string | undefined,
+): void => {
+  if (error instanceof CaseScopeComplete) {
+    state.success = caseId === undefined
+      ? error.payload
+      : { ...error.payload, case: caseId };
+    return;
+  }
+  // The first execution failure remains authoritative if cleanup later also
+  // fails; cleanup evidence is still emitted at the cleanup boundary below.
+  state.failure ??= error;
+};
+
+const recordCertificationSuccess = (
+  state: CertificationTerminalState,
+  payload: unknown,
+): void => {
+  state.success = payload;
+};
+
+const recordCertificationCleanupFailure = (
+  state: CertificationTerminalState,
+  error: unknown,
+): void => {
+  // A scoped completion is not a failure. Any cleanup failure after it is a
+  // real certification failure and must prevent the success payload.
+  state.failure ??= error;
+};
+
+const certificationTerminalOutcome = (
+  state: CertificationTerminalState,
+): { kind: "failure"; error: unknown } | { kind: "success"; payload: unknown } | null => {
+  if (state.failure !== undefined)
+    return { kind: "failure", error: state.failure };
+  if (state.success !== undefined)
+    return { kind: "success", payload: state.success };
+  return null;
+};
+
 const root = process.argv[2];
 if (!root) throw new Error("Private scenario root is required");
+const mode = process.argv[3];
+const caseId =
+  mode === "--case" || mode === "--matched-arm-child" || mode === "--custody-regression"
+    ? process.argv[4]
+    : undefined;
+
+if (mode === "--custody-regression") {
+  if (caseId !== "PV-RUNNER" || process.argv.length !== 5)
+    throw new Error("Exact PV-RUNNER custody regression identity required");
+  const failureSummary = (error: unknown) => error instanceof Error
+    ? { name: error.name, message: error.message }
+    : String(error);
+  const run = (
+    name: string,
+    body: (state: CertificationTerminalState) => void,
+    cleanup?: () => void,
+  ) => {
+    const state = newCertificationTerminalState();
+    try {
+      body(state);
+    } catch (error) {
+      recordCertificationOutcome(state, error, caseId);
+    }
+    try {
+      cleanup?.();
+    } catch (error) {
+      recordCertificationCleanupFailure(state, error);
+    }
+    const outcome = certificationTerminalOutcome(state);
+    if (outcome === null)
+      throw new Error("custody regression did not produce a terminal outcome");
+    return outcome.kind === "success"
+      ? { name, status: outcome.kind, payload: outcome.payload }
+      : { name, status: outcome.kind, failure: failureSummary(outcome.error) };
+  };
+  const executionFailure = new Error("original execution failure");
+  const cleanupFailure = new Error("cleanup failure");
+  console.log(JSON.stringify({
+    case: caseId,
+    outcomes: [
+      run("scoped-success", () => {
+        throw new CaseScopeComplete({ completed: true });
+      }),
+      run("scoped-cleanup-failure", () => {
+        throw new CaseScopeComplete({ completed: true });
+      }, () => {
+        throw cleanupFailure;
+      }),
+      run("normal-success", (state) => {
+        recordCertificationSuccess(state, { completed: true });
+      }),
+      run("execution-and-cleanup-failure", () => {
+        throw executionFailure;
+      }, () => {
+        throw cleanupFailure;
+      }),
+    ],
+  }));
+  process.exit(0);
+}
+
 const binary = process.env.PONTIVUS_ORDER_OPENCODE_BIN,
   driveRoot = process.env.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT;
 if (!binary || !driveRoot)
   throw new Error("Exact OpenCode/Drive tooling is required");
-const mode = process.argv[3];
-const caseId =
-  mode === "--case" || mode === "--matched-arm-child"
-    ? process.argv[4]
-    : undefined;
 const matchedArmId =
   mode === "--matched-arm-child" ? process.argv[5] : undefined;
 const matchedSeedPhase = mode === "--matched-arm-child" && process.argv[7] === "seed";
@@ -2336,9 +2444,7 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
   }
   return { work, stageResults };
 };
-let terminalFailure: unknown;
-let terminalFailed = false;
-let terminalSuccess: unknown;
+const terminalState = newCertificationTerminalState();
 try {
   try {
     const anonymous = await request("GET", "/api/work-items");
@@ -8360,18 +8466,16 @@ CREATE TABLE candidateReviewEvents (
         },
         ignoredStillExists: existsSync(join(target, ignored)),
       });
-      terminalSuccess = caseId !== undefined
-        ? { ...observations[0]!, case: caseId }
-        : observations[0]!;
+      recordCertificationSuccess(
+        terminalState,
+        caseId !== undefined
+          ? { ...observations[0]!, case: caseId }
+          : observations[0]!,
+      );
     }
   } catch (error) {
-    terminalFailed = true;
-    terminalFailure = error;
-    if (error instanceof CaseScopeComplete)
-      terminalSuccess = caseId !== undefined
-        ? { ...error.payload, case: caseId }
-        : error.payload;
-    else
+    recordCertificationOutcome(terminalState, error, caseId);
+    if (!(error instanceof CaseScopeComplete))
       console.log(JSON.stringify({
         case: caseId,
         failure: error instanceof Error ? {
@@ -8388,9 +8492,7 @@ CREATE TABLE candidateReviewEvents (
       try {
         await stopChild(child);
       } catch (error) {
-        terminalFailed = true;
-        if (terminalFailure === undefined || terminalFailure instanceof CaseScopeComplete)
-          terminalFailure = error;
+        recordCertificationCleanupFailure(terminalState, error);
         console.log(JSON.stringify({
           case: caseId,
           cleanup: "child",
@@ -8409,9 +8511,7 @@ CREATE TABLE candidateReviewEvents (
         }),
       ]);
     } catch (error) {
-      terminalFailed = true;
-      if (terminalFailure === undefined || terminalFailure instanceof CaseScopeComplete)
-        terminalFailure = error;
+      recordCertificationCleanupFailure(terminalState, error);
       console.log(JSON.stringify({
         case: caseId,
         cleanup: "daemon",
@@ -8423,8 +8523,9 @@ CREATE TABLE candidateReviewEvents (
     }
   }
 } finally {
-  if (terminalFailed && !(terminalFailure instanceof CaseScopeComplete))
-    throw terminalFailure;
-  if (terminalSuccess !== undefined)
-    console.log(JSON.stringify(terminalSuccess));
+  const outcome = certificationTerminalOutcome(terminalState);
+  if (outcome?.kind === "failure")
+    throw outcome.error;
+  if (outcome?.kind === "success")
+    console.log(JSON.stringify(outcome.payload));
 }

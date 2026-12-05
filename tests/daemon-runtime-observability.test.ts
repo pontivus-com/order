@@ -99,7 +99,7 @@ describe("productive invocation failure origin", () => {
     expect(output.provider).toBeNull();
   });
 
-  it("U2-P10-PROVIDER-FAILURE-SETTLEMENT keeps the current diagnostic and settles once", () => {
+  it("U2-P10-PROVIDER-FAILURE-SETTLEMENT", () => {
     const state = tempDir("order-daemon-provider-failure-settlement-");
     const repository = createRepository();
 
