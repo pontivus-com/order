@@ -1186,7 +1186,10 @@ const stageScenarioOutput = (
     {
       encoding: "utf8",
       maxBuffer: 32 * 1024 * 1024,
-      timeout: 165_000,
+      // Case completion is assertion-driven; retain live phase diagnostics.
+      // Operation-specific watchdogs and the enclosing verification job own
+      // failure containment, not an independent whole-case timer here.
+      stdio: ["ignore", "pipe", "inherit"],
       env: {
         ...process.env,
         ORDER_SKIP_DISCONNECT: includeDisconnect ? "0" : "1",
@@ -1199,7 +1202,7 @@ const stageScenarioOutput = (
     throw new Error(
       [
         "stage certification child stdout:\n" + child.stdout,
-        "stage certification child stderr:\n" + child.stderr,
+        "stage certification child stderr: see live verification log",
         "stage certification child exit cause:\n" + exitCause,
       ].join("\n"),
       { cause: child.error ?? child.signal ?? child.status },

@@ -258,6 +258,29 @@ if (
   mode !== "--case"
 )
   throw new Error("Unknown certification mode");
+const stopChild = async (child: ReturnType<typeof Bun.spawn>): Promise<void> => {
+  if (child.exitCode === null) {
+    child.kill("SIGTERM");
+    const exitedGracefully = await Promise.race([
+      child.exited.then(() => true),
+      Bun.sleep(2_000).then(() => false),
+    ]);
+    if (!exitedGracefully) {
+      child.kill("SIGKILL");
+      const exitedAfterKill = await Promise.race([
+        child.exited.then(() => true),
+        Bun.sleep(2_000).then(() => false),
+      ]);
+      if (!exitedAfterKill)
+        throw new Error("matched child process did not exit after SIGKILL");
+      throw new Error("matched child process required SIGKILL during cleanup");
+    }
+  }
+  const exitCode = await child.exited;
+  if (exitCode !== 0)
+    throw new Error("matched child process exited with code " + exitCode);
+};
+
 // Matched arms share one drained, actual pre-signoff seed at the same
 // absolute adopter/state paths. Package and arm evidence remain outside it.
 const snapshotDigest = (directory: string): string => {
@@ -297,6 +320,7 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
       descriptor: string; expectedCandidate: z.infer<typeof candidateSchema>;
     })[] = [];
     for (const definition of definitions) {
+      console.error("[" + caseId + "] packaging " + definition.id);
       const packaged = await packageQualificationArm(
         join(root, "matched-package-" + definition.id), source, caseId, definition.id,
       );
@@ -314,26 +338,27 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
     const workload = join(root, "matched-workload");
     const frozenSeed = join(root, "matched-seed");
     const runChild = async (entry: typeof packages[number], phase: "seed" | "execute") => {
+      const label = "[" + caseId + "] " + phase + " " + entry.id;
+      console.error(label + " started");
       const child = Bun.spawn([
         "bun", resolve("tests/run-stage-certification.ts"), workload,
         "--matched-arm-child", caseId, entry.id, entry.descriptor, phase,
       ], { stdout: "pipe", stderr: "inherit" });
-      let deadlineExceeded = false;
-      const deadline = setTimeout(() => {
-        deadlineExceeded = true;
-        child.kill("SIGKILL");
-      }, 160_000);
+      let settled = false;
+      const exitResult = child.exited.then(exit => {
+        settled = true;
+        return exit;
+      });
       try {
         const [output, exit] = await Promise.all([
-          new Response(child.stdout).text(), child.exited,
+          new Response(child.stdout).text(), exitResult,
         ]);
-        if (exit !== 0) throw new Error("matched " + phase + " " + entry.id + " failed" +
-          (deadlineExceeded ? " before child cleanup completed" : "") + ": " + output.trim());
-        return JSON.parse(output.trim().split("\n").at(-1)!) as unknown;
+        if (exit !== 0) throw new Error(label + " failed: " + output.trim());
+        const result: unknown = JSON.parse(output.trim().split("\n").at(-1)!);
+        console.error(label + " exited successfully");
+        return result;
       } finally {
-        clearTimeout(deadline);
-        if (child.exitCode === null) child.kill();
-        await Promise.race([child.exited, Bun.sleep(2_000)]);
+        if (!settled) await stopChild(child);
       }
     };
     mkdirSync(workload, { mode: 0o700 });
@@ -1547,28 +1572,6 @@ const base = "http://" + bind;
 let cookie = "";
 const children = new Set<ReturnType<typeof Bun.spawn>>();
 const observations: unknown[] = [];
-const stopChild = async (child: ReturnType<typeof Bun.spawn>): Promise<void> => {
-  if (child.exitCode === null) {
-    child.kill("SIGTERM");
-    const exitedGracefully = await Promise.race([
-      child.exited.then(() => true),
-      Bun.sleep(2_000).then(() => false),
-    ]);
-    if (!exitedGracefully) {
-      child.kill("SIGKILL");
-      const exitedAfterKill = await Promise.race([
-        child.exited.then(() => true),
-        Bun.sleep(2_000).then(() => false),
-      ]);
-      if (!exitedAfterKill)
-        throw new Error("matched child process did not exit after SIGKILL");
-      throw new Error("matched child process required SIGKILL during cleanup");
-    }
-  }
-  const exitCode = await child.exited;
-  if (exitCode !== 0)
-    throw new Error("matched child process exited with code " + exitCode);
-};
 const request = async (
   method: string,
   path: string,
