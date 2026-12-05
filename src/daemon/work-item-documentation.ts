@@ -12,7 +12,10 @@ import {
 } from "../core/contracts.ts";
 import { workItemArchiveMarkerPath } from "../core/work-item-source.ts";
 import { resolveConfiguredProject } from "../shell/project.ts";
-import { commitDocumentationPaths } from "../shell/repository.ts";
+import {
+  commitDocumentationPaths,
+  inspectDocumentationGit,
+} from "../shell/repository.ts";
 import { loadRunsForWorkItem } from "../shell/sqlite.ts";
 import {
   currentLifecycleArtifacts,
