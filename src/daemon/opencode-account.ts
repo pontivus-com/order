@@ -31,6 +31,7 @@ import {
   startOpenCodeAccountControl,
   startOpenCodeAccountOAuth,
   stopOpenCodeAccountControl,
+  withDeadlineSignal,
   type OpenCodeProviderProcess,
 } from "../shell/opencode.ts";
 import {
@@ -133,7 +134,13 @@ export const openCodeAccountState = async (
 ): Promise<OpenCodeAccountState> => {
   const accounts = await withAccountControl(
     runtime,
-    listOpenCodeAccounts,
+    (control) => listOpenCodeAccounts(
+      control,
+      withDeadlineSignal(
+        control.deadline,
+        Math.max(1, control.deadline - Date.now()),
+      ),
+    ),
   );
   return stateFromAccounts(runtime, accounts);
 };

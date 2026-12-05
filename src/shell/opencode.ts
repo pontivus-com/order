@@ -534,7 +534,7 @@ const startOutputDrain = (
   return { endpoint };
 };
 
-const withDeadlineSignal = (
+export const withDeadlineSignal = (
   deadline: number,
   maximumMillis: number,
 ): AbortSignal => {
