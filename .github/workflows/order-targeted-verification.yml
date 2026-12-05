@@ -9,11 +9,13 @@ concurrency:
   cancel-in-progress: false
 jobs:
   selected:
-    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order U2-P08-AFFECTED-WORK-PROJECTION corrected scaffold for f0d6487d7c3475ae8fc0329c2a472a61e512ef56'
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order PV-CAPACITY for f0d6487d7c3475ae8fc0329c2a472a61e512ef56'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 180
     env:
       CI: "1"
+      PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
+      PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: /tmp/pontivus-order-opencode-drive
       ORDER_REQUIRED_CANDIDATE_SHA: f0d6487d7c3475ae8fc0329c2a472a61e512ef56
     steps:
       - name: Checkout pinned candidate
@@ -55,21 +57,38 @@ jobs:
         run: bun ci
       - name: Typecheck candidate
         run: bun run tsc --noEmit
-      - name: Exact U2-P08-AFFECTED-WORK-PROJECTION
+      - name: Install exact OpenCode
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/order-exact"
-          git rev-parse HEAD > "${RUNNER_TEMP}/order-exact/candidate.txt"
-          git diff --exit-code
-          git diff --cached --exit-code
-          node node_modules/vitest/vitest.mjs run tests/workbench-presentation.test.ts -t '^Run instruction inspection(?: > | )U2-P08-AFFECTED-WORK-PROJECTION$' --reporter=json --outputFile="${RUNNER_TEMP}/order-exact/vitest.json"
-          node --input-type=module -e 'import fs from "node:fs"; const report=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/order-exact/vitest.json","utf8")); const cases=report.testResults.flatMap(r=>r.assertionResults); const selected=cases.filter(c=>c.status==="passed"); if(report.success!==true||selected.length!==1||!/^Run instruction inspection(?: > | )U2-P08-AFFECTED-WORK-PROJECTION$/.test(selected[0].fullName)||cases.some(c=>!["passed","pending","skipped","disabled","todo"].includes(c.status))) throw Error("Invalid exact case report"); console.log(JSON.stringify({candidate:process.env.ORDER_REQUIRED_CANDIDATE_SHA,passed:selected[0].fullName,unselected:cases.length-1}));'
-      - name: Retain exact report
+          rm -rf /tmp/pontivus-order-opencode
+          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.4.4
+          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.4.4"
+
+      - name: Install exact OpenCode Drive verification tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          mkdir -p "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          cd "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          printf '{"private":true,"type":"module"}\n' > package.json
+          bun add --exact opencode-drive@2.4.1 effect@4.0.1
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/opencode-drive/package.json').version")" = "2.4.1"
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/effect/package.json').version")" = "4.0.1"
+
+      - name: Exact PV-CAPACITY
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TMPDIR="${RUNNER_TEMP}/order-exact"
+          mkdir -p "$TMPDIR"
+          bun tests/run-required-verification.ts --case tests/productive-certification.test.ts 'Order required certification PV-CAPACITY'
+      - name: Retain exact required report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: order-exact-affected-work-projection
-          path: ${{ runner.temp }}/order-exact/
+          name: order-exact-pv-capacity
+          path: ${{ runner.temp }}/order-exact/required-case-report-*
           if-no-files-found: warn
           retention-days: 14
