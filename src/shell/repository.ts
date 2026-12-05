@@ -1,11 +1,18 @@
 import {
+  constants,
   chmodSync,
+  closeSync,
   existsSync,
+  fstatSync,
+  fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   realpathSync,
   rmSync,
 } from "node:fs";
@@ -576,12 +583,76 @@ export const adoptProposalPatch = async (
     }
   };
 
+  const reconcileStaged = (): Sha256 | null => {
+    const temporary = join(dirname(target), `.order-write-${intent.id}.tmp`);
+    const initial = lstatSync(temporary, { throwIfNoEntry: false });
+    if (initial === undefined) return null;
+    const uid = process.getuid?.();
+    const expectedMode = identity.baseGitMode ?? "100644";
+    if (uid === undefined || !initial.isFile() || initial.isSymbolicLink() ||
+        initial.uid !== uid || initial.nlink !== 1 ||
+        (initial.mode & 0o777) !== (expectedMode === "100644" ? 0o644 : 0o755)) {
+      throw new TypeError("proposal intent staging custody is unproved");
+    }
+    const targetStat = lstatSync(target, { throwIfNoEntry: false });
+    if (targetStat !== undefined) {
+      if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
+        throw new TypeError("proposal target must be a regular file");
+      }
+      const currentHash = sha256(readFileSync(target));
+      if (currentHash !== baseSha256) {
+        if (currentHash === identity.postimageSha256) return null;
+        throw new TypeError("proposal target differs from durable intent base and postimage");
+      }
+    } else if (baseSha256 !== null) {
+      throw new TypeError("proposal intent base is absent");
+    }
+    const descriptor = openSync(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const before = fstatSync(descriptor);
+      const staged = new Uint8Array(readFileSync(descriptor));
+      if (before.dev !== initial.dev || before.ino !== initial.ino ||
+          before.uid !== uid || before.nlink !== 1 ||
+          (before.mode & 0o777) !== (expectedMode === "100644" ? 0o644 : 0o755) ||
+          sha256(staged) !== identity.postimageSha256) {
+        throw new TypeError("proposal intent staging is not the complete admitted postimage");
+      }
+      const after = lstatSync(temporary);
+      const held = fstatSync(descriptor);
+      if (after.dev !== before.dev || after.ino !== before.ino || after.mode !== before.mode ||
+          after.uid !== uid || after.nlink !== before.nlink || after.size !== before.size ||
+          held.size !== before.size || held.mtimeMs !== before.mtimeMs ||
+          held.ctimeMs !== before.ctimeMs ||
+          !byteEqual(new Uint8Array(readFileSync(temporary)), staged)) {
+        throw new TypeError("proposal intent staging changed before settlement");
+      }
+      const current = lstatSync(target, { throwIfNoEntry: false });
+      if (baseSha256 === null) {
+        if (current !== undefined) throw new TypeError("proposal target changed before publication");
+        linkSync(temporary, target);
+      } else {
+        if (current === undefined || current.isSymbolicLink() || !current.isFile() ||
+            sha256(readFileSync(target)) !== baseSha256) {
+          throw new TypeError("proposal target changed before publication");
+        }
+        renameSync(temporary, target);
+      }
+      fsyncSync(descriptor);
+      return settleProposalFilePublication(target, intent.id, baseSha256,
+        identity.baseGitMode, identity.postimageSha256, staged, true);
+    } finally {
+      closeSync(descriptor);
+    }
+  };
+
   if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) {
     const currentHash = sha256(readWorkingTreeFile(repositoryRoot, canonicalTarget));
     if (currentHash === identity.postimageSha256 || currentHash !== baseSha256) {
       return reconcileApplied();
     }
   }
+  const staged = reconcileStaged();
+  if (staged !== null) return staged;
   // A new intent consumes the original scratch-proved bytes. Recovery may
   // reconstruct them only from the exact admitted base and compare against the
   // persisted intent before performing any publication.
