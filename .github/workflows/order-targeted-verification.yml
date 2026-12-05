@@ -1,0 +1,63 @@
+name: Order targeted verification
+on:
+  pull_request_review:
+    types: [submitted]
+permissions:
+  contents: read
+concurrency:
+  group: order-targeted-verification-96
+  cancel-in-progress: false
+jobs:
+  selected:
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order U2-P03-INTENT-PARTIAL-STAGE for db83013726ae296a02028ef2318ba97f442384c9'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "1"
+      ORDER_REQUIRED_CANDIDATE_SHA: db83013726ae296a02028ef2318ba97f442384c9
+    steps:
+      - name: Checkout pinned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin db83013726ae296a02028ef2318ba97f442384c9
+          git checkout --detach db83013726ae296a02028ef2318ba97f442384c9
+          test "$(git rev-parse HEAD)" = "db83013726ae296a02028ef2318ba97f442384c9"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: dependency-lock
+        run: bun ci
+      - name: Exact U2-P03-INTENT-PARTIAL-STAGE
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TMPDIR="${RUNNER_TEMP}/order-exact"
+          mkdir -p "$TMPDIR"
+          node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t '(^|[ >])U2-P03-INTENT-PARTIAL-STAGE$' --reporter=default --reporter=json --outputFile.json="$TMPDIR/result.json"
+          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(r.numPassedTests!==1||r.numFailedTests!==0) throw Error("Expected one passing selected test"); console.log("Verified exactly one passing test")' "$TMPDIR/result.json"
