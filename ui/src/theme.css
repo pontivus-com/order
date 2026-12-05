@@ -713,7 +713,11 @@
 .order-workbench-resource-list {
   border: 1px solid var(--color-border-emphasized);
   border-radius: var(--radius-container);
-  overflow: hidden;
+}
+.order-workbench-resource-list [data-evidence-path] {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
 }
 .order-workbench-timeline-list,
 .order-workbench-resource-list {

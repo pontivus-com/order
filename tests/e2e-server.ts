@@ -53,6 +53,8 @@ import {
   insertRun,
   nextAttempt,
   updateRun,
+  recordProviderDiagnostics,
+  failRunForProvider,
 } from "../src/daemon/run.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
 import {
@@ -855,6 +857,77 @@ const workItem = (
   });
 };
 
+// Selected cases that require no fixture mutation endpoint use the same
+// daemon startup and custody lifecycle without seeding unrelated scenarios.
+const startSelectedFixture = async (): Promise<never> => {
+  await closeOrderDatabase(stateRoot, database);
+  openedDatabase = undefined;
+  daemonStartAttempted = true;
+  runningDaemon = await startOrderDaemon({
+    ...process.env,
+    PONTIVUS_ORDER_STATE_ROOT: stateRoot,
+    PONTIVUS_ORDER_BIND: browserBind,
+  });
+  console.log(
+    JSON.stringify({
+      status: "ready",
+      repositoryRoot,
+      case: selectedCase,
+    }),
+  );
+  return new Promise<never>(() => undefined);
+};
+
+if (selectedCase === "U2-P10 provider failure detail") {
+  const item = workItem("Research provider quota failure", "R1", "ACTIVE", null);
+  storeWorkItem(database, item);
+  git("add", workItemsRoot);
+  git("commit", "-q", "-m", "selected provider failure fixture source");
+  baselineCommit = await resolveHeadCommit(repositoryRoot);
+  const context = await resolveStageContext(seedRuntime, item, "R1");
+  const run = insertRun(seedRuntime, RunSchema.parse({
+    id: newRunId(),
+    workItemId: item.id,
+    executionTaskId: null,
+    stage: "R1",
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "RUNNING",
+    attempt: nextAttempt(seedRuntime, item.id, "R1", null),
+    baselineCommit,
+    contextHash: context.contextHash,
+    providerSessionId: "ses_browser_quota",
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: null,
+  }));
+  appendRunEvent(seedRuntime, run.id, {
+    tag: "STAGE_STARTED",
+    stage: "R1",
+    mode: "INTERACTIVE",
+    contextHash: run.contextHash,
+  });
+  // This is a presentation fixture through the actual canonical failure and
+  // evidence owners, not evidence of a real enabled provider invocation.
+  const detail = "Free usage limit reached [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]";
+  const diagnostic = recordProviderDiagnostics(seedRuntime, run.id, {
+    providerId: "opencode",
+    modelId: "glm-5.3-flash-free",
+    providerSessionId: "ses_browser_quota",
+    promptId: "msg_" + "b".repeat(64),
+    startedAt: stamp,
+    endedAt: nowIsoDateTime(),
+    outcome: "FAILED",
+    formatRepairAttempted: false,
+    formatRepairSucceeded: null,
+    failurePhase: "PROVIDER",
+    exceptionMessage: detail,
+  }, encoder.encode("Provider refused quota.\n"));
+  failRunForProvider(seedRuntime, run.id, new Error(detail), diagnostic);
+  await startSelectedFixture();
+}
+
 const seedConformance = async (
   item: ReturnType<typeof workItem>,
   stage: "R1" | "R2" | "DESIGN" | "PLAN" | "R3",
@@ -1015,22 +1088,7 @@ if (
       );
     }
   }
-  await closeOrderDatabase(stateRoot, database);
-  openedDatabase = undefined;
-  daemonStartAttempted = true;
-  runningDaemon = await startOrderDaemon({
-    ...process.env,
-    PONTIVUS_ORDER_STATE_ROOT: stateRoot,
-    PONTIVUS_ORDER_BIND: browserBind,
-  });
-  console.log(
-    JSON.stringify({
-      status: "ready",
-      repositoryRoot,
-      case: selectedCase,
-    }),
-  );
-  await new Promise<never>(() => undefined);
+  await startSelectedFixture();
 }
 
 const storePlanArtifacts = (

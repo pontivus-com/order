@@ -10579,6 +10579,112 @@ test("historical inspection keeps return navigation bounded and current mutation
   ).toBeVisible();
 });
 
+test("U2-P10 provider failure detail", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await authenticate(page, request);
+  await openWorkItem(page, "Research provider quota failure");
+  const detail = "Free usage limit reached [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]";
+  const path = "provider/msg_" + "b".repeat(64) + "/diagnostic.json";
+  const stderrPath = path.replace("diagnostic.json", "stderr.txt");
+  const activity = page.getByRole("complementary", { name: "Agent activity" });
+  const currentState = page.locator(".order-workbench-dialogue-state");
+  const evidenceAction = activity.getByRole("button", {
+    name: "Evidence: " + path,
+    exact: true,
+  }).first();
+  await expect(page.getByTestId("selected-run-header")).toContainText("Research");
+  await expect(currentState.getByText(detail, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("activity-composer")).toHaveCount(0);
+  await expect(page.locator(".order-workbench-context-panel")).toHaveCount(0);
+  const mutations: string[] = [];
+  page.on("request", (entry) => {
+    if (entry.method() !== "GET" && new URL(entry.url()).pathname.startsWith("/api/"))
+      mutations.push(entry.method() + " " + new URL(entry.url()).pathname);
+  });
+
+  const assertResourceGeometry = async (resourcePath: string): Promise<void> => {
+    const action = activity.getByRole("button", {
+      name: "Evidence: " + resourcePath,
+      exact: true,
+    }).first();
+    await action.scrollIntoViewIfNeeded();
+    await expect(action).toBeVisible();
+    const geometry = await action.evaluate((node) => {
+      const row = node.closest("li");
+      const list = row?.closest(".order-workbench-resource-list");
+      const description = row?.querySelector(".order-workbench-resource-detail");
+      const label = row?.querySelector(".order-workbench-resource-label");
+      const word = description?.firstChild;
+      if (!(row instanceof HTMLElement) || !(list instanceof HTMLElement) ||
+          !(label instanceof HTMLElement) || !(word instanceof Text) ||
+          word.data !== "Run evidence") throw new TypeError("evidence row slots missing");
+      const range = document.createRange();
+      range.setStart(word, 4);
+      range.setEnd(word, word.length);
+      const rowRect = row.getBoundingClientRect();
+      const actionRect = node.getBoundingClientRect();
+      const labelRect = label.getBoundingClientRect();
+      const labelRects = range.getClientRects();
+      return {
+        rowContained: row.scrollWidth <= row.clientWidth + 1,
+        listContained: list.scrollWidth <= list.clientWidth + 1,
+        actionContained: actionRect.width > 0 &&
+          actionRect.left >= rowRect.left - 1 && actionRect.right <= rowRect.right + 1,
+        labelContained: labelRect.width > 0 &&
+          labelRect.left >= rowRect.left - 1 && labelRect.right <= rowRect.right + 1,
+        wordUnbroken: labelRects.length === 1 && labelRects[0] !== undefined &&
+          labelRects[0].width > 0 && labelRects[0].left >= rowRect.left - 1 &&
+          labelRects[0].right <= rowRect.right + 1,
+      };
+    });
+    expect(geometry).toEqual({
+      rowContained: true,
+      listContained: true,
+      actionContained: true,
+      labelContained: true,
+      wordUnbroken: true,
+    });
+  };
+
+  for (const width of [1440, 1280, 1279, 1000, 800, 799, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(activity).toBeVisible();
+    await assertResourceGeometry(path);
+    await assertResourceGeometry(stderrPath);
+    const context = page.getByRole("button", { name: "Context", exact: true });
+    await expect(context).toHaveAttribute("aria-expanded", "false");
+    await context.click();
+    await expect(page.getByTestId("selected-view-context")).toContainText("Research");
+    await page.getByRole("button", { name: "Close context", exact: true }).click();
+    await expect(context).toHaveAttribute("aria-expanded", "false");
+    await expect(context).toBeFocused();
+    await expect(currentState.getByText(detail, { exact: true })).toBeVisible();
+  }
+
+  for (const [theme, scheme] of [
+    ["Light", "light"], ["Dark", "dark"],
+    ["System", "light"], ["System", "dark"],
+  ] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await chooseToolbarTheme(page, theme);
+    if (theme === "System")
+      await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+    else
+      await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
+    await expect(currentState.getByText(detail, { exact: true })).toBeVisible();
+    await assertResourceGeometry(path);
+  }
+
+  await evidenceAction.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("evidence-workspace")).toBeVisible();
+  await expect(page.getByTestId("raw-content-view")).toContainText(detail);
+  await page.getByRole("button", { name: "Back to workflow context", exact: true }).click();
+  await expect(currentState.getByText(detail, { exact: true })).toBeVisible();
+  await expect(evidenceAction).toBeFocused();
+  expect(mutations).toEqual([]);
+});
+
 test("canonical Run feedback remains visible in the owning workflow context without synthetic progress", async ({
   page,
   request,

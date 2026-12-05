@@ -4,6 +4,7 @@ import {
   type EvidenceSelection, type ProposalSelection,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
+import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { WorkbenchTimeline } from "./primitives/WorkbenchTimeline.tsx";
@@ -51,6 +52,8 @@ export const RunEventTimeline = ({
                 <span data-evidence-event-id={event.id} data-evidence-path={reference.relativePath}>
                   <WorkbenchAction
                     label={"Evidence: " + reference.relativePath}
+                    icon={<WorkbenchIcon name="evidence" />}
+                    iconOnly
                     tone="ghost"
                     onClick={() =>
                       onOpenEvidence({
