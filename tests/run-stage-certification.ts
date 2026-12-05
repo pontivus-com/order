@@ -335,15 +335,16 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
       writeFileSync(descriptor, JSON.stringify(expectedCandidate), { mode: 0o600 });
       packages.push({ ...packaged, descriptor, expectedCandidate });
     }
-    const workload = join(root, "matched-workload");
-    const frozenSeed = join(root, "matched-seed");
+    const executeTopology = async (topology: "same" | "across") => {
+    const workload = join(root, "matched-workload-" + topology);
+    const frozenSeed = join(root, "matched-seed-" + topology);
     const runChild = async (entry: typeof packages[number], phase: "seed" | "execute") => {
-      const label = "[" + caseId + "] " + phase + " " + entry.id;
+      const label = "[" + caseId + "/" + topology + "] " + phase + " " + entry.id;
       console.error(label + " started");
       const child = Bun.spawn([
         "bun", resolve("tests/run-stage-certification.ts"), workload,
         "--matched-arm-child", caseId, entry.id, entry.descriptor, phase,
-      ], { stdout: "pipe", stderr: "inherit" });
+      ], { stdout: "pipe", stderr: "inherit", env: { ...process.env, ORDER_MATCHED_TOPOLOGY: topology } });
       let settled = false;
       const exitResult = child.exited.then(exit => {
         settled = true;
@@ -384,12 +385,16 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
       if (JSON.stringify(result.matchedArm.candidate) !== JSON.stringify(entry.expectedCandidate) ||
           JSON.stringify(result.matchedArm.seed) !== JSON.stringify(seed))
         throw new Error("matched arm executed foreign package or pre-signoff seed");
-      const evidenceDestination = join(root, "matched-arm-" + entry.id);
+      const evidenceDestination = join(root, "matched-arm-" + topology + "-" + entry.id);
       // Retain each arm's actual evidence separately; never reuse its post-signoff state.
       renameSync(workload, evidenceDestination);
       arms.push({ ...result.matchedArm, control: entry.package, evidenceDestination, seedDigest });
     }
     if (snapshotDigest(frozenSeed) !== seedDigest) throw new Error("frozen seed changed during comparison");
+    return { seed, seedDigest, arms };
+    };
+    const same = await executeTopology("same");
+    const across = caseId === "PV-CAPACITY" ? await executeTopology("across") : undefined;
     const after = await captureCandidate(source);
     const current = await resolveHeadCommit(source);
     const candidateIsolation = {
@@ -402,7 +407,7 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
       throw new Error("frozen candidate changed during matched control execution");
     console.log(JSON.stringify({
       case: caseId,
-      matchedControl: { caseId, candidate, seed, seedDigest, arms, candidateIsolation },
+      matchedControl: { caseId, candidate, ...same, ...(across === undefined ? {} : { across }), candidateIsolation },
     }));
     process.exit(0);
   }
@@ -480,6 +485,11 @@ const taskPath = (key: MatchedTaskKey) => "src/" + key + ".ts";
 const taskDoc = (key: MatchedTaskKey) => "docs/" + key + ".md";
 // Matched cases use exact claim registration; legacy single-scenario callers retain their existing launch boundary.
 const project = mode === "--matched-arm-child" ? "order" : "productive-adopter";
+const acrossRoots = mode === "--matched-arm-child" && process.env.ORDER_MATCHED_TOPOLOGY === "across";
+if (acrossRoots && caseId !== "PV-CAPACITY") throw new Error("foreign matched topology");
+const secondTarget = join(root, "adopter-second");
+const repositoryRoots = acrossRoots ? [target, secondTarget] : [target];
+const secondProject = "order-cross";
 const sourceMarker = "CERTIFICATION_ADOPTER_ROOT_AUTHORITY";
 const productMarker = "CERTIFICATION_ADOPTER_PRODUCT_REQUIREMENT";
 const dependencyMarker = "CERTIFICATION_IGNORED_RECHARTS_INSTRUCTIONS";
@@ -597,8 +607,20 @@ mkdirSync(join(target, ignored.slice(0, ignored.lastIndexOf("/"))), {
   recursive: true,
 });
 writeFileSync(join(target, ignored), dependencyMarker + "\n");
+if (acrossRoots) {
+  cpSync(target, secondTarget, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+  const manifestPath = join(secondTarget, "pontivus-order.toml");
+  const manifest = readFileSync(manifestPath, "utf8");
+  assert(manifest.split('projectId = "order"').length === 2, "second project identity anchor differs");
+  writeFileSync(manifestPath, manifest.replace('projectId = "order"', 'projectId = "' + secondProject + '"'));
+  command(secondTarget, ["git", "add", "pontivus-order.toml"]);
+  command(secondTarget, ["git", "commit", "-qm", "distinct matched project identity"]);
+}
 } else {
-  assert(restoredSeed !== null && command(target, ["git", "rev-parse", "HEAD"]) === restoredSeed.baseline,
+  assert(restoredSeed !== null && command(target, ["git", "rev-parse", "HEAD"]) === restoredSeed.baseline &&
+    new Set(restoredSeed.items.map(item => item.work.repositoryRoot)).size === repositoryRoots.length &&
+    restoredSeed.items.every(item => repositoryRoots.includes(item.work.repositoryRoot) &&
+      command(item.work.repositoryRoot, ["git", "rev-parse", "HEAD"]) === item.signoff.baselineCommit),
     "restored adopter baseline differs");
   rmSync(harness, { recursive: true, force: true });
   mkdirSync(harness, { mode: 0o700 });
@@ -1531,7 +1553,7 @@ await runtime.settleStateRootCustody(state);
 config.writeOrderConfig(state, {
   version: 4,
   model,
-  repositoryRoots: [target],
+  repositoryRoots,
   referenceRoots: [],
 });
 let setupOutput = "";
@@ -1565,6 +1587,8 @@ assert(
   assert(restoredSeed !== null, "matched seed absent");
   setupExit = restoredSeed.setupExit;
 }
+assert(canonicalJson(config.readOrderConfig(state).repositoryRoots) === canonicalJson(repositoryRoots),
+  "fixture setup retained foreign repository roots");
 assert(canonicalJson(config.readOrderConfig(state).model) === canonicalJson(model),
   "fixture setup retained a foreign model: " + JSON.stringify(config.readOrderConfig(state).model));
 let daemon = await server.startOrderDaemon(env);
@@ -1983,13 +2007,13 @@ const settle = async (caseRun: ReturnType<typeof launch>) => {
   );
   return entries;
 };
-const create = async (title: string, concernIds: readonly string[] = ["shell"]) =>
+const create = async (title: string, concernIds: readonly string[] = ["shell"], projectId = project) =>
   WorkItemSchema.parse(
     await json(
       "POST",
       "/api/work-items",
       {
-        projectId: project,
+        projectId,
         schemaId: "change-v2",
         title,
         concernIds,
@@ -2189,7 +2213,7 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
       "same-context continuation did not retain exact session",
     );
     assert(
-      !existsSync(join(target, path)),
+      !existsSync(join(work.repositoryRoot, path)),
       "proposal mutated canonical document before adoption",
     );
     const baseResult = await request(
@@ -2205,7 +2229,7 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
     );
     assert(
       adopted.sha256 === hash(markdown) &&
-        readFileSync(join(target, path), "utf8") === markdown,
+        readFileSync(join(work.repositoryRoot, path), "utf8") === markdown,
       "adopted bytes differ from controlled proposal",
     );
     const disposition = await waitEvent(
@@ -2538,7 +2562,8 @@ try {
     if (matchedSeedPhase) {
       const authored = [];
       for (const keys of [["a1", "a2"], ["b1", "b2"]] as const) {
-        const item = await create("Matched independent " + keys[0][0]!.toUpperCase(), ["shell", ...keys]);
+        const item = await create("Matched independent " + keys[0][0]!.toUpperCase(), ["shell", ...keys],
+          acrossRoots && keys[0] === "b1" ? secondProject : project);
         const result = await authorStages(item, keys);
         const documentation = WorkItemDocumentationGitStatusSchema.parse(
           await json("GET", workPath(item.id) + "/documentation-git-status"));
@@ -2557,8 +2582,10 @@ try {
       })));
       const seed = matchedSeedSchema.parse({ baseline, setupExit, items });
       assert(seed.items.every(item => item.work.stage === "AWAITING_SIGNOFF" &&
-        item.signoff.baselineCommit === baseline &&
-        item.history.every(run => run.endedAt !== null)),
+        item.signoff.baselineCommit === command(item.work.repositoryRoot, ["git", "rev-parse", "HEAD"]) &&
+        item.history.every(run => run.endedAt !== null)) &&
+        new Set(seed.items.map(item => item.work.repositoryRoot)).size === repositoryRoots.length &&
+        new Set(seed.items.map(item => item.work.projectId)).size === repositoryRoots.length,
         "matched seed lacks terminal pre-signoff conformance");
       assert(daemon.coordinator.executionDrives.size === 0 && daemon.coordinator.activeProviders.size === 0 &&
         daemon.coordinator.activeProviderDrains.size === 0 && daemon.coordinator.stageTurnTasks.size === 0 &&
@@ -2602,7 +2629,7 @@ try {
         }));
         const tasks = ExecutionTaskSchema.array().parse(await json("GET", workPath(item.work.id) + "/tasks"));
         const closure = ArtifactRefSchema.array().parse(await json("GET", workPath(item.work.id) + "/approvals/" + approval.id + "/artifacts"));
-        assert(approval.baselineCommit === seed.baseline && approval.packageHash === item.signoff.packageHash &&
+        assert(approval.baselineCommit === item.signoff.baselineCommit && approval.packageHash === item.signoff.packageHash &&
           tasks.length === 2 && item.keys.every(key => tasks.some(task => task.scope.length === 1 &&
             task.scope[0] === taskPath(key) && canonicalJson(task.changeSurface) === canonicalJson([taskPath(key)]) &&
             task.dependsOn.length === 0 && task.acceptanceRefs.includes(taskRef(key)) &&
@@ -2738,9 +2765,9 @@ try {
             }
             throw new Error("matched exact QA test-copy returned " + response.status + ": " + body);
           });
-          assert(copy !== target && taskKeys.every(other =>
+          assert(repositoryRoots.every(root => copy !== root) && taskKeys.every(other =>
             readFileSync(join(copy, taskPath(other)), "utf8") === "export const value = " + (key === other ? 2 : 1) + ";\n" &&
-            readFileSync(join(target, taskPath(other)), "utf8") === "export const value = 1;\n"),
+            repositoryRoots.every(root => readFileSync(join(root, taskPath(other)), "utf8") === "export const value = 1;\n")),
             "matched isolated candidate replay differs or canonical baseline mutated");
           const evidenceOf = (rows: readonly RunEvent[]) => rows.flatMap(event =>
             event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" ? event.event.evidence : []);
@@ -2785,7 +2812,7 @@ try {
             assert(method !== undefined && requestText.includes(renderInstructionMethod(method).trimEnd()), "retained method bytes not consumed");
             const resolveMethod = (configuration: AgentInstructionsConfig) => resolveInstructionMethod({
               config: configuration, kind: method.kind, stage: method.stage, role: method.role, qa: method.qa,
-              projectId: project, concernIds: task.concernIds, configuredDefault: prepared.admittedModel,
+              projectId: owner.work.projectId, concernIds: task.concernIds, configuredDefault: prepared.admittedModel,
               sha256Text: value => Sha256Schema.parse(hash(value)),
             });
             assert(canonicalJson(method) === canonicalJson(resolveMethod(effectiveConfig)), "retained method differs from Settings");
@@ -2799,7 +2826,7 @@ try {
               "matched broad method lost applicable material");
             const projectAuthority = owner.closure.filter(artifact => artifact.role === "GOVERNANCE" && artifact.orderSource === undefined)
               .map(artifact => {
-                const bytes = Bun.spawnSync(["git", "show", owner.approval.baselineCommit + ":" + artifact.repositoryPath], { cwd: target });
+                const bytes = Bun.spawnSync(["git", "show", owner.approval.baselineCommit + ":" + artifact.repositoryPath], { cwd: owner.work.repositoryRoot });
                 assert(bytes.exitCode === 0 && "sha256:" + createHash("sha256").update(bytes.stdout).digest("hex") === artifact.sha256,
                   "signed project authority bytes differ");
                 const header = "--- " + artifact.repositoryPath + " [" + artifact.role + "/" + (artifact.authorityLayer ?? "none") + "] ---\n";
@@ -2828,7 +2855,8 @@ try {
       }
       assert(children.size === 0 && daemon.coordinator.activeProviders.size === 0 &&
         daemon.coordinator.activeProviderDrains.size === 0 && daemon.coordinator.executionDrives.size === 0 &&
-        await resolveHeadCommit(target) === seed.baseline, "matched arm did not settle cleanly");
+        seed.items.every(item => command(item.work.repositoryRoot, ["git", "rev-parse", "HEAD"]) === item.signoff.baselineCommit),
+        "matched arm did not settle cleanly");
       throw new CaseScopeComplete({ matchedArm: {
         id: matchedArmId, candidate, readiness, setupExit, ignoredStillExists: existsSync(join(target, ignored)),
         seed, configurationSha256, tasks: taskProofs, barrier, executionIntervals, inFlightTasks,

@@ -8,7 +8,7 @@ import { z } from "zod";
 import { test as base } from "@playwright/test";
 
 const declaredCases = [...readFileSync(join(process.cwd(), "tests/browser.spec.ts"), "utf8").matchAll(
-  /^test\(\s*"([^"]+)"/gm,
+  /^(?:test|\(renderedAcceptanceDir[^;]*? \? test\.skip : test\))\(\s*"([^"]+)"/gm,
 )].map((match) => match[1]!);
 const declaredCaseIdentities = new Set(declaredCases);
 if (declaredCaseIdentities.size !== declaredCases.length) {

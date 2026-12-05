@@ -480,11 +480,14 @@ const matchedArmSchema = z.strictObject({
   })).min(1),
   executionIntervals: z.array(executionIntervalSchema).min(1), inFlightTasks: z.number().int().positive(),
 });
-const matchedControlEvidenceSchema = z.strictObject({
-  caseId: z.enum(["PV-CONTEXT", "PV-METHODS", "PV-CAPACITY", "PV-QUALIFICATION"]),
-  candidate: candidatePackageIdentitySchema.omit({ app: true }),
+const matchedTopologyEvidenceSchema = z.strictObject({
   seed: matchedSeedSchema, seedDigest: Sha256Schema,
   arms: z.array(matchedArmSchema).length(2),
+});
+const matchedControlEvidenceSchema = matchedTopologyEvidenceSchema.extend({
+  caseId: z.enum(["PV-CONTEXT", "PV-METHODS", "PV-CAPACITY", "PV-QUALIFICATION"]),
+  candidate: candidatePackageIdentitySchema.omit({ app: true }),
+  across: matchedTopologyEvidenceSchema.optional(),
   candidateIsolation: candidatePackageIdentitySchema.omit({ app: true }),
 });
 const ignoredMarker = "ORDER_IGNORED_BYTES_8E1FCA";
@@ -1271,16 +1274,21 @@ const matchedControlEvidence = (id: string) => {
   const expectedArms = qualificationArmsForCase(id);
   expect(proof.candidate.changedPaths).toEqual([]);
   expect(proof.candidate.sourceCommit).toBe(proof.candidate.baseline);
-  expect(proof.arms.map((arm) => arm.id).sort()).toEqual(
+  expect(proof.across !== undefined).toBe(id === "PV-CAPACITY");
+  const validateTopology = (topology: z.infer<typeof matchedTopologyEvidenceSchema>, rootCount: number) => {
+  const { seed, seedDigest, arms } = topology;
+  expect(new Set(seed.items.map(item => item.work.repositoryRoot)).size).toBe(rootCount);
+  expect(new Set(seed.items.map(item => item.work.projectId)).size).toBe(rootCount);
+  expect(arms.map((arm) => arm.id).sort()).toEqual(
     expectedArms!.map((arm) => arm.id).sort(),
   );
-  expect(new Set(proof.arms.map((arm) => arm.id)).size).toBe(2);
-  expect(new Set(proof.seed.items.map(item => item.work.id)).size).toBe(2);
-  expect(proof.seed.items.flatMap(item => item.keys).sort()).toEqual(["a1","a2","b1","b2"]);
-  expect(proof.seed.items.every(item => item.work.stage === "AWAITING_SIGNOFF" &&
-    item.signoff.baselineCommit === proof.seed.baseline && item.signoff.sourceSha256 === item.work.sourceSha256 &&
+  expect(new Set(arms.map((arm) => arm.id)).size).toBe(2);
+  expect(new Set(seed.items.map(item => item.work.id)).size).toBe(2);
+  expect(seed.items.flatMap(item => item.keys).sort()).toEqual(["a1","a2","b1","b2"]);
+  expect(seed.items.every(item => item.work.stage === "AWAITING_SIGNOFF" &&
+    (rootCount === 2 || item.signoff.baselineCommit === seed.baseline) && item.signoff.sourceSha256 === item.work.sourceSha256 &&
     item.signoff.taskBlock.tasks.length === 2 && item.history.every(run => run.endedAt !== null && run.role === "STAGE"))).toBe(true);
-  for (const arm of proof.arms) {
+  for (const arm of arms) {
     const expectedArm = expectedArms!.find((value) => value.id === arm.id)!;
     validateCandidateIdentity(arm.candidate);
     expect(arm.candidate.app).toBe(arm.control.app);
@@ -1307,8 +1315,8 @@ const matchedControlEvidence = (id: string) => {
     if (arm.control.variant === "S4")
       expect(arm.control.sourceCommit).toBe(arm.control.baseline);
     else expect(arm.control.sourceCommit).not.toBe(arm.control.baseline);
-    expect(arm.seed).toEqual(proof.seed);
-    expect(arm.seedDigest).toBe(proof.seedDigest);
+    expect(arm.seed).toEqual(seed);
+    expect(arm.seedDigest).toBe(seedDigest);
     expect(existsSync(arm.evidenceDestination)).toBe(true);
     expect(arm.inFlightTasks).toBe(requireMatchedCapacityWorkload(arm.executionIntervals));
     expect(arm.barrier.length).toBe(arm.inFlightTasks);
@@ -1338,10 +1346,10 @@ const matchedControlEvidence = (id: string) => {
         role.run.id === row.registration.lineage.runId)!.controllerObserved.requestSettledAt))));
     for (const entry of arm.tasks) {
       const { task, key, approval, closure, roles, acceptance, patch } = entry;
-      const seedItem = proof.seed.items.find(item => item.keys.includes(key))!;
+      const seedItem = seed.items.find(item => item.keys.includes(key))!;
       expect(seedItem).toBeDefined();
       expect(approval.workItemId).toBe(seedItem.work.id);
-      expect(approval.baselineCommit).toBe(proof.seed.baseline);
+      expect(approval.baselineCommit).toBe(seedItem.signoff.baselineCommit);
       expect(approval.packageHash).toBe(seedItem.signoff.packageHash);
       expect(approval.sourceSha256).toBe(seedItem.work.sourceSha256);
       expect(task.approvalId).toBe(approval.id);
@@ -1438,11 +1446,18 @@ const matchedControlEvidence = (id: string) => {
     );
   }
   expect(proof.candidateIsolation).toEqual(proof.candidate);
-  expect(proof.arms[0]!.control.app).not.toBe(proof.arms[1]!.control.app);
-  expect(proof.arms[0]!.control.archive).not.toBe(proof.arms[1]!.control.archive);
-  expect(proof.arms[0]!.evidenceDestination).not.toBe(proof.arms[1]!.evidenceDestination);
-  expect(new Set(proof.arms.flatMap(arm => arm.tasks.flatMap(row => row.roles.map(role => role.run.id)))).size).toBe(16);
-  expect(new Set(proof.arms.flatMap(arm => arm.tasks.map(row => row.task.id))).size).toBe(8);
+  expect(arms[0]!.control.app).not.toBe(arms[1]!.control.app);
+  expect(arms[0]!.control.archive).not.toBe(arms[1]!.control.archive);
+  expect(arms[0]!.evidenceDestination).not.toBe(arms[1]!.evidenceDestination);
+  expect(new Set(arms.flatMap(arm => arm.tasks.flatMap(row => row.roles.map(role => role.run.id)))).size).toBe(16);
+  expect(new Set(arms.flatMap(arm => arm.tasks.map(row => row.task.id))).size).toBe(8);
+  };
+  validateTopology(proof, 1);
+  if (proof.across !== undefined) {
+    validateTopology(proof.across, 2);
+    expect(proof.across.seedDigest).not.toBe(proof.seedDigest);
+    expect(new Set([...proof.arms, ...proof.across.arms].map(arm => arm.evidenceDestination)).size).toBe(4);
+  }
   return proof;
 };
 // A standalone F06 case parses only its own evidence field. The harness emits
@@ -4186,8 +4201,10 @@ describe(mandatoryTitle, () => {
   });
   it("PV-CAPACITY", () => {
     const proof = matchedControlEvidence("PV-CAPACITY");
-    const serial = proof.arms.find(arm => arm.id === "S1")!;
-    const parallel = proof.arms.find(arm => arm.id === "S4")!;
+    expect(proof.across).toBeDefined();
+    for (const topology of [proof, proof.across!]) {
+    const serial = topology.arms.find(arm => arm.id === "S1")!;
+    const parallel = topology.arms.find(arm => arm.id === "S4")!;
     expect(serial.inFlightTasks).toBe(1);
     expect(parallel.inFlightTasks).toBe(4);
     expect(serial.control.variant).toBe("S1");
@@ -4202,6 +4219,7 @@ describe(mandatoryTitle, () => {
       const authority = (value: typeof role) => value.projectAuthority.map(member =>
         JSON.stringify([member.artifact.repositoryPath, member.artifact.sha256, member.included])).sort();
       expect(authority(role)).toEqual(authority(other));
+    }
     }
   });
   it("PV-QUALIFICATION", () => {

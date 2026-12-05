@@ -4193,16 +4193,12 @@ const validateSignedPhaseEvidence = (
   ]);
 };
 
-test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
+(renderedAcceptanceDir === undefined ||
+      (signedRenderedPhase !== null && signedRenderedPhase !== "IA27_28") ? test.skip : test)("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
   page,
   request,
   browserFixture,
 }) => {
-  test.skip(
-    renderedAcceptanceDir === undefined ||
-      (signedRenderedPhase !== null && signedRenderedPhase !== "IA27_28"),
-    "rendered acceptance capture runs only in its GitHub Actions evidence step",
-  );
   test.setTimeout(300_000);
   const widths = [
     [390, "narrow"],
@@ -5619,15 +5615,11 @@ test("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
   expect(runtimeErrors).toEqual([]);
 });
 
-test("rendered acceptance IA26 captures downstream Workbench", async ({
+(renderedAcceptanceDir === undefined || signedRenderedPhase === "IA27_28" ? test.skip : test)("rendered acceptance IA26 captures downstream Workbench", async ({
   page,
   request,
   browserFixture,
 }) => {
-  test.skip(
-    renderedAcceptanceDir === undefined || signedRenderedPhase === "IA27_28",
-    "IA26 rendered acceptance runs only in its GitHub Actions evidence step",
-  );
   test.setTimeout(300_000);
 
   if (

@@ -878,6 +878,10 @@ const startSelectedFixture = async (): Promise<never> => {
   return new Promise<never>(() => undefined);
 };
 
+if (selectedCase === "Settings uses stable native-history destinations and daemon-owned readiness") {
+  await startSelectedFixture();
+}
+
 if (selectedCase === "U2-P10 provider failure detail") {
   const item = workItem("Research provider quota failure", "R1", "ACTIVE", null);
   storeWorkItem(database, item);
