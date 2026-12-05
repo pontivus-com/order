@@ -1547,6 +1547,7 @@ const request = async (
   path: string,
   body?: unknown,
   extra: Record<string, string> = {},
+  signal?: AbortSignal,
 ) => {
   return fetch(base + path, {
     method,
@@ -1557,6 +1558,7 @@ const request = async (
         ? {}
         : { Origin: base, "Content-Type": "application/json" }),
       ...extra,
+      signal,
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
@@ -1566,8 +1568,9 @@ const json = async (
   path: string,
   body?: unknown,
   expected = 200,
+  signal?: AbortSignal,
 ): Promise<unknown> => {
-  const result = await request(method, path, body);
+  const result = await request(method, path, body, {}, signal);
   if (result.status !== expected)
     throw new Error(
       method +
@@ -1581,9 +1584,9 @@ const json = async (
   return result.json();
 };
 const workPath = (id: string) => "/api/work-items/" + id;
-const events = async (run: Run): Promise<readonly RunEvent[]> =>
+const events = async (run: Run, signal?: AbortSignal): Promise<readonly RunEvent[]> =>
   RunEventSchema.array().parse(
-    await json("GET", "/api/runs/" + run.id + "/events"),
+    await json("GET", "/api/runs/" + run.id + "/events", undefined, 200, signal),
   );
 const runs = async (work: WorkItem): Promise<readonly Run[]> =>
   RunSchema.array().parse(await json("GET", workPath(work.id) + "/runs"));
@@ -1710,8 +1713,19 @@ const launchRegistered = (value: unknown) => {
     let claimDiagnosticThrown = false;
     const claimWaitFailure = async (boundary: string, cause?: unknown): Promise<never> => {
       claimDiagnosticThrown = true;
-      const persistedRun = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
-        .find(value => value.id === run.id);
+      let persistedRun: Run | undefined;
+      let diagnosticEvents: readonly RunEvent[] | undefined;
+      let diagnosticReadbackError: unknown;
+      try {
+        const signal = AbortSignal.timeout(2_000);
+        persistedRun = RunSchema.array().parse(
+          await json("GET", workPath(run.workItemId) + "/runs", undefined, 200, signal),
+        ).find(value => value.id === run.id);
+        diagnosticEvents = await events(run, signal);
+      } catch (error) {
+        diagnosticReadbackError = error instanceof Error ?
+          { name: error.name, message: error.message } : String(error);
+      }
       const claimsDir = join(driveRegistry, "claims");
       const claimFiles = existsSync(claimsDir) ? readdirSync(claimsDir)
         .filter(name => /^claim-\d+\.json$/.test(name)) : [];
@@ -1752,11 +1766,12 @@ const launchRegistered = (value: unknown) => {
           id: run.id, workItemId: run.workItemId, executionTaskId: run.executionTaskId,
           stage: run.stage, role: run.role,
         },
-        persistedRun,
+        persistedRun: persistedRun ?? null,
         persistedStatus: persistedRun?.status ?? null,
         cause: cause instanceof Error ? { name: cause.name, message: cause.message } :
           cause == null ? null : String(cause),
-        events: await events(run), claims, daemonCustody, scheduler,
+        events: diagnosticEvents ?? null, diagnosticReadbackError,
+        claims, daemonCustody, scheduler,
       }), { cause });
     };
     const claim = await (async () => {
@@ -1771,8 +1786,15 @@ const launchRegistered = (value: unknown) => {
               value.cwd.startsWith(expectedRoot + "-stage-") && value.cwd.endsWith("/checkout"))) : [];
           assert(candidates.length <= 1, "ambiguous Drive claims for " + run.id);
           if (candidates.length === 1) return candidates[0]!;
-          const current = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
-            .find(value => value.id === run.id);
+          let current: Run | undefined;
+          try {
+            const signal = AbortSignal.timeout(2_000);
+            current = RunSchema.array().parse(
+              await json("GET", workPath(run.workItemId) + "/runs", undefined, 200, signal),
+            ).find(value => value.id === run.id);
+          } catch (cause) {
+            await claimWaitFailure("exact Drive claim status readback failed", cause);
+          }
           if (current === undefined || !["PENDING", "RUNNING"].includes(current.status))
             await claimWaitFailure("Run ceased before its exact Drive claim");
           return null;
