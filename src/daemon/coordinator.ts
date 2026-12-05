@@ -833,6 +833,11 @@ export const runCoordinatorTick = async (
         ? reconciliationRoots
         : await productiveRoots();
     requireRuntimeInfrastructureSound(runtime);
+    // Shutdown has fenced new scheduler-owned work. Do not enter the
+    // readiness-independent recovery pass for durable RUNNING history; that
+    // history is cold-recovery state, not live effect custody of this stop.
+    if (runtime.schedulerStopped)
+      return { result: "NO_WORK", executionTaskId: null, runId: null };
     await settleInterruptedExecutionOwners(
       runtime,
       reconciliationRoots.filter((root) => !repositoryRoots.includes(root)),
