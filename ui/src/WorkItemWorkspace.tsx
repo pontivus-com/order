@@ -1288,7 +1288,7 @@ export const WorkItemWorkspace = ({
   };
 
   const openProposalReview = (selection: ProposalSelection): void => {
-    setReturnFocusName("Review proposed document change");
+    setReturnFocusName("Inspect proposed document change");
     const ownerRun = runs.find((run) => run.id === selection.runId);
     const ownerStep = ownerRun?.stage ?? selectedStep;
     const origin: WorkspaceSelection = {
@@ -1318,15 +1318,18 @@ export const WorkItemWorkspace = ({
 
   const returnFromTransient = (): void => {
     const origin = returnSelection;
-    const focusName = returnFocusName;
-    const returnToCurrentProposal = origin !== null && material.kind === "PROPOSAL" &&
-      origin.step === workItem.stage && origin.material?.kind === "STAGE_RUN" &&
-      origin.material.runId === currentStageRun?.id;
+    const focusName = returnFocusName ??
+      (material.kind === "PROPOSAL" ? "Inspect proposed document change" : null);
     setReturnSelection(null);
     setReturnFocusName(null);
-    if (origin && !returnToCurrentProposal) commitSelection(origin);
+    // Back is deliberate inspection. A successful disposition follows the
+    // current material instead, through ProposalReview's settlement callback.
+    if (origin) commitSelection(origin);
     else if (material.kind === "PROPOSAL") {
-      followCurrentMaterial();
+      commitSelection({
+        step: selectedStep,
+        material: { kind: "STAGE_RUN", runId: material.runId },
+      });
     } else {
       setExplicitMaterial(null);
     }
@@ -1686,6 +1689,7 @@ export const WorkItemWorkspace = ({
             currentInteraction={currentStageInteraction}
             mutationsDisabled={workflowMutationsDisabled}
             onBack={returnFromTransient}
+            onDecisionSettled={followCurrentMaterial}
             onMutationError={reportMutationError}
           />
         </Suspense>
@@ -1724,6 +1728,7 @@ export const WorkItemWorkspace = ({
             onOpenProposalReview={openProposalReview}
             onOpenSupportingMaterial={openSupportingMaterial}
             onReturnFromTransient={returnFromTransient}
+            onProposalDecisionSettled={followCurrentMaterial}
             onContextDocumentChange={onContextDocumentChange}
             onMutationRefresh={refreshWorkbenchMutation}
             onMutationError={reportMutationError}

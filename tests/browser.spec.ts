@@ -10374,6 +10374,13 @@ test("workflow step owns Run history, dialogue, responsive detail, and technical
   ).toHaveCount(0);
   await expect(page.getByRole("radio", { name: "Documents" })).toHaveCount(0);
 
+  // Back deliberately inspects the attempt; the pending proposal remains
+  // the current action, and returning to it must not submit a disposition.
+  await page.getByRole("button", { name: "Return to Implementation plan", exact: true }).click();
+  const returnedProposal = page.getByTestId("proposal-review-workspace");
+  await expect(returnedProposal).toBeVisible();
+  await expect(returnedProposal.getByRole("button", { name: "Reject", exact: true })).toBeVisible();
+
   await backToQueue(page);
   await page.setViewportSize({ width: 1600, height: 900 });
   await openWorkItem(page, "Completed investigation");

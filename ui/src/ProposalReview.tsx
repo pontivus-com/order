@@ -31,11 +31,11 @@ const failureDescription = (error: unknown): string =>
 
 export const ProposalReview = ({
   workItem, selection, currentRunId, currentInteraction,
-  mutationsDisabled = false, onBack, onMutationError,
+  mutationsDisabled = false, onBack, onDecisionSettled, onMutationError,
 }: Readonly<{
   workItem: WorkItem; selection: ProposalSelection;
   currentRunId: Run["id"] | null; currentInteraction: StageRunInteraction | null;
-  mutationsDisabled?: boolean; onBack: () => void;
+  mutationsDisabled?: boolean; onBack: () => void; onDecisionSettled: () => void;
   onMutationError?: (error: unknown) => void;
 }>) => {
   const queryClient = useQueryClient();
@@ -65,7 +65,7 @@ export const ProposalReview = ({
       if (action === "ADOPT") await api.adoptProposal(selection.eventId);
       else await api.rejectProposal(selection.eventId);
     },
-    onSuccess: async () => { await invalidate(); onBack(); },
+    onSuccess: async () => { await invalidate(); onDecisionSettled(); },
     onError: async (error) => {
       onMutationError?.(error);
       await Promise.all([invalidate(), targetQuery.refetch()]);

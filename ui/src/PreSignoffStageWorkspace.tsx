@@ -44,7 +44,7 @@ export const PreSignoffStageWorkspace = ({
   activityDraft, onActivityDraftChange,
   mutationsDisabled=false, authoringMutationsDisabled=false, authoringBlockedReason, onRequiredInputFocused,
   onSelectMaterial, onDirtyChange, onOpenArtifactEvidence, onOpenEvidence,
-  onOpenProposalReview, onOpenSupportingMaterial, onReturnFromTransient,
+  onOpenProposalReview, onOpenSupportingMaterial, onReturnFromTransient, onProposalDecisionSettled,
   onContextDocumentChange, onMutationRefresh, onMutationError,
 }: Readonly<{
   workItem: WorkItem; stage: SharedPreSignoffStage; runs: readonly Run[];
@@ -64,6 +64,7 @@ export const PreSignoffStageWorkspace = ({
   onOpenEvidence:(selection:EvidenceSelection)=>void;
   onOpenProposalReview:(selection:ProposalSelection)=>void;
   onOpenSupportingMaterial:(material:WorkflowMaterial)=>void; onReturnFromTransient:()=>void;
+  onProposalDecisionSettled:()=>void;
   onContextDocumentChange:(path:string|null,sha256:Sha256|null)=>void;
   onMutationRefresh:(acceptedEvent?:RunEvent)=>Promise<void>;
   onMutationError?:(error:unknown)=>void;
@@ -201,7 +202,8 @@ export const PreSignoffStageWorkspace = ({
         currentRunId={workItem.stage===stage ? currentRunId : null}
         currentInteraction={workItem.stage===stage ? currentInteraction : null}
         mutationsDisabled={mutationsDisabled}
-        onBack={onReturnFromTransient} onMutationError={onMutationError} />;
+        onBack={onReturnFromTransient} onDecisionSettled={onProposalDecisionSettled}
+        onMutationError={onMutationError} />;
       case "EVIDENCE": return <EvidenceViewer selection={material.selection} onBack={onReturnFromTransient} />;
       case "STEP_STATE": return <>
         {stateNotice}
