@@ -1186,16 +1186,25 @@ const stageScenarioOutput = (
     {
       encoding: "utf8",
       maxBuffer: 32 * 1024 * 1024,
+      timeout: 165_000,
       env: {
         ...process.env,
         ORDER_SKIP_DISCONNECT: includeDisconnect ? "0" : "1",
       },
     },
   );
-  if (child.error || child.signal || child.status !== 0)
+  if (child.error || child.signal || child.status !== 0) {
+    const exitCause = child.error?.stack ?? child.error?.message ??
+      child.signal ?? String(child.status);
     throw new Error(
-      child.stderr || String(child.error ?? child.signal ?? child.status),
+      [
+        "stage certification child stdout:\n" + child.stdout,
+        "stage certification child stderr:\n" + child.stderr,
+        "stage certification child exit cause:\n" + exitCause,
+      ].join("\n"),
+      { cause: child.error ?? child.signal ?? child.status },
     );
+  }
   return z.record(z.string(), z.unknown()).parse(JSON.parse(child.stdout.trim().split("\n").at(-1)!));
 };
 const stageCertification = (
