@@ -8,6 +8,7 @@ import {
   ApprovalSchema,
   CandidateReviewEventSchema,
   ExecutionTaskSchema,
+  InstructionModelReadinessChainSchema,
   RunEventSchema,
   RunSchema,
   RunStatusSchema,
@@ -51,6 +52,7 @@ import {
   parseProviderSubmissionEvidence,
   readBindingModelSelections,
   readTurnModelSelection,
+  affectedRetainedModelChains,
   validInstructionBindingReference,
   validInstructionBindingRoot,
   boundInstructionMethods,
@@ -1893,6 +1895,43 @@ describe("SD-02C structural change presentation", () => {
 });
 
 describe("Run instruction inspection", () => {
+  it("U2-P08-AFFECTED-WORK-PROJECTION", () => {
+    const model = { providerID: "simulation", id: "old" };
+    const otherModel = { providerID: "simulation", id: "new" };
+    const key = { kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false } as const;
+    const retained = InstructionModelReadinessChainSchema.parse({
+      ...key, workItemId: "work_" + uuidA, executionTaskId: "task_" + uuidB,
+      rootRunId: "run_" + uuidC, status: "RUNNING",
+      selectedModel: model, origin: "ASSIGNMENT", wouldUseEditedValue: false,
+    });
+    const changed = InstructionModelReadinessChainSchema.parse({
+      ...retained, rootRunId: "run_" + uuidD, selectedModel: otherModel,
+      wouldUseEditedValue: true,
+    });
+    const unrelated = InstructionModelReadinessChainSchema.parse({
+      ...retained, rootRunId: "run_" + uuidE, role: "REVIEWER", wouldUseEditedValue: true,
+    });
+    const qa = InstructionModelReadinessChainSchema.parse({
+      ...unrelated, rootRunId: "run_" + uuidF, role: "BUILDER", qa: true,
+    });
+    const unknown = InstructionModelReadinessChainSchema.parse({
+      ...retained, rootRunId: "run_" + uuidG, selectedModel: null, origin: "NONE",
+    });
+    const chains = Object.freeze([retained, changed, unrelated, qa, unknown]);
+    const original = JSON.stringify(chains);
+    expect(affectedRetainedModelChains(chains, key)).toEqual([changed]);
+    expect(affectedRetainedModelChains(chains, key, {
+      model: otherModel, origin: "ASSIGNMENT",
+    })).toEqual([retained]);
+    expect(affectedRetainedModelChains(chains, key, {
+      model, origin: "INHERITED",
+    })).toEqual([retained, changed]);
+    expect(affectedRetainedModelChains(chains, key, {
+      model: null, origin: null,
+    })).toEqual([]);
+    expect(JSON.stringify(chains)).toBe(original);
+  });
+
   const workItemId = `work_${uuidA}`;
   const runId = `run_${uuidB}`;
   const rootRunId = `run_${uuidC}`;

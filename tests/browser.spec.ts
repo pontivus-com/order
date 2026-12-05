@@ -2895,6 +2895,9 @@ test("Settings uses stable native-history destinations and daemon-owned readines
     exact: true,
   });
   await expect(assignmentModel).toBeVisible();
+  const priorEffectiveModel = (await workflowDetail
+    .getByText("Effective model for this assignment", { exact: true })
+    .locator("..").locator("dd").innerText()).trim();
   await assignmentModel.click();
   const currentModel = (
     await page.getByRole("option", { selected: true }).first().textContent()
@@ -2904,13 +2907,15 @@ test("Settings uses stable native-history destinations and daemon-owned readines
     .filter((label) => label.length > 0);
   const selectedModel = modelOptionLabels.find(
     (label) =>
-      label !== "Inherit centralized default" && label !== currentModel,
+      label !== "Inherit centralized default" && label !== currentModel &&
+      label !== priorEffectiveModel,
   );
-  expect(selectedModel, "an observed enabled assignment model").toBeDefined();
+  expect(selectedModel, "an observed different enabled assignment model").toBeDefined();
   await page.getByRole("option", { name: selectedModel!, exact: true }).click();
   await expect(workflowDetail.getByTestId("workflow-affected-assignments")).toContainText(
-    "Affected assignments",
+    priorEffectiveModel + " → " + selectedModel!,
   );
+  await expect(workflowDetail.getByTestId("workflow-affected-admitted-work")).toBeVisible();
 
   const workflowEditor = workflowDetail.getByTestId("markdown-source-content");
   await expect(workflowEditor).toBeVisible();

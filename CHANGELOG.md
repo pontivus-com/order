@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Correct causal Activity dialogue ordering, restore full-height Skills/Workflows Markdown editing with responsive conditional selectors, hide raw configuration hashes from ordinary editing surfaces, and preserve structured provider quota/status details in the existing diagnostic message. Release impact: patch; target: `release/v0.6.0`.
+- Correct causal Activity dialogue ordering, restore full-height Skills/Workflows Markdown editing with responsive conditional selectors, hide raw configuration hashes from ordinary editing surfaces, project affected retained work for the exact selected assignment and pending model selection without modifying admitted chains, and preserve structured provider quota/status details in the existing diagnostic message. Release impact: patch; target: `release/v0.6.0`.
 
 - Strengthen matched-control proof with a restored, drained two-WorkItem/four-task pre-signoff workload, live claim/session/request barriers, actual task overlap, independent candidate and gate evidence, signed project-authority bytes and distinct broad/selected versus prior/enriched method controls. Remove conflicting whole-case and matched-phase timers; retain operation watchdogs, fail-closed cleanup and live phase diagnostics. Correlate terminal execution intervals and immutable prepared/submitted evidence to the independently read back live admission instead of the retired Builder session pointer. Release impact: patch; target: `release/v0.6.0`; exact-candidate qualification requires executed evidence.
 

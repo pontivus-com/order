@@ -12,6 +12,7 @@ import {
 import {
   assignmentModelKeyOf,
   assignmentModelChanges,
+  affectedRetainedModelChains,
   modelOriginLabel,
   modelRefKey,
   modelRefLabel,
@@ -611,8 +612,12 @@ export const WorkflowsSettings = ({
   const otherPromptKeys = activeAssignment === null ? [] :
     assignments.filter((item) => item.promptId === activeAssignment.promptId &&
       assignmentKey(item) !== activeKey).map(assignmentKey);
-  const affectedAdmittedWork = (state?.modelReadiness?.retainedChains ?? [])
-    .filter((chain) => chain.wouldUseEditedValue);
+  const affectedAdmittedWork = activeAssignment === null ? [] :
+    affectedRetainedModelChains(
+      state?.modelReadiness?.retainedChains ?? [],
+      activeAssignment,
+      draft === null ? undefined : effectiveModel ?? undefined,
+    );
 
   const conditionalRows = activeAssignment === null ? null : (
     <ul className="order-settings-conditional-list" data-testid="conditional-skills">
@@ -754,16 +759,18 @@ export const WorkflowsSettings = ({
                 <div data-testid="workflow-affected-assignments">
                   <WorkbenchFacts label="Assignments affected by the pending model edit" items={affectedAssignmentFacts} />
                 </div>
-                {affectedAdmittedWork.length > 0 ? (
-                  <div data-testid="workflow-affected-admitted-work">
-                    <WorkbenchFacts label="Admitted and pending work a new chain would re-resolve"
-                      items={affectedAdmittedWork.map((chain) => ({
-                        id: chain.rootRunId,
-                        label: `${chain.kind}/${chain.stage}/${chain.role}${chain.qa ? " QA" : ""}`,
-                        value: `${chain.workItemId} · ${chain.rootRunId} · ${chain.status}`,
-                      }))} />
-                  </div>
-                ) : null}
+                <div data-testid="workflow-affected-admitted-work">
+                  <WorkbenchFacts label="Retained work with a different model selection for a new chain"
+                    items={state.modelReadiness === undefined
+                      ? [{ id: "retained-unavailable", label: "Affected retained work", value: "Readiness unavailable" }]
+                      : affectedAdmittedWork.length === 0
+                        ? [{ id: "retained-none", label: "Affected retained work", value: "None for this assignment" }]
+                        : affectedAdmittedWork.map((chain) => ({
+                            id: chain.rootRunId,
+                            label: `${chain.workItemId} · ${chain.status}`,
+                            value: `${chain.rootRunId} · Retains ${modelRefLabel(chain.selectedModel)} · New chain: ${modelRefLabel(effectiveModel?.model ?? null)}`,
+                          }))} />
+                </div>
               </div>
             </div>
             <MarkdownEditor

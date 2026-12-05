@@ -15,6 +15,7 @@ import {
   type InstructionBinding,
   type InstructionBindingReference,
   type InstructionMethod,
+  type InstructionModelReadiness,
   type OpenCodeModelRef,
   type ProviderPreparedRequest,
   type ProviderSubmission,
@@ -622,6 +623,20 @@ export const assignmentModelChanges = (
         };
   })
   .filter((change): change is AssignmentModelChange => change !== null);
+
+// Retained facts are authoritative for the admitted chain. Only compare its
+// exact assignment key to the proposed selection for a future admission.
+export const affectedRetainedModelChains = (
+  chains: InstructionModelReadiness["retainedChains"],
+  assignment: AssignmentModelKey,
+  pending?: EffectiveModelSelection,
+): InstructionModelReadiness["retainedChains"] => chains.filter(chain =>
+  sameAssignmentModelKey(chain, assignment) &&
+  (pending === undefined
+    ? chain.wouldUseEditedValue
+    : chain.selectedModel !== null && pending.model !== null &&
+      (!sameModelRef(chain.selectedModel, pending.model) || chain.origin !== pending.origin)),
+);
 
 // Read only the canonical versioned evidence. Historical unbound records
 // carry no selection claim; alternative keys do not establish evidence.
