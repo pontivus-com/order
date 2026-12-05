@@ -318,17 +318,22 @@ if (caseId !== undefined && scopeForCase(caseId) === "matched-control") {
         "bun", resolve("tests/run-stage-certification.ts"), workload,
         "--matched-arm-child", caseId, entry.id, entry.descriptor, phase,
       ], { stdout: "pipe", stderr: "inherit" });
-      const deadline = setTimeout(() => child.kill("SIGKILL"), 480_000);
+      let deadlineExceeded = false;
+      const deadline = setTimeout(() => {
+        deadlineExceeded = true;
+        child.kill("SIGKILL");
+      }, 160_000);
       try {
         const [output, exit] = await Promise.all([
           new Response(child.stdout).text(), child.exited,
         ]);
-        if (exit !== 0) throw new Error("matched " + phase + " " + entry.id + " failed: " + output.trim());
+        if (exit !== 0) throw new Error("matched " + phase + " " + entry.id + " failed" +
+          (deadlineExceeded ? " before child cleanup completed" : "") + ": " + output.trim());
         return JSON.parse(output.trim().split("\n").at(-1)!) as unknown;
       } finally {
         clearTimeout(deadline);
         if (child.exitCode === null) child.kill();
-        await child.exited;
+        await Promise.race([child.exited, Bun.sleep(2_000)]);
       }
     };
     mkdirSync(workload, { mode: 0o700 });
@@ -2282,6 +2287,8 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
   }
   return { work, stageResults };
 };
+let terminalFailure: unknown;
+let terminalFailed = false;
 try {
   try {
     const anonymous = await request("GET", "/api/work-items");
@@ -8060,17 +8067,56 @@ CREATE TABLE candidateReviewEvents (
         ),
       );
     }
+  } catch (error) {
+    terminalFailed = true;
+    terminalFailure = error;
+    // Emit the actual child failure before cleanup. A stuck daemon stop must
+    // not hide the claim boundary that caused the matched arm to fail.
+    if (error instanceof CaseScopeComplete && caseId !== undefined)
+      console.log(JSON.stringify({ ...error.payload, case: caseId }));
+    else
+      console.log(JSON.stringify({
+        case: caseId,
+        failure: error instanceof Error ? {
+          name: error.name,
+          message: error.message,
+          cause: error.cause instanceof Error ? {
+            name: error.cause.name,
+            message: error.cause.message,
+          } : error.cause == null ? null : String(error.cause),
+        } : String(error),
+      }));
   } finally {
     for (const child of children) {
-      child.kill();
-      await child.exited;
+      try {
+        child.kill();
+        await Promise.race([child.exited, Bun.sleep(2_000)]);
+      } catch (error) {
+        terminalFailed = true;
+        terminalFailure ??= error;
+      }
     }
-    await daemon.stop();
+    try {
+      await Promise.race([
+        daemon.stop(),
+        Bun.sleep(5_000).then(() => {
+          throw new Error("matched child daemon cleanup timed out");
+        }),
+      ]);
+    } catch (error) {
+      terminalFailed = true;
+      terminalFailure ??= error;
+      if (terminalFailure === error)
+        console.log(JSON.stringify({
+          case: caseId,
+          failure: error instanceof Error ? {
+            name: error.name,
+            message: error.message,
+          } : String(error),
+        }));
+    }
   }
-} catch (error) {
-  // Case-local scopes emit only the evidence their proposition requires. Any
-  // other error preserves the original full-scenario failure path.
-  if (error instanceof CaseScopeComplete && caseId !== undefined)
-    console.log(JSON.stringify({ ...error.payload, case: caseId }));
-  else throw error;
+} finally {
+  if (terminalFailed && !(terminalFailure instanceof CaseScopeComplete))
+    throw terminalFailure;
 }
