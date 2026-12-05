@@ -1087,11 +1087,25 @@ export const WorkItemWorkspace = ({
     commitSelection(next, nextReturnSelection);
   };
 
+  // The continuation-required observation admits only the exact successor,
+  // not ordinary activity mutations. Render and dispatch use the same gate.
+  const stageStartReady =
+    !interactionMutationsDisabled && sourceSettlement === null &&
+    authorityRecoveryReady && currentness.tag !== "STALE" &&
+    validationObservationError === null && proposalDecision.tag === "NONE";
+  const canStart =
+    stageStartReady && preSignoff.has(workItem.stage) && authorityReady &&
+    currentAttention === "ACTIONABLE";
+  const canRetry =
+    stageStartReady &&
+    (recovery.tag === "RETRY_CURRENT_STAGE" || recovery.tag === "START_NEW_STAGE_ATTEMPT" || recovery.tag === "CONTINUE_CURRENT_STAGE");
+
   const start = useMutation({
     mutationFn: (independent: Run["id"] | null = null) => {
-      if (workflowMutationsDisabled || dirty || !authorityRecoveryReady || currentness.tag === "STALE")
+      if ((!canStart && !canRetry) || dirty)
         throw new TypeError("workflow observation is not ready for Start");
-      if (independent !== null && independent !== currentStageRun?.id) throw new TypeError("stage predecessor changed");
+      if (independent !== null && (recovery.tag !== "RETRY_CURRENT_STAGE" || independent !== currentStageRun?.id))
+        throw new TypeError("stage predecessor changed");
       if (currentStageRun !== null) {
         if (independent !== null || currentStageRun.status === "CANCELLED")
           return api.startInteractiveRun(workItem.id,{mode:"INTERACTIVE",expectedTerminalRunId:currentStageRun.id});
@@ -1349,13 +1363,6 @@ export const WorkItemWorkspace = ({
   };
 
   const currentStepSelected = selectedStep === workItem.stage;
-  const canStart =
-    sourceSettlement === null && preSignoff.has(workItem.stage) && authorityReady &&
-    currentAttention === "ACTIONABLE";
-  const canRetry =
-    !interactionMutationsDisabled && sourceSettlement === null && authorityRecoveryReady &&
-    proposalDecision.tag === "NONE" &&
-    (recovery.tag === "RETRY_CURRENT_STAGE" || recovery.tag === "START_NEW_STAGE_ATTEMPT" || recovery.tag === "CONTINUE_CURRENT_STAGE");
   const canResume =
     !interactionMutationsDisabled && sourceSettlement === null && !dirty && authorityReady &&
     recovery.tag === "RESUME_CURRENT_OWNER" && workItem.stage !== "EXECUTION";
