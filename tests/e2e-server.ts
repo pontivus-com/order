@@ -57,6 +57,8 @@ import {
   failRunForProvider,
 } from "../src/daemon/run.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
+import { startOpenCodeAccountControl, stopOpenCodeAccountControl, listOpenCodeAccounts } from "../src/shell/opencode.ts";
+import { simulationConsoleServer } from "./console-protocol-fixture.ts";
 import {
   captureCandidate,
   createFreshCheckout,
@@ -125,7 +127,7 @@ const stateRoot = requiredEnvironment("PONTIVUS_ORDER_TEST_STATE_ROOT");
 if (!isAbsolute(stateRoot)) {
   throw new TypeError("PONTIVUS_ORDER_TEST_STATE_ROOT must be absolute");
 }
-requiredEnvironment("PONTIVUS_ORDER_OPENCODE_BIN");
+const realOpenCodeBinary = requiredEnvironment("PONTIVUS_ORDER_OPENCODE_BIN");
 
 // Invocation-local addresses. playwright.config.ts resolves and exports the
 // same pair; when this server is started directly, the historical fixed pair
@@ -261,9 +263,46 @@ const workItemsRoot = "docs/order/work-items";
 const workItemRoot = join(repositoryRoot, "docs", "order", "work-items");
 mkdirSync(workItemRoot, { recursive: true });
 
+const simulatedSettings = hasSeed("Settings simulated account");
+let selectedEnvironment = process.env;
+if (simulatedSettings) {
+  // Only this case needs an enabled model catalog and account for actual Save.
+  // Reuse the pinned simulation integration, never operator credentials.
+  const harness = join(stateRoot, "settings-opencode-control");
+  mkdirSync(harness, { mode: 0o700 });
+  const wrapper = join(harness, "opencode");
+  writeFileSync(wrapper, readFileSync("tests/fixtures/opencode-drive-wrapper.sh"), { mode: 0o700 });
+  writeFileSync(join(harness, "real-path"), realOpenCodeBinary + "\n", { mode: 0o600 });
+  selectedEnvironment = { ...process.env, PONTIVUS_ORDER_OPENCODE_BIN: wrapper };
+  const control = await startOpenCodeAccountControl(stateRoot, selectedEnvironment);
+  try {
+    if ((await listOpenCodeAccounts(control)).length !== 0)
+      throw new Error("Settings fixture account store was not fresh");
+    await control.client.credential.create({
+      integrationID: "opencode",
+      label: "browser Settings certification",
+      value: {
+        type: "oauth",
+        methodID: "device",
+        refresh: "order-test-refresh",
+        access: "order-test-access",
+        expires: Date.now() + 86_400_000,
+        metadata: { orgName: "Order certification", server: simulationConsoleServer },
+      },
+      activate: true,
+    });
+    if (!(await listOpenCodeAccounts(control)).some(account =>
+      account.active && account.status.status === "READY"))
+      throw new Error("Settings fixture simulation credential not active");
+  } finally {
+    await stopOpenCodeAccountControl(control);
+  }
+}
 const orderConfig = writeOrderConfig(stateRoot, {
   version: 4,
-  model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+  model: simulatedSettings
+    ? { providerID: "simulation", id: "order-sim-model" }
+    : { providerID: "opencode", id: "glm-5.3-flash-free" },
   repositoryRoots: [repositoryRoot],
   referenceRoots: [],
 });
@@ -822,7 +861,7 @@ const startSelectedFixture = async (expireControl = false): Promise<never> => {
   openedDatabase = undefined;
   daemonStartAttempted = true;
   const daemon = await startOrderDaemon({
-    ...process.env,
+    ...selectedEnvironment,
     PONTIVUS_ORDER_STATE_ROOT: stateRoot,
     PONTIVUS_ORDER_BIND: browserBind,
   });
@@ -847,7 +886,7 @@ const startSelectedFixture = async (expireControl = false): Promise<never> => {
   return new Promise<never>(() => undefined);
 };
 
-if (selection.seeds.size === 0)
+if (selection.seeds.size === 0 || simulatedSettings)
   await startSelectedFixture(hasControl("expire-connect-token"));
 
 const seedRuntime = createCoordinatorRuntime(

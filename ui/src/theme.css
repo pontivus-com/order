@@ -1381,8 +1381,17 @@
   grid-template-rows: minmax(0, 1fr);
   gap: var(--spacing-4);
 }
+.order-settings-primary:has(.order-settings-editor-task) {
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(36rem, 1fr) auto;
+  overflow-y: auto;
+}
+.order-settings-primary:has(.order-settings-workflow-editor-task) {
+  grid-template-rows: auto minmax(48rem, 1fr) auto;
+}
 .order-settings-pane:has(.order-settings-editor-task) {
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
 }
 .order-settings-pane:has(.order-settings-editor-task) > .order-workbench-section {
   min-height: 0;
@@ -1422,10 +1431,10 @@
   grid-template-rows: auto auto auto minmax(0, 1fr);
 }
 .order-settings-skill-editor-task > .order-workbench-section > .order-workbench-section-content {
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(20rem, 1fr);
 }
 .order-settings-workflow-editor-task > .order-workbench-section > .order-workbench-section-content {
-  grid-template-rows: auto minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-rows: auto minmax(8rem, 1fr) minmax(20rem, 2fr);
 }
 .order-settings-editor-task .order-markdown-editor {
   min-height: 0;

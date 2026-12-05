@@ -2492,7 +2492,7 @@ test("System, Light and Dark preserve representative Workbench semantic roles", 
   }
 });
 
-test("Settings uses stable native-history destinations and daemon-owned readiness", { annotation: { type: "fixture-seed", description: "default:@" } }, async ({
+test("Settings uses stable native-history destinations and daemon-owned readiness", { annotation: { type: "fixture-seed", description: "default:Settings simulated account@" } }, async ({
   page,
   request,
   browserFixture,

@@ -94,6 +94,7 @@ const seedSchema = z.enum([
   "Research open continuation",
   "Research processing attention visual",
   "Research provider quota failure",
+  "Settings simulated account",
   "Solution design document visual",
   "Solution design ready after Requirements",
   "Source editing workbench",
@@ -179,6 +180,8 @@ export const browserFixtureSelection = (title: string): FixtureSelection => {
     selected.seeds.forEach(seed => seeds.add(seed));
     selected.controls.forEach(control => controls.add(control));
   }
+  if (seeds.has("Settings simulated account") && (seeds.size !== 1 || controls.size !== 0))
+    throw new TypeError("Settings account requires its own isolated fixture");
   if (controls.has("expire-connect-token") && (seeds.size !== 0 || controls.size !== 1))
     throw new TypeError("Expiry control requires its own empty fixture");
   if (seeds.size === 0 && controls.size !== 0 && !controls.has("expire-connect-token"))
