@@ -1992,6 +1992,21 @@ if (hasSeed("Workflow failure feedback")) {
 if (hasSeed("Workflow resume action")) {
   const resumeItem = workItem("Workflow resume action", "PLAN", "BLOCKED", null);
   storeWorkItem(database, resumeItem);
+  for (const definition of progressionStages.slice(0, 3)) {
+    const output = await currentFileArtifact(
+      seedRuntime,
+      resumeItem,
+      definition.path,
+      definition.role,
+      definition.layer,
+    );
+    await seedConformance(
+      resumeItem,
+      definition.stage,
+      output,
+      definition.completion,
+    );
+  }
   const resumeRun = RunSchema.parse({
     id: newRunId(),
     workItemId: resumeItem.id,
