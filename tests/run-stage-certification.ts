@@ -2693,7 +2693,20 @@ try {
           if (stage === "R1") {
             const question = await waitEvent(work, run, "HUMAN_INPUT_REQUESTED");
             await waitRun(work, run, "WAITING_FOR_INPUT");
-            await page.getByText(questionText, {exact: true}).first().waitFor({state: "visible"});
+            assert(question.event.tag === "HUMAN_INPUT_REQUESTED" && question.event.question === questionText,
+              "durable required input differs from the scripted question: " + JSON.stringify(question.event));
+            try {
+              await page.getByText(questionText, {exact: true}).first().waitFor({state: "visible"});
+            } catch (error) {
+              const observed = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+              const rail = await page.getByTestId("workflow-rail").getByRole("button").evaluateAll(buttons =>
+                buttons.map(button => ({label: button.textContent, current: button.getAttribute("aria-current"),
+                  pressed: button.getAttribute("aria-pressed")})));
+              throw new Error("rendered required input absent; " + JSON.stringify({
+                stage: observed.stage, run: (await currentRun(work, run)).status, rail,
+                workspace: (await page.getByTestId("work-item-workspace").innerText()).slice(0, 4000),
+              }), {cause: error});
+            }
             feedback.push(await send(run, answer, question.id));
             const first = await waitEvent(work, run, "ARTIFACT_PROPOSAL_CREATED");
             const review = page.getByTestId("proposal-review-workspace");
