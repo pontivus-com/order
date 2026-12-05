@@ -988,7 +988,7 @@ const resolvedContext = (
         sourceSha256: workItem.sourceSha256,
         resolvedAuthority: authority,
         materialArtifacts: sortedMaterialProjection(resolved),
-        upstreamConformance: upstreamConformance.length === 0 ? undefined : upstreamConformance,
+        ...(upstreamConformance.length === 0 ? {} : { upstreamConformance }),
       }),
     ),
     upstreamConformance: upstreamConformance.length === 0 ? undefined : upstreamConformance,
