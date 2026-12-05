@@ -2715,10 +2715,29 @@ try {
             "matched independent validation evidence incomplete");
           for (const gate of [...task.gateIds, "architecture"]) assert(reviewerEvents.some(event =>
             event.event.tag === "GATE_PASSED" && event.event.gateId === gate), "matched required gate missing: " + gate);
-          const copy = z.string().parse(await json("POST", qaBase + "/qa/prepare-test-copy", {
+          const copyCommand = {
             expectedCandidateHash: opened.event.candidateHash,
             expectedReviewSequence: opened.sequence, taskId: task.id, candidateEventId: member.id,
-          }));
+          };
+          // A completed execution drive does not imply that the scheduler's
+          // independent source-reconciliation mutation has released this owner.
+          // Retry only its explicit pre-admission refusal, with unchanged QA
+          // identity. Every other conflict or error must fail the proof.
+          const copy = await wait("matched exact QA test-copy admission " + task.id, async () => {
+            if (daemon.coordinator.operatorMutations.has(owner.work.id)) return null;
+            const response = await request("POST", qaBase + "/qa/prepare-test-copy", copyCommand);
+            if (response.status === 200) return z.string().parse(await response.json());
+            const body = await response.text();
+            if (response.status === 409) {
+              const conflict = z.object({
+                code: z.string(), message: z.string(),
+                sourceDiagnostic: z.null(), staleAuthorityOwner: z.null(),
+              }).safeParse(JSON.parse(body));
+              if (conflict.success && conflict.data.code === "CURRENT_STATE_CONFLICT" &&
+                  conflict.data.message === "WORKITEM_MUTATION_IN_PROGRESS") return null;
+            }
+            throw new Error("matched exact QA test-copy returned " + response.status + ": " + body);
+          });
           assert(copy !== target && taskKeys.every(other =>
             readFileSync(join(copy, taskPath(other)), "utf8") === "export const value = " + (key === other ? 2 : 1) + ";\n" &&
             readFileSync(join(target, taskPath(other)), "utf8") === "export const value = 1;\n"),
