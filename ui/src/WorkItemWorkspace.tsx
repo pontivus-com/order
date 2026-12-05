@@ -144,6 +144,7 @@ export const WorkItemWorkspace = ({
   const [returnSelection, setReturnSelection] = useState<WorkspaceSelection | null>(null);
   const [returnFocusName, setReturnFocusName] = useState<string | null>(null);
   const returnFocusCleanup = useRef<(() => void) | null>(null);
+  const priorContext = useRef({ workItemId: workItem.id, open: contextOpen });
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState(workItem.title);
   const [titleBaseSha256, setTitleBaseSha256] = useState(workItem.sourceSha256);
@@ -1261,6 +1262,14 @@ export const WorkItemWorkspace = ({
     });
   };
 
+  useEffect(() => {
+    const prior = priorContext.current;
+    priorContext.current = { workItemId: workItem.id, open: contextOpen };
+    if (prior.workItemId !== workItem.id) return;
+    if (contextOpen) returnFocusCleanup.current?.();
+    else if (prior.open) focusReturnedControl("workitem-context-toggle");
+  }, [contextOpen, workItem.id]);
+
   const openEvidence = (selection: EvidenceSelection): void => {
     const origin: WorkspaceSelection = { step: selectedStep, material };
     setReturnFocusName(
@@ -1581,6 +1590,7 @@ export const WorkItemWorkspace = ({
           ) : null}
           <WorkbenchAction
             label="Context"
+            testId="workitem-context-toggle"
             tone="ghost"
             icon={<WorkbenchIcon name="context" />}
             ariaExpanded={contextOpen}
