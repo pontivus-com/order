@@ -68,9 +68,18 @@ const waitForExit = async (
 };
 
 const stopServer = async (child: ReturnType<typeof spawn>): Promise<void> => {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (child.exitCode !== null || child.signalCode !== null) {
+    throw new Error("browser fixture exited before teardown: " +
+      (child.signalCode ?? child.exitCode));
+  }
   child.kill("SIGTERM");
-  if (await waitForExit(child, 20_000)) return;
+  if (await waitForExit(child, 20_000)) {
+    if (child.exitCode !== 0 || child.signalCode !== null) {
+      throw new Error("browser fixture cleanup failed: " +
+        (child.signalCode ?? child.exitCode));
+    }
+    return;
+  }
 
   // Fail the case, preserving the unproved fixture custody record.
   child.kill("SIGKILL");
