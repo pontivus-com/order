@@ -1,29 +1,30 @@
-name: Temporary Order exact candidate typecheck
+name: Order targeted verification
 on:
   pull_request_review:
     types: [submitted]
 permissions:
   contents: read
+concurrency:
+  group: order-targeted-verification-96
+  cancel-in-progress: false
 jobs:
-  exact-typecheck:
-    if: ${{ github.event.pull_request.number == 96 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.state == 'commented' && github.event.review.body == 'Order targeted verification: typecheck e2522788a54aa3527058b1ac6bcd1ad84a5077bb (execution request only; not approval).' }}
+  selected:
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order typecheck for e2522788a54aa3527058b1ac6bcd1ad84a5077bb'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       CI: "1"
-      ORDER_TYPECHECK_CANDIDATE: e2522788a54aa3527058b1ac6bcd1ad84a5077bb
+      ORDER_REQUIRED_CANDIDATE_SHA: e2522788a54aa3527058b1ac6bcd1ad84a5077bb
     steps:
-      - name: Checkout exact admitted source candidate
+      - name: Checkout pinned candidate
         shell: bash
         run: |
           set -euo pipefail
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
-          git checkout --detach "${ORDER_TYPECHECK_CANDIDATE}"
-          test "$(git rev-parse HEAD)" = "${ORDER_TYPECHECK_CANDIDATE}"
-          printf 'Candidate %s\n' "${ORDER_TYPECHECK_CANDIDATE}"
-
+          git fetch --no-tags origin e2522788a54aa3527058b1ac6bcd1ad84a5077bb
+          git checkout --detach e2522788a54aa3527058b1ac6bcd1ad84a5077bb
+          test "$(git rev-parse HEAD)" = "e2522788a54aa3527058b1ac6bcd1ad84a5077bb"
       - name: Install exact Node and Bun
         shell: bash
         run: |
@@ -52,5 +53,5 @@ jobs:
 
       - name: dependency-lock
         run: bun ci
-      - name: exact typecheck
+      - name: Typecheck candidate
         run: bun run tsc --noEmit
