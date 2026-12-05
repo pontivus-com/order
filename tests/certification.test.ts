@@ -2400,6 +2400,21 @@ describe("Order cross-boundary certification", () => {
     expect(browserSpec).not.toContain("process.env.PONTIVUS_ORDER_TEST_STATE_ROOT");
     expect(browserSpec).toContain("fixture.daemonToken");
     expect(browserSpec).toContain("fixture.fixtureControlURL");
+    const declarations = [...browserSpec.matchAll(/^(?:test|\(renderedAcceptanceDir[^;]*? \? test\.skip : test\))\(\s*"([^"]+)"/gm)].map(match => match[1]);
+    const selections = [...browserSpec.matchAll(/^(?:test|\(renderedAcceptanceDir[^;]*? \? test\.skip : test\))\(\s*"([^"]+)", \{ annotation: \{ type: "fixture-seed", description: "([^"]+)" \} \},/gm)];
+    expect(declarations.length).toBeGreaterThan(0);
+    expect(new Set(declarations).size).toBe(declarations.length);
+    expect(selections.map(match => match[1])).toEqual(declarations);
+    expect(selections.filter(match => match[2]!.includes("expire-connect-token")).map(match => match[1])).toEqual([
+      "browser bootstrap is local, one-time, exact-cookie, origin-bound, and expiry-aware",
+    ]);
+    expect(browserFixture).toContain("Every browser case requires one explicit fixture selection");
+    expect(browserFixture).toContain("annotations.length !== 1");
+    const selectedServer = read("tests/e2e-server.ts");
+    expect(selectedServer).not.toContain("emptySelection");
+    expect(selectedServer).not.toContain("nativeRendered");
+    expect(selectedServer).toContain("if (selection.controls.size > 0) fixtureControl = Bun.serve");
+    expect(selectedServer.match(/\/expire-connect-token/g)).toHaveLength(1);
 
     const readme = read("README.md");
     for (const required of [

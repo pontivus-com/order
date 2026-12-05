@@ -23,7 +23,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import { test, type BrowserFixture } from "./browser-fixture.ts";
+import { renderedFixturePhaseSelected, test, type BrowserFixture } from "./browser-fixture.ts";
 
 const chooseToolbarTheme = async (
   page: Page,
@@ -103,10 +103,7 @@ const renderedDiagnosticPhases = [
 ] as const;
 type RenderedDiagnosticPhase = (typeof renderedDiagnosticPhases)[number];
 const runRenderedPhase = (phase: RenderedDiagnosticPhase): boolean =>
-  signedRenderedPhase !== null
-    ? signedRenderedPhase === phase ||
-      (signedRenderedPhase === "IA39" && phase === "IA38")
-    : !diagnosticCurrentState || diagnosticPhase === phase;
+  renderedFixturePhaseSelected(phase, signedRenderedPhase, diagnosticCurrentState, diagnosticPhase);
 
 // These are the explicitly named scenario variants, not a post-execution filter.
 // Owned surfaces follow the action catalog's disjoint 38-SURF partition. IA39 re-proves dependent states, not additional owners.
@@ -1542,7 +1539,7 @@ const workItemForTitle = async (page: Page, title: string) => {
   return workItem!;
 };
 
-test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expiry-aware", { annotation: { type: "fixture-seed", description: "empty:expire-connect-token" } }, async ({
+test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expiry-aware", { annotation: { type: "fixture-seed", description: "default:@expire-connect-token" } }, async ({
   page,
   request,
   browserFixture,
@@ -1598,7 +1595,7 @@ test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expi
   expect(expired.status()).toBe(401);
 });
 
-test("appearance uses a direct compact mode switcher, follows system mode, and persists explicit overrides", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
+test("appearance uses a direct compact mode switcher, follows system mode, and persists explicit overrides", { annotation: { type: "fixture-seed", description: "default:@" } }, async ({
   page,
   request,
   browserFixture,
@@ -1813,7 +1810,7 @@ const keyboardOverflowObservation = async (
     { owner, labelSelector },
   );
 
-test("VR-01 constrained workflow rail keyboard reach and historical selection", async ({
+test("VR-01 constrained workflow rail keyboard reach and historical selection", { annotation: { type: "fixture-seed", description: "default:Native Acceptance review@" } }, async ({
   page,
   request,
   browserFixture,
@@ -1939,7 +1936,7 @@ test("VR-01 constrained workflow rail keyboard reach and historical selection", 
 
 // SD-01 T01: presentation-only fixture projections, not productive project
 // provisioning, account authentication, workflow certification or acceptance.
-test("UAT T01 pinned header rendered feasibility", async ({
+test("UAT T01 pinned header rendered feasibility", { annotation: { type: "fixture-seed", description: "default:Awaiting sign-off|Long lifecycle editing workbench narrow@" } }, async ({
   page,
   request,
   browserFixture,
@@ -2181,7 +2178,7 @@ test("UAT T01 pinned header rendered feasibility", async ({
   }
 });
 
-test("UAT T02 project navigation preserves destination, dirty edits and history", async ({
+test("UAT T02 project navigation preserves destination, dirty edits and history", { annotation: { type: "fixture-seed", description: "default:Source editing workbench@" } }, async ({
   page,
   request,
   browserFixture,
@@ -2307,7 +2304,7 @@ test("UAT T02 project navigation preserves destination, dirty edits and history"
   expect(mutations).toEqual([]);
 });
 
-test("VR-02 constrained application toolbar keyboard destinations and theme choices", async ({
+test("VR-02 constrained application toolbar keyboard destinations and theme choices", { annotation: { type: "fixture-seed", description: "default:Awaiting sign-off@" } }, async ({
   page,
   request,
   browserFixture,
@@ -2369,7 +2366,7 @@ test("VR-02 constrained application toolbar keyboard destinations and theme choi
   }
 });
 
-test("System, Light and Dark preserve representative Workbench semantic roles", async ({
+test("System, Light and Dark preserve representative Workbench semantic roles", { annotation: { type: "fixture-seed", description: "default:Implementation plan document visual|Research open continuation|Readiness ready after Plan|Verified candidate@" } }, async ({
   page,
   request,
   browserFixture,
@@ -2495,7 +2492,7 @@ test("System, Light and Dark preserve representative Workbench semantic roles", 
   }
 });
 
-test("Settings uses stable native-history destinations and daemon-owned readiness", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
+test("Settings uses stable native-history destinations and daemon-owned readiness", { annotation: { type: "fixture-seed", description: "default:@" } }, async ({
   page,
   request,
   browserFixture,
@@ -2992,7 +2989,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   await expect(page.getByTestId("settings-workspace")).toBeVisible();
 });
 
-test("global OpenCode account utility switches, renames, signs in, blocks during active Runs, and remains responsive", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
+test("global OpenCode account utility switches, renames, signs in, blocks during active Runs, and remains responsive", { annotation: { type: "fixture-seed", description: "default:@" } }, async ({
   page,
   request,
   browserFixture,
@@ -3287,7 +3284,7 @@ test("global OpenCode account utility switches, renames, signs in, blocks during
   await expect(page.getByTestId("settings-workspace")).toBeVisible();
 });
 
-test("P6 installation readiness exposes every blocker owner and OpenCode login terminal states stay bounded", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
+test("P6 installation readiness exposes every blocker owner and OpenCode login terminal states stay bounded", { annotation: { type: "fixture-seed", description: "default:@" } }, async ({
   page,
   request,
   browserFixture,
@@ -3415,7 +3412,7 @@ test("P6 installation readiness exposes every blocker owner and OpenCode login t
   await page.unroute("**/api/opencode/accounts**");
 });
 
-test("CodeMirror editor preserves exact source, formats Markdown, previews one buffer, and follows the Order theme", async ({
+test("CodeMirror editor preserves exact source, formats Markdown, previews one buffer, and follows the Order theme", { annotation: { type: "fixture-seed", description: "default:Lifecycle editing workbench@" } }, async ({
   page,
   request,
   browserFixture,
@@ -3529,7 +3526,7 @@ test("CodeMirror editor preserves exact source, formats Markdown, previews one b
   ).toBeVisible();
 });
 
-test("browser surfaces the canonical typed API failure message", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
+test("browser surfaces the canonical typed API failure message", { annotation: { type: "fixture-seed", description: "default:@" } }, async ({
   page,
   request,
   browserFixture,
@@ -3560,7 +3557,7 @@ test("browser surfaces the canonical typed API failure message", { annotation: {
   await page.unroute("**/api/work-items");
 });
 
-test("Approval consumes the real typed stale authority owner and returns to the exact canonical owner", async ({
+test("Approval consumes the real typed stale authority owner and returns to the exact canonical owner", { annotation: { type: "fixture-seed", description: "default:Stale approval recovery@" } }, async ({
   page,
   request,
   browserFixture,
@@ -3630,7 +3627,7 @@ test("Approval consumes the real typed stale authority owner and returns to the 
   ).toHaveCount(0);
 });
 
-test("valid external Work request drift keeps source reconciliation distinct from Approval authority reconciliation", async ({
+test("valid external Work request drift keeps source reconciliation distinct from Approval authority reconciliation", { annotation: { type: "fixture-seed", description: "default:Awaiting sign-off@" } }, async ({
   page,
   request,
   browserFixture,
@@ -3709,7 +3706,7 @@ test("valid external Work request drift keeps source reconciliation distinct fro
   );
 });
 
-test("queue opens a primary workspace, keeps context compact, preserves URL history, responds with a Drawer, and creates real WorkItems", async ({
+test("queue opens a primary workspace, keeps context compact, preserves URL history, responds with a Drawer, and creates real WorkItems", { annotation: { type: "fixture-seed", description: "default:Proposal review|Discovered on startup|Invalid source discovery@" } }, async ({
   page,
   request,
   browserFixture,
@@ -4194,7 +4191,7 @@ const validateSignedPhaseEvidence = (
 };
 
 (renderedAcceptanceDir === undefined ||
-      (signedRenderedPhase !== null && signedRenderedPhase !== "IA27_28") ? test.skip : test)("rendered acceptance phase 1 captures Queue and Create WorkItem", async ({
+      (signedRenderedPhase !== null && signedRenderedPhase !== "IA27_28") ? test.skip : test)("rendered acceptance phase 1 captures Queue and Create WorkItem", { annotation: { type: "fixture-seed", description: "default:Change work type|Completed investigation|Invalid source discovery@;phase1-full:Awaiting sign-off@" } }, async ({
   page,
   request,
   browserFixture,
@@ -5615,7 +5612,7 @@ const validateSignedPhaseEvidence = (
   expect(runtimeErrors).toEqual([]);
 });
 
-(renderedAcceptanceDir === undefined || signedRenderedPhase === "IA27_28" ? test.skip : test)("rendered acceptance IA26 captures downstream Workbench", async ({
+(renderedAcceptanceDir === undefined || signedRenderedPhase === "IA27_28" ? test.skip : test)("rendered acceptance IA26 captures downstream Workbench", { annotation: { type: "fixture-seed", description: "IA34:@;IA29:Source editing workbench|Lifecycle editing workbench|Change work type|Defect work type|Investigation work type|Audit work type@;IA30:Research open continuation|Requirements document visual|Solution design document visual|Implementation plan document visual|Workflow input required|Research processing attention visual|Completed investigation@start-stage;IA31:Proposal review|Proposal rejection review|Proposal adoption in progress|Awaiting sign-off|Readiness input required@;IA32:Implementation action ready|Failed implementation feedback|Verified candidate@tick;IA38:Native Acceptance review@;IA38-full:Verified candidate|Already satisfied implementation|Native Acceptance source drift|Native Acceptance material drift|Native Acceptance missing proof|Native Acceptance queued correction|Native Acceptance running correction|Native Acceptance blocked correction|Native Acceptance retest history|Native Acceptance accepted successor|Native Acceptance mixed candidate|Native Acceptance test copy|Native Acceptance pending observation@acceptance-proof-fault;IA33:Verified candidate|Completed investigation|Invalid lifecycle Markdown@" } }, async ({
   page,
   request,
   browserFixture,
@@ -9592,7 +9589,7 @@ const validateSignedPhaseEvidence = (
   }
 });
 
-test("queue filtering composes archive dataset, project and search exactly once", async ({
+test("queue filtering composes archive dataset, project and search exactly once", { annotation: { type: "fixture-seed", description: "default:Change work type@" } }, async ({
   page,
   request,
   browserFixture,
@@ -9718,7 +9715,7 @@ test("queue filtering composes archive dataset, project and search exactly once"
   await expect(rowFor(page, "Matrix archived other")).toHaveCount(0);
 });
 
-test("repository-native WorkItem management keeps project, Git, title, and archive state explicit", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
+test("repository-native WorkItem management keeps project, Git, title, and archive state explicit", { annotation: { type: "fixture-seed", description: "default:@" } }, async ({
   page,
   request,
   browserFixture,
@@ -9874,7 +9871,7 @@ test("repository-native WorkItem management keeps project, Git, title, and archi
     rowFor(page, "Repository-native management renamed"),
   ).toContainText("browser");
 });
-test("documentation Git blockers remain canonical and visible in the browser", async ({
+test("documentation Git blockers remain canonical and visible in the browser", { annotation: { type: "fixture-seed", description: "default:Source editing workbench@" } }, async ({
   page,
   request,
   browserFixture,
@@ -9948,7 +9945,7 @@ test("documentation Git blockers remain canonical and visible in the browser", a
   }
 });
 
-test("documentation Git consent retains the exact reviewed paths and hashes across a rejected commit and refreshed status", async ({
+test("documentation Git consent retains the exact reviewed paths and hashes across a rejected commit and refreshed status", { annotation: { type: "fixture-seed", description: "default:Source editing workbench@" } }, async ({
   page,
   request,
   browserFixture,
@@ -10058,7 +10055,7 @@ test("documentation Git consent retains the exact reviewed paths and hashes acro
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
-test("long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths", async ({
+test("long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths", { annotation: { type: "fixture-seed", description: "default:Canonical long editor@" } }, async ({
   page,
   request,
   browserFixture,
@@ -10178,7 +10175,7 @@ test("long Source and lifecycle Markdown keep the final line editable, savable, 
   );
 });
 
-test("workflow-step geometry gives the selected task the canvas and recomposes narrow queue rows", async ({
+test("workflow-step geometry gives the selected task the canvas and recomposes narrow queue rows", { annotation: { type: "fixture-seed", description: "default:Lifecycle editing workbench|Verified candidate@" } }, async ({
   page,
   request,
   browserFixture,
@@ -10253,7 +10250,7 @@ test("workflow-step geometry gives the selected task the canvas and recomposes n
   expect(detailBox!.width).toBeGreaterThan(640);
 });
 
-test("narrow workflow work index returns focus and preserves dirty material across recomposition", async ({
+test("narrow workflow work index returns focus and preserves dirty material across recomposition", { annotation: { type: "fixture-seed", description: "default:Lifecycle editing workbench@" } }, async ({
   page,
   request,
   browserFixture,
@@ -10309,7 +10306,7 @@ test("narrow workflow work index returns focus and preserves dirty material acro
     .toContain("# Responsive continuity");
 });
 
-test("workflow step owns Run history, dialogue, responsive detail, and technical feedback", async ({
+test("workflow step owns Run history, dialogue, responsive detail, and technical feedback", { annotation: { type: "fixture-seed", description: "default:Proposal review|Proposal adoption in progress|Completed investigation@" } }, async ({
   page,
   request,
   browserFixture,
@@ -10395,7 +10392,7 @@ test("workflow step owns Run history, dialogue, responsive detail, and technical
   ).toBeVisible();
 });
 
-test("completed pre-signoff history never suppresses the canonical next-stage action", async ({
+test("completed pre-signoff history never suppresses the canonical next-stage action", { annotation: { type: "fixture-seed", description: "default:Requirements ready after Research|Solution design ready after Requirements|Implementation plan ready after Design|Readiness ready after Plan@" } }, async ({
   page,
   request,
   browserFixture,
@@ -10505,7 +10502,7 @@ test("completed pre-signoff history never suppresses the canonical next-stage ac
   }
 });
 
-test("historical inspection keeps return navigation bounded and current mutations on the current owner", async ({
+test("historical inspection keeps return navigation bounded and current mutations on the current owner", { annotation: { type: "fixture-seed", description: "default:Proposal review|Workflow retry action|Workflow resume action|Workflow input required|Stale approval inspection matrix@" } }, async ({
   page,
   request,
   browserFixture,
@@ -10579,7 +10576,7 @@ test("historical inspection keeps return navigation bounded and current mutation
   ).toBeVisible();
 });
 
-test("U2-P10 provider failure detail", async ({ page, request, browserFixture }) => {
+test("U2-P10 provider failure detail", { annotation: { type: "fixture-seed", description: "default:Research provider quota failure@" } }, async ({ page, request, browserFixture }) => {
   test.setTimeout(120_000);
   await authenticate(browserFixture, page, request);
   await openWorkItem(page, "Research provider quota failure");
@@ -10685,7 +10682,7 @@ test("U2-P10 provider failure detail", async ({ page, request, browserFixture })
   expect(mutations).toEqual([]);
 });
 
-test("canonical Run feedback remains visible in the owning workflow context without synthetic progress", async ({
+test("canonical Run feedback remains visible in the owning workflow context without synthetic progress", { annotation: { type: "fixture-seed", description: "default:Workflow input required|Workflow failure feedback|Already satisfied implementation|Failed implementation feedback@" } }, async ({
   page,
   request,
   browserFixture,
@@ -10841,7 +10838,7 @@ test("canonical Run feedback remains visible in the owning workflow context with
   await backToQueue(page);
 });
 
-test("workflow mutations lock their owning controls while pending and keep failures local", async ({
+test("workflow mutations lock their owning controls while pending and keep failures local", { annotation: { type: "fixture-seed", description: "default:Requirements ready after Research|Workflow input required|Workflow retry action|Workflow resume action|Implementation action ready@" } }, async ({
   page,
   request,
   browserFixture,
@@ -11022,7 +11019,7 @@ test("workflow mutations lock their owning controls while pending and keep failu
   ).toBeVisible();
 });
 
-test("P5 keeps current execution ownership independent from historical selection across responsive classes", async ({
+test("P5 keeps current execution ownership independent from historical selection across responsive classes", { annotation: { type: "fixture-seed", description: "default:Implementation historical selection|Verified candidate|Completed audit@tick" } }, async ({
   page,
   request,
   browserFixture,
@@ -11211,7 +11208,7 @@ test("P5 keeps current execution ownership independent from historical selection
   ).toBeVisible();
 });
 
-test("mutation conflict remains primary until the selected WorkItem refresh succeeds", async ({
+test("mutation conflict remains primary until the selected WorkItem refresh succeeds", { annotation: { type: "fixture-seed", description: "default:Requirements ready after Research@" } }, async ({
   page,
   request,
   browserFixture,
@@ -11277,7 +11274,7 @@ test("mutation conflict remains primary until the selected WorkItem refresh succ
   await page.unroute(selectedPath);
 });
 
-test("successful workflow mutations reconcile to refreshed canonical state without provider-dependent browser work", async ({
+test("successful workflow mutations reconcile to refreshed canonical state without provider-dependent browser work", { annotation: { type: "fixture-seed", description: "default:Work request start success|Workflow input required|Workflow retry action|Workflow resume action|Implementation action ready@start-stage|submit-input|tick" } }, async ({
   page,
   request,
   browserFixture,
@@ -11496,7 +11493,7 @@ test("successful workflow mutations reconcile to refreshed canonical state witho
   ).toBeVisible();
 });
 
-test("all nine workflow steps keep their canonical summary/material grammar and supporting context local", async ({
+test("all nine workflow steps keep their canonical summary/material grammar and supporting context local", { annotation: { type: "fixture-seed", description: "default:Lifecycle editing workbench|Verified candidate@" } }, async ({
   page,
   request,
   browserFixture,
@@ -11577,7 +11574,7 @@ test("all nine workflow steps keep their canonical summary/material grammar and 
   );
 });
 
-test("OPEN continuation keeps the agent anchor visible and admits exactly one current reply composer", async ({
+test("OPEN continuation keeps the agent anchor visible and admits exactly one current reply composer", { annotation: { type: "fixture-seed", description: "default:Research open continuation@" } }, async ({
   page,
   request,
   browserFixture,
@@ -11679,7 +11676,7 @@ test("OPEN continuation keeps the agent anchor visible and admits exactly one cu
   await expect(page.getByTestId("proposal-review-workspace")).toHaveCount(0);
 });
 
-test("PROCESSING dialogue state is visibly distinct and has no reply composer", async ({
+test("PROCESSING dialogue state is visibly distinct and has no reply composer", { annotation: { type: "fixture-seed", description: "default:Research processing attention visual@start-stage" } }, async ({
   page,
   request,
   browserFixture,
@@ -11699,7 +11696,7 @@ test("PROCESSING dialogue state is visibly distinct and has no reply composer", 
   await expect(page.getByTestId("activity-composer")).toHaveCount(0);
 });
 
-test("active agent ownership keeps title and lifecycle authoring read-only while workflow interaction remains available", async ({
+test("active agent ownership keeps title and lifecycle authoring read-only while workflow interaction remains available", { annotation: { type: "fixture-seed", description: "default:Implementation plan document visual@start-stage" } }, async ({
   page,
   request,
   browserFixture,
@@ -11753,7 +11750,7 @@ test("active agent ownership keeps title and lifecycle authoring read-only while
   );
 });
 
-test("work-type variants preserve their canonical Work request information contracts in one shared shell", async ({
+test("work-type variants preserve their canonical Work request information contracts in one shared shell", { annotation: { type: "fixture-seed", description: "default:Change work type|Defect work type|Investigation work type|Audit work type|Change research contract|Defect research contract|Investigation research contract|Audit research contract|Change requirements contract|Defect requirements contract|Change solution design contract|Defect solution design contract|Change implementation plan contract|Defect implementation plan contract@" } }, async ({
   page,
   request,
   browserFixture,
@@ -11963,7 +11960,7 @@ test("work-type variants preserve their canonical Work request information contr
   );
 });
 
-test("Readiness verdict follows typed R3 outcome independently from material currentness", async ({
+test("Readiness verdict follows typed R3 outcome independently from material currentness", { annotation: { type: "fixture-seed", description: "default:Readiness returned to Research|Readiness returned to Requirements|Readiness returned to Design|Readiness returned to Plan|Readiness blocked|Readiness blocked after prior ready|Awaiting sign-off|Stale approval inspection matrix@" } }, async ({
   page,
   request,
   browserFixture,
@@ -12034,7 +12031,7 @@ test("Readiness verdict follows typed R3 outcome independently from material cur
   await expect(staleReview.getByText("Stale", { exact: true })).toBeVisible();
 });
 
-test("Readiness required input exposes the exact current question without sign-off", async ({
+test("Readiness required input exposes the exact current question without sign-off", { annotation: { type: "fixture-seed", description: "default:Readiness input required@" } }, async ({
   page,
   request,
   browserFixture,
@@ -12065,7 +12062,7 @@ test("Readiness required input exposes the exact current question without sign-o
   ).toHaveCount(0);
 });
 
-test("Readiness keeps verdict and findings primary while subordinate material changes", async ({
+test("Readiness keeps verdict and findings primary while subordinate material changes", { annotation: { type: "fixture-seed", description: "default:Readiness ready after Plan@" } }, async ({
   page,
   request,
   browserFixture,
@@ -12115,7 +12112,7 @@ test("Readiness keeps verdict and findings primary while subordinate material ch
   ).toHaveCount(0);
 });
 
-test("Approval retains the inspected package when a different prospective hash is observed", async ({
+test("Approval retains the inspected package when a different prospective hash is observed", { annotation: { type: "fixture-seed", description: "default:Awaiting sign-off@" } }, async ({
   page,
   request,
   browserFixture,
@@ -12255,7 +12252,7 @@ test("Approval retains the inspected package when a different prospective hash i
     .click();
 });
 
-test("UAT T03 rejects unavailable or contradictory pending proposal base without an Adopt request", async ({
+test("UAT T03 rejects unavailable or contradictory pending proposal base without an Adopt request", { annotation: { type: "fixture-seed", description: "default:Proposal review@" } }, async ({
   page,
   request,
   browserFixture,
@@ -12327,7 +12324,7 @@ test("UAT T03 rejects unavailable or contradictory pending proposal base without
   expect(mutations).toEqual([]);
 });
 
-test("UAT T03 proposal decisions are primary and mutation-safe", async ({
+test("UAT T03 proposal decisions are primary and mutation-safe", { annotation: { type: "fixture-seed", description: "default:Proposal review|Proposal rejection review@" } }, async ({
   page,
   request,
   browserFixture,
@@ -12462,7 +12459,7 @@ test("UAT T03 proposal decisions are primary and mutation-safe", async ({
   expect(await afterReject.text()).toBe(exactBase);
 });
 
-test("UAT T03 renders complete independent Markdown units and keeps unsafe constructs exact", async ({
+test("UAT T03 renders complete independent Markdown units and keeps unsafe constructs exact", { annotation: { type: "fixture-seed", description: "default:Structured proposal review@" } }, async ({
   page,
   request,
   browserFixture,
@@ -12542,7 +12539,7 @@ test("UAT T03 renders complete independent Markdown units and keeps unsafe const
 
 // Separate the Approval boundary from proposal disposition: both remain in
 // the full browser suite, and a later Approval failure cannot obscure T03.
-test("Approval keeps sign-off attached to selected material", async ({
+test("Approval keeps sign-off attached to selected material", { annotation: { type: "fixture-seed", description: "default:Awaiting sign-off@" } }, async ({
   page,
   request,
   browserFixture,
@@ -12695,7 +12692,7 @@ test("Approval keeps sign-off attached to selected material", async ({
   ).toHaveAttribute("aria-current", "step", { timeout: 5_000 });
 });
 
-test("historical pre-signoff inspection returns to the current owner before offering current mutations", async ({
+test("historical pre-signoff inspection returns to the current owner before offering current mutations", { annotation: { type: "fixture-seed", description: "default:Requirements ready after Research@" } }, async ({
   page,
   request,
   browserFixture,
@@ -12731,7 +12728,7 @@ test("historical pre-signoff inspection returns to the current owner before offe
   ).toBeVisible();
 });
 
-test("source editor preserves stale buffers, never overwrites newer source, and returns work visibly to R1", async ({
+test("source editor preserves stale buffers, never overwrites newer source, and returns work visibly to R1", { annotation: { type: "fixture-seed", description: "default:Canonical source editor@" } }, async ({
   page,
   request,
   browserFixture,
@@ -12863,7 +12860,7 @@ test("source editor preserves stale buffers, never overwrites newer source, and 
   ).toHaveCount(0);
 });
 
-test("dirty Markdown navigation is explicit, preserves the buffer when cancelled, restores queue focus when discarded, and PLAN/R3 editing remains correct", async ({
+test("dirty Markdown navigation is explicit, preserves the buffer when cancelled, restores queue focus when discarded, and PLAN/R3 editing remains correct", { annotation: { type: "fixture-seed", description: "default:Canonical lifecycle editor@" } }, async ({
   page,
   request,
   browserFixture,
@@ -13050,7 +13047,7 @@ test("dirty Markdown navigation is explicit, preserves the buffer when cancelled
   ).toHaveCount(0);
 });
 
-test("Requirements keeps governed content primary and routes artifact mechanics to Context", async ({
+test("Requirements keeps governed content primary and routes artifact mechanics to Context", { annotation: { type: "fixture-seed", description: "default:Requirements document visual@" } }, async ({
   page,
   request,
   browserFixture,
@@ -13102,7 +13099,7 @@ test("Requirements keeps governed content primary and routes artifact mechanics 
     .click();
 });
 
-test("invalid lifecycle Markdown stays inspection-only and exact bytes open in the Evidence workspace", async ({
+test("invalid lifecycle Markdown stays inspection-only and exact bytes open in the Evidence workspace", { annotation: { type: "fixture-seed", description: "default:Invalid lifecycle Markdown@" } }, async ({
   page,
   request,
   browserFixture,
@@ -13141,7 +13138,7 @@ test("invalid lifecycle Markdown stays inspection-only and exact bytes open in t
   expect(codeBlockBox!.height).toBeGreaterThan(exactBytesBox!.height * 0.9);
 });
 
-test("terminal investigation and audit results remain closed and linked remediation offers only CHANGE or DEFECT", async ({
+test("terminal investigation and audit results remain closed and linked remediation offers only CHANGE or DEFECT", { annotation: { type: "fixture-seed", description: "default:Completed investigation|Completed audit|Completed investigation with competing artifact@" } }, async ({
   page,
   request,
   browserFixture,
@@ -13310,7 +13307,7 @@ test("terminal investigation and audit results remain closed and linked remediat
   expect(refreshedParent.outcome).toBe("INVESTIGATION_COMPLETE");
 });
 
-test("all schema-admitted terminal investigation and audit outcomes expose the canonical linked-remediation action", async ({
+test("all schema-admitted terminal investigation and audit outcomes expose the canonical linked-remediation action", { annotation: { type: "fixture-seed", description: "default:Duplicate investigation|Already satisfied investigation|Duplicate audit|Already satisfied audit@" } }, async ({
   page,
   request,
   browserFixture,
@@ -13349,7 +13346,7 @@ test("all schema-admitted terminal investigation and audit outcomes expose the c
   }
 });
 
-test("all non-delivery terminal classifications render under Complete without invented remediation", async ({
+test("all non-delivery terminal classifications render under Complete without invented remediation", { annotation: { type: "fixture-seed", description: "default:Disproven work|Duplicate work|Already satisfied work@" } }, async ({
   page,
   request,
   browserFixture,
@@ -13369,7 +13366,7 @@ test("all non-delivery terminal classifications render under Complete without in
   }
 });
 
-test("candidate Complete surface and reached Implementation expose V0-V7, exact evidence, and never execute evidence markup", async ({
+test("candidate Complete surface and reached Implementation expose V0-V7, exact evidence, and never execute evidence markup", { annotation: { type: "fixture-seed", description: "default:Verified candidate@" } }, async ({
   page,
   request,
   browserFixture,
@@ -13565,7 +13562,7 @@ test("candidate Complete surface and reached Implementation expose V0-V7, exact 
   ).toBeFocused();
 });
 
-test("native Acceptance uses one exact current decision and historical round stays read-only", async ({
+test("native Acceptance uses one exact current decision and historical round stays read-only", { annotation: { type: "fixture-seed", description: "default:Native Acceptance review|Verified candidate@" } }, async ({
   page,
   request,
   browserFixture,
@@ -13864,7 +13861,7 @@ test("native Acceptance uses one exact current decision and historical round sta
   ).toHaveCount(0);
 });
 
-test("queue task activity observes only visible execution rows through the existing task and approval keys", async ({
+test("queue task activity observes only visible execution rows through the existing task and approval keys", { annotation: { type: "fixture-seed", description: "default:Implementation action ready|Failed implementation feedback|Change work type@" } }, async ({
   page,
   request,
   browserFixture,
@@ -13936,7 +13933,7 @@ test("queue task activity observes only visible execution rows through the exist
   expect(observationPaths).toHaveLength(settled);
 });
 
-test("selected Run technical context reports retained instruction evidence read-only", async ({
+test("selected Run technical context reports retained instruction evidence read-only", { annotation: { type: "fixture-seed", description: "default:Implementation historical selection@" } }, async ({
   page,
   request,
   browserFixture,

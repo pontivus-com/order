@@ -19,17 +19,174 @@ if (declaredCaseIdentities.size !== declaredCases.length) {
 export const isDeclaredBrowserCase = (selectedCase: string): boolean =>
   selectedCase.length > 0 && declaredCaseIdentities.has(selectedCase);
 
-// Empty cases declare their seed/control selection at the owning test.
-// The child independently reads the same exact declaration before seeding.
-const emptySelections = new Map<string, "empty" | "empty:expire-connect-token">();
-for (const match of browserDeclarations.matchAll(/^test\("([^"]+)", \{ annotation: \{ type: "fixture-seed", description: "(empty|empty:expire-connect-token)" \} \},/gm)) {
+// The declaration owns its exact selection; the child reads the same source
+// before effects. No case can fall back to an all-scenario corpus.
+const seedSchema = z.enum([
+  "Already satisfied audit",
+  "Already satisfied implementation",
+  "Already satisfied investigation",
+  "Already satisfied work",
+  "Audit research contract",
+  "Audit work type",
+  "Awaiting sign-off",
+  "Canonical lifecycle editor",
+  "Canonical long editor",
+  "Canonical source editor",
+  "Change implementation plan contract",
+  "Change requirements contract",
+  "Change research contract",
+  "Change solution design contract",
+  "Change work type",
+  "Completed audit",
+  "Completed investigation",
+  "Completed investigation with competing artifact",
+  "Defect implementation plan contract",
+  "Defect requirements contract",
+  "Defect research contract",
+  "Defect solution design contract",
+  "Defect work type",
+  "Discovered on startup",
+  "Disproven work",
+  "Duplicate audit",
+  "Duplicate investigation",
+  "Duplicate work",
+  "Failed implementation feedback",
+  "Implementation action ready",
+  "Implementation historical selection",
+  "Implementation plan document visual",
+  "Implementation plan ready after Design",
+  "Implementation plan safety visual",
+  "Invalid lifecycle Markdown",
+  "Invalid source discovery",
+  "Investigation research contract",
+  "Investigation work type",
+  "Lifecycle editing workbench",
+  "Long lifecycle editing workbench narrow",
+  "Long lifecycle editing workbench wide",
+  "Long source editing workbench narrow",
+  "Long source editing workbench wide",
+  "Native Acceptance accepted successor",
+  "Native Acceptance blocked correction",
+  "Native Acceptance material drift",
+  "Native Acceptance missing proof",
+  "Native Acceptance mixed candidate",
+  "Native Acceptance pending observation",
+  "Native Acceptance queued correction",
+  "Native Acceptance retest history",
+  "Native Acceptance review",
+  "Native Acceptance running correction",
+  "Native Acceptance source drift",
+  "Native Acceptance test copy",
+  "Proposal adoption in progress",
+  "Proposal rejection review",
+  "Proposal review",
+  "Readiness blocked",
+  "Readiness blocked after prior ready",
+  "Readiness input required",
+  "Readiness ready after Plan",
+  "Readiness returned to Design",
+  "Readiness returned to Plan",
+  "Readiness returned to Requirements",
+  "Readiness returned to Research",
+  "Readiness review document visual",
+  "Requirements document visual",
+  "Requirements ready after Research",
+  "Research open continuation",
+  "Research processing attention visual",
+  "Research provider quota failure",
+  "Solution design document visual",
+  "Solution design ready after Requirements",
+  "Source editing workbench",
+  "Stale approval inspection matrix",
+  "Stale approval recovery",
+  "Structured proposal review",
+  "Verified candidate",
+  "Work request start success",
+  "Workflow failure feedback",
+  "Workflow input required",
+  "Workflow resume action",
+  "Workflow retry action"
+]);
+const controlSchema = z.enum(["expire-connect-token", "start-stage", "submit-input", "tick", "acceptance-proof-fault"]);
+export type BrowserFixtureSeed = z.infer<typeof seedSchema>;
+export type BrowserFixtureControl = z.infer<typeof controlSchema>;
+const phaseSchema = z.enum(["default", "phase1-full", "IA34", "IA29", "IA30", "IA31", "IA32", "IA38", "IA38-full", "IA33"]);
+type FixturePhase = z.infer<typeof phaseSchema>;
+type FixtureSelection = Readonly<{
+  description: string;
+  seeds: ReadonlySet<BrowserFixtureSeed>;
+  controls: ReadonlySet<BrowserFixtureControl>;
+}>;
+const capturePhases = ["IA34", "IA29", "IA30", "IA31", "IA32", "IA38", "IA33"] as const;
+
+export const renderedFixturePhaseSelected = (
+  phase: string, signedPhase: string | null, diagnostic: boolean, diagnosticPhase: string | null,
+): boolean => signedPhase !== null
+  ? signedPhase === phase || (signedPhase === "IA39" && phase === "IA38")
+  : !diagnostic || diagnosticPhase === phase;
+
+const parseSelection = (description: string) => {
+  const phases = new Map<FixturePhase, Readonly<{ seeds: BrowserFixtureSeed[]; controls: BrowserFixtureControl[] }>>();
+  for (const segment of description.split(";")) {
+    const match = /^([^:]+):([^@]*)@([^@]*)$/.exec(segment);
+    if (match === null) throw new TypeError("Invalid browser fixture selection: " + description);
+    const phase = phaseSchema.parse(match[1]);
+    const seeds = match[2] === "" ? [] : match[2]!.split("|").map(value => seedSchema.parse(value));
+    const controls = match[3] === "" ? [] : match[3]!.split("|").map(value => controlSchema.parse(value));
+    if (phases.has(phase) || new Set(seeds).size !== seeds.length || new Set(controls).size !== controls.length)
+      throw new TypeError("Duplicate browser fixture selection: " + description);
+    phases.set(phase, { seeds, controls });
+  }
+  if (phases.has("default")) {
+    if ([...phases.keys()].some(phase => phase !== "default" && phase !== "phase1-full"))
+      throw new TypeError("Mixed ordinary and capture fixture selection");
+  } else if (phases.size !== capturePhases.length + 1 ||
+      !capturePhases.every(phase => phases.has(phase)) || !phases.has("IA38-full")) {
+    throw new TypeError("Incomplete rendered fixture phase selection");
+  }
+  return phases;
+};
+
+const declaredSelections = new Map<string, string>();
+for (const match of browserDeclarations.matchAll(/^(?:test|\(renderedAcceptanceDir[^;]*? \? test\.skip : test\))\(\s*"([^"]+)", \{ annotation: \{ type: "fixture-seed", description: "([^"]+)" \} \},/gm)) {
   const title = match[1]!;
-  const selection = z.enum(["empty", "empty:expire-connect-token"]).parse(match[2]);
-  if (!isDeclaredBrowserCase(title) || emptySelections.has(title))
-    throw new TypeError("Invalid empty browser fixture declaration: " + title);
-  emptySelections.set(title, selection);
+  const description = match[2]!;
+  if (!isDeclaredBrowserCase(title) || declaredSelections.has(title))
+    throw new TypeError("Invalid browser fixture declaration: " + title);
+  parseSelection(description);
+  declaredSelections.set(title, description);
 }
-export const emptyBrowserFixtureSelection = (title: string) => emptySelections.get(title);
+if (declaredSelections.size !== declaredCaseIdentities.size)
+  throw new TypeError("Every browser case requires one explicit fixture selection");
+
+export const browserFixtureSelection = (title: string): FixtureSelection => {
+  const description = declaredSelections.get(title);
+  if (description === undefined) throw new TypeError("Missing browser fixture selection: " + title);
+  const phases = parseSelection(description);
+  const diagnostic = process.env.PONTIVUS_ORDER_RENDERED_EVIDENCE_KIND === "diagnostic_current_state";
+  const signed = process.env.PONTIVUS_ORDER_SIGNED_RENDERED_PHASE ?? null;
+  const diagnosticPhase = process.env.PONTIVUS_ORDER_DIAGNOSTIC_PHASE ?? null;
+  const active: FixturePhase[] = phases.has("default")
+    ? ["default", ...(!diagnostic && phases.has("phase1-full") ? ["phase1-full" as const] : [])]
+    : [...capturePhases.filter(phase => renderedFixturePhaseSelected(phase, signed, diagnostic, diagnosticPhase)),
+      ...(!diagnostic && renderedFixturePhaseSelected("IA38", signed, diagnostic, diagnosticPhase) ? ["IA38-full" as const] : [])];
+  if (active.length === 0) throw new TypeError("No selected browser fixture phase: " + title);
+  const seeds = new Set<BrowserFixtureSeed>();
+  const controls = new Set<BrowserFixtureControl>();
+  for (const phase of active) {
+    const selected = phases.get(phase);
+    if (selected === undefined) throw new TypeError("Missing selected fixture phase: " + phase);
+    selected.seeds.forEach(seed => seeds.add(seed));
+    selected.controls.forEach(control => controls.add(control));
+  }
+  if (controls.has("expire-connect-token") && (seeds.size !== 0 || controls.size !== 1))
+    throw new TypeError("Expiry control requires its own empty fixture");
+  if (seeds.size === 0 && controls.size !== 0 && !controls.has("expire-connect-token"))
+    throw new TypeError("Fixture controls require selected owners");
+  if (seeds.has("Native Acceptance retest history") && !seeds.has("Native Acceptance review"))
+    throw new TypeError("Native retest history requires its exact linked parent");
+  return { description, seeds, controls };
+};
 
 export type BrowserFixture = Readonly<{
   baseURL: string;
@@ -199,11 +356,9 @@ export const test = base.extend<{ browserFixture: BrowserFixture }>({
                 selectedCase,
         );
       }
-      const declaredSelection = emptyBrowserFixtureSelection(selectedCase);
+      const declaredSelection = browserFixtureSelection(selectedCase);
       const annotations = testInfo.annotations.filter(annotation => annotation.type === "fixture-seed");
-      if (declaredSelection !== undefined
-        ? annotations.length !== 1 || annotations[0]?.description !== declaredSelection
-        : annotations.length !== 0)
+      if (annotations.length !== 1 || annotations[0]?.description !== declaredSelection.description)
         throw new TypeError("Browser fixture annotation disagrees with exact declaration: " + selectedCase);
       const options = invocationOptions();
       const addresses = await reservePorts(options);

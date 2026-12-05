@@ -75,7 +75,6 @@ import {
   newRunId,
   newWorkItemId,
   nowIsoDateTime,
-  sha256,
   sha256Text,
   statePaths,
   claimStateRootCustody,
@@ -97,7 +96,7 @@ import {
   updateWorkItemLifecycle,
   withTransaction,
 } from "../src/shell/sqlite.ts";
-import { emptyBrowserFixtureSelection, isDeclaredBrowserCase } from "./browser-fixture.ts";
+import { browserFixtureSelection, isDeclaredBrowserCase, type BrowserFixtureSeed, type BrowserFixtureControl } from "./browser-fixture.ts";
 
 const selectedCase = process.env.PONTIVUS_ORDER_E2E_CASE;
 if (selectedCase === undefined || !isDeclaredBrowserCase(selectedCase)) {
@@ -109,7 +108,10 @@ if (selectedCase === undefined || !isDeclaredBrowserCase(selectedCase)) {
   );
 }
 
-const emptySelection = emptyBrowserFixtureSelection(selectedCase);
+const selection = browserFixtureSelection(selectedCase);
+const hasSeed = (seed: BrowserFixtureSeed): boolean => selection.seeds.has(seed);
+const hasControl = (control: BrowserFixtureControl): boolean => selection.controls.has(control);
+const hasAnySeed = (...seeds: BrowserFixtureSeed[]): boolean => seeds.some(hasSeed);
 
 const requiredEnvironment = (name: string): string => {
   const value = process.env[name];
@@ -655,75 +657,107 @@ writeFileSync(
   join(repositoryRoot, "docs", "authority-p6.md"),
   "# Browser fixture canonical contracts authority\n",
 );
-if (emptySelection === undefined) {
-  writeFileSync(join(repositoryRoot, "docs", "r1.md"), researchText);
-  writeFileSync(join(repositoryRoot, "docs", "change-r1.md"), changeResearchText);
-  writeFileSync(join(repositoryRoot, "docs", "defect-r1.md"), defectResearchText);
-  writeFileSync(
-    join(repositoryRoot, "docs", "investigation-r1.md"),
-    investigationResearchText,
-  );
-  writeFileSync(join(repositoryRoot, "docs", "audit-r1.md"), auditResearchText);
-  writeFileSync(join(repositoryRoot, "docs", "r2.md"), requirementsText);
-  writeFileSync(
-    join(repositoryRoot, "docs", "change-r2.md"),
-    changeRequirementsContractText,
-  );
-  writeFileSync(
-    join(repositoryRoot, "docs", "defect-r2.md"),
-    defectRequirementsContractText,
-  );
-  writeFileSync(
-    join(repositoryRoot, "docs", "change-design.md"),
-    changeDesignContractText,
-  );
-  writeFileSync(
-    join(repositoryRoot, "docs", "defect-design.md"),
-    defectDesignContractText,
-  );
-  writeFileSync(
-    join(repositoryRoot, "docs", "change-plan.md"),
-    changePlanContractText,
-  );
-  writeFileSync(
-    join(repositoryRoot, "docs", "defect-plan.md"),
-    defectPlanContractText,
-  );
-  writeFileSync(join(repositoryRoot, "docs", "design.md"), designText);
-  writeFileSync(join(repositoryRoot, "docs", "plan.md"), planText);
-  const nativeAcceptancePlanText = planText.replace(
-    '"acceptanceRefs":[]',
-    '"acceptanceRefs":["GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"]',
-  );
-  writeFileSync(
-    join(repositoryRoot, "docs", "native-acceptance-plan.md"),
-    nativeAcceptancePlanText,
-  );
-  writeFileSync(
-    join(repositoryRoot, "docs", "native-acceptance-stale-plan.md"),
-    nativeAcceptancePlanText,
-  );
-  const nativeMixedPlanText = nativeAcceptancePlanText.replace(
-    '"concernIds":[]}]}',
-    '"concernIds":[]},{"id":"T2","objective":"Verify existing behavior needs no change","dependsOn":[],"scope":["src/b.ts"],"exclusions":[],"acceptanceRefs":[],"changeSurface":["src/b.ts"],"gateIds":[],"authorityRefs":[],"concernIds":[]}]}',
-  );
-  writeFileSync(
-    join(repositoryRoot, "docs", "native-acceptance-mixed-plan.md"),
-    nativeMixedPlanText,
-  );
-  writeFileSync(
-    join(repositoryRoot, "docs", "historical-selection-plan.md"),
-    historicalSelectionPlanText,
-  );
-  writeFileSync(join(repositoryRoot, "docs", "stale-approval-plan.md"), planText);
-  writeFileSync(join(repositoryRoot, "docs", "long-wide-plan.md"), planText);
-  writeFileSync(join(repositoryRoot, "docs", "long-narrow-plan.md"), planText);
-  writeFileSync(join(repositoryRoot, "docs", "r3.md"), r3Text);
-  writeFileSync(
-    join(repositoryRoot, "docs", "invalid-lifecycle.md"),
-    "invalid lifecycle\r\nbytes\r\n",
-  );
-}
+// Source material is owned by the selected seed's actual artifact dependencies.
+const documentDependencies: Partial<Record<BrowserFixtureSeed, readonly string[]>> = {
+  "Awaiting sign-off": ["r1.md","r2.md","design.md","plan.md","r3.md"],
+  "Source editing workbench": ["r1.md","r2.md","design.md","plan.md","r3.md"],
+  "Lifecycle editing workbench": ["r1.md","r2.md","design.md","plan.md","r3.md"],
+  "Long source editing workbench wide": ["r1.md","r2.md","design.md","plan.md","r3.md"],
+  "Long source editing workbench narrow": ["r1.md","r2.md","design.md","plan.md","r3.md"],
+  "Stale approval recovery": ["r1.md","r2.md","design.md","stale-approval-plan.md","r3.md"],
+  "Stale approval inspection matrix": ["r1.md","r2.md","design.md","stale-approval-plan.md","r3.md"],
+  "Long lifecycle editing workbench wide": ["r1.md","r2.md","design.md","long-wide-plan.md","r3.md"],
+  "Long lifecycle editing workbench narrow": ["r1.md","r2.md","design.md","long-narrow-plan.md","r3.md"],
+  "Native Acceptance review": ["r1.md","r2.md","design.md","native-acceptance-plan.md","r3.md"],
+  "Native Acceptance source drift": ["r1.md","r2.md","design.md","native-acceptance-plan.md","r3.md"],
+  "Native Acceptance material drift": ["r1.md","r2.md","design.md","native-acceptance-stale-plan.md","r3.md"],
+  "Native Acceptance missing proof": ["r1.md","r2.md","design.md","native-acceptance-plan.md","r3.md"],
+  "Native Acceptance queued correction": ["r1.md","r2.md","design.md","native-acceptance-plan.md","r3.md"],
+  "Native Acceptance running correction": ["r1.md","r2.md","design.md","native-acceptance-plan.md","r3.md"],
+  "Native Acceptance blocked correction": ["r1.md","r2.md","design.md","native-acceptance-plan.md","r3.md"],
+  "Native Acceptance retest history": ["r1.md","r2.md","design.md","native-acceptance-plan.md","r3.md"],
+  "Native Acceptance accepted successor": ["r1.md","r2.md","design.md","native-acceptance-plan.md","r3.md"],
+  "Native Acceptance mixed candidate": ["r1.md","r2.md","design.md","native-acceptance-mixed-plan.md","r3.md"],
+  "Native Acceptance test copy": ["r1.md","r2.md","design.md","native-acceptance-plan.md","r3.md"],
+  "Native Acceptance pending observation": ["r1.md","r2.md","design.md","native-acceptance-plan.md","r3.md"],
+  "Proposal review": ["plan.md","r3.md"],
+  "Proposal adoption in progress": ["plan.md","r3.md"],
+  "Implementation action ready": ["plan.md","r3.md"],
+  "Already satisfied implementation": ["plan.md","r3.md"],
+  "Failed implementation feedback": ["plan.md","r3.md"],
+  "Implementation historical selection": ["historical-selection-plan.md","r3.md"],
+  "Verified candidate": ["r2.md","design.md","plan.md","r3.md"],
+  "Research open continuation": ["r1.md"],
+  "Workflow failure feedback": ["plan.md"],
+  "Readiness returned to Research": ["r3.md"],
+  "Readiness returned to Requirements": ["r3.md"],
+  "Readiness returned to Design": ["r3.md"],
+  "Readiness returned to Plan": ["r3.md"],
+  "Readiness blocked": ["r3.md"],
+  "Readiness blocked after prior ready": ["r3.md"],
+  "Requirements ready after Research": ["r1.md"],
+  "Solution design ready after Requirements": ["r1.md","r2.md"],
+  "Implementation plan ready after Design": ["r1.md","r2.md","design.md"],
+  "Readiness ready after Plan": ["r1.md","r2.md","design.md","plan.md"],
+  "Readiness input required": ["r1.md","r2.md","design.md","plan.md"],
+  "Requirements document visual": ["r1.md","r2.md"],
+  "Solution design document visual": ["r1.md","r2.md","design.md"],
+  "Implementation plan document visual": ["r1.md","r2.md","design.md","plan.md"],
+  "Implementation plan safety visual": ["r1.md","r2.md","design.md","plan.md"],
+  "Readiness review document visual": ["r1.md","r2.md","design.md","plan.md","r3.md"],
+  "Change research contract": ["change-r1.md"],
+  "Defect research contract": ["defect-r1.md"],
+  "Investigation research contract": ["investigation-r1.md"],
+  "Audit research contract": ["audit-r1.md"],
+  "Change requirements contract": ["change-r2.md"],
+  "Defect requirements contract": ["defect-r2.md"],
+  "Change solution design contract": ["change-design.md"],
+  "Defect solution design contract": ["defect-design.md"],
+  "Change implementation plan contract": ["change-plan.md"],
+  "Defect implementation plan contract": ["defect-plan.md"],
+  "Invalid lifecycle Markdown": ["invalid-lifecycle.md"],
+  "Completed investigation with competing artifact": ["r1.md"],
+  "Disproven work": ["r1.md"],
+  "Duplicate work": ["r1.md"],
+  "Already satisfied work": ["r1.md"],
+};
+const requiredDocuments = new Set<string>();
+for (const seed of selection.seeds)
+  for (const path of documentDependencies[seed] ?? []) requiredDocuments.add(path);
+const writeSelectedDocument = (name: string, bytes: string) => {
+  if (requiredDocuments.has(name)) writeFileSync(join(repositoryRoot, "docs", name), bytes);
+};
+writeSelectedDocument("r1.md", researchText);
+writeSelectedDocument("change-r1.md", changeResearchText);
+writeSelectedDocument("defect-r1.md", defectResearchText);
+writeSelectedDocument("investigation-r1.md", investigationResearchText);
+writeSelectedDocument("audit-r1.md", auditResearchText);
+writeSelectedDocument("r2.md", requirementsText);
+writeSelectedDocument("change-r2.md", changeRequirementsContractText);
+writeSelectedDocument("defect-r2.md", defectRequirementsContractText);
+writeSelectedDocument("change-design.md", changeDesignContractText);
+writeSelectedDocument("defect-design.md", defectDesignContractText);
+writeSelectedDocument("change-plan.md", changePlanContractText);
+writeSelectedDocument("defect-plan.md", defectPlanContractText);
+writeSelectedDocument("design.md", designText);
+writeSelectedDocument("plan.md", planText);
+const nativeAcceptancePlanText = planText.replace(
+  '"acceptanceRefs":[]',
+  '"acceptanceRefs":["GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"]',
+);
+writeSelectedDocument("native-acceptance-plan.md", nativeAcceptancePlanText);
+writeSelectedDocument("native-acceptance-stale-plan.md", nativeAcceptancePlanText);
+const nativeMixedPlanText = nativeAcceptancePlanText.replace(
+  '"concernIds":[]}]}',
+  '"concernIds":[]},{"id":"T2","objective":"Verify existing behavior needs no change","dependsOn":[],"scope":["src/b.ts"],"exclusions":[],"acceptanceRefs":[],"changeSurface":["src/b.ts"],"gateIds":[],"authorityRefs":[],"concernIds":[]}]}',
+);
+writeSelectedDocument("native-acceptance-mixed-plan.md", nativeMixedPlanText);
+writeSelectedDocument("historical-selection-plan.md", historicalSelectionPlanText);
+writeSelectedDocument("stale-approval-plan.md", planText);
+writeSelectedDocument("long-wide-plan.md", planText);
+writeSelectedDocument("long-narrow-plan.md", planText);
+writeSelectedDocument("r3.md", r3Text);
+writeSelectedDocument("invalid-lifecycle.md", "invalid lifecycle\r\nbytes\r\n");
 writeFileSync(join(repositoryRoot, "src", "a.ts"), "export const a = 1;\n");
 
 const git = (...args: readonly string[]): string => {
@@ -813,8 +847,8 @@ const startSelectedFixture = async (expireControl = false): Promise<never> => {
   return new Promise<never>(() => undefined);
 };
 
-if (emptySelection !== undefined)
-  await startSelectedFixture(emptySelection === "empty:expire-connect-token");
+if (selection.seeds.size === 0)
+  await startSelectedFixture(hasControl("expire-connect-token"));
 
 const seedRuntime = createCoordinatorRuntime(
   database,
@@ -824,23 +858,11 @@ const seedRuntime = createCoordinatorRuntime(
 );
 const stamp = nowIsoDateTime();
 const encoder = new TextEncoder();
-const requirementsSha = sha256(
-  new Uint8Array(readFileSync(join(repositoryRoot, "docs", "r2.md"))),
-);
-const designSha = sha256(
-  new Uint8Array(readFileSync(join(repositoryRoot, "docs", "design.md"))),
-);
-const planSha = sha256(
-  new Uint8Array(readFileSync(join(repositoryRoot, "docs", "plan.md"))),
-);
-const historicalSelectionPlanSha = sha256(
-  new Uint8Array(
-    readFileSync(join(repositoryRoot, "docs", "historical-selection-plan.md")),
-  ),
-);
-const r3Sha = sha256(
-  new Uint8Array(readFileSync(join(repositoryRoot, "docs", "r3.md"))),
-);
+const requirementsSha = sha256Text(requirementsText);
+const designSha = sha256Text(designText);
+const planSha = sha256Text(planText);
+const historicalSelectionPlanSha = sha256Text(historicalSelectionPlanText);
+const r3Sha = sha256Text(r3Text);
 
 const workItem = (
   title: string,
@@ -905,7 +927,7 @@ const workItem = (
   });
 };
 
-if (selectedCase === "U2-P10 provider failure detail") {
+if (hasSeed("Research provider quota failure")) {
   const item = workItem("Research provider quota failure", "R1", "ACTIVE", null);
   storeWorkItem(database, item);
   git("add", workItemsRoot);
@@ -1026,28 +1048,17 @@ const seedConformance = async (
 
 // The editor cases require only their selected WorkItems and committed
 // lifecycle documents, not native QA, proposals or candidate history.
-const selectedEditorCase = selectedCase;
-if (
-  selectedEditorCase ===
-    "long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths" ||
-  selectedEditorCase ===
-    "dirty Markdown navigation is explicit, preserves the buffer when cancelled, restores queue focus when discarded, and PLAN/R3 editing remains correct" ||
-  selectedEditorCase ===
-    "source editor preserves stale buffers, never overwrites newer source, and returns work visibly to R1"
-) {
-  const titles =
-    selectedEditorCase ===
-    "long Source and lifecycle Markdown keep the final line editable, savable, and persistent at wide and narrow widths"
-      ? [
-          "Long source editing workbench wide",
-          "Long lifecycle editing workbench wide",
-          "Long source editing workbench narrow",
-          "Long lifecycle editing workbench narrow",
-        ]
-      : selectedEditorCase ===
-          "source editor preserves stale buffers, never overwrites newer source, and returns work visibly to R1"
-        ? ["Source editing workbench"]
-        : ["Lifecycle editing workbench"];
+if (hasAnySeed("Canonical long editor", "Canonical source editor", "Canonical lifecycle editor")) {
+  const titles = hasSeed("Canonical long editor")
+    ? [
+        "Long source editing workbench wide",
+        "Long lifecycle editing workbench wide",
+        "Long source editing workbench narrow",
+        "Long lifecycle editing workbench narrow",
+      ]
+    : hasSeed("Canonical source editor")
+      ? ["Source editing workbench"]
+      : ["Lifecycle editing workbench"];
   const selectedItems = titles.map((title) =>
     workItem(title, "AWAITING_SIGNOFF", "ACTIVE", null),
   );
@@ -1147,67 +1158,24 @@ const storePlanArtifacts = (
   return { plan, r3 };
 };
 
-const workTypeItems = [
-  workItem("Change work type", "IDEA", "ACTIVE", null, "change-v1"),
-  workItem("Defect work type", "IDEA", "ACTIVE", null, "defect-v1"),
-  workItem(
-    "Investigation work type",
+for (const [title, schemaId] of [
+  ["Change work type", "change-v1"],
+  ["Defect work type", "defect-v1"],
+  ["Investigation work type", "investigation-v1"],
+  ["Audit work type", "audit-v1"],
+] as const) {
+  if (hasSeed(title)) storeWorkItem(database, workItem(title, "IDEA", "ACTIVE", null, schemaId));
+}
+
+if (hasSeed("Work request start success")) {
+  const startResearchItem = workItem(
+    "Work request start success",
     "IDEA",
     "ACTIVE",
     null,
-    "investigation-v1",
-  ),
-  workItem("Audit work type", "IDEA", "ACTIVE", null, "audit-v1"),
-] as const;
-for (const item of workTypeItems) storeWorkItem(database, item);
-
-const startResearchItem = workItem(
-  "Work request start success",
-  "IDEA",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, startResearchItem);
-
-const proposalItem = workItem("Proposal review", "PLAN", "ACTIVE", null);
-storeWorkItem(database, proposalItem);
-const proposalArtifacts = storePlanArtifacts(proposalItem.id);
-const historicalProposalRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: proposalItem.id,
-  executionTaskId: null,
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  role: "STAGE",
-  triggerEventId: null,
-  status: "COMPLETED",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("historical-proposal-context"),
-  providerSessionId: null,
-  terminalClassification: null,
-  startedAt: stamp,
-  endedAt: stamp,
-});
-storeRun(database, historicalProposalRun);
-
-const proposalRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: proposalItem.id,
-  executionTaskId: null,
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  role: "STAGE",
-  triggerEventId: null,
-  status: "RUNNING",
-  attempt: 2,
-  baselineCommit,
-  contextHash: sha256Text("proposal-context"),
-  providerSessionId: null,
-  terminalClassification: null,
-  startedAt: stamp,
-  endedAt: null,
-});
+  );
+  storeWorkItem(database, startResearchItem);
+}
 
 const persistEvent = (
   runId: RunId,
@@ -1225,140 +1193,194 @@ const persistEvent = (
   return value;
 };
 
-persistEvent(historicalProposalRun.id, 1, {
-  tag: "STAGE_STARTED",
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  contextHash: historicalProposalRun.contextHash,
-});
-const historicalProposal = persistEvent(historicalProposalRun.id, 2, {
-  tag: "ARTIFACT_PROPOSAL_CREATED",
-  targetPath: "docs/plan.md",
-  baseSha256: planSha,
-  role: "PLAN",
-  authorityLayer: "P7",
-  unifiedDiff:
-    "--- a/docs/plan.md\n+++ b/docs/plan.md\n@@ -1 +1 @@\n-# Browser certification plan\n+# Browser certification plan adopted\n",
-  rationale: "Exercise the completed proposal lifecycle.",
-});
-persistEvent(historicalProposalRun.id, 3, {
-  tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
-  proposalEventId: historicalProposal.id,
-});
-persistEvent(historicalProposalRun.id, 4, {
-  tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
-  proposalEventId: historicalProposal.id,
-  disposition: "ADOPTED",
-  adoptedArtifactRefId: proposalArtifacts.plan.id,
-});
-
-const proposalPath = `${workItemsRoot}/${proposalItem.id}/implementation-plan.md`;
 let proposalEventId: string | null = null;
-const structuredProposalItem = workItem(
-  "Structured proposal review",
-  "PLAN",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, structuredProposalItem);
-const structuredProposalRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: structuredProposalItem.id,
-  executionTaskId: null,
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  role: "STAGE",
-  triggerEventId: null,
-  status: "RUNNING",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("proposal-structured-context"),
-  providerSessionId: null,
-  terminalClassification: null,
-  startedAt: stamp,
-  endedAt: null,
-});
-const rejectionItem = workItem(
-  "Proposal rejection review",
-  "PLAN",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, rejectionItem);
-const rejectionRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: rejectionItem.id,
-  executionTaskId: null,
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  role: "STAGE",
-  triggerEventId: null,
-  status: "RUNNING",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("proposal-rejection-context"),
-  providerSessionId: null,
-  terminalClassification: null,
-  startedAt: stamp,
-  endedAt: null,
-});
-const adoptionPendingItem = workItem(
-  "Proposal adoption in progress",
-  "PLAN",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, adoptionPendingItem);
-storePlanArtifacts(adoptionPendingItem.id);
-const adoptionPendingRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: adoptionPendingItem.id,
-  executionTaskId: null,
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  role: "STAGE",
-  triggerEventId: null,
-  status: "WAITING_FOR_INPUT",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("proposal-adoption-pending-context"),
-  providerSessionId: null,
-  terminalClassification: null,
-  startedAt: stamp,
-  endedAt: null,
-});
+const proposalSeed = hasSeed("Proposal review") ? (() => {
+  const proposalItem = workItem("Proposal review", "PLAN", "ACTIVE", null);
+  storeWorkItem(database, proposalItem);
+  const proposalArtifacts = storePlanArtifacts(proposalItem.id);
+  const historicalProposalRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: proposalItem.id,
+    executionTaskId: null,
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "COMPLETED",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("historical-proposal-context"),
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: stamp,
+  });
+  storeRun(database, historicalProposalRun);
 
-const retryItem = workItem("Workflow retry action", "PLAN", "ACTIVE", null);
-storeWorkItem(database, retryItem);
-const retryRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: retryItem.id,
-  executionTaskId: null,
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  role: "STAGE",
-  triggerEventId: null,
-  status: "FAILED",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("retry-action-context"),
-  providerSessionId: null,
-  terminalClassification: "PROVIDER_FAILURE",
-  startedAt: stamp,
-  endedAt: stamp,
-});
-storeRun(database, retryRun);
-persistEvent(retryRun.id, 1, {
-  tag: "STAGE_STARTED",
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  contextHash: retryRun.contextHash,
-});
-persistEvent(retryRun.id, 2, {
-  tag: "PROVIDER_FAILED",
-  detail: "Synthetic provider failure for browser retry certification.",
-  evidence: [],
-});
+  const proposalRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: proposalItem.id,
+    executionTaskId: null,
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "RUNNING",
+    attempt: 2,
+    baselineCommit,
+    contextHash: sha256Text("proposal-context"),
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: null,
+  });
+
+  persistEvent(historicalProposalRun.id, 1, {
+    tag: "STAGE_STARTED",
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    contextHash: historicalProposalRun.contextHash,
+  });
+  const historicalProposal = persistEvent(historicalProposalRun.id, 2, {
+    tag: "ARTIFACT_PROPOSAL_CREATED",
+    targetPath: "docs/plan.md",
+    baseSha256: planSha,
+    role: "PLAN",
+    authorityLayer: "P7",
+    unifiedDiff:
+      "--- a/docs/plan.md\n+++ b/docs/plan.md\n@@ -1 +1 @@\n-# Browser certification plan\n+# Browser certification plan adopted\n",
+    rationale: "Exercise the completed proposal lifecycle.",
+  });
+  persistEvent(historicalProposalRun.id, 3, {
+    tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+    proposalEventId: historicalProposal.id,
+  });
+  persistEvent(historicalProposalRun.id, 4, {
+    tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+    proposalEventId: historicalProposal.id,
+    disposition: "ADOPTED",
+    adoptedArtifactRefId: proposalArtifacts.plan.id,
+  });
+
+  const proposalPath = `${workItemsRoot}/${proposalItem.id}/implementation-plan.md`;
+  return { proposalRun, proposalPath };
+})() : undefined;
+const structuredSeed = hasSeed("Structured proposal review") ? (() => {
+  const structuredProposalItem = workItem(
+    "Structured proposal review",
+    "PLAN",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, structuredProposalItem);
+  const structuredProposalRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: structuredProposalItem.id,
+    executionTaskId: null,
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "RUNNING",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("proposal-structured-context"),
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: null,
+  });
+  return { structuredProposalItem, structuredProposalRun };
+})() : undefined;
+const rejectionSeed = hasSeed("Proposal rejection review") ? (() => {
+  const rejectionItem = workItem(
+    "Proposal rejection review",
+    "PLAN",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, rejectionItem);
+  const rejectionRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: rejectionItem.id,
+    executionTaskId: null,
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "RUNNING",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("proposal-rejection-context"),
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: null,
+  });
+  return { rejectionItem, rejectionRun };
+})() : undefined;
+const adoptionSeed = hasSeed("Proposal adoption in progress") ? (() => {
+  const adoptionPendingItem = workItem(
+    "Proposal adoption in progress",
+    "PLAN",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, adoptionPendingItem);
+  storePlanArtifacts(adoptionPendingItem.id);
+  const adoptionPendingRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: adoptionPendingItem.id,
+    executionTaskId: null,
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "WAITING_FOR_INPUT",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("proposal-adoption-pending-context"),
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: null,
+  });
+  return { adoptionPendingItem, adoptionPendingRun };
+})() : undefined;
+
+if (hasSeed("Workflow retry action")) {
+  const retryItem = workItem("Workflow retry action", "PLAN", "ACTIVE", null);
+  storeWorkItem(database, retryItem);
+  const retryRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: retryItem.id,
+    executionTaskId: null,
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "FAILED",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("retry-action-context"),
+    providerSessionId: null,
+    terminalClassification: "PROVIDER_FAILURE",
+    startedAt: stamp,
+    endedAt: stamp,
+  });
+  storeRun(database, retryRun);
+  persistEvent(retryRun.id, 1, {
+    tag: "STAGE_STARTED",
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    contextHash: retryRun.contextHash,
+  });
+  persistEvent(retryRun.id, 2, {
+    tag: "PROVIDER_FAILED",
+    detail: "Synthetic provider failure for browser retry certification.",
+    evidence: [],
+  });
+}
 
 for (const [title, schemaId, path] of [
   ["Change research contract", "change-v1", "docs/change-r1.md"],
@@ -1370,6 +1392,7 @@ for (const [title, schemaId, path] of [
   ],
   ["Audit research contract", "audit-v1", "docs/audit-r1.md"],
 ] as const) {
+  if (!hasSeed(title)) continue;
   const item = workItem(title, "R1", "ACTIVE", null, schemaId);
   storeWorkItem(database, item);
   await currentFileArtifact(seedRuntime, item, path, "R1", "P1");
@@ -1379,6 +1402,7 @@ for (const [title, schemaId, path] of [
   ["Change requirements contract", "change-v1", "docs/change-r2.md"],
   ["Defect requirements contract", "defect-v1", "docs/defect-r2.md"],
 ] as const) {
+  if (!hasSeed(title)) continue;
   const item = workItem(title, "R2", "ACTIVE", null, schemaId);
   storeWorkItem(database, item);
   await currentFileArtifact(seedRuntime, item, path, "R2", "P3");
@@ -1388,6 +1412,7 @@ for (const [title, schemaId, path] of [
   ["Change solution design contract", "change-v1", "docs/change-design.md"],
   ["Defect solution design contract", "defect-v1", "docs/defect-design.md"],
 ] as const) {
+  if (!hasSeed(title)) continue;
   const item = workItem(title, "DESIGN", "ACTIVE", null, schemaId);
   storeWorkItem(database, item);
   await currentFileArtifact(seedRuntime, item, path, "DESIGN", "P6");
@@ -1397,6 +1422,7 @@ for (const [title, schemaId, path] of [
   ["Change implementation plan contract", "change-v1", "docs/change-plan.md"],
   ["Defect implementation plan contract", "defect-v1", "docs/defect-plan.md"],
 ] as const) {
+  if (!hasSeed(title)) continue;
   const item = workItem(title, "PLAN", "ACTIVE", null, schemaId);
   storeWorkItem(database, item);
   await currentFileArtifact(seedRuntime, item, path, "PLAN", "P7");
@@ -1708,374 +1734,391 @@ const seedBlockedReadinessItem = async (
   });
 };
 
-await seedReadinessOutcomeItem(
+if (hasSeed("Readiness returned to Research")) await seedReadinessOutcomeItem(
   "Readiness returned to Research",
   "R1",
   "RETURN_TO_RESEARCH",
 );
-await seedReadinessOutcomeItem(
+if (hasSeed("Readiness returned to Requirements")) await seedReadinessOutcomeItem(
   "Readiness returned to Requirements",
   "R2",
   "RETURN_TO_REQUIREMENTS",
 );
-await seedReadinessOutcomeItem(
+if (hasSeed("Readiness returned to Design")) await seedReadinessOutcomeItem(
   "Readiness returned to Design",
   "DESIGN",
   "RETURN_TO_DESIGN",
 );
-await seedReadinessOutcomeItem(
+if (hasSeed("Readiness returned to Plan")) await seedReadinessOutcomeItem(
   "Readiness returned to Plan",
   "PLAN",
   "RETURN_TO_PLAN",
 );
-await seedBlockedReadinessItem();
-await seedBlockedReadinessItem("Readiness blocked after prior ready", true);
+if (hasSeed("Readiness blocked")) await seedBlockedReadinessItem();
+if (hasSeed("Readiness blocked after prior ready")) await seedBlockedReadinessItem("Readiness blocked after prior ready", true);
 
-await seedProgressionReadyItem("Requirements ready after Research", "R2");
-await seedProgressionReadyItem(
+if (hasSeed("Requirements ready after Research")) await seedProgressionReadyItem("Requirements ready after Research", "R2");
+if (hasSeed("Solution design ready after Requirements")) await seedProgressionReadyItem(
   "Solution design ready after Requirements",
   "DESIGN",
 );
-await seedProgressionReadyItem(
+if (hasSeed("Implementation plan ready after Design")) await seedProgressionReadyItem(
   "Implementation plan ready after Design",
   "PLAN",
 );
-await seedProgressionReadyItem("Readiness ready after Plan", "R3");
-await seedCurrentStageDocumentItem("Requirements document visual", "R2");
-await seedCurrentStageDocumentItem("Solution design document visual", "DESIGN");
-await seedCurrentStageDocumentItem(
+if (hasSeed("Readiness ready after Plan")) await seedProgressionReadyItem("Readiness ready after Plan", "R3");
+if (hasSeed("Requirements document visual")) await seedCurrentStageDocumentItem("Requirements document visual", "R2");
+if (hasSeed("Solution design document visual")) await seedCurrentStageDocumentItem("Solution design document visual", "DESIGN");
+if (hasSeed("Implementation plan document visual")) await seedCurrentStageDocumentItem(
   "Implementation plan document visual",
   "PLAN",
 );
-await seedCurrentStageDocumentItem("Implementation plan safety visual", "PLAN");
-await seedCurrentStageDocumentItem("Readiness review document visual", "R3");
+if (hasSeed("Implementation plan safety visual")) await seedCurrentStageDocumentItem("Implementation plan safety visual", "PLAN");
+if (hasSeed("Readiness review document visual")) await seedCurrentStageDocumentItem("Readiness review document visual", "R3");
 
-const readinessInputItem = await seedProgressionReadyItem(
-  "Readiness input required",
-  "R3",
-);
-const readinessInputRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: readinessInputItem.id,
-  executionTaskId: null,
-  stage: "R3",
-  mode: "INTERACTIVE",
-  role: "STAGE",
-  triggerEventId: null,
-  status: "WAITING_FOR_INPUT",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("readiness-input-required-context"),
-  providerSessionId: null,
-  terminalClassification: null,
-  startedAt: stamp,
-  endedAt: null,
-});
-storeRun(database, readinessInputRun);
-persistEvent(readinessInputRun.id, 1, {
-  tag: "STAGE_STARTED",
-  stage: "R3",
-  mode: "INTERACTIVE",
-  contextHash: readinessInputRun.contextHash,
-});
-persistEvent(readinessInputRun.id, 2, {
-  tag: "HUMAN_INPUT_REQUESTED",
-  category: "INFORMATION",
-  question: "Which readiness finding should be resolved before approval?",
-});
-
-const feedbackItem = workItem(
-  "Workflow failure feedback",
-  "PLAN",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, feedbackItem);
-const feedbackPlan = await currentFileArtifact(
-  seedRuntime,
-  feedbackItem,
-  "docs/plan.md",
-  "PLAN",
-  "P7",
-);
-const feedbackPriorPlan = ArtifactRefSchema.parse({
-  id: newArtifactRefId(),
-  workItemId: feedbackItem.id,
-  repositoryPath: "docs/plan.md",
-  role: "PLAN",
-  authorityLayer: "P7",
-  sha256: sha256Text("prior feedback plan"),
-  gitCommit: baselineCommit,
-});
-storeArtifact(database, feedbackPriorPlan);
-
-const feedbackRun = (
-  attempt: number,
-  status: "CANCELLED" | "FAILED" | "BLOCKED",
-  terminalClassification:
-    | "COORDINATOR_INTERRUPTED"
-    | "ENVIRONMENT_BLOCKED"
-    | "PROVIDER_FAILURE"
-    | "TEST_FAILURE",
-) => {
-  const run = RunSchema.parse({
+if (hasSeed("Readiness input required")) {
+  const readinessInputItem = await seedProgressionReadyItem(
+    "Readiness input required",
+    "R3",
+  );
+  const readinessInputRun = RunSchema.parse({
     id: newRunId(),
+    workItemId: readinessInputItem.id,
+    executionTaskId: null,
+    stage: "R3",
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "WAITING_FOR_INPUT",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("readiness-input-required-context"),
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: null,
+  });
+  storeRun(database, readinessInputRun);
+  persistEvent(readinessInputRun.id, 1, {
+    tag: "STAGE_STARTED",
+    stage: "R3",
+    mode: "INTERACTIVE",
+    contextHash: readinessInputRun.contextHash,
+  });
+  persistEvent(readinessInputRun.id, 2, {
+    tag: "HUMAN_INPUT_REQUESTED",
+    category: "INFORMATION",
+    question: "Which readiness finding should be resolved before approval?",
+  });
+}
+
+if (hasSeed("Workflow failure feedback")) {
+  const feedbackItem = workItem(
+    "Workflow failure feedback",
+    "PLAN",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, feedbackItem);
+  const feedbackPlan = await currentFileArtifact(
+    seedRuntime,
+    feedbackItem,
+    "docs/plan.md",
+    "PLAN",
+    "P7",
+  );
+  const feedbackPriorPlan = ArtifactRefSchema.parse({
+    id: newArtifactRefId(),
     workItemId: feedbackItem.id,
+    repositoryPath: "docs/plan.md",
+    role: "PLAN",
+    authorityLayer: "P7",
+    sha256: sha256Text("prior feedback plan"),
+    gitCommit: baselineCommit,
+  });
+  storeArtifact(database, feedbackPriorPlan);
+
+  const feedbackRun = (
+    attempt: number,
+    status: "CANCELLED" | "FAILED" | "BLOCKED",
+    terminalClassification:
+      | "COORDINATOR_INTERRUPTED"
+      | "ENVIRONMENT_BLOCKED"
+      | "PROVIDER_FAILURE"
+      | "TEST_FAILURE",
+  ) => {
+    const run = RunSchema.parse({
+      id: newRunId(),
+      workItemId: feedbackItem.id,
+      executionTaskId: null,
+      stage: "PLAN",
+      mode: "INTERACTIVE",
+      role: "STAGE",
+      triggerEventId: null,
+      status,
+      attempt,
+      baselineCommit,
+      contextHash: sha256Text("feedback-context-" + attempt),
+      providerSessionId: null,
+      terminalClassification,
+      startedAt: stamp,
+      endedAt: stamp,
+    });
+    storeRun(database, run);
+    return run;
+  };
+
+  const cancelledFeedbackRun = feedbackRun(
+    1,
+    "CANCELLED",
+    "COORDINATOR_INTERRUPTED",
+  );
+  persistEvent(cancelledFeedbackRun.id, 1, {
+    tag: "OBSERVATION_RECORDED",
+    title: "Attempt cancelled",
+    detail: "The operator cancelled the superseded attempt.",
+    evidence: [],
+  });
+
+  const setupFeedbackRun = feedbackRun(2, "FAILED", "ENVIRONMENT_BLOCKED");
+  const setupDiagnostics = {
+    relativePath: "provider-diagnostics.json",
+    sha256: writeRunEvidenceBytes(
+      stateRoot,
+      setupFeedbackRun.id,
+      "provider-diagnostics.json",
+      encoder.encode('{"failure":"agent setup"}\n'),
+    ),
+    mediaType: "application/json",
+  };
+  persistEvent(setupFeedbackRun.id, 1, {
+    tag: "PROVIDER_DIAGNOSTICS_RECORDED",
+    evidence: [setupDiagnostics],
+  });
+  persistEvent(setupFeedbackRun.id, 2, {
+    tag: "PRODUCTIVE_INVOCATION_FAILED",
+    classification: "ENVIRONMENT_BLOCKED",
+    detail: "The productive workspace could not be admitted.",
+    evidence: [setupDiagnostics],
+  });
+
+  const providerFeedbackRun = feedbackRun(3, "FAILED", "PROVIDER_FAILURE");
+  persistEvent(providerFeedbackRun.id, 1, {
+    tag: "PROVIDER_FAILED",
+    detail: "The configured provider failed during execution.",
+    evidence: [],
+  });
+  persistEvent(providerFeedbackRun.id, 2, {
+    tag: "AUTHORITY_CHANGED",
+    priorArtifactRefId: feedbackPriorPlan.id,
+    newArtifactRefId: feedbackPlan.id,
+  });
+  persistEvent(providerFeedbackRun.id, 3, {
+    tag: "REPOSITORY_DRIFTED",
+    expectedCommit: baselineCommit,
+    actualCommit: "b".repeat(40),
+  });
+
+  const blockedFeedbackRun = feedbackRun(4, "BLOCKED", "TEST_FAILURE");
+  persistEvent(blockedFeedbackRun.id, 1, {
+    tag: "STAGE_BLOCKED",
+    reason: "The current plan cannot proceed.",
+    owningStage: "PLAN",
+  });
+  persistEvent(blockedFeedbackRun.id, 2, {
+    tag: "CONFORMANCE_FAILED",
+    stage: "PLAN",
+    defectiveLayer: "P7",
+    summary: "The current plan failed conformance.",
+    evidence: [],
+  });
+
+  const latestFeedbackRun = feedbackRun(
+    5,
+    "CANCELLED",
+    "COORDINATOR_INTERRUPTED",
+  );
+  persistEvent(latestFeedbackRun.id, 1, {
+    tag: "OBSERVATION_RECORDED",
+    title: "Latest attempt cancelled",
+    detail:
+      "The latest attempt is terminal and does not demand current recovery.",
+    evidence: [],
+  });
+}
+
+if (hasSeed("Workflow resume action")) {
+  const resumeItem = workItem("Workflow resume action", "PLAN", "BLOCKED", null);
+  storeWorkItem(database, resumeItem);
+  const resumeRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: resumeItem.id,
     executionTaskId: null,
     stage: "PLAN",
     mode: "INTERACTIVE",
     role: "STAGE",
     triggerEventId: null,
-    status,
-    attempt,
+    status: "BLOCKED",
+    attempt: 1,
     baselineCommit,
-    contextHash: sha256Text("feedback-context-" + attempt),
+    contextHash: sha256Text("resume-action-context"),
     providerSessionId: null,
-    terminalClassification,
+    terminalClassification: "TEST_FAILURE",
     startedAt: stamp,
     endedAt: stamp,
   });
-  storeRun(database, run);
-  return run;
-};
+  storeRun(database, resumeRun);
+  persistEvent(resumeRun.id, 1, {
+    tag: "STAGE_STARTED",
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    contextHash: resumeRun.contextHash,
+  });
+  persistEvent(resumeRun.id, 2, {
+    tag: "STAGE_BLOCKED",
+    reason: "Synthetic blocker for browser Resume certification.",
+    owningStage: "PLAN",
+  });
+}
 
-const cancelledFeedbackRun = feedbackRun(
-  1,
-  "CANCELLED",
-  "COORDINATOR_INTERRUPTED",
-);
-persistEvent(cancelledFeedbackRun.id, 1, {
-  tag: "OBSERVATION_RECORDED",
-  title: "Attempt cancelled",
-  detail: "The operator cancelled the superseded attempt.",
-  evidence: [],
-});
+if (hasSeed("Research processing attention visual")) {
+  const processingAttentionItem = workItem(
+    "Research processing attention visual",
+    "IDEA",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, processingAttentionItem);
+}
 
-const setupFeedbackRun = feedbackRun(2, "FAILED", "ENVIRONMENT_BLOCKED");
-const setupDiagnostics = {
-  relativePath: "provider-diagnostics.json",
-  sha256: writeRunEvidenceBytes(
-    stateRoot,
-    setupFeedbackRun.id,
-    "provider-diagnostics.json",
-    encoder.encode('{"failure":"agent setup"}\n'),
-  ),
-  mediaType: "application/json",
-};
-persistEvent(setupFeedbackRun.id, 1, {
-  tag: "PROVIDER_DIAGNOSTICS_RECORDED",
-  evidence: [setupDiagnostics],
-});
-persistEvent(setupFeedbackRun.id, 2, {
-  tag: "PRODUCTIVE_INVOCATION_FAILED",
-  classification: "ENVIRONMENT_BLOCKED",
-  detail: "The productive workspace could not be admitted.",
-  evidence: [setupDiagnostics],
-});
 
-const providerFeedbackRun = feedbackRun(3, "FAILED", "PROVIDER_FAILURE");
-persistEvent(providerFeedbackRun.id, 1, {
-  tag: "PROVIDER_FAILED",
-  detail: "The configured provider failed during execution.",
-  evidence: [],
-});
-persistEvent(providerFeedbackRun.id, 2, {
-  tag: "AUTHORITY_CHANGED",
-  priorArtifactRefId: feedbackPriorPlan.id,
-  newArtifactRefId: feedbackPlan.id,
-});
-persistEvent(providerFeedbackRun.id, 3, {
-  tag: "REPOSITORY_DRIFTED",
-  expectedCommit: baselineCommit,
-  actualCommit: "b".repeat(40),
-});
+const continuationSeed = hasSeed("Research open continuation") ? await (async () => {
+  const openContinuationItem = workItem(
+    "Research open continuation",
+    "R1",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, openContinuationItem);
+  await currentFileArtifact(
+    seedRuntime,
+    openContinuationItem,
+    "docs/r1.md",
+    "R1",
+    "P1",
+  );
+  const openContinuationRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: openContinuationItem.id,
+    executionTaskId: null,
+    stage: "R1",
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "RUNNING",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("open-continuation-context"),
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: null,
+  });
+  return { openContinuationRun };
+})() : undefined;
+if (hasSeed("Workflow input required")) {
+  const waitingInputItem = workItem(
+    "Workflow input required",
+    "PLAN",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, waitingInputItem);
+  const waitingInputRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: waitingInputItem.id,
+    executionTaskId: null,
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "WAITING_FOR_INPUT",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("waiting-input-context"),
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: null,
+  });
+  storeRun(database, waitingInputRun);
+  persistEvent(waitingInputRun.id, 1, {
+    tag: "STAGE_STARTED",
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    contextHash: waitingInputRun.contextHash,
+  });
+  persistEvent(waitingInputRun.id, 2, {
+    tag: "HUMAN_INPUT_REQUESTED",
+    category: "INFORMATION",
+    question: "Which constraint should the plan prioritize?",
+  });
+}
 
-const blockedFeedbackRun = feedbackRun(4, "BLOCKED", "TEST_FAILURE");
-persistEvent(blockedFeedbackRun.id, 1, {
-  tag: "STAGE_BLOCKED",
-  reason: "The current plan cannot proceed.",
-  owningStage: "PLAN",
-});
-persistEvent(blockedFeedbackRun.id, 2, {
-  tag: "CONFORMANCE_FAILED",
-  stage: "PLAN",
-  defectiveLayer: "P7",
-  summary: "The current plan failed conformance.",
-  evidence: [],
-});
+if (hasSeed("Awaiting sign-off")) {
+  const signoffItem = workItem(
+    "Awaiting sign-off",
+    "AWAITING_SIGNOFF",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, signoffItem);
+  const signoffOutputs = await seedLifecycle(signoffItem);
+}
 
-const latestFeedbackRun = feedbackRun(
-  5,
-  "CANCELLED",
-  "COORDINATOR_INTERRUPTED",
-);
-persistEvent(latestFeedbackRun.id, 1, {
-  tag: "OBSERVATION_RECORDED",
-  title: "Latest attempt cancelled",
-  detail:
-    "The latest attempt is terminal and does not demand current recovery.",
-  evidence: [],
-});
+if (hasSeed("Stale approval recovery")) {
+  const staleApprovalItem = workItem(
+    "Stale approval recovery",
+    "AWAITING_SIGNOFF",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, staleApprovalItem);
+  await seedLifecycle(staleApprovalItem, "docs/stale-approval-plan.md");
+}
 
-const resumeItem = workItem("Workflow resume action", "PLAN", "BLOCKED", null);
-storeWorkItem(database, resumeItem);
-const resumeRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: resumeItem.id,
-  executionTaskId: null,
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  role: "STAGE",
-  triggerEventId: null,
-  status: "BLOCKED",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("resume-action-context"),
-  providerSessionId: null,
-  terminalClassification: "TEST_FAILURE",
-  startedAt: stamp,
-  endedAt: stamp,
-});
-storeRun(database, resumeRun);
-persistEvent(resumeRun.id, 1, {
-  tag: "STAGE_STARTED",
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  contextHash: resumeRun.contextHash,
-});
-persistEvent(resumeRun.id, 2, {
-  tag: "STAGE_BLOCKED",
-  reason: "Synthetic blocker for browser Resume certification.",
-  owningStage: "PLAN",
-});
+if (hasSeed("Stale approval inspection matrix")) {
+  const staleInspectionItem = workItem(
+    "Stale approval inspection matrix",
+    "AWAITING_SIGNOFF",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, staleInspectionItem);
+  await seedLifecycle(staleInspectionItem, "docs/stale-approval-plan.md");
+}
 
-const processingAttentionItem = workItem(
-  "Research processing attention visual",
-  "IDEA",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, processingAttentionItem);
-const processingDialogueItem = workItem(
-  "Research processing dialogue visual",
-  "IDEA",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, processingDialogueItem);
+if (hasSeed("Source editing workbench")) {
+  const sourceEditorItem = workItem(
+    "Source editing workbench",
+    "AWAITING_SIGNOFF",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, sourceEditorItem);
+  await seedLifecycle(sourceEditorItem);
+}
 
-const openContinuationItem = workItem(
-  "Research open continuation",
-  "R1",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, openContinuationItem);
-await currentFileArtifact(
-  seedRuntime,
-  openContinuationItem,
-  "docs/r1.md",
-  "R1",
-  "P1",
-);
-const openContinuationRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: openContinuationItem.id,
-  executionTaskId: null,
-  stage: "R1",
-  mode: "INTERACTIVE",
-  role: "STAGE",
-  triggerEventId: null,
-  status: "RUNNING",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("open-continuation-context"),
-  providerSessionId: null,
-  terminalClassification: null,
-  startedAt: stamp,
-  endedAt: null,
-});
-const waitingInputItem = workItem(
-  "Workflow input required",
-  "PLAN",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, waitingInputItem);
-const waitingInputRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: waitingInputItem.id,
-  executionTaskId: null,
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  role: "STAGE",
-  triggerEventId: null,
-  status: "WAITING_FOR_INPUT",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("waiting-input-context"),
-  providerSessionId: null,
-  terminalClassification: null,
-  startedAt: stamp,
-  endedAt: null,
-});
-storeRun(database, waitingInputRun);
-persistEvent(waitingInputRun.id, 1, {
-  tag: "STAGE_STARTED",
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  contextHash: waitingInputRun.contextHash,
-});
-persistEvent(waitingInputRun.id, 2, {
-  tag: "HUMAN_INPUT_REQUESTED",
-  category: "INFORMATION",
-  question: "Which constraint should the plan prioritize?",
-});
-
-const signoffItem = workItem(
-  "Awaiting sign-off",
-  "AWAITING_SIGNOFF",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, signoffItem);
-const signoffOutputs = await seedLifecycle(signoffItem);
-
-const staleApprovalItem = workItem(
-  "Stale approval recovery",
-  "AWAITING_SIGNOFF",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, staleApprovalItem);
-await seedLifecycle(staleApprovalItem, "docs/stale-approval-plan.md");
-
-const staleInspectionItem = workItem(
-  "Stale approval inspection matrix",
-  "AWAITING_SIGNOFF",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, staleInspectionItem);
-await seedLifecycle(staleInspectionItem, "docs/stale-approval-plan.md");
-
-const sourceEditorItem = workItem(
-  "Source editing workbench",
-  "AWAITING_SIGNOFF",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, sourceEditorItem);
-await seedLifecycle(sourceEditorItem);
-
-const lifecycleEditorItem = workItem(
-  "Lifecycle editing workbench",
-  "AWAITING_SIGNOFF",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, lifecycleEditorItem);
-await seedLifecycle(lifecycleEditorItem);
+if (hasSeed("Lifecycle editing workbench")) {
+  const lifecycleEditorItem = workItem(
+    "Lifecycle editing workbench",
+    "AWAITING_SIGNOFF",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, lifecycleEditorItem);
+  await seedLifecycle(lifecycleEditorItem);
+}
 
 for (const [title, planPath] of [
   ["Long source editing workbench wide", "docs/plan.md"],
@@ -2083,19 +2126,23 @@ for (const [title, planPath] of [
   ["Long lifecycle editing workbench wide", "docs/long-wide-plan.md"],
   ["Long lifecycle editing workbench narrow", "docs/long-narrow-plan.md"],
 ] as const) {
+  if (!hasSeed(title)) continue;
   const item = workItem(title, "AWAITING_SIGNOFF", "ACTIVE", null);
   storeWorkItem(database, item);
   await seedLifecycle(item, planPath);
 }
 
-const nativeAcceptanceItem = workItem(
-  "Native Acceptance review",
-  "AWAITING_SIGNOFF",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, nativeAcceptanceItem);
-await seedLifecycle(nativeAcceptanceItem, "docs/native-acceptance-plan.md");
+const nativeAcceptanceItem = hasSeed("Native Acceptance review") ? await (async () => {
+  const item = workItem(
+    "Native Acceptance review",
+    "AWAITING_SIGNOFF",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, item);
+  await seedLifecycle(item, "docs/native-acceptance-plan.md");
+  return item;
+})() : undefined;
 
 // Additional exact signed fixtures are needed only by the rendered Acceptance
 // matrix. Each fault affects a separate real WorkItem/Approval or evidence owner.
@@ -2121,46 +2168,42 @@ const nativeFaultItems: {
   fault: NativeFault;
   item: ReturnType<typeof workItem>;
 }[] = [];
-const nativeRendered =
-  process.env.PONTIVUS_ORDER_RENDERED_ACCEPTANCE_DIR !== undefined &&
-  (process.env.PONTIVUS_ORDER_SIGNED_RENDERED_PHASE === undefined ||
-    ["IA38", "IA39"].includes(
-      process.env.PONTIVUS_ORDER_SIGNED_RENDERED_PHASE,
-    ));
-if (nativeRendered) {
-  for (const [fault, title, planPath] of nativeFaultSpecs) {
-    const item = workItem(title, "AWAITING_SIGNOFF", "ACTIVE", null);
-    storeWorkItem(database, item);
-    await seedLifecycle(item, planPath);
-    nativeFaultItems.push({ fault, item });
-  }
+for (const [fault, title, planPath] of nativeFaultSpecs) {
+  if (!hasSeed(title)) continue;
+  const item = workItem(title, "AWAITING_SIGNOFF", "ACTIVE", null);
+  storeWorkItem(database, item);
+  await seedLifecycle(item, planPath);
+  nativeFaultItems.push({ fault, item });
 }
 const nativeHistoryItems = new Map<string, ReturnType<typeof workItem>>();
-if (nativeRendered) {
-  for (const [kind, title] of [
-    ["queued", "Native Acceptance queued correction"],
-    ["running", "Native Acceptance running correction"],
-    ["blocked", "Native Acceptance blocked correction"],
-    ["retest", "Native Acceptance retest history"],
-    ["accepted", "Native Acceptance accepted successor"],
-    ["mixed", "Native Acceptance mixed candidate"],
-    ["copy", "Native Acceptance test copy"],
-    ["loading", "Native Acceptance pending observation"],
-  ] as const) {
-    const item = workItem(title, "AWAITING_SIGNOFF", "ACTIVE", null);
-    storeWorkItem(database, item);
-    await seedLifecycle(
-      item,
-      kind === "mixed"
-        ? "docs/native-acceptance-mixed-plan.md"
-        : "docs/native-acceptance-plan.md",
-    );
-    nativeHistoryItems.set(kind, item);
+for (const [kind, title] of [
+  ["queued", "Native Acceptance queued correction"],
+  ["running", "Native Acceptance running correction"],
+  ["blocked", "Native Acceptance blocked correction"],
+  ["retest", "Native Acceptance retest history"],
+  ["accepted", "Native Acceptance accepted successor"],
+  ["mixed", "Native Acceptance mixed candidate"],
+  ["copy", "Native Acceptance test copy"],
+  ["loading", "Native Acceptance pending observation"],
+] as const) {
+  if (!hasSeed(title)) continue;
+  const item = workItem(title, "AWAITING_SIGNOFF", "ACTIVE", null);
+  storeWorkItem(database, item);
+  await seedLifecycle(
+    item,
+    kind === "mixed"
+      ? "docs/native-acceptance-mixed-plan.md"
+      : "docs/native-acceptance-plan.md",
+  );
+  nativeHistoryItems.set(kind, item);
+}
+if (git("status", "--porcelain", "--", workItemsRoot) !== "") {
+  git("add", "--", workItemsRoot);
+  if (git("diff", "--cached", "--name-only") !== "") {
+    git("commit", "-q", "-m", "browser WorkItem sources");
+    baselineCommit = await resolveHeadCommit(repositoryRoot);
   }
 }
-git("add", "--", workItemsRoot);
-git("commit", "-q", "-m", "browser WorkItem sources");
-baselineCommit = await resolveHeadCommit(repositoryRoot);
 
 const seedNativeCandidate = async (item: ReturnType<typeof workItem>) => {
   const nativePackage = await signoffPackageForWorkItem(seedRuntime, item.id);
@@ -2329,7 +2372,7 @@ const seedNativeCandidate = async (item: ReturnType<typeof workItem>) => {
     noOpMember,
   };
 };
-await seedNativeCandidate(nativeAcceptanceItem);
+if (nativeAcceptanceItem !== undefined) await seedNativeCandidate(nativeAcceptanceItem);
 const nativeFaultFixtures = new Map<
   WorkItemId,
   Awaited<ReturnType<typeof seedNativeCandidate>> & { fault: NativeFault }
@@ -2403,7 +2446,7 @@ for (const [kind, item] of nativeHistoryItems) {
         outcome,
         rationale: "The fixture operator recorded the required disposition.",
         followupWorkItemId:
-          outcome === "WITHDRAWN" ? nativeAcceptanceItem.id : null,
+          outcome === "WITHDRAWN" ? nativeAcceptanceItem!.id : null,
         withdrawalAttestation:
           outcome === "WITHDRAWN" ? "NOT_A_KNOWN_UNMET_OBLIGATION" : null,
       },
@@ -2611,66 +2654,74 @@ for (const [kind, item] of nativeHistoryItems) {
     );
 }
 
-writeFileSync(
-  join(repositoryRoot, "docs", "stale-approval-plan.md"),
-  "# Browser certification plan\n\nstale after conformance\n",
-);
+if (hasAnySeed("Stale approval recovery", "Stale approval inspection matrix")) {
+  writeFileSync(
+    join(repositoryRoot, "docs", "stale-approval-plan.md"),
+    "# Browser certification plan\n\nstale after conformance\n",
+  );
+}
 
-const invalidLifecycleItem = workItem(
-  "Invalid lifecycle Markdown",
-  "R1",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, invalidLifecycleItem);
-const invalidLifecycleArtifact = await currentFileArtifact(
-  seedRuntime,
-  invalidLifecycleItem,
-  "docs/invalid-lifecycle.md",
-  "R1",
-  "P1",
-);
-const invalidLifecycleContext = await resolveStageContext(
-  seedRuntime,
-  invalidLifecycleItem,
-  "R1",
-);
-const invalidLifecycleRun = insertRun(
-  seedRuntime,
-  RunSchema.parse({
-    id: newRunId(),
-    workItemId: invalidLifecycleItem.id,
-    executionTaskId: null,
+if (hasSeed("Invalid lifecycle Markdown")) {
+  const invalidLifecycleItem = workItem(
+    "Invalid lifecycle Markdown",
+    "R1",
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, invalidLifecycleItem);
+  const invalidLifecycleArtifact = await currentFileArtifact(
+    seedRuntime,
+    invalidLifecycleItem,
+    "docs/invalid-lifecycle.md",
+    "R1",
+    "P1",
+  );
+  const invalidLifecycleContext = await resolveStageContext(
+    seedRuntime,
+    invalidLifecycleItem,
+    "R1",
+  );
+  const invalidLifecycleRun = insertRun(
+    seedRuntime,
+    RunSchema.parse({
+      id: newRunId(),
+      workItemId: invalidLifecycleItem.id,
+      executionTaskId: null,
+      stage: "R1",
+      mode: "INTERACTIVE",
+      role: "STAGE",
+      triggerEventId: null,
+      status: "COMPLETED",
+      attempt: nextAttempt(seedRuntime, invalidLifecycleItem.id, "R1", null),
+      baselineCommit,
+      contextHash: invalidLifecycleContext.contextHash,
+      providerSessionId: null,
+      terminalClassification: null,
+      startedAt: stamp,
+      endedAt: stamp,
+    }),
+  );
+  appendRunEvent(seedRuntime, invalidLifecycleRun.id, {
+    tag: "CONFORMANCE_PASSED",
     stage: "R1",
-    mode: "INTERACTIVE",
-    role: "STAGE",
-    triggerEventId: null,
-    status: "COMPLETED",
-    attempt: nextAttempt(seedRuntime, invalidLifecycleItem.id, "R1", null),
-    baselineCommit,
+    outputArtifactRefIds: [invalidLifecycleArtifact.id],
     contextHash: invalidLifecycleContext.contextHash,
-    providerSessionId: null,
-    terminalClassification: null,
-    startedAt: stamp,
-    endedAt: stamp,
-  }),
-);
-appendRunEvent(seedRuntime, invalidLifecycleRun.id, {
-  tag: "CONFORMANCE_PASSED",
-  stage: "R1",
-  outputArtifactRefIds: [invalidLifecycleArtifact.id],
-  contextHash: invalidLifecycleContext.contextHash,
-  evidence: [],
-});
+    evidence: [],
+  });
+}
 
-writeFileSync(
-  join(repositoryRoot, "docs", "investigation-result.md"),
-  "# Investigation result\n\nEvidence-backed conclusion.\n",
-);
-writeFileSync(
-  join(repositoryRoot, "docs", "audit-result.md"),
-  "# Audit result\n\nEvidence-backed audit verdict.\n",
-);
+if (hasAnySeed("Completed investigation", "Completed investigation with competing artifact", "Duplicate investigation", "Already satisfied investigation")) {
+  writeFileSync(
+    join(repositoryRoot, "docs", "investigation-result.md"),
+    "# Investigation result\n\nEvidence-backed conclusion.\n",
+  );
+}
+if (hasAnySeed("Completed audit", "Duplicate audit", "Already satisfied audit")) {
+  writeFileSync(
+    join(repositoryRoot, "docs", "audit-result.md"),
+    "# Audit result\n\nEvidence-backed audit verdict.\n",
+  );
+}
 
 const seedTerminalResult = async (
   item: ReturnType<typeof workItem>,
@@ -2719,53 +2770,60 @@ const seedTerminalResult = async (
   });
 };
 
-const investigationItem = workItem(
-  "Completed investigation",
-  "COMPLETE",
-  "COMPLETE",
-  "INVESTIGATION_COMPLETE",
-  "investigation-v1",
-);
-await seedTerminalResult(
-  investigationItem,
-  "docs/investigation-result.md",
-  "INVESTIGATION_COMPLETE",
-);
+if (hasSeed("Completed investigation")) {
+  const investigationItem = workItem(
+    "Completed investigation",
+    "COMPLETE",
+    "COMPLETE",
+    "INVESTIGATION_COMPLETE",
+    "investigation-v1",
+  );
+  await seedTerminalResult(
+    investigationItem,
+    "docs/investigation-result.md",
+    "INVESTIGATION_COMPLETE",
+  );
+}
 // Persist a competing same-role snapshot for a dedicated Result-only fixture.
-const competingTerminalItem = workItem(
-  "Completed investigation with competing artifact",
-  "COMPLETE",
-  "COMPLETE",
-  "INVESTIGATION_COMPLETE",
-  "investigation-v1",
-);
-await seedTerminalResult(
-  competingTerminalItem,
-  "docs/investigation-result.md",
-  "INVESTIGATION_COMPLETE",
-);
-await currentFileArtifact(
-  seedRuntime,
-  competingTerminalItem,
-  "docs/r1.md",
-  "R1",
-  "P1",
-);
+if (hasSeed("Completed investigation with competing artifact")) {
+  const competingTerminalItem = workItem(
+    "Completed investigation with competing artifact",
+    "COMPLETE",
+    "COMPLETE",
+    "INVESTIGATION_COMPLETE",
+    "investigation-v1",
+  );
+  await seedTerminalResult(
+    competingTerminalItem,
+    "docs/investigation-result.md",
+    "INVESTIGATION_COMPLETE",
+  );
+  await currentFileArtifact(
+    seedRuntime,
+    competingTerminalItem,
+    "docs/r1.md",
+    "R1",
+    "P1",
+  );
+}
 
-const auditItem = workItem(
-  "Completed audit",
-  "COMPLETE",
-  "COMPLETE",
-  "AUDIT_COMPLETE",
-  "audit-v1",
-);
-await seedTerminalResult(auditItem, "docs/audit-result.md", "AUDIT_COMPLETE");
+if (hasSeed("Completed audit")) {
+  const auditItem = workItem(
+    "Completed audit",
+    "COMPLETE",
+    "COMPLETE",
+    "AUDIT_COMPLETE",
+    "audit-v1",
+  );
+  await seedTerminalResult(auditItem, "docs/audit-result.md", "AUDIT_COMPLETE");
+}
 
 for (const [title, outcome] of [
   ["Disproven work", "DISPROVEN"],
   ["Duplicate work", "DUPLICATE"],
   ["Already satisfied work", "ALREADY_SATISFIED"],
 ] as const) {
+  if (!hasSeed(title)) continue;
   await seedTerminalResult(
     workItem(title, "COMPLETE", "COMPLETE", outcome),
     "docs/r1.md",
@@ -2794,6 +2852,7 @@ for (const [title, schema, outcome, path] of [
     "docs/audit-result.md",
   ],
 ] as const) {
+  if (!hasSeed(title)) continue;
   await seedTerminalResult(
     workItem(title, "COMPLETE", "COMPLETE", outcome, schema),
     path,
@@ -2865,418 +2924,432 @@ const seedExecutionFeedback = (
   return { item, task: executionTask };
 };
 
-const implementationReady = seedExecutionFeedback(
-  "Implementation action ready",
-  {
-    stage: "EXECUTION",
-    status: "ACTIVE",
-    outcome: null,
-  },
-  "TODO",
-);
+if (hasSeed("Implementation action ready")) {
+  const implementationReady = seedExecutionFeedback(
+    "Implementation action ready",
+    {
+      stage: "EXECUTION",
+      status: "ACTIVE",
+      outcome: null,
+    },
+    "TODO",
+  );
+}
 
-const historicalSelectionItem = workItem(
-  "Implementation historical selection",
-  "EXECUTION",
-  "ACTIVE",
-  null,
-);
-storeWorkItem(database, historicalSelectionItem);
-const historicalSelectionArtifacts = storePlanArtifacts(
-  historicalSelectionItem.id,
-  "docs/historical-selection-plan.md",
-  historicalSelectionPlanSha,
-);
-const historicalSelectionApproval = ApprovalSchema.parse({
-  id: newApprovalId(),
-  workItemId: historicalSelectionItem.id,
-  baselineCommit,
-  packageHash: sha256Text(
-    canonicalApprovalPackageJson({
-      workItemId: historicalSelectionItem.id,
-      baselineCommit,
-      sourceSha256: historicalSelectionItem.sourceSha256,
-      plan: historicalSelectionArtifacts.plan,
-      r3: historicalSelectionArtifacts.r3,
-      materialArtifacts: [],
-    }),
-  ),
-  planArtifactRefId: historicalSelectionArtifacts.plan.id,
-  r3ArtifactRefId: historicalSelectionArtifacts.r3.id,
-  sourceSha256: historicalSelectionItem.sourceSha256,
-  approvedBy: "browser-certification",
-  approvedAt: stamp,
-});
-storeApproval(database, historicalSelectionApproval);
-const historicalSelectionCompletedTask = ExecutionTaskSchema.parse({
-  id: newExecutionTaskId(),
-  approvalId: historicalSelectionApproval.id,
-  planTaskId: "T1",
-  objective: "Completed prerequisite",
-  dependsOn: [],
-  scope: ["src/a.ts"],
-  exclusions: [],
-  acceptanceRefs: [],
-  changeSurface: ["src/a.ts"],
-  gateIds: ["test"],
-  authorityRefs: [],
-  concernIds: [],
-  state: "ALREADY_SATISFIED",
-});
-storeExecutionTask(database, historicalSelectionCompletedTask);
-const historicalSelectionCurrentTask = ExecutionTaskSchema.parse({
-  id: newExecutionTaskId(),
-  approvalId: historicalSelectionApproval.id,
-  planTaskId: "T2",
-  objective: "Current implementation task",
-  dependsOn: [historicalSelectionCompletedTask.id],
-  scope: ["src/b.ts"],
-  exclusions: [],
-  acceptanceRefs: [],
-  changeSurface: ["src/b.ts"],
-  gateIds: ["test"],
-  authorityRefs: [],
-  concernIds: [],
-  state: "TODO",
-});
-storeExecutionTask(database, historicalSelectionCurrentTask);
-
-const alreadySatisfied = seedExecutionFeedback(
-  "Already satisfied implementation",
-  {
-    stage: "COMPLETE",
-    status: "COMPLETE",
-    outcome: "ALREADY_SATISFIED",
-  },
-  "ALREADY_SATISFIED",
-);
-const alreadySatisfiedRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: alreadySatisfied.item.id,
-  executionTaskId: alreadySatisfied.task.id,
-  stage: "EXECUTION",
-  mode: "UNATTENDED",
-  role: "BUILDER",
-  triggerEventId: null,
-  status: "COMPLETED",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("already-satisfied-context"),
-  providerSessionId: null,
-  terminalClassification: "ALREADY_SATISFIED",
-  startedAt: stamp,
-  endedAt: stamp,
-});
-storeRun(database, alreadySatisfiedRun);
-persistEvent(alreadySatisfiedRun.id, 1, {
-  tag: "TASK_ALREADY_SATISFIED",
-  summary: "The approved task already matches the repository state.",
-});
-
-const failedExecution = seedExecutionFeedback(
-  "Failed implementation feedback",
-  {
-    stage: "EXECUTION",
-    status: "BLOCKED",
-    outcome: null,
-  },
-  "BLOCKED",
-);
-const failedBuilderRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: failedExecution.item.id,
-  executionTaskId: failedExecution.task.id,
-  stage: "EXECUTION",
-  mode: "UNATTENDED",
-  role: "BUILDER",
-  triggerEventId: null,
-  status: "COMPLETED",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("failed-builder-context"),
-  providerSessionId: null,
-  terminalClassification: null,
-  startedAt: stamp,
-  endedAt: stamp,
-});
-storeRun(database, failedBuilderRun);
-persistEvent(failedBuilderRun.id, 1, {
-  tag: "GATE_PASSED",
-  gateId: "typecheck",
-  evidence: [],
-});
-persistEvent(failedBuilderRun.id, 2, {
-  tag: "GATE_FAILED",
-  gateId: "test",
-  classification: "TEST_FAILURE",
-  evidence: [],
-});
-
-// A failed signed checkpoint is not a reviewer trigger. The builder
-// corrects within scope and records an actual candidate for independent review.
-persistEvent(failedBuilderRun.id, 3, {
-  tag: "GATE_PASSED",
-  gateId: "test",
-  evidence: [],
-});
-const failedCandidatePatch = encoder.encode(
-  "diff --git a/src/a.ts b/src/a.ts\n",
-);
-const failedCandidate = persistEvent(failedBuilderRun.id, 4, {
-  tag: "CANDIDATE_STATE_RECORDED",
-  patch: {
-    relativePath: "candidate.patch",
-    sha256: writeRunEvidenceBytes(
-      stateRoot,
-      failedBuilderRun.id,
-      "candidate.patch",
-      failedCandidatePatch,
-    ),
-    mediaType: "text/x-diff",
-  },
-  changedPaths: ["src/a.ts"],
-});
-
-const failedReviewerRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: failedExecution.item.id,
-  executionTaskId: failedExecution.task.id,
-  stage: "EXECUTION",
-  mode: "UNATTENDED",
-  role: "REVIEWER",
-  triggerEventId: failedCandidate.id,
-  status: "FAILED",
-  attempt: nextAttempt(
-    seedRuntime,
-    failedExecution.item.id,
+if (hasSeed("Implementation historical selection")) {
+  const historicalSelectionItem = workItem(
+    "Implementation historical selection",
     "EXECUTION",
-    failedExecution.task.id,
-  ),
-  baselineCommit,
-  contextHash: sha256Text("failed-reviewer-context"),
-  providerSessionId: null,
-  terminalClassification: "REVIEW_FAILURE",
-  startedAt: stamp,
-  endedAt: stamp,
-});
-storeRun(database, failedReviewerRun);
-for (const [index, stage] of (["V0", "V1", "V2", "V3"] as const).entries()) {
-  persistEvent(failedReviewerRun.id, index + 1, {
-    tag: "VALIDATION_PASSED",
-    stage,
+    "ACTIVE",
+    null,
+  );
+  storeWorkItem(database, historicalSelectionItem);
+  const historicalSelectionArtifacts = storePlanArtifacts(
+    historicalSelectionItem.id,
+    "docs/historical-selection-plan.md",
+    historicalSelectionPlanSha,
+  );
+  const historicalSelectionApproval = ApprovalSchema.parse({
+    id: newApprovalId(),
+    workItemId: historicalSelectionItem.id,
+    baselineCommit,
+    packageHash: sha256Text(
+      canonicalApprovalPackageJson({
+        workItemId: historicalSelectionItem.id,
+        baselineCommit,
+        sourceSha256: historicalSelectionItem.sourceSha256,
+        plan: historicalSelectionArtifacts.plan,
+        r3: historicalSelectionArtifacts.r3,
+        materialArtifacts: [],
+      }),
+    ),
+    planArtifactRefId: historicalSelectionArtifacts.plan.id,
+    r3ArtifactRefId: historicalSelectionArtifacts.r3.id,
+    sourceSha256: historicalSelectionItem.sourceSha256,
+    approvedBy: "browser-certification",
+    approvedAt: stamp,
+  });
+  storeApproval(database, historicalSelectionApproval);
+  const historicalSelectionCompletedTask = ExecutionTaskSchema.parse({
+    id: newExecutionTaskId(),
+    approvalId: historicalSelectionApproval.id,
+    planTaskId: "T1",
+    objective: "Completed prerequisite",
+    dependsOn: [],
+    scope: ["src/a.ts"],
+    exclusions: [],
+    acceptanceRefs: [],
+    changeSurface: ["src/a.ts"],
+    gateIds: ["test"],
+    authorityRefs: [],
+    concernIds: [],
+    state: "ALREADY_SATISFIED",
+  });
+  storeExecutionTask(database, historicalSelectionCompletedTask);
+  const historicalSelectionCurrentTask = ExecutionTaskSchema.parse({
+    id: newExecutionTaskId(),
+    approvalId: historicalSelectionApproval.id,
+    planTaskId: "T2",
+    objective: "Current implementation task",
+    dependsOn: [historicalSelectionCompletedTask.id],
+    scope: ["src/b.ts"],
+    exclusions: [],
+    acceptanceRefs: [],
+    changeSurface: ["src/b.ts"],
+    gateIds: ["test"],
+    authorityRefs: [],
+    concernIds: [],
+    state: "TODO",
+  });
+  storeExecutionTask(database, historicalSelectionCurrentTask);
+}
+
+if (hasSeed("Already satisfied implementation")) {
+  const alreadySatisfied = seedExecutionFeedback(
+    "Already satisfied implementation",
+    {
+      stage: "COMPLETE",
+      status: "COMPLETE",
+      outcome: "ALREADY_SATISFIED",
+    },
+    "ALREADY_SATISFIED",
+  );
+  const alreadySatisfiedRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: alreadySatisfied.item.id,
+    executionTaskId: alreadySatisfied.task.id,
+    stage: "EXECUTION",
+    mode: "UNATTENDED",
+    role: "BUILDER",
+    triggerEventId: null,
+    status: "COMPLETED",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("already-satisfied-context"),
+    providerSessionId: null,
+    terminalClassification: "ALREADY_SATISFIED",
+    startedAt: stamp,
+    endedAt: stamp,
+  });
+  storeRun(database, alreadySatisfiedRun);
+  persistEvent(alreadySatisfiedRun.id, 1, {
+    tag: "TASK_ALREADY_SATISFIED",
+    summary: "The approved task already matches the repository state.",
+  });
+}
+
+if (hasSeed("Failed implementation feedback")) {
+  const failedExecution = seedExecutionFeedback(
+    "Failed implementation feedback",
+    {
+      stage: "EXECUTION",
+      status: "BLOCKED",
+      outcome: null,
+    },
+    "BLOCKED",
+  );
+  const failedBuilderRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: failedExecution.item.id,
+    executionTaskId: failedExecution.task.id,
+    stage: "EXECUTION",
+    mode: "UNATTENDED",
+    role: "BUILDER",
+    triggerEventId: null,
+    status: "COMPLETED",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("failed-builder-context"),
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: stamp,
+    endedAt: stamp,
+  });
+  storeRun(database, failedBuilderRun);
+  persistEvent(failedBuilderRun.id, 1, {
+    tag: "GATE_PASSED",
+    gateId: "typecheck",
+    evidence: [],
+  });
+  persistEvent(failedBuilderRun.id, 2, {
+    tag: "GATE_FAILED",
+    gateId: "test",
+    classification: "TEST_FAILURE",
+    evidence: [],
+  });
+
+  // A failed signed checkpoint is not a reviewer trigger. The builder
+  // corrects within scope and records an actual candidate for independent review.
+  persistEvent(failedBuilderRun.id, 3, {
+    tag: "GATE_PASSED",
+    gateId: "test",
+    evidence: [],
+  });
+  const failedCandidatePatch = encoder.encode(
+    "diff --git a/src/a.ts b/src/a.ts\n",
+  );
+  const failedCandidate = persistEvent(failedBuilderRun.id, 4, {
+    tag: "CANDIDATE_STATE_RECORDED",
+    patch: {
+      relativePath: "candidate.patch",
+      sha256: writeRunEvidenceBytes(
+        stateRoot,
+        failedBuilderRun.id,
+        "candidate.patch",
+        failedCandidatePatch,
+      ),
+      mediaType: "text/x-diff",
+    },
+    changedPaths: ["src/a.ts"],
+  });
+
+  const failedReviewerRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: failedExecution.item.id,
+    executionTaskId: failedExecution.task.id,
+    stage: "EXECUTION",
+    mode: "UNATTENDED",
+    role: "REVIEWER",
+    triggerEventId: failedCandidate.id,
+    status: "FAILED",
+    attempt: nextAttempt(
+      seedRuntime,
+      failedExecution.item.id,
+      "EXECUTION",
+      failedExecution.task.id,
+    ),
+    baselineCommit,
+    contextHash: sha256Text("failed-reviewer-context"),
+    providerSessionId: null,
+    terminalClassification: "REVIEW_FAILURE",
+    startedAt: stamp,
+    endedAt: stamp,
+  });
+  storeRun(database, failedReviewerRun);
+  for (const [index, stage] of (["V0", "V1", "V2", "V3"] as const).entries()) {
+    persistEvent(failedReviewerRun.id, index + 1, {
+      tag: "VALIDATION_PASSED",
+      stage,
+      evidence: [],
+    });
+  }
+  persistEvent(failedReviewerRun.id, 5, {
+    tag: "REVIEW_FAILED",
+    classification: "REVIEW_FAILURE",
+    summary: "Independent review rejected the candidate.",
+    evidence: [],
+  });
+  persistEvent(failedReviewerRun.id, 6, {
+    tag: "VALIDATION_FAILED",
+    stage: "V4",
+    classification: "REVIEW_FAILURE",
+    summary: "Semantic review failed.",
     evidence: [],
   });
 }
-persistEvent(failedReviewerRun.id, 5, {
-  tag: "REVIEW_FAILED",
-  classification: "REVIEW_FAILURE",
-  summary: "Independent review rejected the candidate.",
-  evidence: [],
-});
-persistEvent(failedReviewerRun.id, 6, {
-  tag: "VALIDATION_FAILED",
-  stage: "V4",
-  classification: "REVIEW_FAILURE",
-  summary: "Semantic review failed.",
-  evidence: [],
-});
 
-const candidateItem = workItem(
-  "Verified candidate",
-  "COMPLETE",
-  "COMPLETE",
-  "CANDIDATE_DONE",
-);
-storeWorkItem(database, candidateItem);
-const candidateArtifacts = storePlanArtifacts(candidateItem.id);
-const candidateRequirements = ArtifactRefSchema.parse({
-  id: newArtifactRefId(),
-  workItemId: candidateItem.id,
-  repositoryPath: "docs/r2.md",
-  role: "R2",
-  authorityLayer: "P7",
-  sha256: requirementsSha,
-  gitCommit: baselineCommit,
-});
-const candidateDesign = ArtifactRefSchema.parse({
-  id: newArtifactRefId(),
-  workItemId: candidateItem.id,
-  repositoryPath: "docs/design.md",
-  role: "DESIGN",
-  authorityLayer: "P7",
-  sha256: designSha,
-  gitCommit: baselineCommit,
-});
-storeArtifact(database, candidateRequirements);
-storeArtifact(database, candidateDesign);
-storeArtifactDependency(
-  database,
-  candidateArtifacts.r3.id,
-  candidateRequirements.id,
-);
-storeArtifactDependency(database, candidateArtifacts.r3.id, candidateDesign.id);
-const approval = ApprovalSchema.parse({
-  id: newApprovalId(),
-  workItemId: candidateItem.id,
-  baselineCommit,
-  packageHash: sha256Text(
-    canonicalApprovalPackageJson({
-      workItemId: candidateItem.id,
-      baselineCommit,
-      sourceSha256: candidateItem.sourceSha256,
-      plan: candidateArtifacts.plan,
-      r3: candidateArtifacts.r3,
-      materialArtifacts: [candidateRequirements, candidateDesign],
-    }),
-  ),
-  planArtifactRefId: candidateArtifacts.plan.id,
-  r3ArtifactRefId: candidateArtifacts.r3.id,
-  sourceSha256: candidateItem.sourceSha256,
-  approvedBy: "browser-certification",
-  approvedAt: stamp,
-});
-storeApproval(database, approval);
-const task = ExecutionTaskSchema.parse({
-  id: newExecutionTaskId(),
-  approvalId: approval.id,
-  planTaskId: "T1",
-  objective: "Prove the browser candidate surface",
-  dependsOn: [],
-  scope: ["src/a.ts"],
-  exclusions: [],
-  acceptanceRefs: [],
-  changeSurface: ["src/a.ts"],
-  gateIds: [],
-  authorityRefs: [],
-  concernIds: [],
-  state: "CANDIDATE_DONE",
-});
-storeExecutionTask(database, task);
+if (hasSeed("Verified candidate")) {
+  const candidateItem = workItem(
+    "Verified candidate",
+    "COMPLETE",
+    "COMPLETE",
+    "CANDIDATE_DONE",
+  );
+  storeWorkItem(database, candidateItem);
+  const candidateArtifacts = storePlanArtifacts(candidateItem.id);
+  const candidateRequirements = ArtifactRefSchema.parse({
+    id: newArtifactRefId(),
+    workItemId: candidateItem.id,
+    repositoryPath: "docs/r2.md",
+    role: "R2",
+    authorityLayer: "P7",
+    sha256: requirementsSha,
+    gitCommit: baselineCommit,
+  });
+  const candidateDesign = ArtifactRefSchema.parse({
+    id: newArtifactRefId(),
+    workItemId: candidateItem.id,
+    repositoryPath: "docs/design.md",
+    role: "DESIGN",
+    authorityLayer: "P7",
+    sha256: designSha,
+    gitCommit: baselineCommit,
+  });
+  storeArtifact(database, candidateRequirements);
+  storeArtifact(database, candidateDesign);
+  storeArtifactDependency(
+    database,
+    candidateArtifacts.r3.id,
+    candidateRequirements.id,
+  );
+  storeArtifactDependency(database, candidateArtifacts.r3.id, candidateDesign.id);
+  const approval = ApprovalSchema.parse({
+    id: newApprovalId(),
+    workItemId: candidateItem.id,
+    baselineCommit,
+    packageHash: sha256Text(
+      canonicalApprovalPackageJson({
+        workItemId: candidateItem.id,
+        baselineCommit,
+        sourceSha256: candidateItem.sourceSha256,
+        plan: candidateArtifacts.plan,
+        r3: candidateArtifacts.r3,
+        materialArtifacts: [candidateRequirements, candidateDesign],
+      }),
+    ),
+    planArtifactRefId: candidateArtifacts.plan.id,
+    r3ArtifactRefId: candidateArtifacts.r3.id,
+    sourceSha256: candidateItem.sourceSha256,
+    approvedBy: "browser-certification",
+    approvedAt: stamp,
+  });
+  storeApproval(database, approval);
+  const task = ExecutionTaskSchema.parse({
+    id: newExecutionTaskId(),
+    approvalId: approval.id,
+    planTaskId: "T1",
+    objective: "Prove the browser candidate surface",
+    dependsOn: [],
+    scope: ["src/a.ts"],
+    exclusions: [],
+    acceptanceRefs: [],
+    changeSurface: ["src/a.ts"],
+    gateIds: [],
+    authorityRefs: [],
+    concernIds: [],
+    state: "CANDIDATE_DONE",
+  });
+  storeExecutionTask(database, task);
 
-const builderRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: candidateItem.id,
-  executionTaskId: task.id,
-  stage: "EXECUTION",
-  mode: "UNATTENDED",
-  role: "BUILDER",
-  triggerEventId: null,
-  status: "COMPLETED",
-  attempt: 1,
-  baselineCommit,
-  contextHash: sha256Text("builder-context"),
-  providerSessionId: null,
-  terminalClassification: "CANDIDATE_DONE",
-  startedAt: stamp,
-  endedAt: stamp,
-});
-storeRun(database, builderRun);
-const patchBytes = encoder.encode("diff --git a/src/a.ts b/src/a.ts\n");
-const patchRef = {
-  relativePath: "candidate.patch",
-  sha256: writeRunEvidenceBytes(
-    stateRoot,
-    builderRun.id,
-    "candidate.patch",
-    patchBytes,
-  ),
-  mediaType: "text/x-diff",
-};
-const candidateState = persistEvent(builderRun.id, 1, {
-  tag: "CANDIDATE_STATE_RECORDED",
-  patch: patchRef,
-  changedPaths: ["src/a.ts"],
-});
+  const builderRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: candidateItem.id,
+    executionTaskId: task.id,
+    stage: "EXECUTION",
+    mode: "UNATTENDED",
+    role: "BUILDER",
+    triggerEventId: null,
+    status: "COMPLETED",
+    attempt: 1,
+    baselineCommit,
+    contextHash: sha256Text("builder-context"),
+    providerSessionId: null,
+    terminalClassification: "CANDIDATE_DONE",
+    startedAt: stamp,
+    endedAt: stamp,
+  });
+  storeRun(database, builderRun);
+  const patchBytes = encoder.encode("diff --git a/src/a.ts b/src/a.ts\n");
+  const patchRef = {
+    relativePath: "candidate.patch",
+    sha256: writeRunEvidenceBytes(
+      stateRoot,
+      builderRun.id,
+      "candidate.patch",
+      patchBytes,
+    ),
+    mediaType: "text/x-diff",
+  };
+  const candidateState = persistEvent(builderRun.id, 1, {
+    tag: "CANDIDATE_STATE_RECORDED",
+    patch: patchRef,
+    changedPaths: ["src/a.ts"],
+  });
 
-const reviewerRun = RunSchema.parse({
-  id: newRunId(),
-  workItemId: candidateItem.id,
-  executionTaskId: task.id,
-  stage: "EXECUTION",
-  mode: "UNATTENDED",
-  role: "REVIEWER",
-  triggerEventId: candidateState.id,
-  status: "COMPLETED",
-  attempt: nextAttempt(seedRuntime, candidateItem.id, "EXECUTION", task.id),
-  baselineCommit,
-  contextHash: sha256Text("reviewer-context"),
-  providerSessionId: null,
-  terminalClassification: "CANDIDATE_DONE",
-  startedAt: stamp,
-  endedAt: stamp,
-});
-storeRun(database, reviewerRun);
-const reviewBytes = encoder.encode(
-  "<script>window.__orderXss=true</script>\nverification evidence\n",
-);
-const reviewRef = {
-  relativePath: "review.txt",
-  sha256: writeRunEvidenceBytes(
-    stateRoot,
-    reviewerRun.id,
-    "review.txt",
-    reviewBytes,
-  ),
-  mediaType: "text/plain",
-};
-persistEvent(reviewerRun.id, 1, {
-  tag: "REVIEW_PASSED",
-  minimumChange: "MINIMUM_SUFFICIENT",
-  minimumChangeSummary: null,
-  evidence: [reviewRef],
-});
-const validationEventIds = [];
-for (const [index, stage] of [
-  "V0",
-  "V1",
-  "V2",
-  "V3",
-  "V4",
-  "V5",
-  "V6",
-  "V7",
-].entries()) {
-  const event = persistEvent(reviewerRun.id, index + 2, {
-    tag: "VALIDATION_PASSED",
-    stage: stage as "V0" | "V1" | "V2" | "V3" | "V4" | "V5" | "V6" | "V7",
+  const reviewerRun = RunSchema.parse({
+    id: newRunId(),
+    workItemId: candidateItem.id,
+    executionTaskId: task.id,
+    stage: "EXECUTION",
+    mode: "UNATTENDED",
+    role: "REVIEWER",
+    triggerEventId: candidateState.id,
+    status: "COMPLETED",
+    attempt: nextAttempt(seedRuntime, candidateItem.id, "EXECUTION", task.id),
+    baselineCommit,
+    contextHash: sha256Text("reviewer-context"),
+    providerSessionId: null,
+    terminalClassification: "CANDIDATE_DONE",
+    startedAt: stamp,
+    endedAt: stamp,
+  });
+  storeRun(database, reviewerRun);
+  const reviewBytes = encoder.encode(
+    "<script>window.__orderXss=true</script>\nverification evidence\n",
+  );
+  const reviewRef = {
+    relativePath: "review.txt",
+    sha256: writeRunEvidenceBytes(
+      stateRoot,
+      reviewerRun.id,
+      "review.txt",
+      reviewBytes,
+    ),
+    mediaType: "text/plain",
+  };
+  persistEvent(reviewerRun.id, 1, {
+    tag: "REVIEW_PASSED",
+    minimumChange: "MINIMUM_SUFFICIENT",
+    minimumChangeSummary: null,
     evidence: [reviewRef],
   });
-  validationEventIds.push(event.id);
+  const validationEventIds = [];
+  for (const [index, stage] of [
+    "V0",
+    "V1",
+    "V2",
+    "V3",
+    "V4",
+    "V5",
+    "V6",
+    "V7",
+  ].entries()) {
+    const event = persistEvent(reviewerRun.id, index + 2, {
+      tag: "VALIDATION_PASSED",
+      stage: stage as "V0" | "V1" | "V2" | "V3" | "V4" | "V5" | "V6" | "V7",
+      evidence: [reviewRef],
+    });
+    validationEventIds.push(event.id);
+  }
+  persistEvent(reviewerRun.id, 10, {
+    tag: "CANDIDATE_RECORDED",
+    candidateStateEventId: candidateState.id,
+    validationEventIds,
+  });
+  persistEvent(reviewerRun.id, 11, {
+    tag: "AGENT_ACTIVITY_RECORDED",
+    category: "REVIEWING_RESULTS",
+    summary: "Reviewing candidate evidence",
+    resource: "src/a.ts",
+  });
 }
-persistEvent(reviewerRun.id, 10, {
-  tag: "CANDIDATE_RECORDED",
-  candidateStateEventId: candidateState.id,
-  validationEventIds,
-});
-persistEvent(reviewerRun.id, 11, {
-  tag: "AGENT_ACTIVITY_RECORDED",
-  category: "REVIEWING_RESULTS",
-  summary: "Reviewing candidate evidence",
-  resource: "src/a.ts",
-});
 
-const discoveredId = newWorkItemId();
-createWorkItemSourceFile(
-  repositoryRoot,
-  workItemsRoot,
-  discoveredId,
-  renderWorkItemSourceMarkdown(
-    {
-      formatVersion: 1,
-      id: discoveredId,
-      projectId: "order-e2e",
-      concernIds: [],
-      schemaId: "investigation-v1",
-    },
-    "Discovered on startup",
-  ),
-);
-const invalidId = newWorkItemId();
-mkdirSync(join(workItemRoot, invalidId), { recursive: true });
-writeFileSync(
-  join(workItemRoot, invalidId, "work-request.md"),
-  "This file is intentionally not valid WorkItem source Markdown.\n",
-);
+if (hasSeed("Discovered on startup")) {
+  const discoveredId = newWorkItemId();
+  createWorkItemSourceFile(
+    repositoryRoot,
+    workItemsRoot,
+    discoveredId,
+    renderWorkItemSourceMarkdown(
+      {
+        formatVersion: 1,
+        id: discoveredId,
+        projectId: "order-e2e",
+        concernIds: [],
+        schemaId: "investigation-v1",
+      },
+      "Discovered on startup",
+    ),
+  );
+}
+if (hasSeed("Invalid source discovery")) {
+  const invalidId = newWorkItemId();
+  mkdirSync(join(workItemRoot, invalidId), { recursive: true });
+  writeFileSync(
+    join(workItemRoot, invalidId, "work-request.md"),
+    "This file is intentionally not valid WorkItem source Markdown.\n",
+  );
+}
 
 await closeOrderDatabase(stateRoot, database);
 openedDatabase = undefined;
@@ -3313,146 +3386,161 @@ for (const { run, approvalId, submissionId, sequence } of liveCorrections) {
     });
   });
 }
-insertRun(daemon.coordinator, openContinuationRun);
-appendRunEvent(daemon.coordinator, openContinuationRun.id, {
-  tag: "STAGE_STARTED",
-  stage: "R1",
-  mode: "INTERACTIVE",
-  contextHash: openContinuationRun.contextHash,
-});
-appendRunEvent(daemon.coordinator, openContinuationRun.id, {
-  tag: "AGENT_MESSAGE_FINAL",
-  text: "The current Research findings are ready for your continuation.",
-  evidence: [],
-});
+if (continuationSeed !== undefined) {
+  const { openContinuationRun } = continuationSeed;
+  insertRun(daemon.coordinator, openContinuationRun);
+  appendRunEvent(daemon.coordinator, openContinuationRun.id, {
+    tag: "STAGE_STARTED",
+    stage: "R1",
+    mode: "INTERACTIVE",
+    contextHash: openContinuationRun.contextHash,
+  });
+  appendRunEvent(daemon.coordinator, openContinuationRun.id, {
+    tag: "AGENT_MESSAGE_FINAL",
+    text: "The current Research findings are ready for your continuation.",
+    evidence: [],
+  });
+}
 
-insertRun(daemon.coordinator, proposalRun);
-appendRunEvent(daemon.coordinator, proposalRun.id, {
-  tag: "STAGE_STARTED",
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  contextHash: proposalRun.contextHash,
-});
-appendRunEvent(daemon.coordinator, proposalRun.id, {
-  tag: "AGENT_MESSAGE_FINAL",
-  text: "The plan is ready for operator review.",
-  evidence: [],
-});
-const liveProposalInputRequest = appendRunEvent(
-  daemon.coordinator,
-  proposalRun.id,
-  {
-    tag: "HUMAN_INPUT_REQUESTED",
-    category: "INFORMATION",
-    question: "Confirm the proposal should be reviewed.",
-  },
-);
-appendRunEvent(daemon.coordinator, proposalRun.id, {
-  tag: "HUMAN_INPUT_RECEIVED",
-  requestEventId: liveProposalInputRequest.id,
-  text: "Review the proposal.",
-});
-const liveProposal = appendRunEvent(daemon.coordinator, proposalRun.id, {
-  tag: "ARTIFACT_PROPOSAL_CREATED",
-  targetPath: proposalPath,
-  baseSha256: null,
-  role: "PLAN",
-  authorityLayer: "P7",
-  unifiedDiff:
-    "--- /dev/null\n+++ b/" + proposalPath + "\n@@ -0,0 +1 @@\n+proposal\n",
-  rationale: "Exercise the canonical proposal disposition surface.",
-});
-proposalEventId = liveProposal.id;
-
-// Existing-target deletion-only proposal: the browser must display the exact
-// removed text and preserved context, and Reject must leave these bytes intact.
-const rejectionPath = `${workItemsRoot}/${rejectionItem.id}/implementation-plan.md`;
-const rejectionBase = "Retained before\nremove this line\nRetained after\n";
-writeFileSync(join(repositoryRoot, rejectionPath), rejectionBase);
-insertRun(daemon.coordinator, rejectionRun);
-appendRunEvent(daemon.coordinator, rejectionRun.id, {
-  tag: "STAGE_STARTED",
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  contextHash: rejectionRun.contextHash,
-});
-appendRunEvent(daemon.coordinator, rejectionRun.id, {
-  tag: "ARTIFACT_PROPOSAL_CREATED",
-  targetPath: rejectionPath,
-  baseSha256: sha256Text(rejectionBase),
-  role: "PLAN",
-  authorityLayer: "P7",
-  unifiedDiff:
-    "--- a/" +
-    rejectionPath +
-    "\n+++ b/" +
-    rejectionPath +
-    "\n@@ -1,3 +1,2 @@\n Retained before\n-remove this line\n Retained after\n",
-  rationale: "Exercise the canonical Reject mutation.",
-});
-
-// Mixed structural proposal: complete independent headings/paragraphs render
-// through the canonical Markdown leaf while a table, raw HTML and a reference
-// definition keep exact pre-wrapped source.
-const structuredPath = `${workItemsRoot}/${structuredProposalItem.id}/implementation-plan.md`;
-const structuredBase =
-  "# Plan\n\nIntro paragraph.\n\n## Steps\n\nStep one.\nStep two.\n";
-writeFileSync(join(repositoryRoot, structuredPath), structuredBase);
-insertRun(daemon.coordinator, structuredProposalRun);
-appendRunEvent(daemon.coordinator, structuredProposalRun.id, {
-  tag: "STAGE_STARTED",
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  contextHash: structuredProposalRun.contextHash,
-});
-appendRunEvent(daemon.coordinator, structuredProposalRun.id, {
-  tag: "ARTIFACT_PROPOSAL_CREATED",
-  targetPath: structuredPath,
-  baseSha256: sha256Text(structuredBase),
-  role: "PLAN",
-  authorityLayer: "P7",
-  unifiedDiff:
-    "--- a/" +
-    structuredPath +
-    "\n+++ b/" +
-    structuredPath +
-    "\n@@ -1,8 +1,14 @@\n" +
-    " # Plan\n \n-Intro paragraph.\n+Intro paragraph revised.\n \n ## Steps\n \n-Step one.\n-Step two.\n+Step three.\n+\n+| a | b |\n+| - | - |\n+\n+<div>unsafe</div>\n+\n+[ref]: https://x.test\n",
-  rationale: "Exercise the exact structured proposal presentation.",
-});
-
-insertRun(daemon.coordinator, {
-  ...adoptionPendingRun,
-  status: "RUNNING",
-});
-appendRunEvent(daemon.coordinator, adoptionPendingRun.id, {
-  tag: "STAGE_STARTED",
-  stage: "PLAN",
-  mode: "INTERACTIVE",
-  contextHash: adoptionPendingRun.contextHash,
-});
-const liveAdoptionPendingProposal = appendRunEvent(
-  daemon.coordinator,
-  adoptionPendingRun.id,
-  {
+if (proposalSeed !== undefined) {
+  const { proposalRun, proposalPath } = proposalSeed;
+  insertRun(daemon.coordinator, proposalRun);
+  appendRunEvent(daemon.coordinator, proposalRun.id, {
+    tag: "STAGE_STARTED",
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    contextHash: proposalRun.contextHash,
+  });
+  appendRunEvent(daemon.coordinator, proposalRun.id, {
+    tag: "AGENT_MESSAGE_FINAL",
+    text: "The plan is ready for operator review.",
+    evidence: [],
+  });
+  const liveProposalInputRequest = appendRunEvent(
+    daemon.coordinator,
+    proposalRun.id,
+    {
+      tag: "HUMAN_INPUT_REQUESTED",
+      category: "INFORMATION",
+      question: "Confirm the proposal should be reviewed.",
+    },
+  );
+  appendRunEvent(daemon.coordinator, proposalRun.id, {
+    tag: "HUMAN_INPUT_RECEIVED",
+    requestEventId: liveProposalInputRequest.id,
+    text: "Review the proposal.",
+  });
+  const liveProposal = appendRunEvent(daemon.coordinator, proposalRun.id, {
     tag: "ARTIFACT_PROPOSAL_CREATED",
-    targetPath: `${workItemsRoot}/${adoptionPendingItem.id}/implementation-plan.md`,
+    targetPath: proposalPath,
     baseSha256: null,
     role: "PLAN",
     authorityLayer: "P7",
     unifiedDiff:
-      "--- /dev/null\n+++ b/" +
-      `${workItemsRoot}/${adoptionPendingItem.id}/implementation-plan.md` +
-      "\n@@ -0,0 +1 @@\n+pending adoption\n",
-    rationale: "Certify the canonical adoption-in-progress state.",
-  },
-);
-appendRunEvent(daemon.coordinator, adoptionPendingRun.id, {
-  tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
-  proposalEventId: liveAdoptionPendingProposal.id,
-});
+      "--- /dev/null\n+++ b/" + proposalPath + "\n@@ -0,0 +1 @@\n+proposal\n",
+    rationale: "Exercise the canonical proposal disposition surface.",
+  });
+  proposalEventId = liveProposal.id;
+}
 
-fixtureControl = Bun.serve({
+if (rejectionSeed !== undefined) {
+  const { rejectionItem, rejectionRun } = rejectionSeed;
+  // Existing-target deletion-only proposal: the browser must display the exact
+  // removed text and preserved context, and Reject must leave these bytes intact.
+  const rejectionPath = `${workItemsRoot}/${rejectionItem.id}/implementation-plan.md`;
+  const rejectionBase = "Retained before\nremove this line\nRetained after\n";
+  writeFileSync(join(repositoryRoot, rejectionPath), rejectionBase);
+  insertRun(daemon.coordinator, rejectionRun);
+  appendRunEvent(daemon.coordinator, rejectionRun.id, {
+    tag: "STAGE_STARTED",
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    contextHash: rejectionRun.contextHash,
+  });
+  appendRunEvent(daemon.coordinator, rejectionRun.id, {
+    tag: "ARTIFACT_PROPOSAL_CREATED",
+    targetPath: rejectionPath,
+    baseSha256: sha256Text(rejectionBase),
+    role: "PLAN",
+    authorityLayer: "P7",
+    unifiedDiff:
+      "--- a/" +
+      rejectionPath +
+      "\n+++ b/" +
+      rejectionPath +
+      "\n@@ -1,3 +1,2 @@\n Retained before\n-remove this line\n Retained after\n",
+    rationale: "Exercise the canonical Reject mutation.",
+  });
+}
+
+if (structuredSeed !== undefined) {
+  const { structuredProposalItem, structuredProposalRun } = structuredSeed;
+  // Mixed structural proposal: complete independent headings/paragraphs render
+  // through the canonical Markdown leaf while a table, raw HTML and a reference
+  // definition keep exact pre-wrapped source.
+  const structuredPath = `${workItemsRoot}/${structuredProposalItem.id}/implementation-plan.md`;
+  const structuredBase =
+    "# Plan\n\nIntro paragraph.\n\n## Steps\n\nStep one.\nStep two.\n";
+  writeFileSync(join(repositoryRoot, structuredPath), structuredBase);
+  insertRun(daemon.coordinator, structuredProposalRun);
+  appendRunEvent(daemon.coordinator, structuredProposalRun.id, {
+    tag: "STAGE_STARTED",
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    contextHash: structuredProposalRun.contextHash,
+  });
+  appendRunEvent(daemon.coordinator, structuredProposalRun.id, {
+    tag: "ARTIFACT_PROPOSAL_CREATED",
+    targetPath: structuredPath,
+    baseSha256: sha256Text(structuredBase),
+    role: "PLAN",
+    authorityLayer: "P7",
+    unifiedDiff:
+      "--- a/" +
+      structuredPath +
+      "\n+++ b/" +
+      structuredPath +
+      "\n@@ -1,8 +1,14 @@\n" +
+      " # Plan\n \n-Intro paragraph.\n+Intro paragraph revised.\n \n ## Steps\n \n-Step one.\n-Step two.\n+Step three.\n+\n+| a | b |\n+| - | - |\n+\n+<div>unsafe</div>\n+\n+[ref]: https://x.test\n",
+    rationale: "Exercise the exact structured proposal presentation.",
+  });
+}
+
+if (adoptionSeed !== undefined) {
+  const { adoptionPendingRun, adoptionPendingItem } = adoptionSeed;
+  insertRun(daemon.coordinator, {
+    ...adoptionPendingRun,
+    status: "RUNNING",
+  });
+  appendRunEvent(daemon.coordinator, adoptionPendingRun.id, {
+    tag: "STAGE_STARTED",
+    stage: "PLAN",
+    mode: "INTERACTIVE",
+    contextHash: adoptionPendingRun.contextHash,
+  });
+  const liveAdoptionPendingProposal = appendRunEvent(
+    daemon.coordinator,
+    adoptionPendingRun.id,
+    {
+      tag: "ARTIFACT_PROPOSAL_CREATED",
+      targetPath: `${workItemsRoot}/${adoptionPendingItem.id}/implementation-plan.md`,
+      baseSha256: null,
+      role: "PLAN",
+      authorityLayer: "P7",
+      unifiedDiff:
+        "--- /dev/null\n+++ b/" +
+        `${workItemsRoot}/${adoptionPendingItem.id}/implementation-plan.md` +
+        "\n@@ -0,0 +1 @@\n+pending adoption\n",
+      rationale: "Certify the canonical adoption-in-progress state.",
+    },
+  );
+  appendRunEvent(daemon.coordinator, adoptionPendingRun.id, {
+    tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+    proposalEventId: liveAdoptionPendingProposal.id,
+  });
+}
+
+if (selection.controls.size > 0) fixtureControl = Bun.serve({
   hostname: "127.0.0.1",
   port: fixturePort,
   async fetch(request) {
@@ -3468,7 +3556,7 @@ fixtureControl = Bun.serve({
     }
     const body = raw as Record<string, unknown>;
 
-    if (url.pathname === "/start-stage") {
+    if (url.pathname === "/start-stage" && hasControl("start-stage")) {
       const workItemId = WorkItemIdSchema.parse(body.workItemId);
       const item = getWorkItem(daemon.coordinator, workItemId);
       const stage = item.stage === "IDEA" ? "R1" : item.stage;
@@ -3521,7 +3609,7 @@ fixtureControl = Bun.serve({
       return Response.json(run, { status: 201 });
     }
 
-    if (url.pathname === "/submit-input") {
+    if (url.pathname === "/submit-input" && hasControl("submit-input")) {
       const runId = RunIdSchema.parse(body.runId);
       const text = String(body.text ?? "");
       const requestEventId =
@@ -3541,11 +3629,9 @@ fixtureControl = Bun.serve({
       return Response.json(received);
     }
 
-    if (url.pathname === "/expire-connect-token") {
-      return expireConnectToken(daemon, body.token);
-    }
 
-    if (url.pathname === "/acceptance-proof-fault") {
+
+    if (url.pathname === "/acceptance-proof-fault" && hasControl("acceptance-proof-fault")) {
       const workItemId = WorkItemIdSchema.parse(body.workItemId);
       const fixture = nativeFaultFixtures.get(workItemId);
       if (fixture === undefined || body.fault !== fixture.fault)
@@ -3607,7 +3693,7 @@ fixtureControl = Bun.serve({
       );
     }
 
-    if (url.pathname === "/tick") {
+    if (url.pathname === "/tick" && hasControl("tick")) {
       const workItemId = WorkItemIdSchema.parse(body.workItemId);
       const tasks = await listExecutionTasks(daemon.coordinator, workItemId);
       const requestedTaskId =
