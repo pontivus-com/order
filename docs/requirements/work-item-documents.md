@@ -19,7 +19,7 @@ This document owns the functional behavior for:
 - repository-local source and lifecycle-document discovery/reconciliation on a new installation;
 - source-change freshness behavior.
 
-It does not own the existing lifecycle stage semantics, stage decision boundaries, specification quality rules, post-sign-off execution policy, validation branches, persistence schema, HTTP contracts or exact filesystem/configuration grammar. Those remain owned by `GW-DOC-WORK-LIFECYCLE-V1`, `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-EXECUTION-CONTROL-PLANE-V1`, `GW-DOC-VALIDATION-STANDARD-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
+It does not own the existing lifecycle stage semantics, stage decision boundaries, specification quality rules, post-sign-off execution policy, validation branches, persistence schema, HTTP contracts or exact filesystem/configuration grammar. Those remain owned by `GW-DOC-WORK-LIFECYCLE`, `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-EXECUTION-CONTROL-PLANE-V1`, `GW-DOC-VALIDATION-STANDARD-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
 
 ## 2. Reference basis
 
@@ -111,7 +111,7 @@ The schema determines:
 - required source-document sections;
 - the canonical Order authority each generated stage artifact must satisfy.
 
-Lifecycle prerequisite ordering and stage ownership remain governed solely by `GW-DOC-WORK-LIFECYCLE-V1` and `GW-DOC-LIFECYCLE-CONTEXT`; the schema catalog does not create a second artifact/stage DAG.
+Lifecycle prerequisite ordering and stage ownership remain governed solely by `GW-DOC-WORK-LIFECYCLE` and `GW-DOC-LIFECYCLE-CONTEXT`; the schema catalog does not create a second artifact/stage DAG.
 
 Templates guide content; they do not create a second definition of R1/R2/DESIGN/PLAN/R3 semantics. Stage templates must cite and conform to the canonical stage owner rather than restating those rules as an independent specification.
 
@@ -493,7 +493,7 @@ The WorkItem header may offer **Edit title** without forcing the operator to loc
 - every other source byte remains unchanged;
 - the resulting source is parsed/read-back/hash-verified through the normal source-write boundary;
 - title change follows the existing source-change lifecycle reaction; it does not create a second title field/owner;
-- it is unavailable in `EXECUTION` and `COMPLETE`, matching direct source editing.
+- it is unavailable in `EXECUTION`, `AWAITING_ACCEPTANCE` and `COMPLETE`, matching direct source editing.
 
 ### 14.2 Remove from active work / restore
 
@@ -517,8 +517,7 @@ The marker owns only active-queue membership. It contains no title, lifecycle st
 
 Archive/restore:
 
-- is permitted only when no Run for the WorkItem is active;
-- is prohibited during `EXECUTION`;
+- follows the exact command-admission and settlement contract in `GW-DOC-CANONICAL-CONTRACTS` §34.3;
 - does not delete source/lifecycle Markdown, Runs, evidence, approvals or history;
 - does not change lifecycle stage/status/outcome;
 - does not change source/lifecycle artifact hashes;

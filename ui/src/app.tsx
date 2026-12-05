@@ -1,9 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@astryxdesign/core/SegmentedControl";
 import { Link } from "@astryxdesign/core/Link";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
@@ -11,34 +7,31 @@ import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import {
   WorkItemIdSchema,
   type ProjectManifest,
+  type CreateWorkItemSource,
+  type ArtifactRef,
   type Sha256,
   type WorkItem,
   type WorkItemId,
   type WorkItemSchemaId,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
-import { OpenCodeAccountControl } from "./OpenCodeAccountControl.tsx";
+import { useOpenCodeAccountControl } from "./OpenCodeAccountControl.tsx";
 import type { SettingsSection } from "./SettingsWorkspace.tsx";
 import {
+  sourceDiagnosticsForWorkItem,
   installationReadinessBlockerText,
   settingsDestinationForReadinessBlocker,
   type WorkflowMaterial,
+  type ContextDocumentIdentity,
 } from "./workbench-presentation.ts";
-import { workbenchQueryKeys } from "./query-keys.ts";
+import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
-import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
-import { WorkbenchLayout } from "./primitives/WorkbenchLayout.tsx";
+import { WorkbenchAppShell } from "./primitives/WorkbenchAppShell.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchTaskPanel } from "./primitives/WorkbenchTaskPanel.tsx";
-import { WorkbenchUtilityLink } from "./primitives/WorkbenchUtilityLink.tsx";
 import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
-import {
-  WorkbenchToolbar,
-  WorkbenchToolbarGroup,
-  WorkbenchToolbarSearch,
-  WorkbenchToolbarUtilities,
-} from "./primitives/WorkbenchToolbar.tsx";
+import { WorkbenchToolbar } from "./primitives/WorkbenchToolbar.tsx";
 import {
   WorkbenchEmptyState,
   WorkbenchErrorState,
@@ -80,6 +73,8 @@ const settingsSectionFromUrl = (): SettingsSection | null => {
   if (path === "/settings/repositories") return "repositories";
   if (path === "/settings/opencode") return "opencode";
   if (path === "/settings/model") return "model";
+  if (path === "/settings/skills") return "skills";
+  if (path === "/settings/workflows") return "workflows";
   return null;
 };
 
@@ -94,35 +89,52 @@ const selectedIdFromUrl = (): WorkItemId | null => {
 type ApplicationDestination = Readonly<{
   workItemId: WorkItemId | null;
   settingsSection: SettingsSection | null;
+  projectId: string;
+}>;
+
+type PendingDestination = Readonly<{
+  destination: ApplicationDestination;
+  historyIndex?: number;
 }>;
 
 const destinationFromUrl = (): ApplicationDestination => ({
   workItemId: selectedIdFromUrl(),
   settingsSection: settingsSectionFromUrl(),
+  projectId: new URL(window.location.href).searchParams.get("project") ?? "",
 });
+
+const destinationHref = (destination: ApplicationDestination): string => {
+  const params = new URLSearchParams();
+  if (destination.settingsSection === null && destination.workItemId !== null) {
+    params.set("workItem", destination.workItemId);
+  }
+  if (destination.projectId.length > 0) params.set("project", destination.projectId);
+  const path = destination.settingsSection === null ? "/" : `/settings/${destination.settingsSection}`;
+  return params.size === 0 ? path : path + "?" + params.toString();
+};
+
+const readHistoryIndex = (): number | null => {
+  const state: unknown = window.history.state;
+  if (typeof state !== "object" || state === null || !("orderDestinationIndex" in state)) return null;
+  const index = state.orderDestinationIndex;
+  return typeof index === "number" && Number.isSafeInteger(index) ? index : null;
+};
 
 const updateDestinationUrl = (
   destination: ApplicationDestination,
-  mode: "push" | "replace" = "push",
+  mode: "push" | "replace",
+  historyIndex: number,
 ): void => {
-  const url = new URL(window.location.href);
-  url.pathname = destination.settingsSection === null
-    ? "/"
-    : `/settings/${destination.settingsSection}`;
-  if (destination.settingsSection !== null || destination.workItemId === null) {
-    url.searchParams.delete("workItem");
-  } else {
-    url.searchParams.set("workItem", destination.workItemId);
-  }
-  if (mode === "replace") window.history.replaceState(null, "", url);
-  else window.history.pushState(null, "", url);
+  const state = { orderDestinationIndex: historyIndex };
+  if (mode === "replace") window.history.replaceState(state, "", destinationHref(destination));
+  else window.history.pushState(state, "", destinationHref(destination));
 };
 
 export const App = () => {
   const queryClient = useQueryClient();
-  const [selectedWorkItemId, setSelectedWorkItemId] = useState<WorkItemId | null>(selectedIdFromUrl);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(settingsSectionFromUrl);
-  const [queueProjectId, setQueueProjectId] = useState("");
+  const openCodeAccount = useOpenCodeAccountControl();
+  const [applicationRoute, setApplicationRoute] = useState<ApplicationDestination>(destinationFromUrl);
+  const { workItemId: selectedWorkItemId, settingsSection, projectId: queueProjectId } = applicationRoute;
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [themePreference, setThemePreference] = useState<ThemePreference>(savedThemePreference);
@@ -131,16 +143,18 @@ export const App = () => {
   const [contextStep, setContextStep] = useState<WorkItem["stage"] | null>(null);
   const [contextMaterial, setContextMaterial] =
     useState<WorkflowMaterial | null>(null);
-  const [contextDocumentPath, setContextDocumentPath] = useState<string | null>(null);
-  const [contextDocumentSha256, setContextDocumentSha256] = useState<Sha256 | null>(null);
+  const [contextDocument, setContextDocument] = useState<ContextDocumentIdentity | null>(null);
   const [projectId, setProjectId] = useState("");
   const [schemaId, setSchemaId] = useState<WorkItemSchemaId | "">("");
   const [title, setTitle] = useState("");
   const [concernIds, setConcernIds] = useState<readonly string[]>([]);
   const [derivedFromWorkItemId, setDerivedFromWorkItemId] = useState<WorkItemId | null>(null);
   const [workspaceDirty, setWorkspaceDirty] = useState(false);
-  const [pendingDestination, setPendingDestination] = useState<ApplicationDestination | undefined>(undefined);
+  const [pendingDestination, setPendingDestination] = useState<PendingDestination | undefined>(undefined);
   const originatingRowId = useRef<WorkItemId | null>(null);
+  const historyIndex = useRef(readHistoryIndex() ?? 0);
+  const restoringHistory = useRef<PendingDestination | null>(null);
+  const approvedHistoryIndex = useRef<number | null>(null);
 
   const workItemsQuery = useQuery({ queryKey: workbenchQueryKeys.workItems, queryFn: api.listWorkItems });
   const archivedWorkItemsQuery = useQuery({
@@ -171,10 +185,14 @@ export const App = () => {
     queryFn: api.getInstallationReadiness,
   });
   const refresh = useMutation({
-    mutationFn: api.reconcileWorkItemSources,
-    onSuccess: async () => {
+    mutationFn: (projectId: string) => api.reconcileProjectSources(projectId),
+    onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItems }),
+        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemsIncludingArchived }),
+        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.projects }),
+        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsRepositories }),
+        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsReadiness }),
         ...(selectedWorkItemId === null
           ? []
           : [queryClient.invalidateQueries({
@@ -184,6 +202,8 @@ export const App = () => {
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemSourceRoot }),
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.lifecycleArtifactsRoot }),
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.signoffPackageRoot }),
+        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.currentApprovalRoot }),
+        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.approvalsRoot }),
       ]);
     },
   });
@@ -196,11 +216,29 @@ export const App = () => {
       ? selectedWorkItem
       : workItems.find((item) => item.id === derivedFromWorkItemId) ?? null;
 
+  const activeProjectId = selectedWorkItemId === null
+    ? queueProjectId
+    : selectedWorkItem?.projectId ?? "";
+
   useEffect(() => {
-    if (projectId.length === 0 && projectsQuery.data?.length) {
-      setProjectId(firstProjectId(projectsQuery.data));
+    if (readHistoryIndex() === null) {
+      updateDestinationUrl(destinationFromUrl(), "replace", historyIndex.current);
     }
-  }, [projectId, projectsQuery.data]);
+  }, []);
+
+  useEffect(() => {
+    if (projectsQuery.data === undefined) return;
+    const configured = projectsQuery.data.some((project) => project.projectId === queueProjectId);
+    const nextProjectId = selectedWorkItemId !== null
+      ? selectedWorkItem?.projectId ?? queueProjectId
+      : configured ? queueProjectId : firstProjectId(projectsQuery.data);
+    if (nextProjectId !== queueProjectId) {
+      const next = { ...applicationRoute, projectId: nextProjectId };
+      setApplicationRoute(next);
+      updateDestinationUrl(next, "replace", historyIndex.current);
+    }
+    if (projectId.length === 0 && nextProjectId.length > 0) setProjectId(nextProjectId);
+  }, [applicationRoute, queueProjectId, selectedWorkItemId, selectedWorkItem, projectId, projectsQuery.data]);
 
   useEffect(() => {
     if (derivedFromWorkItemId === null && schemaId === "" && schemasQuery.data) {
@@ -210,34 +248,17 @@ export const App = () => {
   }, [derivedFromWorkItemId, schemaId, schemasQuery.data]);
 
   useEffect(() => {
-    const onPopState = (): void => {
-      const next = destinationFromUrl();
-      if (workspaceDirty) {
-        updateDestinationUrl({
-          workItemId: selectedWorkItemId,
-          settingsSection,
-        }, "replace");
-        setPendingDestination(next);
-      } else {
-        setSelectedWorkItemId(next.workItemId);
-        setSettingsSection(next.settingsSection);
-      }
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [selectedWorkItemId, settingsSection, workspaceDirty]);
-
-  useEffect(() => {
     if (
       selectedWorkItemId !== null &&
       selectedWorkItemQuery.isError &&
       api.isOrderHttpRequestFailure(selectedWorkItemQuery.error) &&
       selectedWorkItemQuery.error.status === 404
     ) {
-      setSelectedWorkItemId(null);
-      updateDestinationUrl({ workItemId: null, settingsSection: null }, "replace");
+      const next = { workItemId: null, settingsSection: null, projectId: queueProjectId };
+      setApplicationRoute(next);
+      updateDestinationUrl(next, "replace", historyIndex.current);
     }
-  }, [selectedWorkItemId, selectedWorkItemQuery.error, selectedWorkItemQuery.isError]);
+  }, [queueProjectId, selectedWorkItemId, selectedWorkItemQuery.error, selectedWorkItemQuery.isError]);
 
   const selectedProject =
     (projectsQuery.data ?? []).find((project) => project.projectId === projectId) ?? null;
@@ -248,47 +269,99 @@ export const App = () => {
       current.filter((id) => availableConcernIds.includes(id)));
   }, [projectId, availableConcernIds.join("\0")]);
 
-  const commitDestination = (destination: ApplicationDestination): void => {
-    const returningFrom =
-      destination.workItemId === null && destination.settingsSection === null
-        ? selectedWorkItemId
-        : null;
+  const commitDestination = useCallback((
+    destination: ApplicationDestination,
+    poppedIndex?: number,
+  ): void => {
+    const returningToQueue = destination.workItemId === null && destination.settingsSection === null;
+    const sameProject = destination.projectId === activeProjectId;
+    const returningFrom = returningToQueue && sameProject ? selectedWorkItemId : null;
+    if (!sameProject) originatingRowId.current = null;
     if (destination.workItemId !== null) originatingRowId.current = destination.workItemId;
-    setSelectedWorkItemId(destination.workItemId);
-    setSettingsSection(destination.settingsSection);
+    setApplicationRoute(destination);
+    if (destination.projectId.length > 0) setProjectId(destination.projectId);
     setWorkspaceDirty(false);
     setContextOpen(false);
     setContextStep(null);
     setContextMaterial(null);
-    setContextDocumentPath(null);
-    setContextDocumentSha256(null);
-    updateDestinationUrl(destination);
-    if (returningFrom !== null || (
-      destination.workItemId === null && destination.settingsSection === null
-    )) {
+    setContextDocument(null);
+    if (poppedIndex === undefined) {
+      historyIndex.current += 1;
+      updateDestinationUrl(destination, "push", historyIndex.current);
+    } else {
+      historyIndex.current = poppedIndex;
+    }
+    if (returningToQueue) {
       window.requestAnimationFrame(() => {
         const targetId = returningFrom ?? originatingRowId.current;
         const row = targetId === null
           ? null
           : document.querySelector<HTMLElement>('[data-testid="work-item-row-' + targetId + '"]');
-        (row ?? document.querySelector<HTMLElement>('[aria-label="Search work items"]'))?.focus();
+        (row ?? document.querySelector<HTMLElement>('[data-testid="workbench-search"] input'))?.focus();
       });
     }
-  };
+  }, [activeProjectId, selectedWorkItemId]);
+
+  useEffect(() => {
+    const onPopState = (): void => {
+      const next = destinationFromUrl();
+      const index = readHistoryIndex();
+      if (restoringHistory.current !== null && index === historyIndex.current) {
+        const pending = restoringHistory.current;
+        restoringHistory.current = null;
+        setPendingDestination(pending);
+        return;
+      }
+      if (index !== null && index === approvedHistoryIndex.current) {
+        approvedHistoryIndex.current = null;
+        commitDestination(next, index);
+        return;
+      }
+      if (workspaceDirty) {
+        if (index !== null && index !== historyIndex.current) {
+          restoringHistory.current = { destination: next, historyIndex: index };
+          window.history.go(historyIndex.current - index);
+        } else {
+          // An entry not created by this application has no reliable relative
+          // position. Preserve the dirty route and request an ordinary guarded push.
+          updateDestinationUrl(applicationRoute, "replace", historyIndex.current);
+          setPendingDestination({ destination: next });
+        }
+        return;
+      }
+      if (index === null) {
+        updateDestinationUrl(next, "replace", historyIndex.current);
+      }
+      commitDestination(next, index ?? historyIndex.current);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [applicationRoute, commitDestination, workspaceDirty]);
 
   const requestDestination = (destination: ApplicationDestination): void => {
-    if (workspaceDirty) setPendingDestination(destination);
+    if (destinationHref(destination) === destinationHref(applicationRoute)) return;
+    if (workspaceDirty) setPendingDestination({ destination });
     else commitDestination(destination);
   };
 
-  const commitSelection = (id: WorkItemId | null): void =>
-    commitDestination({ workItemId: id, settingsSection: null });
+  const queueDestination = (nextProjectId = activeProjectId): ApplicationDestination =>
+    ({ workItemId: null, settingsSection: null, projectId: nextProjectId });
 
-  const requestSelection = (id: WorkItemId | null): void =>
-    requestDestination({ workItemId: id, settingsSection: null });
+  const requestSelection = (id: WorkItemId | null): void => {
+    const item = id === null ? undefined : workItems.find((candidate) => candidate.id === id)
+      ?? archivedWorkItemsQuery.data?.find((candidate) => candidate.id === id);
+    requestDestination({
+      workItemId: id,
+      settingsSection: null,
+      projectId: item?.projectId ?? activeProjectId,
+    });
+  };
+
+  const settingsDestination = (section: SettingsSection): ApplicationDestination =>
+    ({ workItemId: null, settingsSection: section, projectId: activeProjectId });
 
   const navigateSettings = (section: SettingsSection): void =>
-    requestDestination({ workItemId: null, settingsSection: section });
+    requestDestination(settingsDestination(section));
 
   const resetCreate = (): void => {
     setTitle("");
@@ -296,27 +369,61 @@ export const App = () => {
     setDerivedFromWorkItemId(null);
   };
 
+  const refreshCreationObservations = async (id?: WorkItemId): Promise<void> => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItems }),
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemsIncludingArchived }),
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemSourceDiagnostics }),
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.projects }),
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsRepositories }),
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsReadiness }),
+      ...(id === undefined ? [] : [invalidateWorkbenchMutation(queryClient, id)]),
+    ]);
+  };
+  const [creationRecoveryFeedback, setCreationRecoveryFeedback] = useState<string | null>(null);
   const create = useMutation({
-    mutationFn: () => {
-      if (schemaId === "") throw new TypeError("WorkItem schema selection required");
-      return api.createWorkItem({
-        projectId,
-        schemaId,
-        title: title.trim(),
-        concernIds,
-        ...(derivedFromWorkItemId === null ? {} : { derivedFromWorkItemId }),
-      });
-    },
+    mutationFn: api.createWorkItem,
     onSuccess: async (created) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItems }),
-        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemsIncludingArchived }),
-        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemSourceDiagnostics }),
-      ]);
+      await refreshCreationObservations(created.id);
       resetCreate();
       setCreateOpen(false);
-      commitSelection(created.id);
+      commitDestination({ workItemId: created.id, settingsSection: null, projectId: created.projectId });
     },
+    onError: async (error) => {
+      await refreshCreationObservations(api.sourceSettlementDiagnostic(error)?.workItemId ?? undefined);
+    },
+  });
+  const creationNeedsRecovery = create.error !== null &&
+    (api.sourceSettlementDiagnostic(create.error) !== null ||
+      !api.isOrderHttpRequestFailure(create.error) || create.error.status >= 500);
+  const recoverCreation = useMutation({
+    mutationFn: async (submitted: CreateWorkItemSource): Promise<WorkItem | null> => {
+      const diagnostic = api.sourceSettlementDiagnostic(create.error);
+      if (diagnostic !== null && diagnostic.projectId !== submitted.projectId) throw new TypeError("Submitted project identity changed");
+      const result = await api.reconcileProjectSources(submitted.projectId);
+      if (diagnostic?.workItemId == null || diagnostic.path === null) {
+        if (result.diagnostics.some(item => item.projectId === submitted.projectId)) {
+          throw new TypeError("Submitted project reconciliation remains unresolved");
+        }
+        return null;
+      }
+      if (sourceDiagnosticsForWorkItem({id: diagnostic.workItemId, projectId: diagnostic.projectId, sourcePath: diagnostic.path}, result.diagnostics).length > 0) {
+        throw new TypeError("Submitted WorkItem reconciliation remains unresolved");
+      }
+      return api.readReconciledWorkItem(diagnostic.projectId, diagnostic.workItemId, diagnostic.path);
+    },
+    onSuccess: (item) => {
+      create.reset();
+      if (item === null) {
+        setCreationRecoveryFeedback("Reconciliation completed. Original creation success is not established. Inspect the queue before deliberately creating another WorkItem.");
+        return;
+      }
+      setCreationRecoveryFeedback(null);
+      resetCreate();
+      setCreateOpen(false);
+      commitDestination({ workItemId: item.id, settingsSection: null, projectId: item.projectId });
+    },
+    onSettled: async (item) => { await refreshCreationObservations(item?.id ?? undefined); },
   });
 
   const startRemediation = (workItem: WorkItem): void => {
@@ -339,9 +446,9 @@ export const App = () => {
   const updateContextDocument = useCallback((
     path: string | null,
     sha256: Sha256 | null,
+    artifactId: ArtifactRef["id"] | null = null,
   ): void => {
-    setContextDocumentPath(path);
-    setContextDocumentSha256(sha256);
+    setContextDocument(path === null ? null : { path, sha256, artifactId });
   }, []);
 
   const queueDataset =
@@ -371,73 +478,61 @@ export const App = () => {
     }
   };
 
+  const pendingRoute = pendingDestination?.destination;
+  const pendingDestinationLabel = pendingRoute === undefined ? "" : pendingRoute.settingsSection !== null
+    ? "Settings / " + ({
+      repositories: "Repositories",
+      opencode: "OpenCode",
+      model: "Model",
+      skills: "Skills",
+      workflows: "Workflows",
+    } as const)[pendingRoute.settingsSection]
+    : pendingRoute.workItemId === null
+      ? (pendingRoute.projectId.length > 0 ? pendingRoute.projectId + " / Work queue" : "Work queue")
+      : workItems.find((item) => item.id === pendingRoute.workItemId)?.title ?? "Selected WorkItem";
+  const applicationDestination = settingsSection !== null
+    ? "Settings"
+    : selectedWorkItem?.title ?? (selectedWorkItemId === null ? "Work queue" : "Work item");
+
+  const projectOptions = (projectsQuery.data ?? []).map((project) => project.projectId);
+  const toolbarProjectId = projectOptions.includes(activeProjectId) ? activeProjectId : null;
+  const switchProject = (nextProjectId: string): void => {
+    if (projectOptions.includes(nextProjectId)) requestDestination(queueDestination(nextProjectId));
+  };
   const toolbar = (
     <WorkbenchToolbar
-      start={
-        <WorkbenchToolbarGroup>
-          <div className="order-brand">
-            <strong>Order</strong>
-            <span>
-              {settingsSection !== null
-                ? "Settings"
-                : selectedWorkItem
-                  ? "Governed work item"
-                  : "Governed work queue"}
-            </span>
-          </div>
-          {settingsSection !== null ? (
-            <WorkbenchUtilityLink
-              label="Back to work queue"
-              href="/"
-              onNavigate={(event) => { event.preventDefault(); requestSelection(null); }}
-            />
-          ) : null}
-        </WorkbenchToolbarGroup>
-      }
-      end={
-        <>
-          <WorkbenchToolbarUtilities>
-            {selectedWorkItem ? null : <OpenCodeAccountControl onOpenSettings={() => navigateSettings("opencode")} />}
-            <WorkbenchUtilityLink
-              label="Settings"
-              href={"/settings/" + (settingsSection ?? "repositories")}
-              onNavigate={(event) => {
-                event.preventDefault();
-                navigateSettings(settingsSection ?? "repositories");
-              }}
-            />
-            <div className="order-theme-control">
-              <WorkbenchIcon name={themePreference} />
-              <SegmentedControl
-                label="Theme"
-                value={themePreference}
-                onChange={selectTheme}
-                size="sm"
-              >
-                <SegmentedControlItem value="system" label="System" />
-                <SegmentedControlItem value="light" label="Light" />
-                <SegmentedControlItem value="dark" label="Dark" />
-              </SegmentedControl>
-            </div>
-          </WorkbenchToolbarUtilities>
-        </>
-      }
+      orientation={{
+        productLabel: "Order",
+        destinationLabel: applicationDestination,
+      }}
+      projectContext={toolbarProjectId === null
+        ? undefined
+        : {
+          value: toolbarProjectId,
+          options: projectOptions,
+          href: destinationHref(queueDestination(toolbarProjectId)),
+          onNavigate: () => requestDestination(queueDestination(toolbarProjectId)),
+          onChange: switchProject,
+        }}
+      account={{
+        label: openCodeAccount.label,
+        readiness: openCodeAccount.readiness,
+        href: destinationHref(settingsDestination("opencode")),
+        onNavigate: () => navigateSettings("opencode"),
+      }}
+      navigation={{
+        label: "Settings",
+        href: destinationHref(settingsDestination("repositories")),
+        onNavigate: () => navigateSettings("repositories"),
+      }}
+      theme={{
+        value: themePreference,
+        onChange: selectTheme,
+      }}
     />
   );
 
-  const queueControls = (
-    <div className="order-queue-controls">
-      <WorkbenchToolbarGroup>
-        <WorkbenchAction label="New work item" tone="primary" icon={<WorkbenchIcon name="add" />} onClick={() => { resetCreate(); setCreateOpen(true); }} />
-        <WorkbenchAction label={refresh.isPending ? "Refreshing…" : "Refresh sources"} icon={<WorkbenchIcon name="refresh" />} loading={refresh.isPending} onClick={() => refresh.mutate()} />
-      </WorkbenchToolbarGroup>
-      <WorkbenchToolbarSearch value={search} onChange={setSearch} />
-    </div>
-  );
-
-  const queue = workItemsQuery.isPending ? (
-    <WorkbenchEmptyState title="Loading work items…" />
-  ) : (
+  const queue = (
     <Suspense fallback={<WorkbenchEmptyState compact title="Loading work queue…" />}>
       <WorkItemQueue
         workItems={filtered}
@@ -445,7 +540,21 @@ export const App = () => {
         selectedWorkItemId={selectedWorkItemId}
         showArchived={showArchived}
         emptyTitle={search.trim().length > 0 ? "No matching work items" : "No work items"}
+        search={search}
+        sourceDiagnostics={(diagnosticsQuery.data ?? []).filter((diagnostic) =>
+          queueProjectId.length === 0 || diagnostic.projectId === queueProjectId,
+        )}
+        refreshPending={refresh.isPending}
+        loading={workItemsQuery.isPending}
         onShowArchivedChange={setShowArchived}
+        onSearchChange={setSearch}
+        onRefresh={() => {
+          if (activeProjectId.length > 0) refresh.mutate(activeProjectId);
+        }}
+        onCreate={() => {
+          resetCreate();
+          setCreateOpen(true);
+        }}
         onSelect={requestSelection}
       />
     </Suspense>
@@ -461,11 +570,8 @@ export const App = () => {
       <SettingsWorkspace
         section={settingsSection}
         onNavigate={navigateSettings}
-        queueProjectId={queueProjectId}
-        onQueueProjectChange={(nextProjectId) => {
-          setQueueProjectId(nextProjectId);
-          if (nextProjectId.length > 0) setProjectId(nextProjectId);
-        }}
+        hrefForSection={(section) => destinationHref(settingsDestination(section))}
+        onDirtyChange={setWorkspaceDirty}
       />
     </Suspense>
   ) : selectedWorkItem ? (
@@ -473,10 +579,10 @@ export const App = () => {
       <WorkItemWorkspace
         key={selectedWorkItem.id}
         workItem={selectedWorkItem}
+        schemas={schemasQuery.data ?? []}
         selectedWorkItemFetching={selectedWorkItemQuery.isFetching}
         selectedWorkItemUpdatedAt={selectedWorkItemQuery.dataUpdatedAt}
         selectedWorkItemError={selectedWorkItemQuery.error}
-        toolbar={toolbar}
         contextOpen={contextOpen}
         onContextOpenChange={setContextOpen}
         contextContent={
@@ -485,8 +591,13 @@ export const App = () => {
               workItem={selectedWorkItem}
               selectedStep={contextStep}
               selectedMaterial={contextMaterial}
-              selectedDocumentPath={contextDocumentPath}
-              selectedDocumentSha256={contextDocumentSha256}
+              selectedDocument={contextDocument}
+              onOpenEvidence={(selection) =>
+                updateContextSelection(contextStep ?? selectedWorkItem.stage, {
+                  kind: "EVIDENCE",
+                  selection,
+                })
+              }
               onClose={() => setContextOpen(false)}
             />
           </Suspense>
@@ -495,6 +606,7 @@ export const App = () => {
         onContextSelectionChange={updateContextSelection}
         onContextDocumentChange={updateContextDocument}
         onCreateRemediation={startRemediation}
+        onOpenWorkItem={requestSelection}
         onDirtyChange={setWorkspaceDirty}
       />
     </Suspense>
@@ -507,82 +619,63 @@ export const App = () => {
       action={<WorkbenchAction label="Retry" onClick={() => void selectedWorkItemQuery.refetch()} />}
     />
   ) : (
-    <div className="order-queue-page">
-      {queueControls}
+    <div className="order-queue-workspace">
       {readinessQuery.data && !readinessQuery.data.ready ? (
-        <section className="order-installation-readiness" data-testid="installation-readiness">
+        <section className="order-app-readiness" data-testid="installation-readiness">
           <WorkbenchNotice tone="warning" title="Setup requires attention" description="Productive readiness is derived from canonical installation state. Each unresolved concern links directly to its owning Settings area; the queue never appears mysteriously empty." />
-          <div className="order-installation-readiness-blockers">
+          <div className="order-app-readiness-list">
             {readinessQuery.data.blockers.map((blocker) => {
               const section = settingsDestinationForReadinessBlocker(blocker);
               const destination = section === "repositories" ? "Repositories" : section === "opencode" ? "OpenCode accounts" : "Model & runtime";
-              return <div className="order-installation-readiness-row" key={blocker}>
-                <div><strong>{installationReadinessBlockerText(blocker)}</strong><span>InstallationReadiness blocker</span></div>
-                <Link href={"/settings/" + section} isStandalone onClick={(event) => { event.preventDefault(); navigateSettings(section); }}>{"Open " + destination}</Link>
+              return <div className="order-app-readiness-item" key={blocker}>
+                <div><strong>{installationReadinessBlockerText(blocker)}</strong><span>Required before productive work</span></div>
+                <Link href={destinationHref(settingsDestination(section))} isStandalone onClick={(event) => { event.preventDefault(); navigateSettings(section); }}>{"Open " + destination}</Link>
               </div>;
             })}
           </div>
         </section>
       ) : null}
-      {(diagnosticsQuery.data ?? []).length > 0 ? (
-        <div data-testid="source-diagnostics">
-          <WorkbenchNotice
-            tone="danger"
-            title="Source diagnostics require attention"
-            description={
-              <ul>
-                {(diagnosticsQuery.data ?? []).map((item, index) => (
-                  <li key={item.code + "-" + (item.path ?? String(index))}>
-                    <strong>{item.code}</strong>
-                    {" · "}
-                    {item.path ?? item.workItemId ?? "unmaterialized source"}
-                    {" — "}
-                    {item.detail}
-                  </li>
-                ))}
-              </ul>
-            }
-          />
-        </div>
-      ) : null}
       {queue}
     </div>
   );
 
-  const body = workItemsQuery.isError ? (
-    <WorkbenchLayout
-      toolbar={toolbar}
-      primary={
-        <WorkbenchErrorState
-          title="Local browser session required"
-          description={
-            errorText(workItemsQuery.error).includes("browser session required")
-              ? "Run order open and open the one-time URL to establish the local session."
-              : errorText(workItemsQuery.error)
-          }
-          action={<WorkbenchAction label="Retry" onClick={() => void workItemsQuery.refetch()} />}
-        />
+  const destination = workItemsQuery.isError ? (
+    <WorkbenchErrorState
+      title="Local browser session required"
+      description={
+        errorText(workItemsQuery.error).includes("browser session required")
+          ? "Run order open and open the one-time URL to establish the local session."
+          : errorText(workItemsQuery.error)
       }
-      workItemChrome={null}
+      action={<WorkbenchAction label="Retry" onClick={() => void workItemsQuery.refetch()} />}
     />
-  ) : selectedWorkItem ? (
-    main
-  ) : (
-    <WorkbenchLayout toolbar={toolbar} primary={main} workItemChrome={null} />
-  );
+  ) : main;
 
   return (
     <Theme theme={neutralTheme} mode={themePreference}>
-      {body}
+      <WorkbenchAppShell toolbar={toolbar} destination={destination} />
 
       <WorkbenchTaskPanel
         open={createOpen}
         onOpenChange={(open) => {
+          if (!open && (creationNeedsRecovery || create.isPending || recoverCreation.isPending)) return;
           setCreateOpen(open);
-          if (!open) resetCreate();
+          if (!open) { resetCreate(); create.reset(); setCreationRecoveryFeedback(null); }
         }}
         title={derivedFromWorkItemId === null ? "Create work item" : "Create linked remediation"}
-        content={
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (
+            projectId.length > 0 &&
+            schemaId !== "" &&
+            title.trim().length > 0 &&
+            !create.isPending && !creationNeedsRecovery && !recoverCreation.isPending
+          ) {
+            setCreationRecoveryFeedback(null);
+            create.mutate({ projectId, schemaId, title: title.trim(), concernIds, ...(derivedFromWorkItemId === null ? {} : { derivedFromWorkItemId }) });
+          }
+        }}
+        body={
           <Suspense fallback={<WorkbenchEmptyState compact title="Loading creation controls…" />}>
             <CreateWorkItem
               projects={projectsQuery.data ?? []}
@@ -593,34 +686,68 @@ export const App = () => {
               concernIds={concernIds}
               availableConcernIds={availableConcernIds}
               derivedFromWorkItem={derivedFromWorkItem}
-              pending={create.isPending}
-              error={create.error ? errorText(create.error) : null}
               onProjectChange={setProjectId}
               onSchemaChange={setSchemaId}
               onTitleChange={setTitle}
               onConcernIdsChange={setConcernIds}
-              onSubmit={() => create.mutate()}
-              onCancel={() => {
-                setCreateOpen(false);
-                resetCreate();
-              }}
             />
           </Suspense>
+        }
+        feedback={
+          create.error ? (
+            <WorkbenchNotice
+              tone="danger"
+              title={creationNeedsRecovery ? "Creation settlement is unresolved" : "Work item could not be created"}
+              description={errorText(recoverCreation.error ?? create.error)}
+              action={creationNeedsRecovery ? <WorkbenchAction label="Reconcile submitted project" loading={recoverCreation.isPending} disabled={recoverCreation.isPending || create.variables === undefined} onClick={() => { if (create.variables !== undefined) recoverCreation.mutate(create.variables); }} /> : undefined}
+            />
+          ) : creationRecoveryFeedback !== null ? <WorkbenchNotice tone="warning" title="Creation reconciliation" description={creationRecoveryFeedback} /> : undefined
+        }
+        footer={
+          <>
+            <WorkbenchAction
+              label="Cancel"
+              disabled={create.isPending || creationNeedsRecovery || recoverCreation.isPending}
+              onClick={() => {
+                setCreateOpen(false);
+                resetCreate();
+                create.reset();
+                setCreationRecoveryFeedback(null);
+              }}
+            />
+            <WorkbenchAction
+              type="submit"
+              label={derivedFromWorkItemId === null ? "Create work item" : "Create linked remediation"}
+              tone="primary"
+              loading={create.isPending}
+              disabled={
+                projectId.length === 0 ||
+                schemaId === "" ||
+                title.trim().length === 0 ||
+                create.isPending || creationNeedsRecovery || recoverCreation.isPending
+              }
+            />
+          </>
         }
       />
 
       <WorkbenchConfirmation
+        kind="destructive"
         open={pendingDestination !== undefined}
         onOpenChange={(open) => { if (!open) setPendingDestination(undefined); }}
-        title="Discard unsaved Markdown?"
-        description="Leaving this WorkItem would discard the current unsaved Markdown buffer."
+        title={contextStep==="AWAITING_ACCEPTANCE"?"Discard unsaved review form?":"Discard unsaved Markdown?"}
+        description={"Opening "+pendingDestinationLabel+" would discard the current unsaved "+(contextStep==="AWAITING_ACCEPTANCE"?"review form.":"Markdown buffer.")}
         confirmLabel="Discard unsaved changes"
-        cancelLabel="Cancel"
         pending={false}
         onConfirm={() => {
           const next = pendingDestination;
           setPendingDestination(undefined);
-          if (next !== undefined) commitDestination(next);
+          if (next === undefined) return;
+          if (next.historyIndex === undefined) commitDestination(next.destination);
+          else {
+            approvedHistoryIndex.current = next.historyIndex;
+            window.history.go(next.historyIndex - historyIndex.current);
+          }
         }}
       />
     </Theme>

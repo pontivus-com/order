@@ -79,6 +79,198 @@ const initGitRepo = (root: string): string => {
   return run(["git", "rev-parse", "HEAD"], root).stdout.trim();
 };
 
+describe("direct repository-local Git identity", () => {
+  it("preserves direct values, rejects duplicate values and stale expected identity, and repairs missing values", () => {
+    const root = tempDir("order-git-identity-");
+    initGitRepo(root);
+    run(["git","config","--local","--unset","user.email"],root);
+    const output = JSON.parse(bunEval(`
+      const r = await import("./src/shell/repository.ts");
+      const root = ${JSON.stringify(root)};
+      const before = await r.repositoryLocalIdentity(root);
+      const after = await r.repairRepositoryLocalIdentity(root,before,"Order Test","new@example.invalid");
+      let stale = false;
+      try { await r.repairRepositoryLocalIdentity(root,before,"Wrong","wrong@example.invalid"); } catch { stale = true; }
+      console.log(JSON.stringify({before,after,stale,final:await r.repositoryLocalIdentity(root)}));
+    `,process.cwd()));
+    expect(output.before).toEqual({authorNameValues:["Order Test"],authorEmailValues:[]});
+    expect(output.after).toEqual({authorNameValues:["Order Test"],authorEmailValues:["new@example.invalid"]});
+    expect(output.stale).toBe(true);
+    expect(output.final).toEqual(output.after);
+    run(["git","config","--local","--add","user.name","Duplicate"],root);
+    const duplicate = JSON.parse(bunEval(`
+      const r = await import("./src/shell/repository.ts");
+      const root = ${JSON.stringify(root)};
+      const before = await r.repositoryLocalIdentity(root);
+      let rejected = false;
+      try { await r.repairRepositoryLocalIdentity(root,before,"Replacement","new@example.invalid"); } catch { rejected = true; }
+      console.log(JSON.stringify({before,rejected,after:await r.repositoryLocalIdentity(root)}));
+    `,process.cwd()));
+    expect(duplicate.before.authorNameValues).toEqual(["Order Test","Duplicate"]);
+    expect(duplicate.rejected).toBe(true);
+    expect(duplicate.after).toEqual(duplicate.before);
+  });
+  it("does not mistake included identity for direct values and preserves included bytes", () => {
+    const root=tempDir("order-git-include-");
+    initGitRepo(root);
+    const included=join(root,"identity.inc");
+    const original="[user]\n\tname = Included Name\n\temail = included@example.invalid\n";
+    writeFileSync(included,original);
+    run(["git","config","--local","--unset","user.name"],root);
+    run(["git","config","--local","--unset","user.email"],root);
+    run(["git","config","--local","include.path",included],root);
+    expect(run(["git","config","--includes","--get","user.name"],root).stdout.trim()).toBe("Included Name");
+    const result=JSON.parse(bunEval(`
+      const r=await import("./src/shell/repository.ts");
+      const root=${JSON.stringify(root)},before=await r.repositoryLocalIdentity(root);
+      const written=await r.repairRepositoryLocalIdentity(root,before,"Direct Name","direct@example.invalid");
+      await r.restoreRepositoryLocalIdentity(root,before,written);
+      console.log(JSON.stringify({before,written,restored:await r.repositoryLocalIdentity(root)}));
+    `,process.cwd()));
+    expect(result.before).toEqual({authorNameValues:[],authorEmailValues:[]});
+    expect(result.written).toEqual({authorNameValues:["Direct Name"],authorEmailValues:["direct@example.invalid"]});
+    expect(result.restored).toEqual(result.before);
+    expect(readFileSync(included,"utf8")).toBe(original);
+  });
+
+  it("compensates a partial real Git failure and refuses to overwrite external identity drift", () => {
+    const root=tempDir("order-git-partial-");
+    initGitRepo(root);
+    const wrapper=tempDir("order-git-wrapper-");
+    const git=run(["which","git"],root).stdout.trim();
+    const writeWrapper=(drift:boolean)=>writeFileSync(join(wrapper,"git"),[
+      "#!/bin/sh",
+      'case "$*" in',
+      '  *"user.email repaired@example.invalid"*) exit 91;;',
+      '  *"user.name Repaired Name"*)',
+      '    '+JSON.stringify(git)+' "$@" || exit $?',
+      ...(drift?['    '+JSON.stringify(git)+' config --local user.name "External Writer"']:[]),
+      '    exit $?;;',
+      'esac',
+      'exec '+JSON.stringify(git)+' "$@"',
+      "",
+    ].join("\n"),{mode:0o755});
+    const exercise=()=>JSON.parse(bunEval(`
+      process.env.PATH=${JSON.stringify(wrapper)}+":"+process.env.PATH;
+      const r=await import("./src/shell/repository.ts");
+      const root=${JSON.stringify(root)},before=await r.repositoryLocalIdentity(root);
+      let failure="";
+      try{await r.repairRepositoryLocalIdentity(root,before,"Repaired Name","repaired@example.invalid")}catch(error){failure=String(error)}
+      console.log(JSON.stringify({before,failure,after:await r.repositoryLocalIdentity(root)}));
+    `,process.cwd()));
+    writeWrapper(false);
+    const partial=exercise();
+    expect(partial.failure).toMatch(/91|failed/i);
+    expect(partial.after).toEqual(partial.before);
+    writeWrapper(true);
+    const drift=exercise();
+    expect(drift.failure).toContain("recovery incomplete");
+    expect(drift.after).toEqual({authorNameValues:["External Writer"],authorEmailValues:["order@example.invalid"]});
+  });
+});
+
+describe("source-aware framework authority", () => {
+  it("T05 selects every actual pinned owner and retains exact source bytes without adopter copying", () => {
+    const stateRoot=tempDir("order-source-custody-");
+    const adopter=tempDir("order-source-adopter-");
+    const result=JSON.parse(bunEval(`
+      const fs=await import("node:fs");
+      const path=await import("node:path");
+      const project=await import("./src/shell/project.ts");
+      const core=await import("./src/core/authority-selection.ts");
+      const custody=await import("./src/shell/authority-bytes.ts");
+      const rt=await import("./src/shell/runtime.ts");
+      const manifest=project.parseProjectManifestText(fs.readFileSync("pontivus-order.toml","utf8"));
+      const root=${JSON.stringify(stateRoot)},adopter=${JSON.stringify(adopter)};
+      const selected=[];
+      const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
+      for(const [ref,selection] of Object.entries(core.orderAuthoritySelectors)){
+        const source=manifest.refs[ref];
+        if(!source||source!==manifest.refs[selection.ownerVersion])throw Error("owner mismatch "+ref);
+        const bytes=new Uint8Array(fs.readFileSync(source));
+        const projected=core.selectOrderAuthorityRanges(ref,bytes);
+        const full=projected.ranges.map(([a,b])=>decoder.decode(bytes.subarray(a,b))).join("");
+        if(!full.trim())throw Error("empty "+ref);
+        const entry={repositoryPath:source,authorityLayer:selection.authorityLayer,sha256:rt.sha256(bytes),
+          orderSource:{ref,ownerVersion:selection.ownerVersion,ranges:projected.ranges},conditional:projected.conditional};
+        const artifact={id:"artifact_"+crypto.randomUUID(),workItemId:"work_11111111-1111-4111-8111-111111111111",
+          repositoryPath:source,role:"GOVERNANCE",authorityLayer:selection.authorityLayer,sha256:entry.sha256,gitCommit:"a".repeat(40),
+          orderSource:core.applicableOrderSource(entry,[])};
+        custody.retainOrderAuthority(root,[adopter],artifact,bytes);
+        if(!rt.byteEqual(await custody.readArtifactBytes(root,adopter,artifact),bytes))throw Error("wrong custody bytes "+ref);
+        selected.push({ref,source,owner:selection.ownerVersion,sha256:entry.sha256,full,artifact});
+      }
+      const legacy=selected.find(value=>value.ref==="GW-DOC-CANONICAL-CONTRACTS-V2");
+      if(!legacy||legacy.full.includes("Every \\x60acceptanceRefs\\x60 and \\x60authorityRefs\\x60 value must resolve through the same manifest's"))
+        throw Error("superseded same-manifest lookup leaked");
+      const current=selected.find(value=>value.ref==="GW-DOC-CANONICAL-CONTRACTS-V3");
+      if(!current||!current.full.includes("Absence of \\x60orderSource\\x60 preserves")||
+          current.full.includes("Order-source material custody")||current.full.includes("SQLite v4 acceptance-event foundation")||
+          current.full.includes("Acceptance transport and presentation realization")||
+          current.full.includes("Productive admission implementation realization"))
+        throw Error("current P6 semantic projection missing or contaminated");
+      const sourceBinding=selected.find(value=>value.ref==="GW-SPEC-ORDER-SOURCE-BINDING");
+      const admission=selected.find(value=>value.ref==="GW-SPEC-ORDER-PRODUCTIVE-ADMISSION");
+      const signed=selected.find(value=>value.ref==="GW-SPEC-ORDER-SIGNED-EXECUTION");
+      const acceptance=selected.find(value=>value.ref==="GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE");
+      if(!sourceBinding?.full.includes("explicit stage/task refs resolve")||
+          sourceBinding.full.includes("Approval freshness is computed")||
+          !admission?.full.includes("Durable-decision human input")||
+          admission.full.includes("Candidate instruction immutability")||
+          !signed?.full.includes("Approval freshness is computed")||
+          signed.full.includes("Provider-specific permission realization")||
+          !acceptance?.full.includes("Acceptance observation and admission law")||
+          acceptance.full.includes("Acceptance event storage realization"))
+        throw Error("stage-distinct current contract projection violated");
+      const authoring=await import("./src/core/work-item-source.ts");
+      for(const ref of [...core.mandatoryOrderInstallationRefs(),...authoring.pinnedOrderAuthoringRefs()]){
+        if(!selected.some(value=>value.ref===ref))throw Error("missing mandatory installed ref "+ref);
+      }
+      const r1=core.mandatoryOrderRuntimeRefs("R1"),r3=core.mandatoryOrderRuntimeRefs("R3");
+      if(r1.includes("GW-SPEC-ORDER-SIGNED-EXECUTION")||r1.includes("GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE")||
+          !r1.includes("GW-SPEC-ORDER-PRODUCTIVE-ADMISSION")||
+          !r3.includes("GW-SPEC-ORDER-SIGNED-EXECUTION")||!r3.includes("GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE"))
+        throw Error("wrong stage applicability");
+      const defaults=(await import("./src/core/contracts.ts")).defaultRuleIds;
+      const conditions=[
+        [["GW-P1-DOD","GW-P1-FCIS"],"domain behavior is functions over canonical typed data"],
+        [["GW-P1-DOD","GW-P1-STRICT-TYPING"],"tagged unions/enums plus explicit dispatch"],
+        [["GW-P1-DOD","GW-P1-FCIS","GW-P1-SOC"],"Order-style application code does not define"],
+        [["GW-P1-DOD","GW-P1-DRY","GW-P1-CANONICAL-OWNERSHIP"],"DTO families and parallel"],
+        [["GW-P1-DRY","GW-P1-CANONICAL-OWNERSHIP"],"transport and persistence encode"],
+        [["GW-P1-FCIS","GW-P1-SOC"],"vendor/framework objects stay"],
+        [["GW-P1-SOC"],"Module size, LOC and function count may be used"],
+      ];
+      for(const overridden of [[],...defaults.map(ref=>[ref]),["GW-P1-FCIS","GW-P1-STRICT-TYPING"],["GW-P1-DOD","GW-P1-DRY"]]){
+        const inherited=defaults.filter(ref=>!overridden.includes(ref));
+        const full=inherited.map(ref=>{
+          const selection=core.orderAuthoritySelectors[ref],bytes=new Uint8Array(fs.readFileSync(manifest.refs[ref]));
+          const projected=core.selectOrderAuthorityRanges(ref,bytes);
+          const entry={orderSource:{ref,ownerVersion:selection.ownerVersion,ranges:projected.ranges},conditional:projected.conditional};
+          return core.applicableOrderSource(entry,inherited).ranges.map(([a,b])=>decoder.decode(bytes.subarray(a,b))).join("");
+        }).join("");
+        for(const [requires,marker] of conditions){
+          if(full.includes(marker)!==requires.every(ref=>inherited.includes(ref)))throw Error("wrong default condition "+marker);
+        }
+        if(full.includes("Order itself adopts this default without exception"))throw Error("self-adoption leaked");
+        for(const ref of inherited)if(!full.includes("**"+ref+" —"))throw Error("independent inherited rule lost "+ref);
+      }
+      const item=selected[0],blob=path.join(root,"authority","sha256",item.sha256.slice(7));
+      fs.writeFileSync(blob,"tampered");
+      let tamperRejected=false;try{await custody.readArtifactBytes(root,adopter,item.artifact)}catch{tamperRejected=true}
+      fs.rmSync(blob);
+      let missingRejected=false;try{await custody.readArtifactBytes(root,adopter,item.artifact)}catch{missingRejected=true}
+      console.log(JSON.stringify({refs:selected.map(value=>value.ref),tamperRejected,missingRejected,
+        adopterEmpty:fs.readdirSync(adopter).length===0}));
+    `,process.cwd()));
+    expect(result.refs).toContain("GW-DOC-LIFECYCLE-CONTEXT-V1");
+    expect(result.refs).toContain("GW-DOC-CANONICAL-CONTRACTS-V3");
+    expect(result.refs).toContain("GW-P1-DOC-CANONICALITY");
+    expect(new Set(result.refs).size).toBe(result.refs.length);
+    expect(result).toMatchObject({tamperRejected:true,missingRejected:true,adopterEmpty:true});
+  });
+});
+
 describe("runtime shell", () => {
   it("retains current incomplete v4 exactly during installer update without prompting", () => {
     const home = tempDir("order-update-home-");
@@ -104,6 +296,9 @@ describe("runtime shell", () => {
           prompts += 1;
           return "";
         },
+        true,
+        { snapshot: cfg.captureInstallerConfigSnapshot(${JSON.stringify(stateRoot)}), onPublished: () => {} },
+        () => {},
       );
       console.log(JSON.stringify({
         code,
@@ -299,9 +494,9 @@ describe("project manifest shell", () => {
 
     const output = bunEval(`
       const p = await import("./src/shell/project.ts");
-      const first = await p.prepareProjectRootForInstall(${JSON.stringify(root)});
+      const first = await p.prepareProjectRootForInstall(${JSON.stringify(root)}, () => {});
       const manifest = await p.loadValidatedProjectManifest(${JSON.stringify(root)});
-      const second = await p.prepareProjectRootForInstall(${JSON.stringify(root)});
+      const second = await p.prepareProjectRootForInstall(${JSON.stringify(root)}, () => {});
       console.log(JSON.stringify({ first, manifest, second }));
     `, process.cwd());
     const parsed = JSON.parse(output);
@@ -451,6 +646,26 @@ describe("repository shell", () => {
     expect(parsed.agents).toEqual(["AGENTS.md", "nested/AGENTS.md"]);
     expect(parsed.changedPaths).toEqual(["file.txt", "new.txt"]);
     expect(parsed.patchSha256).toMatch(/^sha256:[0-9a-f]{64}$/);
+  });
+
+  it("captures tracked deletions in the exact candidate patch", () => {
+    const root = tempDir("order-deletion-capture-");
+    initGitRepo(root);
+    rmSync(join(root, "nested", "AGENTS.md"));
+    writeFileSync(join(root, "file.txt"), "changed\n");
+
+    const result = JSON.parse(bunEval(`
+      const repo = await import("./src/shell/repository.ts");
+      const capture = await repo.captureCandidate(${JSON.stringify(root)});
+      console.log(JSON.stringify({
+        changedPaths: capture.changedPaths,
+        patch: new TextDecoder().decode(capture.patch),
+      }));
+    `, process.cwd())) as { changedPaths: string[]; patch: string };
+
+    expect(result.changedPaths).toEqual(["file.txt", "nested/AGENTS.md"]);
+    expect(result.patch).toContain("deleted file mode 100644");
+    expect(result.patch).toContain("b/nested/AGENTS.md");
   });
 
   it("captures outer-repository files without traversing an untracked nested repository", () => {
@@ -813,6 +1028,84 @@ describe("repository shell", () => {
     expect(operation.error).toBe(
       "documentation commit is blocked by active Git operation",
     );
+  });
+
+  it("rejects Git fuzzy offset relocation before adoption and preserves exact bytes", () => {
+    const root = tempDir("order-proposal-offset-");
+    initGitRepo(root);
+    const original = "one\nold\nthree\n";
+    writeFileSync(join(root, "proposal.md"), original);
+    const patch = "--- a/proposal.md\n+++ b/proposal.md\n@@ -1 +1 @@\n-old\n+new\n";
+    const result = bunEval(`
+      const r = await import("./src/shell/repository.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const fs = await import("node:fs");
+      const root = ${JSON.stringify(root)};
+      const before = ${JSON.stringify(original)};
+      let rejected = false;
+      try { await r.adoptProposalPatch(root, "proposal.md", rt.sha256Text(before), ${JSON.stringify(patch)}); }
+      catch { rejected = true; }
+      console.log(JSON.stringify({ rejected, preserved: fs.readFileSync(root + "/proposal.md", "utf8") === before }));
+    `, process.cwd());
+    expect(JSON.parse(result)).toMatchObject({ rejected: true, preserved: true });
+  });
+
+  it("T03 matches actual Git patches and interrupted replay for exact Markdown bytes and modes", () => {
+    const fixtures = [
+      { path: "café space.md", before: "\ufeff# H\r\nold\r\nlast", after: "\ufeff# H\r\nnew\r\nlast\n", mode: 0o644, quote: "true" },
+      { path: "quoted \"path\".md", before: "# Title\n\n| A | B |\n|---|---|\n| old | 2 |\n\n```ts\nlet x = 1;\n```\n", after: "# Title\n\n| A | B |\n|---|---|\n| new | 2 |\n\n```ts\nlet x = 2;\n```\n", mode: 0o755, quote: "false" },
+      { path: "empty-existing.md", before: "", after: "new\n", mode: 0o644, quote: "true" },
+      { path: "delete-content.md", before: "remove\n", after: "", mode: 0o644, quote: "true" },
+      { path: "new empty.md", before: null, after: "", mode: 0o644, quote: "true" },
+      { path: "new café.md", before: null, after: "new without LF", mode: 0o644, quote: "false" },
+    ] as const;
+    for (const fixture of fixtures) {
+      const root = tempDir("order-proposal-git-parity-");
+      initGitRepo(root);
+      run(["git", "config", "core.quotePath", fixture.quote], root);
+      const target = join(root, fixture.path);
+      if (fixture.before !== null) {
+        writeFileSync(target, fixture.before, {mode: fixture.mode});
+        run(["git", "add", "--", fixture.path], root);
+        run(["git", "commit", "-qm", "exact base"], root);
+      }
+      writeFileSync(target, fixture.after, {mode: fixture.mode});
+      const diff = fixture.before === null
+        ? run(["git", "diff", "--no-index", "--binary", "--", "/dev/null", fixture.path], root, {allowFailure: true})
+        : run(["git", "diff", "--binary", "--no-ext-diff", "--no-textconv", "--", fixture.path], root);
+      expect(diff.status).toBe(fixture.before === null ? 1 : 0);
+      expect(diff.stdout.length).toBeGreaterThan(0);
+      if (fixture.before === null) rmSync(target);
+      else writeFileSync(target, fixture.before);
+      const result = JSON.parse(bunEval(`
+        const r = await import("./src/shell/repository.ts");
+        const rt = await import("./src/shell/runtime.ts");
+        const core = await import("./src/core/markdown-proposal.ts");
+        const fs = await import("node:fs");
+        const root = ${JSON.stringify(root)}, path = ${JSON.stringify(fixture.path)};
+        const before = ${JSON.stringify(fixture.before)}, after = ${JSON.stringify(fixture.after)};
+        const patch = ${JSON.stringify(diff.stdout)};
+        const base = before === null ? null : rt.sha256Text(before);
+        const bytes = r.readProposalBase(root, path, base);
+        const exact = core.interpretMarkdownProposal(path, base, bytes, patch);
+        if (exact.kind !== "success") throw new Error(exact.reason);
+        const encoder = new TextEncoder();
+        const reconstruct = (excluded) => encoder.encode(exact.runs.filter(run => run.kind !== excluded).map(run => run.text).join(""));
+        const expected = encoder.encode(after);
+        if (!rt.byteEqual(exact.postimage, expected) ||
+            !rt.byteEqual(reconstruct("removed"), expected) ||
+            !rt.byteEqual(reconstruct("added"), bytes ?? encoder.encode(""))) throw new Error("roundtrip mismatch");
+        await r.verifyProposalPatchAdoption(root, path, base, patch);
+        if (before === null ? fs.existsSync(root + "/" + path) : fs.readFileSync(root + "/" + path, "utf8") !== before)
+          throw new Error("verification mutated live base");
+        const adopted = await r.adoptProposalPatch(root, path, base, patch);
+        const replayed = await r.adoptProposalPatch(root, path, base, patch, true);
+        console.log(JSON.stringify({adopted, replayed, bytes: fs.readFileSync(root + "/" + path, "utf8"), mode: fs.statSync(root + "/" + path).mode & 0o111}));
+      `, process.cwd()));
+      expect(result.adopted).toBe(result.replayed);
+      expect(result.bytes).toBe(fixture.after);
+      expect(result.mode).toBe(fixture.mode & 0o111);
+    }
   });
 
   it("adopts exactly one proposal target and rejects symlink targets", () => {

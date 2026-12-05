@@ -10,20 +10,36 @@ import { extname, resolve, sep } from "node:path";
 
 import { orderVersion } from "../version.ts";
 import {
+  AgentInstructionsPutSchema,
+  AgentInstructionsStateSchema,
+  ApprovalIdSchema,
+  AuthorityRefSchema,
+  QaReportCommandSchema,
+  QaSubmitCommandSchema,
+  QaRetestFailedCommandSchema,
+  QaDispositionCommandSchema,
+  QaReanalysisCommandSchema,
+  QaAcceptCommandSchema,
+  QaPrepareTestCopyCommandSchema,
   ArtifactRefIdSchema,
   CommitWorkItemDocumentationSchema,
   ConnectRepositorySchema,
+  UpdateRepositoryGitIdentitySchema,
   DisconnectRepositorySchema,
   MigrateWorkItemDocumentRootSchema,
   CreateWorkItemSourceSchema,
   ExpectedHashMarkdownWriteSchema,
   ExpectedHashWorkItemBodyWriteSchema,
   ExecutionTaskIdSchema,
+  ExecutionTaskActionSchema,
+  type ExecutionTaskAction,
   ActivateOpenCodeAccountSchema,
   OpenCodeAccountIdSchema,
   OpenCodeAccountLoginAttemptIdSchema,
   OrderHttpErrorSchema,
   ReconcileWorkItemAuthoritySchema,
+  UpstreamReturnStageSchema,
+  ReconcileWorkItemSourcesCommandSchema,
   RemoveOpenCodeAccountSchema,
   RenameOpenCodeAccountSchema,
   StartOpenCodeAccountLoginSchema,
@@ -33,19 +49,26 @@ import {
   UpdateWorkItemTitleSchema,
   RunEventIdSchema,
   RunIdSchema,
-  RunModeSchema,
+  ResumeWorkItemSchema,
+  StartWorkItemRunSchema,
   Sha256Schema,
   WorkItemIdSchema,
+  type WorkItemId,
+  WorkItemSourceDiagnosticsSchema,
 } from "../core/contracts.ts";
 import { readOrderConfig } from "../shell/config.ts";
 import {
+  claimDaemonStateRootCustody,
   isoDateTimeFromEpochMillis,
   loadOrCreateDaemonToken,
   resolveStateRoot,
+  settleStateRootCustody,
   secureTokenHex,
 } from "../shell/runtime.ts";
-import { openOrderDatabase } from "../shell/sqlite.ts";
+import { closeOrderDatabase, openOrderDatabase } from "../shell/sqlite.ts";
 import { gitVersion } from "../shell/repository.ts";
+import { processSettlementUnproved } from "../shell/process.ts";
+import { retainUnprovedInfrastructureFailure, retainUnprovedProcessSettlement, requireRuntimeProcessSettlement, requireRepositorySourceAvailable } from "./runtime.ts";
 import {
   adoptArtifactProposal,
   cancelRun,
@@ -60,16 +83,31 @@ import {
   listArtifacts,
   listCurrentLifecycleArtifacts,
   listExecutionTasks,
+  observeCurrentApproval,
+  observeApprovalHistory,
+  observeApprovalArtifacts,
+  observeCandidateReviewEvents,
+  acceptanceObservationCodeForFailure,
+  recordCandidateReviewDecision,
+  prepareAcceptanceTestCopy,
   listProjects,
   listWorkItemSchemas,
   listRunEvents,
   listRuns,
   listWorkItems,
   signoffPackageForWorkItem,
+  observeSignoffPackageArtifacts,
   readArtifactContent,
+  readArtifactProposalTarget,
   readReferencedEvidence,
+  recoverInterruptedRuns,
   reconcileSources,
+  reconcileAcceptanceSource,
   reconcileWorkItemAuthority,
+  reconcileStageAuthority,
+  reconcileExecutionAuthority,
+  observeStageAuthorityCurrentness,
+  observeExecutionAuthorityCurrentness,
   rejectArtifactProposal,
   resumeWorkItem,
   saveArtifactContent,
@@ -81,8 +119,10 @@ import {
   signOffWorkItem,
   startCurrentExecutionTask,
   startStageRun,
+  pauseCoordinatorScheduler,
   stopCoordinatorScheduler,
   submitRunInput,
+  observeExecutionTaskActionEligibility,
   updateTitle,
   type CoordinatorRuntime,
 } from "./coordinator.ts";
@@ -97,15 +137,22 @@ import {
   stopSavedOpenCodeAccountControl,
 } from "./opencode-account.ts";
 import {
+  agentInstructionsModelReadiness,
+  agentInstructionsState,
   availableOpenCodeModels,
+  saveAgentInstructionsExpected,
   connectRepository,
   connectedRepositoryStates,
+  inspectRepositoryCandidate,
+  updateRepositoryGitIdentity,
   createCoordinatorRuntimeOwner,
   disconnectRepository,
   installationReadiness,
   migrateWorkItemDocumentRoot,
   orderConfigState,
   readyRepositoryRoots,
+  reconcileCoherentRepositorySources,
+  reconcileExactRepositorySources,
   requireExecutionReadiness,
   requireStageRunReadiness,
   resumeSchedulerForReadiness,
@@ -114,6 +161,8 @@ import {
   updateReferenceRoots,
   type CoordinatorRuntimeOwner,
 } from "./settings.ts";
+import { originalInstructionApprovalId, readRunModelSelection } from "./run.ts";
+import { requireDurableCoordinatorOwnership } from "./authority.ts";
 
 const connectTokenLifetimeMillis = 60_000;
 const tokenPattern = /^[0-9a-f]{64}$/;
@@ -249,6 +298,12 @@ export const classifyHttpFailure = (
       staleAuthorityOwner,
     };
   }
+
+  if (error instanceof TypeError && "orderCode" in error && error.orderCode === "STAGE_CONTINUATION_REQUIRED")
+    return {status:409,code:"STAGE_CONTINUATION_REQUIRED",message:error.message,sourceDiagnostic:null,staleAuthorityOwner:null};
+
+  const acceptanceCode = acceptanceObservationCodeForFailure(error);
+  if (acceptanceCode !== null) return { status: 409, code: acceptanceCode, message: (error as Error).message, sourceDiagnostic: null, staleAuthorityOwner: null };
 
   if (
     error instanceof TypeError &&
@@ -510,37 +565,158 @@ const requireOpenCodeAccountStableForRunStart = (
   }
 };
 
+const requireCurrentAccountRuntime = (
+  owner: CoordinatorRuntimeOwner,
+  runtime: CoordinatorRuntime,
+): void => {
+  if (owner.current !== runtime) throw new TypeError("Order configuration changed during account operation");
+};
+
 const pauseSchedulerForOpenCodeAccountMutation = (
   owner: CoordinatorRuntimeOwner,
-): CoordinatorRuntime => {
-  const runtime = owner.current;
+  runtime: CoordinatorRuntime,
+): void => {
+  requireCurrentAccountRuntime(owner, runtime);
   if (owner.settingsMutationActive) {
     throw new TypeError(
       "OpenCode account mutation is blocked while Settings configuration is changing",
     );
   }
-  if (runtime.tickActive) {
+  if (runtime.tickActive || runtime.operatorMutations.size !== 0) {
     throw new TypeError(
       "OpenCode account mutation is blocked while coordinator work is being admitted",
     );
   }
-  if (runtime.schedulerTimer !== null) {
-    clearTimeout(runtime.schedulerTimer);
-    runtime.schedulerTimer = null;
-  }
-  return runtime;
+  pauseCoordinatorScheduler(runtime);
 };
 
 const resumeSchedulerAfterOpenCodeAccountMutation = async (
   owner: CoordinatorRuntimeOwner,
+  runtime: CoordinatorRuntime,
 ): Promise<void> => {
-  const runtime = owner.current;
   if (
+    owner.current === runtime &&
+    !runtime.schedulerStopped &&
     runtime.openCodeAccountLogin === null &&
     !runtime.openCodeAccountMutationActive
   ) {
     await resumeSchedulerForReadiness(owner);
   }
+};
+
+const parseActionEligibilityQuery = async (
+  url: URL,
+): Promise<Readonly<{
+  action: ExecutionTaskAction;
+  executionTaskId: string;
+  expectedApprovalId: string;
+  expectedRunId: string;
+  expectedRunEventSequence: number;
+}>> => {
+  const entries = [...url.searchParams.entries()];
+  const expected = [
+    "view",
+    "action",
+    "expectedApprovalId",
+    "executionTaskId",
+    "expectedRunId",
+    "expectedRunEventSequence",
+  ];
+  const actual = entries.map(([key]) => key);
+  if (entries.length !== expected.length ||
+      new Set(actual).size !== expected.length ||
+      actual.some((key) => !expected.includes(key))) {
+    throw badRequest("action eligibility requires exactly the canonical query parameters");
+  }
+  const value = (key: string): string => {
+    const values = url.searchParams.getAll(key);
+    if (values.length !== 1) throw badRequest(`action eligibility requires one ${key}`);
+    return values[0]!;
+  };
+  const action = await parseRequest(() => ExecutionTaskActionSchema.parse(value("action")));
+  const rawSequence = value("expectedRunEventSequence");
+  if (!/^(0|[1-9]\d*)$/.test(rawSequence)) throw badRequest("expectedRunEventSequence must be a canonical nonnegative integer");
+  const expectedRunEventSequence = Number(rawSequence);
+  if (!Number.isSafeInteger(expectedRunEventSequence)) {
+    throw badRequest("expectedRunEventSequence must be a safe integer");
+  }
+  return {
+    action,
+    executionTaskId: value("executionTaskId"),
+    expectedApprovalId: value("expectedApprovalId"),
+    expectedRunId: value("expectedRunId"),
+    expectedRunEventSequence,
+  };
+};
+
+const actionEligibilityResponse = async (
+  owner: CoordinatorRuntimeOwner,
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  url: URL,
+): Promise<Response> => {
+  const query = await parseActionEligibilityQuery(url);
+  const taskId = await parseRequest(() => ExecutionTaskIdSchema.parse(query.executionTaskId));
+  const approvalId = await parseRequest(() => ApprovalIdSchema.parse(query.expectedApprovalId));
+  const runId = query.expectedRunId === "none" ? null : await parseRequest(() => RunIdSchema.parse(query.expectedRunId));
+  if (query.action === "START" || query.action === "RESUME" || query.action === "CONTINUE") {
+    requireOpenCodeAccountStableForRunStart(owner);
+    const roots = await requireExecutionReadiness(owner);
+    if (!roots.includes(getWorkItem(runtime,workItemId).repositoryRoot) || owner.current !== runtime)
+      throw new TypeError("execution owner readiness unavailable");
+  }
+  return jsonResponse(await observeExecutionTaskActionEligibility(
+    runtime,
+    workItemId,
+    taskId,
+    query.action,
+    approvalId,
+    runId,
+    query.expectedRunEventSequence,
+  ));
+};
+
+const startStageRunResponse = async (
+  owner: CoordinatorRuntimeOwner,
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  request: Request,
+): Promise<Response> => {
+  const command = await parseRequest(async () =>
+    StartWorkItemRunSchema.parse(await readJsonBody(request))
+  );
+  requireOpenCodeAccountStableForRunStart(owner);
+  await requireStageRunReadiness(owner, workItemId);
+  requireOpenCodeAccountStableForRunStart(owner);
+  if (owner.current !== runtime) throw new TypeError("Order configuration changed before Run start");
+  return jsonResponse(await startStageRun(runtime, workItemId, command), 201);
+};
+
+const resumeWorkItemResponse = async (
+  owner: CoordinatorRuntimeOwner,
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  request: Request,
+): Promise<Response> => {
+  const command = await parseRequest(async () =>
+    ResumeWorkItemSchema.parse(await readJsonBody(request))
+  );
+  if (!('executionTaskId' in command)) {
+    // Pre-signoff stage Resume keeps the exact empty-body command.
+    return jsonResponse(await resumeWorkItem(runtime, workItemId));
+  }
+  const executionTaskId = await parseRequest(() =>
+    ExecutionTaskIdSchema.parse(command.executionTaskId));
+  const selected = getWorkItem(runtime, workItemId);
+  if (selected.stage === "EXECUTION") {
+    requireOpenCodeAccountStableForRunStart(owner);
+    await requireExecutionReadiness(owner);
+    if (owner.current !== runtime) throw new TypeError("Order configuration changed before Resume");
+  }
+  return jsonResponse(await resumeWorkItem(runtime, workItemId, executionTaskId, {
+    approvalId: command.expectedApprovalId,
+    runId: command.expectedRunId,
+  }));
 };
 
 const routeApi = async (
@@ -571,6 +747,8 @@ const routeApi = async (
     if (auth) return auth;
     const body = await readJsonBody(request);
     requireKeys(body, []);
+    if (runtime.infrastructureFault !== null)
+      return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
     try {
       requireOpenCodeAccountStableForRunStart(owner);
       await requireExecutionReadiness(owner);
@@ -583,22 +761,43 @@ const routeApi = async (
     }
   }
 
+  if (request.method === "GET" && url.pathname === "/api/settings/readiness" &&
+      hasDaemonBearer(request, sessions)) {
+    if (runtime.infrastructureFault !== null)
+      return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
+    if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
+    return jsonResponse(await installationReadiness(owner));
+  }
+
   const parts = apiPath(url);
   const browserAuth = request.method === "GET"
     ? requireBrowserQuery(request, sessions)
     : requireBrowserMutation(request, sessions, bind.origin);
   if (browserAuth) return browserAuth;
+  if (runtime.infrastructureFault !== null &&
+      !(request.method === "GET" && url.pathname === "/api/settings/config")) {
+    return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
+  }
 
   if (request.method === "GET" && url.pathname === "/api/settings/config") {
     return jsonResponse(orderConfigState(owner));
   }
+  if (request.method === "GET" && url.pathname === "/api/settings/agent-instructions") {
+    const state = AgentInstructionsStateSchema.parse(agentInstructionsState(owner));
+    // D06.4: read-only affected-work readiness on the existing Settings read.
+    return jsonResponse({ ...state, modelReadiness: agentInstructionsModelReadiness(owner) });
+  }
   if (request.method === "GET" && url.pathname === "/api/settings/readiness") {
+    if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
     return jsonResponse(await installationReadiness(owner));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/repositories") {
-    return jsonResponse(await connectedRepositoryStates(runtime.config));
+    const candidate = url.searchParams.get("candidateRoot");
+    if (candidate !== null) return jsonResponse([await inspectRepositoryCandidate(candidate)]);
+    return jsonResponse(await connectedRepositoryStates(runtime.config, runtime));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/models") {
+    if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
     return jsonResponse(await availableOpenCodeModels(owner));
   }
   if (request.method === "POST" && url.pathname === "/api/settings/repositories/connect") {
@@ -606,6 +805,11 @@ const routeApi = async (
       ConnectRepositorySchema.parse(await readJsonBody(request))
     );
     return jsonResponse(await connectRepository(owner, body));
+  }
+  if (request.method === "PUT" && url.pathname === "/api/settings/repositories/git-identity") {
+    const body = await parseRequest(async () =>
+      UpdateRepositoryGitIdentitySchema.parse(await readJsonBody(request)));
+    return jsonResponse(await updateRepositoryGitIdentity(owner, body));
   }
   if (request.method === "POST" && url.pathname === "/api/settings/repositories/disconnect") {
     const body = await parseRequest(async () =>
@@ -634,20 +838,34 @@ const routeApi = async (
     );
     return jsonResponse(await updateReferenceRoots(owner, body));
   }
+  if (request.method === "PUT" && url.pathname === "/api/settings/agent-instructions") {
+    const body = await parseRequest(async () =>
+      AgentInstructionsPutSchema.parse(await readJsonBody(request))
+    );
+    return jsonResponse(AgentInstructionsStateSchema.parse(
+      await saveAgentInstructionsExpected(owner, body),
+    ));
+  }
 
   if (request.method === "GET" && url.pathname === "/api/opencode/accounts") {
-    return jsonResponse(await openCodeAccountState(runtime));
+    if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
+    requireCurrentAccountRuntime(owner, runtime);
+    const state = await openCodeAccountState(runtime);
+    requireCurrentAccountRuntime(owner, runtime);
+    return jsonResponse(state);
   }
 
   if (request.method === "POST" && url.pathname === "/api/opencode/accounts/login") {
     const body = await parseRequest(async () =>
       StartOpenCodeAccountLoginSchema.parse(await readJsonBody(request))
     );
-    pauseSchedulerForOpenCodeAccountMutation(owner);
+    pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
     try {
-      return jsonResponse(await startSavedOpenCodeAccountLogin(runtime, body), 201);
+      const attempt = await startSavedOpenCodeAccountLogin(runtime, body);
+      requireCurrentAccountRuntime(owner, runtime);
+      return jsonResponse(attempt, 201);
     } catch (error) {
-      await resumeSchedulerAfterOpenCodeAccountMutation(owner);
+      await resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime);
       throw error;
     }
   }
@@ -663,16 +881,20 @@ const routeApi = async (
     const attemptId = await parseRequest(() =>
       OpenCodeAccountLoginAttemptIdSchema.parse(parts[4])
     );
+    requireCurrentAccountRuntime(owner, runtime);
+    if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
     if (request.method === "GET") {
       const attempt = await pollSavedOpenCodeAccountLogin(runtime, attemptId);
       if (attempt.status !== "PENDING") {
-        await resumeSchedulerAfterOpenCodeAccountMutation(owner);
+        await resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime);
       }
+      requireCurrentAccountRuntime(owner, runtime);
       return jsonResponse(attempt);
     }
     if (request.method === "DELETE") {
       await cancelSavedOpenCodeAccountLogin(runtime, attemptId);
-      await resumeSchedulerAfterOpenCodeAccountMutation(owner);
+      await resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime);
+      requireCurrentAccountRuntime(owner, runtime);
       return new Response(null, { status: 204, headers: commonHeaders() });
     }
   }
@@ -689,23 +911,23 @@ const routeApi = async (
       const body = await parseRequest(async () =>
         RemoveOpenCodeAccountSchema.parse(await readJsonBody(request))
       );
-      pauseSchedulerForOpenCodeAccountMutation(owner);
-      try {
-        return jsonResponse(await removeSavedOpenCodeAccount(runtime, accountId, body));
-      } finally {
-        await resumeSchedulerAfterOpenCodeAccountMutation(owner);
-      }
+      pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
+      const state = await removeSavedOpenCodeAccount(runtime, accountId, body).finally(
+        () => resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
+      );
+      requireCurrentAccountRuntime(owner, runtime);
+      return jsonResponse(state);
     }
     if (parts.length === 4 && request.method === "PATCH") {
       const body = await parseRequest(async () =>
         RenameOpenCodeAccountSchema.parse(await readJsonBody(request))
       );
-      pauseSchedulerForOpenCodeAccountMutation(owner);
-      try {
-        return jsonResponse(await renameSavedOpenCodeAccount(runtime, accountId, body));
-      } finally {
-        await resumeSchedulerAfterOpenCodeAccountMutation(owner);
-      }
+      pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
+      const state = await renameSavedOpenCodeAccount(runtime, accountId, body).finally(
+        () => resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
+      );
+      requireCurrentAccountRuntime(owner, runtime);
+      return jsonResponse(state);
     }
     if (
       parts.length === 5 &&
@@ -715,12 +937,12 @@ const routeApi = async (
       const body = await parseRequest(async () =>
         ActivateOpenCodeAccountSchema.parse(await readJsonBody(request))
       );
-      pauseSchedulerForOpenCodeAccountMutation(owner);
-      try {
-        return jsonResponse(await activateSavedOpenCodeAccount(runtime, accountId, body));
-      } finally {
-        await resumeSchedulerAfterOpenCodeAccountMutation(owner);
-      }
+      pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
+      const state = await activateSavedOpenCodeAccount(runtime, accountId, body).finally(
+        () => resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
+      );
+      requireCurrentAccountRuntime(owner, runtime);
+      return jsonResponse(state);
     }
   }
 
@@ -740,23 +962,23 @@ const routeApi = async (
   }
 
   if (request.method === "GET" && url.pathname === "/api/projects") {
-    return jsonResponse(await listProjects(runtime, await readyRepositoryRoots(runtime.config)));
+    return jsonResponse(await listProjects(runtime, await readyRepositoryRoots(runtime.config, runtime)));
   }
 
   if (request.method === "GET" && url.pathname === "/api/work-item-sources/diagnostics") {
-    return jsonResponse(await getWorkItemSourceDiagnostics(
+    return jsonResponse(WorkItemSourceDiagnosticsSchema.parse(await getWorkItemSourceDiagnostics(
       runtime,
-      await readyRepositoryRoots(runtime.config),
-    ));
+      await readyRepositoryRoots(runtime.config, runtime),
+    )));
   }
 
   if (request.method === "POST" && url.pathname === "/api/work-item-sources/reconcile") {
-    const body = await readJsonBody(request);
-    requireKeys(body, []);
-    return jsonResponse(await reconcileSources(
-      runtime,
-      await readyRepositoryRoots(runtime.config),
-    ));
+    const body=await parseRequest(async()=>ReconcileWorkItemSourcesCommandSchema.parse(await readJsonBody(request)));
+    return jsonResponse("workItemId" in body
+      ? await reconcileAcceptanceSource(runtime,body.workItemId,body.expectedApprovalId,body.expectedReviewSequence)
+      : "repositoryRoot" in body
+        ? await reconcileExactRepositorySources(owner, body.repositoryRoot, body.expectedManifestSha256)
+        : await reconcileSources(runtime,await readyRepositoryRoots(runtime.config, runtime),true));
   }
 
   if (
@@ -769,7 +991,7 @@ const routeApi = async (
     return jsonResponse(await createWorkItem(
       runtime,
       body,
-      await readyRepositoryRoots(runtime.config),
+      await readyRepositoryRoots(runtime.config, runtime),
     ), 201);
   }
 
@@ -777,7 +999,23 @@ const routeApi = async (
     const workItemId = await parseRequest(() => WorkItemIdSchema.parse(parts[2]));
 
     if (parts.length === 3 && request.method === "GET") {
-      return jsonResponse(getWorkItem(runtime, workItemId));
+      if (url.searchParams.size === 0) {
+        const item = getWorkItem(runtime, workItemId);
+        requireRepositorySourceAvailable(runtime, item.repositoryRoot);
+        return jsonResponse(item);
+      }
+      const stage = url.searchParams.get("expectedStage");
+      const identityKey = stage === "EXECUTION" ? "expectedApprovalId" : "expectedRunId";
+      if (url.searchParams.size !== 3 || url.searchParams.get("view") !== "authority-currentness" ||
+          ["view","expectedStage",identityKey].some(key => url.searchParams.getAll(key).length !== 1))
+        throw badRequest("invalid authority currentness query");
+      const identity = url.searchParams.get(identityKey);
+      if (stage === "EXECUTION")
+        return jsonResponse(await observeExecutionAuthorityCurrentness(runtime,workItemId,
+          await parseRequest(() => ApprovalIdSchema.parse(identity))));
+      return jsonResponse(await observeStageAuthorityCurrentness(runtime,workItemId,
+        await parseRequest(() => UpstreamReturnStageSchema.parse(stage)),
+        identity === "none" ? null : await parseRequest(() => RunIdSchema.parse(identity))));
     }
     if (parts[3] === "artifacts" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(listArtifacts(runtime, workItemId));
@@ -838,8 +1076,91 @@ const routeApi = async (
       );
       return jsonResponse(await commitDocumentation(runtime, workItemId, body));
     }
+    if (parts[3] === "current-approval" && parts.length === 4 && request.method === "GET") {
+      return jsonResponse(await observeCurrentApproval(runtime, workItemId));
+    }
+    if (parts[3] === "approvals" && parts.length === 4 && request.method === "GET") {
+      return jsonResponse(observeApprovalHistory(runtime, workItemId));
+    }
+    if (parts[3] === "approvals" && parts.length === 6 && parts[5] === "artifacts" && request.method === "GET") {
+      const approvalId = await parseRequest(() => ApprovalIdSchema.parse(parts[4]));
+      const entries = [...url.searchParams.entries()];
+      if (entries.length === 0) return jsonResponse(await observeApprovalArtifacts(runtime, workItemId, approvalId));
+      const taskIds = url.searchParams.getAll("taskId");
+      const refs = url.searchParams.getAll("acceptanceRef");
+      if (entries.length !== 2 || taskIds.length !== 1 || refs.length !== 1 ||
+          refs[0]!.trim().length === 0 || refs[0]!.includes("\0")) {
+        throw badRequest("expected exactly one taskId and one acceptanceRef");
+      }
+      const taskId = await parseRequest(() => ExecutionTaskIdSchema.parse(taskIds[0]));
+      const acceptanceRef = await parseRequest(() => AuthorityRefSchema.parse(refs[0]));
+      return jsonResponse(await observeApprovalArtifacts(runtime, workItemId, approvalId, taskId, acceptanceRef));
+    }
+    if (parts[3] === "approvals" && parts.length === 6 && parts[5] === "qa-events" && request.method === "GET") {
+      const approvalId = await parseRequest(() => ApprovalIdSchema.parse(parts[4]));
+      const entries = [...url.searchParams.entries()];
+      let sequence: number | undefined;
+      if (entries.length !== 0) {
+        const entry = entries[0]!;
+        if (entries.length !== 1 || entry[0] !== "expectedReviewSequence" ||
+            !/^(0|[1-9][0-9]*)$/.test(entry[1]) || !Number.isSafeInteger(Number(entry[1]))) {
+          throw badRequest("expected exactly one canonical expectedReviewSequence");
+        }
+        sequence = Number(entry[1]);
+      }
+      return jsonResponse(await observeCandidateReviewEvents(runtime, workItemId, approvalId, sequence));
+    }
+    if(parts[3]==="approvals"&&parts[5]==="qa"&&parts.length===7&&request.method==="POST") {
+      const approvalId=await parseRequest(()=>ApprovalIdSchema.parse(parts[4]));
+      const body=await readJsonBody(request);
+      switch(parts[6]) {
+        case "report": {
+          const {actor,expectedCandidateHash,expectedReviewSequence,...fields}=await parseRequest(()=>QaReportCommandSchema.parse(body));
+          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,{tag:"REPORT",candidateHash:expectedCandidateHash,...fields}));
+        }
+        case "submit": {
+          const {actor,expectedCandidateHash,expectedReviewSequence,...fields}=await parseRequest(()=>QaSubmitCommandSchema.parse(body));
+          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,{tag:"SUBMIT",candidateHash:expectedCandidateHash,...fields}));
+        }
+        case "retest-failed": {
+          const {actor,expectedCandidateHash,expectedReviewSequence,...fields}=await parseRequest(()=>QaRetestFailedCommandSchema.parse(body));
+          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,{tag:"RETEST_FAILED",candidateHash:expectedCandidateHash,...fields}));
+        }
+        case "disposition": {
+          const {actor,expectedCandidateHash,expectedReviewSequence,...fields}=await parseRequest(()=>QaDispositionCommandSchema.parse(body));
+          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,{tag:"DISPOSITION",candidateHash:expectedCandidateHash,...fields}));
+        }
+        case "reanalysis": {
+          const command=await parseRequest(()=>QaReanalysisCommandSchema.parse(body));
+          const {actor,expectedReviewSequence,expectedCandidateHash}=command;
+          const payload=command.reason==="NO_OP_CHALLENGE"
+            ? {tag:"REANALYSIS_REQUESTED" as const,reason:command.reason,candidateHash:command.expectedCandidateHash,findingIds:command.findingIds,owner:command.owner,rationale:command.rationale}
+            : {tag:"REANALYSIS_REQUESTED" as const,reason:command.reason,candidateHash:null,findingIds:command.findingIds,owner:command.owner,rationale:command.rationale};
+          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,payload));
+        }
+        case "accept": {
+          const {actor,expectedCandidateHash,expectedReviewSequence}=await parseRequest(()=>QaAcceptCommandSchema.parse(body));
+          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,{tag:"ACCEPT"}));
+        }
+        case "prepare-test-copy": {
+          const {expectedCandidateHash,expectedReviewSequence,taskId,candidateEventId}=await parseRequest(()=>QaPrepareTestCopyCommandSchema.parse(body));
+          return jsonResponse(await prepareAcceptanceTestCopy(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,taskId,candidateEventId));
+        }
+        default: throw badRequest("unknown QA command");
+      }
+    }
     if (parts[3] === "tasks" && parts.length === 4 && request.method === "GET") {
-      return jsonResponse(await listExecutionTasks(runtime, workItemId));
+      const entries = [...url.searchParams.entries()];
+      if (entries.length === 0) return jsonResponse(await listExecutionTasks(runtime, workItemId));
+      if (url.searchParams.get("view") === "action-eligibility") {
+        return actionEligibilityResponse(owner, runtime, workItemId, url);
+      }
+      const entry = entries[0]!;
+      if (entries.length !== 1 || entry[0] !== "approvalId") {
+        throw badRequest("expected exactly one canonical approvalId");
+      }
+      const approvalId = await parseRequest(() => ApprovalIdSchema.parse(entry[1]));
+      return jsonResponse(await listExecutionTasks(runtime, workItemId, approvalId));
     }
     if (
       parts[3] === "tasks" &&
@@ -855,10 +1176,20 @@ const routeApi = async (
       const executionTaskId = await parseRequest(() =>
         ExecutionTaskIdSchema.parse(parts[4])
       );
+      requireOpenCodeAccountStableForRunStart(owner);
+      if (owner.current !== runtime) throw new TypeError("Order configuration changed before Run start");
       return jsonResponse(
         await startCurrentExecutionTask(runtime, workItemId, executionTaskId),
         201,
       );
+    }
+    if (parts[3] === "signoff-package" && parts.length === 5 &&
+        parts[4] === "artifacts" && request.method === "GET") {
+      const expected = await parseRequest(() => {
+        const values = url.searchParams.getAll("expectedPackageHash");
+        return Sha256Schema.parse(values.length === 1 ? values[0] : undefined);
+      });
+      return jsonResponse(await observeSignoffPackageArtifacts(runtime, workItemId, expected));
     }
     if (parts[3] === "signoff-package" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(await signoffPackageForWorkItem(runtime, workItemId));
@@ -868,18 +1199,11 @@ const routeApi = async (
         return jsonResponse(listRuns(runtime, workItemId));
       }
       if (request.method === "POST") {
-        const body = await readJsonBody(request);
-        requireKeys(body, ["mode"]);
-        const mode = await parseRequest(() => RunModeSchema.parse(body.mode));
-        requireOpenCodeAccountStableForRunStart(owner);
-        await requireStageRunReadiness(owner, workItemId);
-        return jsonResponse(await startStageRun(runtime, workItemId, mode), 201);
+        return startStageRunResponse(owner, runtime, workItemId, request);
       }
     }
     if (parts[3] === "resume" && parts.length === 4 && request.method === "POST") {
-      const body = await readJsonBody(request);
-      requireKeys(body, []);
-      return jsonResponse(await resumeWorkItem(runtime, workItemId));
+      return resumeWorkItemResponse(owner, runtime, workItemId, request);
     }
     if (
       parts[3] === "reconcile-authority" &&
@@ -889,10 +1213,25 @@ const routeApi = async (
       const body = await parseRequest(async () =>
         ReconcileWorkItemAuthoritySchema.parse(await readJsonBody(request))
       );
+      if ("reason" in body)
+        return jsonResponse(await reconcileExecutionAuthority(runtime,workItemId,body));
+      if ('expectedReviewSequence' in body) {
+        return jsonResponse(await reconcileWorkItemAuthority(
+          runtime,
+          workItemId,
+          body.expectedOwner,
+          body,
+        ));
+      }
+      if ("expectedStage" in body)
+        return jsonResponse(await reconcileStageAuthority(runtime,workItemId,body));
+      if ("expectedApprovalId" in body)
+        return jsonResponse(await reconcileExecutionAuthority(runtime,workItemId,body));
       return jsonResponse(await reconcileWorkItemAuthority(
         runtime,
         workItemId,
         body.expectedOwner,
+        undefined,
       ));
     }
     if (parts[3] === "signoff" && parts.length === 4 && request.method === "POST") {
@@ -915,6 +1254,13 @@ const routeApi = async (
       return jsonResponse(listRunEvents(runtime, runId, Number(raw)));
     }
     if (parts[3] === "evidence" && parts.length === 4 && request.method === "GET") {
+      // D06.4: read-only retained model projection for the selected Run on
+      // the existing evidence inspection endpoint. No admitted work is read
+      // for mutation, re-resolved or replayed.
+      if (url.searchParams.get("view") === "model-selection") {
+        const run = getRun(runtime, runId);
+        return jsonResponse(readRunModelSelection(runtime, run, originalInstructionApprovalId(runtime, run)));
+      }
       const path = url.searchParams.get("path");
       if (path === null) throw badRequest("evidence path query parameter is required");
       return rawResponse(readReferencedEvidence(runtime, runId, path));
@@ -938,6 +1284,20 @@ const routeApi = async (
       requireKeys(body, []);
       return jsonResponse(await cancelRun(runtime, runId));
     }
+  }
+
+  if (
+    parts[0] === "api" &&
+    parts[1] === "run-events" &&
+    parts[2] &&
+    parts[3] === "proposal-target" &&
+    parts.length === 4 &&
+    request.method === "GET"
+  ) {
+    return rawResponse(readArtifactProposalTarget(
+      runtime,
+      await parseRequest(() => RunEventIdSchema.parse(parts[2])),
+    ));
   }
 
   if (
@@ -997,6 +1357,7 @@ export type DaemonServer = Readonly<{
   server: Bun.Server<unknown>;
   bind: BindAddress;
   sessions: LocalSessions;
+  stop: () => Promise<void>;
 }>;
 
 export const startDaemonServer = (
@@ -1014,11 +1375,20 @@ export const startDaemonServer = (
     connectTokens: new Map(),
   };
 
+  const admittedRequests = new Set<Promise<Response>>();
+  let closing = false;
+  let stopping: Promise<void> | undefined;
+
   const server = Bun.serve({
     hostname: bind.hostname,
     port: bind.port,
     development: false,
+    // Readiness and sign-off observations legitimately spawn provider
+    // processes and can exceed Bun.serve's 10s default request timeout.
+    // Align with the 180s bound already used by the guided setup owner.
+    idleTimeout: 180,
     async fetch(request) {
+      if (closing) return errorResponse(503, "INTERNAL_ERROR", "daemon is shutting down");
       const url = new URL(request.url);
 
       if (request.method === "GET" && url.pathname === "/connect") {
@@ -1040,9 +1410,14 @@ export const startDaemonServer = (
       }
 
       if (url.pathname.startsWith("/api/")) {
+        const operation = routeApi(owner, sessions, bind, request, url);
+        admittedRequests.add(operation);
         try {
-          return await routeApi(owner, sessions, bind, request, url);
+          return await operation;
         } catch (error) {
+          const infrastructureFailure = retainUnprovedInfrastructureFailure(owner.current, error);
+          if (infrastructureFailure !== null || owner.current.infrastructureFault !== null)
+            return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
           const failure = classifyHttpFailure(error);
           return errorResponse(
             failure.status,
@@ -1051,6 +1426,8 @@ export const startDaemonServer = (
             failure.sourceDiagnostic,
             failure.staleAuthorityOwner,
           );
+        } finally {
+          admittedRequests.delete(operation);
         }
       }
 
@@ -1063,7 +1440,18 @@ export const startDaemonServer = (
         : response;
     },
   });
-  return { server, bind, sessions };
+  const stop = (): Promise<void> => {
+    if (stopping !== undefined) return stopping;
+    closing = true;
+    stopping = (async () => {
+      // No request can acquire custody after the synchronous ingress fence.
+      // Wait even for an abandoned client's already admitted operation.
+      await Promise.allSettled([...admittedRequests]);
+      await server.stop(false);
+    })();
+    return stopping;
+  };
+  return { server, bind, sessions, stop };
 };
 
 export type RunningDaemon = Readonly<{
@@ -1073,6 +1461,23 @@ export type RunningDaemon = Readonly<{
   stop: () => Promise<void>;
 }>;
 
+const cleanupFailedDaemonStart = async (
+  stateRoot: string,
+  database: Database | undefined,
+  owner: CoordinatorRuntimeOwner | undefined,
+  http: DaemonServer | undefined,
+): Promise<void> => {
+  if (http !== undefined) await http.stop();
+  if (owner !== undefined) {
+    const current = owner.current;
+    await stopSavedOpenCodeAccountControl(current);
+    await stopCoordinatorScheduler(current);
+    requireRuntimeProcessSettlement(current);
+  }
+  if (database !== undefined) database.close();
+  await settleStateRootCustody(stateRoot);
+};
+
 export const startOrderDaemon = async (
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<RunningDaemon> => {
@@ -1080,42 +1485,71 @@ export const startOrderDaemon = async (
     throw new TypeError(`Order requires Bun 1.4.4; found ${Bun.version}`);
   }
   const stateRoot = resolveStateRoot(environment);
-  const config = readOrderConfig(stateRoot);
-  const database = openOrderDatabase(stateRoot);
-  const daemonToken = loadOrCreateDaemonToken(stateRoot);
-  const initial = createCoordinatorRuntime(database, stateRoot, environment, config);
-  const owner = createCoordinatorRuntimeOwner(initial);
+  claimDaemonStateRootCustody(stateRoot, environment);
+  let database: Database | undefined;
+  let owner: CoordinatorRuntimeOwner | undefined;
+  let http: DaemonServer | undefined;
 
   try {
+    const config = readOrderConfig(stateRoot);
+    database = openOrderDatabase(stateRoot);
+    const initial = createCoordinatorRuntime(database, stateRoot, environment, config);
+    requireDurableCoordinatorOwnership(initial);
+    const daemonToken = loadOrCreateDaemonToken(stateRoot);
+    owner = createCoordinatorRuntimeOwner(initial);
+
     const git = await gitVersion();
     if (!/^git version [0-9]+\.[0-9]+\.[0-9]+/.test(git)) {
       throw new TypeError("Git version probe returned an unexpected result");
     }
 
-    const readyRoots = await readyRepositoryRoots(config);
-    await reconcileSources(initial, readyRoots);
+    // Structural root discovery is deliberately separate from post-reconcile
+    // readiness. Each structurally coherent root gets its own source pass;
+    // only roots that prove source convergence may enter cold recovery.
+    const configuredRoots = await readyRepositoryRoots(config);
+    await reconcileCoherentRepositorySources(initial, configuredRoots);
+    const coherentRoots = await readyRepositoryRoots(config, initial);
+    await recoverInterruptedRuns(initial, coherentRoots);
     await resumeSchedulerForReadiness(owner);
 
-    const http = startDaemonServer(owner, daemonToken);
+    http = startDaemonServer(owner, daemonToken);
+    let stopped = false;
+    let stopping: Promise<void> | undefined;
     return {
       database,
       get coordinator() {
-        return owner.current;
+        return owner!.current;
       },
       http,
       stop: async () => {
-        const current = owner.current;
-        await stopCoordinatorScheduler(current);
-        await stopSavedOpenCodeAccountControl(current);
-        http.server.stop(true);
-        database.close();
+        if (stopped) return;
+        if (stopping !== undefined) return stopping;
+        stopping = (async () => {
+          await http!.stop();
+          const current = owner!.current;
+          await stopSavedOpenCodeAccountControl(current);
+          await stopCoordinatorScheduler(current);
+          requireRuntimeProcessSettlement(current);
+          await closeOrderDatabase(stateRoot, database!);
+          stopped = true;
+        })();
+        try {
+          await stopping;
+        } finally {
+          if (!stopped) stopping = undefined;
+        }
       },
     };
   } catch (error) {
-    const current = owner.current;
-    await stopCoordinatorScheduler(current).catch(() => undefined);
-    await stopSavedOpenCodeAccountControl(current).catch(() => undefined);
-    database.close();
+    if (processSettlementUnproved(error)) {
+      if (owner !== undefined) retainUnprovedProcessSettlement(owner.current, error);
+      throw error;
+    }
+    try {
+      await cleanupFailedDaemonStart(stateRoot, database, owner, http);
+    } catch (drainError) {
+      throw new AggregateError([error, drainError], "daemon startup failed and prior custody remains unproved");
+    }
     throw error;
   }
 };

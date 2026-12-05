@@ -1,0 +1,960 @@
+{
+  "version": 1,
+  "skills": [
+    {
+      "id": "research",
+      "name": "Research",
+      "markdown": "# Research\n\nRead the actual subject and governing sources. Identify the expected outcome, observed divergence and exact conditions; follow the causal path to its earliest responsible boundary. Compare alternative causes against discriminating evidence, including counterexamples and relevant baseline behavior. Rank unknowns by impact; request only missing material facts. Record revision-bound observations, inference, uncertainty and reproduction limitations separately. A report or current behavior is not authority; do not turn investigation into a fix.\n"
+    },
+    {
+      "id": "requirements",
+      "name": "Requirements engineering",
+      "markdown": "# Requirements engineering\n\nDefine the initiating problem and minimum observable outcome. Compare the delta with governing requirements; identify exclusions and acceptance propositions in both directions. Challenge each material decision with boundary, negative, ambiguous and conflicting cases; resolve questions from sources first, then ask the responsible owner only for consequential unresolved choices, with alternatives and recommendation. Do not invent expected behavior from existing code or prescribe realization.\n"
+    },
+    {
+      "id": "architecture",
+      "name": "Solution architecture",
+      "markdown": "# Solution architecture\n\nInspect actual owners, interfaces, state, dependencies, effects and proof. Compare no change, reuse, correction and minimum extension; justify any new responsibility. Derive invariants from requirements and map them to identity, atomic operations, asynchronous gaps, failure, compatibility and downstream consumers. Where state can interleave, repeat or arrive late, enumerate admissible sequences and challenge guards with counterexamples; distinguish a model assumption from a real constraint. Specify focused proof for each material invariant, including what the analysis cannot establish. Preserve required pure/effect boundaries; do not prescribe tools or patterns without justification.\n"
+    },
+    {
+      "id": "planning",
+      "name": "Implementation planning",
+      "markdown": "# Implementation planning\n\nTranslate resolved design into minimum cohesive units with objective, scope/exclusions, owner, expected production/test changes, dependencies and completion evidence. Challenge each dependency against the actual starting baseline and semantic/effect overlap; keep genuinely coupled changes together. Allocate each invariant and negative path to an independently executable proof, with exact prerequisites, case-local state and an accountable owner. Separate authoring from execution under the admitted cadence; no unnecessary full-suite diagnosis. Trace outcomes to work or no-change disposition; return unresolved design upstream rather than duplicate authority.\n"
+    },
+    {
+      "id": "engineering",
+      "name": "Engineering",
+      "markdown": "# Engineering\n\nInspect the assigned task, authority and baseline; establish whether change is necessary. Extend the existing owner minimally, preserving contracts, types, dependencies and unaffected behavior. For required tests derive expectations independently from the governing rule, select boundary and invalid inputs, and use round-trip, independent oracle, invariant or state-sequence checks where meaningful. Preserve reproducible counterexamples; design assertions that would fail if the relevant guard or decision were wrong. Use existing tools, exact case selection and admitted execution cadence; do not install tools, weaken tests or fix upstream ambiguity locally. Inspect the diff and report evidence and limitations.\n"
+    },
+    {
+      "id": "backend",
+      "name": "Backend engineering",
+      "markdown": "# Backend engineering\n\nTrace canonical identity, invariants and ownership from input to output. Locate transaction boundaries and check/act gaps, including asynchronous calls; reason through competing admission, duplicate or reordered delivery, retry, cancellation, stale effects and crash recovery. Check validation, idempotence, resource lifetime, permissions and isolation at the owning effect. Identify a concrete counterexample sequence and focused proof for each material race or failure. Reuse existing mechanisms; distinguish modeled sequences from observed runtime evidence.\n"
+    },
+    {
+      "id": "ux-design",
+      "name": "UX/UI design",
+      "markdown": "# UX/UI design\n\nIdentify the user task, decision and information needed at each point. Inspect actual screens, component patterns and design authority before designing changes. Preserve established navigation and visual hierarchy; define meaningful empty, loading, error, disabled, current and historical states. Consider keyboard/focus, accessibility, responsive layout and feedback. Prefer the smallest coherent interaction extension and verify the rendered user journey.\n"
+    },
+    {
+      "id": "ui-engineering",
+      "name": "UI implementation",
+      "markdown": "# UI implementation\n\nTrace the exact domain state, query identity, selected resource and permitted actions to the existing component owner. Reuse primitives, theme, interaction patterns and existing data/cache behavior. Handle pending, stale, conflict, error and historical observations without optimistic false authority or retargeted actions. Verify actual rendering, keyboard/focus, responsive behavior and event wiring; do not duplicate domain decisions in UI state.\n"
+    },
+    {
+      "id": "devops",
+      "name": "DevOps",
+      "markdown": "# DevOps\n\nIdentify exact environment, build inputs, pins, configuration and deployment boundary. Where relevant trace untrusted input, access to confidential data and possible external outputs through actual tools, connectors, mounted state and automatic delivery; prefer removing unnecessary access or egress to prompt-only mitigation. Check isolation, secret handling, startup/shutdown, health, rollback and recovery with reproducible admitted procedures. Scope prerequisites and reports to the actual invocation. Do not infer authority to probe external systems, install tools, publish, deploy or modify credentials.\n"
+    },
+    {
+      "id": "documentation",
+      "name": "Technical documentation",
+      "markdown": "# Technical documentation\n\nWhere the assigned decision or change concerns documentation, inspect exact governing text and dependent references. Locate each proposition's single owner; when authorized to edit, revise that owner, retain only local consequences elsewhere, remove superseded meaning and preserve terminology, scope, versioned identities and history. Distinguish requirements from evidence and unknowns. For procedures specify the decision, inputs, action, observable completion and failure boundary; keep mechanical checks at existing executable owners rather than repeat them as prose. Check downstream readers and references; omit instructions that add no decision value.\n"
+    },
+    {
+      "id": "qa",
+      "name": "Quality assurance",
+      "markdown": "# Quality assurance\n\nTrace each acceptance outcome to its governing criterion and exact admitted candidate. Challenge normal behavior with relevant boundaries, invalid inputs, stale state, reordered actions and recovery; retain a minimal reproducible example and actual versus expected evidence when available. Classify each finding as verified, non-reproduced, upstream or unresolved under existing dispositions; distinguish reasoned risk from executed proof and name missing decisions. Do not infer acceptance from green checks or make human dispositions.\n"
+    },
+    {
+      "id": "qc",
+      "name": "Quality control",
+      "markdown": "# Quality control\n\nIndependently inspect the exact candidate, governing intent, scope and evidence. Map actual changes to obligations; challenge assumptions, omitted behavior, boundary values, races and negative paths. Inspect whether assertions would detect the wrong outcome independently of implementation-derived expectations; identify specific guard or invariant weaknesses rather than chase coverage scores. Attribute defects to the earliest owner and distinguish introduced regressions, pre-existing defects and unresolved authority. Separate executed proof from reasoned findings and state evidence gaps. Do not edit, self-certify, broaden scope or manufacture a verdict.\n"
+    }
+  ],
+  "prompts": [
+    {
+      "id": "change-r1",
+      "name": "Change research",
+      "markdown": "# Change research\n\nUse the WorkItem source, current research draft, resolved authority and observed repository evidence to establish the problem, existing reusable capability and material gaps. Identify unresolved facts and the applicable existing R1 outcome. Do not decide product behavior, architecture or implementation.\n"
+    },
+    {
+      "id": "defect-r1",
+      "name": "Defect research",
+      "markdown": "# Defect research\n\nUse the reported expected and observed behavior, failure evidence and resolved authority to establish the causal defect and its earliest responsible owner. Explain reproduction, affected boundaries and gaps; report the applicable R1 outcome without implementing a correction.\n"
+    },
+    {
+      "id": "investigation-r1",
+      "name": "Investigation research",
+      "markdown": "# Investigation research\n\nAnswer the exact investigation question using admitted sources and direct evidence. State the supported findings, limits and unresolved facts, and produce the existing R1 result; do not turn an investigation into a delivery plan.\n"
+    },
+    {
+      "id": "audit-r1",
+      "name": "Audit research",
+      "markdown": "# Audit research\n\nEvaluate the specified subject against the admitted governing criteria. Record exact compliant and noncompliant evidence, material omissions and uncertainty, and use the existing audit outcome. Do not change the subject or invent new criteria.\n"
+    },
+    {
+      "id": "r2",
+      "name": "Functional requirements",
+      "markdown": "# Functional requirements\n\nUse admitted WorkItem intent, R1 findings and resolved product authority to produce the existing R2 artifact, including its mandatory authority dispositions. Return unresolved product decisions to their owner; technical design is outside this step.\n"
+    },
+    {
+      "id": "design",
+      "name": "Solution design",
+      "markdown": "# Solution design\n\nUse accepted R2, research and governing technical sources to produce the existing DESIGN artifact and required integration decisions. Return conflicting functional intent to R2; implementation is outside this step.\n"
+    },
+    {
+      "id": "plan",
+      "name": "Implementation planning",
+      "markdown": "# Implementation planning\n\nUse admitted R2/DESIGN, governing sources and project verification to produce the existing PLAN and exact order-tasks block. Answer the mandatory PLAN questions; unresolved design returns upstream. The assigned planning methodology supports decomposition, not a replacement for signed scope or conformance.\n"
+    },
+    {
+      "id": "r3",
+      "name": "Readiness review",
+      "markdown": "# Readiness review\n\nUse the exact current lifecycle package, task definitions and resolved authority to answer the mandatory R3 questions and emit the existing readiness verdict or exact return. Do not rewrite the package or infer readiness from a prior claim.\n"
+    },
+    {
+      "id": "builder",
+      "name": "Implementation",
+      "markdown": "# Implementation\n\nUse the exact signed task, admitted baseline, selected authority and causal checkpoint inputs. Apply the existing no-op, checkpoint, evidence and terminal output rules; implementation may not redesign the task.\n"
+    },
+    {
+      "id": "reviewer",
+      "name": "Implementation review",
+      "markdown": "# Implementation review\n\nUse the exact replayed candidate, signed task, admitted forecast, applicable authority and validation evidence. Assess actual forecast deviation and emit the existing independent review outcome and required evidence; do not edit.\n"
+    },
+    {
+      "id": "remediator",
+      "name": "Remediation",
+      "markdown": "# Remediation\n\nUse the exact triggering failure, replayed candidate and signed task. Repair only the established repairable failure and report the required evidence or exact upstream blocker; do not redesign.\n"
+    },
+    {
+      "id": "qa-reviewer",
+      "name": "QA review",
+      "markdown": "# QA review\n\nUse the exact linked QA submission, reported findings, replayed member candidate, task criteria and verified evidence. Independently assess each finding and the ordinary review obligations. Preserve exact lineage and use the existing QA assessment and review outcome; do not edit or make a human decision.\n"
+    },
+    {
+      "id": "qa-remediator",
+      "name": "QA remediation",
+      "markdown": "# QA remediation\n\nUse the exact linked QA failure trigger, immutable submitted findings, replayed candidate and signed task. Correct only the proven repairable failure; retain finding-specific evidence and return upstream when required. Do not issue reviewer assessments or human dispositions.\n"
+    }
+  ],
+  "assignments": [
+    {
+      "kind": "CHANGE",
+      "stage": "R1",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "change-r1",
+      "required": [
+        "research"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "qc",
+          "projectId": "order",
+          "concernId": "verification"
+        }
+      ]
+    },
+    {
+      "kind": "CHANGE",
+      "stage": "R2",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "r2",
+      "required": [
+        "requirements"
+      ],
+      "conditional": [
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        }
+      ]
+    },
+    {
+      "kind": "CHANGE",
+      "stage": "DESIGN",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "design",
+      "required": [
+        "architecture"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "CHANGE",
+      "stage": "PLAN",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "plan",
+      "required": [
+        "planning"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "CHANGE",
+      "stage": "R3",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "r3",
+      "required": [
+        "planning",
+        "qc"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "CHANGE",
+      "stage": "EXECUTION",
+      "role": "BUILDER",
+      "qa": false,
+      "promptId": "builder",
+      "required": [
+        "engineering"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ui-engineering",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "CHANGE",
+      "stage": "EXECUTION",
+      "role": "REVIEWER",
+      "qa": false,
+      "promptId": "reviewer",
+      "required": [
+        "qc"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ui-engineering",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "CHANGE",
+      "stage": "EXECUTION",
+      "role": "REMEDIATOR",
+      "qa": false,
+      "promptId": "remediator",
+      "required": [
+        "engineering"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ui-engineering",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "CHANGE",
+      "stage": "EXECUTION",
+      "role": "REVIEWER",
+      "qa": true,
+      "promptId": "qa-reviewer",
+      "required": [
+        "qa",
+        "qc"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ui-engineering",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "CHANGE",
+      "stage": "EXECUTION",
+      "role": "REMEDIATOR",
+      "qa": true,
+      "promptId": "qa-remediator",
+      "required": [
+        "engineering",
+        "qa"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ui-engineering",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "DEFECT",
+      "stage": "R1",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "defect-r1",
+      "required": [
+        "research"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "qc",
+          "projectId": "order",
+          "concernId": "verification"
+        }
+      ]
+    },
+    {
+      "kind": "DEFECT",
+      "stage": "R2",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "r2",
+      "required": [
+        "requirements"
+      ],
+      "conditional": [
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        }
+      ]
+    },
+    {
+      "kind": "DEFECT",
+      "stage": "DESIGN",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "design",
+      "required": [
+        "architecture"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "DEFECT",
+      "stage": "PLAN",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "plan",
+      "required": [
+        "planning"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "DEFECT",
+      "stage": "R3",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "r3",
+      "required": [
+        "planning",
+        "qc"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "DEFECT",
+      "stage": "EXECUTION",
+      "role": "BUILDER",
+      "qa": false,
+      "promptId": "builder",
+      "required": [
+        "engineering"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ui-engineering",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "DEFECT",
+      "stage": "EXECUTION",
+      "role": "REVIEWER",
+      "qa": false,
+      "promptId": "reviewer",
+      "required": [
+        "qc"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ui-engineering",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "DEFECT",
+      "stage": "EXECUTION",
+      "role": "REMEDIATOR",
+      "qa": false,
+      "promptId": "remediator",
+      "required": [
+        "engineering"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ui-engineering",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "DEFECT",
+      "stage": "EXECUTION",
+      "role": "REVIEWER",
+      "qa": true,
+      "promptId": "qa-reviewer",
+      "required": [
+        "qa",
+        "qc"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ui-engineering",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "DEFECT",
+      "stage": "EXECUTION",
+      "role": "REMEDIATOR",
+      "qa": true,
+      "promptId": "qa-remediator",
+      "required": [
+        "engineering",
+        "qa"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ui-engineering",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    },
+    {
+      "kind": "INVESTIGATION",
+      "stage": "R1",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "investigation-r1",
+      "required": [
+        "research"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "qc",
+          "projectId": "order",
+          "concernId": "verification"
+        }
+      ]
+    },
+    {
+      "kind": "AUDIT",
+      "stage": "R1",
+      "role": "STAGE",
+      "qa": false,
+      "promptId": "audit-r1",
+      "required": [
+        "research",
+        "qc"
+      ],
+      "conditional": [
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "daemon"
+        },
+        {
+          "skillId": "backend",
+          "projectId": "order",
+          "concernId": "shell"
+        },
+        {
+          "skillId": "ux-design",
+          "projectId": "order",
+          "concernId": "ui"
+        },
+        {
+          "skillId": "devops",
+          "projectId": "order",
+          "concernId": "foundation"
+        },
+        {
+          "skillId": "documentation",
+          "projectId": "order",
+          "concernId": "foundation"
+        }
+      ]
+    }
+  ]
+}

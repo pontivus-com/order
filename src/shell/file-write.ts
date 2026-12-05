@@ -3,11 +3,12 @@ import {
   constants,
   fchmodSync,
   fsyncSync,
+  fstatSync,
   lstatSync,
+  linkSync,
   openSync,
   readFileSync,
   renameSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -15,11 +16,13 @@ import { dirname, join } from "node:path";
 
 import {
   ExpectedHashWriteResultSchema,
+  RunEventIdSchema,
   Sha256Schema,
   type ExpectedHashWriteResult,
+  type RunEventId,
   type Sha256,
 } from "../core/contracts.ts";
-import { sha256 } from "./runtime.ts";
+import { byteEqual, sha256 } from "./runtime.ts";
 
 const enoent = (error: unknown): boolean =>
   typeof error === "object" &&
@@ -35,12 +38,36 @@ const removeIfPresent = (path: string): void => {
   }
 };
 
-const fsyncParent = (target: string): void => {
+export const fsyncParent = (target: string): void => {
   const descriptor = openSync(dirname(target), constants.O_RDONLY | constants.O_DIRECTORY);
   try {
     fsyncSync(descriptor);
   } finally {
     closeSync(descriptor);
+  }
+};
+
+const uncertainFilePublication = (error: unknown): Error =>
+  Object.assign(new Error("File publication readback or synchronization failed", { cause: error }), {
+    orderCode: "FILE_PUBLICATION_UNCERTAIN" as const,
+  });
+
+const afterPublicationEffect = <T>(effect: () => T): T => {
+  try {
+    return effect();
+  } catch (error) {
+    throw uncertainFilePublication(error);
+  }
+};
+
+export const isFilePublicationUncertain = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && "orderCode" in error &&
+  error.orderCode === "FILE_PUBLICATION_UNCERTAIN";
+
+const verifyParentDirectory = (target: string): void => {
+  const stat = lstatSync(dirname(target));
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new TypeError("write target parent must be a regular directory");
   }
 };
 
@@ -56,20 +83,37 @@ const writeTemporary = (
   target: string,
   bytes: Uint8Array,
   mode: number,
+  intentTemporary?: string,
 ): string => {
-  const temporary = join(
+  const temporary = intentTemporary ?? join(
     dirname(target),
     `.order-write-${process.pid}-${crypto.randomUUID()}.tmp`,
   );
   const descriptor = openSync(
     temporary,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    mode,
+    intentTemporary === undefined ? mode : 0o600,
   );
   try {
-    fchmodSync(descriptor, mode);
+    fchmodSync(descriptor, intentTemporary === undefined ? mode : 0o600);
     writeFileSync(descriptor, bytes);
     fsyncSync(descriptor);
+    if (intentTemporary !== undefined) {
+      fchmodSync(descriptor, mode);
+      fsyncSync(descriptor);
+      const held = fstatSync(descriptor);
+      const named = lstatSync(temporary);
+      if (!named.isFile() || named.isSymbolicLink() || named.dev !== held.dev ||
+          named.ino !== held.ino || named.nlink !== 1 || held.nlink !== 1 ||
+          (named.mode & 0o777) !== mode) {
+        throw new TypeError("proposal intent staging identity changed during write");
+      }
+    }
+  } catch (error) {
+    if (intentTemporary === undefined) {
+      try { removeIfPresent(temporary); } catch { /* preserve the original failure */ }
+    }
+    throw error;
   } finally {
     closeSync(descriptor);
   }
@@ -87,49 +131,44 @@ const replaceFromTemporary = (
     removeIfPresent(temporary);
     throw error;
   }
-  fsyncParent(target);
-  const afterHash = sha256(verifyRegularTarget(target).bytes);
-  if (afterHash !== expectedSha256) {
-    throw new TypeError("guarded file write read-back hash mismatch");
+  try {
+    fsyncParent(target);
+    const afterHash = sha256(verifyRegularTarget(target).bytes);
+    if (afterHash !== expectedSha256) throw new TypeError("guarded file write read-back hash mismatch");
+    return afterHash;
+  } catch (error) {
+    throw uncertainFilePublication(error);
   }
-  return afterHash;
 };
 
 export const createRegularFileExclusive = (
   target: string,
   bytes: Uint8Array,
+  mode = 0o600,
 ): Sha256 => {
-  if (!statSync(dirname(target)).isDirectory()) {
-    throw new TypeError("write target parent must be a directory");
-  }
-
-  const descriptor = openSync(
-    target,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o600,
-  );
+  verifyParentDirectory(target);
+  const temporary = writeTemporary(target, bytes, mode);
   try {
-    writeFileSync(descriptor, bytes);
-    fsyncSync(descriptor);
+    // The final path is absent until the complete fsynced inode is linked.
+    linkSync(temporary, target);
   } catch (error) {
-    closeSync(descriptor);
-    try {
-      unlinkSync(target);
-      fsyncParent(target);
-    } catch {
-      // Preserve the original write failure.
-    }
+    removeIfPresent(temporary);
     throw error;
   }
-  closeSync(descriptor);
-  fsyncParent(target);
-
-  const expected = sha256(bytes);
-  const actual = sha256(verifyRegularTarget(target).bytes);
-  if (actual !== expected) {
-    throw new TypeError("exclusive file create read-back hash mismatch");
+  try {
+    fsyncParent(target);
+    unlinkSync(temporary);
+    fsyncParent(target);
+    const expected = sha256(bytes);
+    const observed = verifyRegularTarget(target);
+    const actual = sha256(observed.bytes);
+    if (actual !== expected || observed.mode !== (mode & 0o777)) {
+      throw new TypeError("exclusive file create read-back hash or mode mismatch");
+    }
+    return actual;
+  } catch (error) {
+    throw uncertainFilePublication(error);
   }
-  return actual;
 };
 
 export const replaceRegularFileExpectedHash = (
@@ -138,6 +177,7 @@ export const replaceRegularFileExpectedHash = (
   bytes: Uint8Array,
 ): ExpectedHashWriteResult => {
   const expected = Sha256Schema.parse(expectedSha256);
+  verifyParentDirectory(target);
   const current = verifyRegularTarget(target);
   const currentHash = sha256(current.bytes);
   if (currentHash !== expected) {
@@ -150,10 +190,200 @@ export const replaceRegularFileExpectedHash = (
   const nextHash = sha256(bytes);
   const temporary = writeTemporary(target, bytes, current.mode);
   try {
+    // Recheck after staging and immediately before the atomic replacement.
+    // A concurrent same-process Order write therefore returns STALE without
+    // publishing its already-prepared temporary bytes.
+    const beforeRename = verifyRegularTarget(target);
+    const beforeRenameHash = sha256(beforeRename.bytes);
+    if (beforeRenameHash !== expected || beforeRename.mode !== current.mode) {
+      removeIfPresent(temporary);
+      return ExpectedHashWriteResultSchema.parse({
+        tag: "STALE",
+        currentSha256: beforeRenameHash,
+      });
+    }
     const written = replaceFromTemporary(target, temporary, nextHash);
     return ExpectedHashWriteResultSchema.parse({ tag: "UPDATED", sha256: written });
   } catch (error) {
     removeIfPresent(temporary);
     throw error;
+  }
+};
+
+// The durable intent owns exactly one reserved sibling. Ordinary guarded
+// writes retain their existing ephemeral staging and permission semantics.
+const proposalTemporary = (target: string, intentId: RunEventId): string =>
+  join(dirname(target), `.order-write-${RunEventIdSchema.parse(intentId)}.tmp`);
+
+export const requireProposalTemporaryAbsent = (target: string, intentId: RunEventId): void => {
+  verifyParentDirectory(target);
+  if (lstatSync(proposalTemporary(target, intentId), { throwIfNoEntry: false }) !== undefined) {
+    throw new TypeError("proposal intent staging path already exists");
+  }
+};
+
+const gitMode = (mode: number): "100644" | "100755" =>
+  (mode & 0o111) === 0 ? "100644" : "100755";
+
+const inspectProposalTemporary = (
+  target: string, temporary: string, bytes: Uint8Array, mode: number,
+  published: boolean, remove: boolean, requireComplete = false,
+): "ABSENT" | "PREFIX" | "COMPLETE" | "PUBLISHED" => {
+  const initial = lstatSync(temporary, { throwIfNoEntry: false });
+  if (initial === undefined) {
+    if (!remove && requireComplete) {
+      throw new TypeError("proposal intent staging disappeared");
+    }
+    return "ABSENT";
+  }
+  const uid = process.getuid?.();
+  if (uid === undefined || !initial.isFile() || initial.isSymbolicLink() ||
+      initial.uid !== uid || ![0o600, mode].includes(initial.mode & 0o777)) {
+    throw new TypeError(`proposal intent staging custody is unproved: ${JSON.stringify({ uid, initialUid: initial.uid, isFile: initial.isFile(), isSymlink: initial.isSymbolicLink(), initialMode: initial.mode & 0o777, expectedMode: mode })}`);
+  }
+  const descriptor = openSync(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const before = fstatSync(descriptor);
+    if (before.dev !== initial.dev || before.ino !== initial.ino ||
+        before.uid !== uid || before.mode !== initial.mode || before.nlink !== initial.nlink) {
+      throw new TypeError("proposal intent staging identity changed");
+    }
+    const observed = new Uint8Array(readFileSync(descriptor));
+    if (observed.length > bytes.length || !byteEqual(observed, bytes.subarray(0, observed.length))) {
+      throw new TypeError("proposal intent staging bytes are not an admitted prefix");
+    }
+    const complete = before.nlink === 1 && (before.mode & 0o777) === mode &&
+      byteEqual(observed, bytes);
+    if (requireComplete && !complete) {
+      throw new TypeError("proposal intent staging is not the complete admitted postimage");
+    }
+    if (before.nlink !== 1) {
+      const actual = lstatSync(target, { throwIfNoEntry: false });
+      if (!published || before.nlink !== 2 || actual === undefined ||
+          actual.dev !== before.dev || actual.ino !== before.ino ||
+          (before.mode & 0o777) !== mode || !byteEqual(observed, bytes)) {
+        throw new TypeError("proposal intent staging link custody is unproved");
+      }
+    }
+    // A recovered complete staging file may predate the original writer's
+    // last synchronization. Establish its durability before publication.
+    if (requireComplete) fsyncSync(descriptor);
+    const after = lstatSync(temporary);
+    const held = fstatSync(descriptor);
+    if (after.dev !== before.dev || after.ino !== before.ino || after.mode !== before.mode ||
+        after.uid !== uid || after.nlink !== before.nlink || after.size !== before.size ||
+        held.size !== before.size || held.mtimeMs !== before.mtimeMs ||
+        held.ctimeMs !== before.ctimeMs ||
+        !byteEqual(new Uint8Array(readFileSync(temporary)), observed)) {
+      throw new TypeError("proposal intent staging changed before settlement");
+    }
+    if (remove) {
+      unlinkSync(temporary);
+      afterPublicationEffect(() => fsyncParent(target));
+    }
+    if (before.nlink !== 1) return "PUBLISHED";
+    return complete ? "COMPLETE" : "PREFIX";
+  } finally {
+    closeSync(descriptor);
+  }
+};
+
+// Publish or settle only the exact postimage and Git mode admitted by the
+// durable intent. Unknown staging is never removed. Re-observation of an
+// admitted postimage does not repeat the publication effect.
+export const settleProposalFilePublication = (
+  target: string, intentId: RunEventId, baseSha256: Sha256 | null,
+  baseGitMode: "100644" | "100755" | null, postimageSha256: Sha256,
+  bytes: Uint8Array, dispositionOnly: boolean,
+): Sha256 => {
+  verifyParentDirectory(target);
+  if ((baseSha256 === null) !== (baseGitMode === null) ||
+      sha256(bytes) !== Sha256Schema.parse(postimageSha256)) {
+    throw new TypeError("proposal publication does not match durable intent");
+  }
+  const expectedMode = baseGitMode ?? "100644";
+  const temporary = proposalTemporary(target, intentId);
+  const observe = () => {
+    const stat = lstatSync(target, { throwIfNoEntry: false });
+    if (stat === undefined) {
+      if (baseSha256 !== null) throw new TypeError("proposal intent base is absent");
+      return { published: false, mode: 0o644 };
+    }
+    const current = verifyRegularTarget(target);
+    const hash = sha256(current.bytes);
+    if (gitMode(current.mode) !== expectedMode) {
+      throw new TypeError("proposal target mode differs from durable intent");
+    }
+    if (hash === postimageSha256 && byteEqual(current.bytes, bytes)) {
+      return { published: true, mode: current.mode };
+    }
+    if (baseSha256 === null || hash !== baseSha256) {
+      throw new TypeError("proposal target differs from durable intent base and postimage");
+    }
+    return { published: false, mode: current.mode };
+  };
+  const current = observe();
+  if (current.published !== dispositionOnly) {
+    throw new TypeError("proposal target changed between exact proof and settlement");
+  }
+  if (current.published) {
+    inspectProposalTemporary(target, temporary, bytes, current.mode, true, true);
+  } else {
+    const staged = inspectProposalTemporary(
+      target, temporary, bytes, current.mode, false, false,
+    );
+    if (staged === "PREFIX") {
+      inspectProposalTemporary(target, temporary, bytes, current.mode, false, true);
+    }
+    if (staged !== "COMPLETE") {
+      writeTemporary(target, bytes, current.mode, temporary);
+    }
+    const checked = observe();
+    if (checked.published || checked.mode !== current.mode) {
+      throw new TypeError("proposal target changed before publication");
+    }
+    // The staged inode is now the sole publication input. Re-verify its
+    // identity, complete bytes and mode immediately before the effect.
+    inspectProposalTemporary(target, temporary, bytes, current.mode, false, false, true);
+    if (baseSha256 === null) linkSync(temporary, target);
+    else renameSync(temporary, target);
+    afterPublicationEffect(() => {
+      fsyncParent(target);
+      inspectProposalTemporary(target, temporary, bytes, current.mode, true, true);
+    });
+  }
+  afterPublicationEffect(() => {
+    fsyncParent(target);
+    if (!observe().published) {
+      throw new TypeError("proposal publication read-back is not the admitted postimage");
+    }
+  });
+  return postimageSha256;
+};
+
+export type ExpectedHashRemovalResult = Readonly<
+  | { tag: "REMOVED" }
+  | { tag: "STALE"; currentSha256: Sha256 }
+>;
+
+export const removeRegularFileExpectedHash = (
+  target: string,
+  expectedSha256: Sha256,
+): ExpectedHashRemovalResult => {
+  verifyParentDirectory(target);
+  const expected = Sha256Schema.parse(expectedSha256);
+  const current = verifyRegularTarget(target);
+  const currentHash = sha256(current.bytes);
+  if (currentHash !== expected) return { tag: "STALE", currentSha256: currentHash };
+
+  unlinkSync(target);
+  try {
+    fsyncParent(target);
+    if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) {
+      throw new TypeError("guarded file removal read-back found a target");
+    }
+    return { tag: "REMOVED" };
+  } catch (error) {
+    throw uncertainFilePublication(error);
   }
 };

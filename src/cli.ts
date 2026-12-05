@@ -3,12 +3,15 @@ import { createInterface } from "node:readline/promises";
 import { orderVersion } from "./version.ts";
 
 import {
+  claimStateRootCustody,
   loadDaemonToken,
   resolveStateRoot,
+  settleStateRootCustody,
 } from "./shell/runtime.ts";
 import {
   loginOpenCodeProvider,
 } from "./shell/opencode.ts";
+import { processSettlementUnproved } from "./shell/process.ts";
 import {
   runGuidedSetup,
   type SetupQuestion,
@@ -76,6 +79,28 @@ const terminalQuestion: Question = async (prompt) => {
   }
 };
 
+const withDirectStateRootCustody = async <T>(
+  environment: NodeJS.ProcessEnv,
+  operation: () => Promise<T>,
+): Promise<T> => {
+  const stateRoot = resolveStateRoot(environment);
+  claimStateRootCustody(stateRoot);
+  let result: T;
+  try {
+    result = await operation();
+  } catch (error) {
+    if (processSettlementUnproved(error)) throw error;
+    try {
+      await settleStateRootCustody(stateRoot);
+    } catch (settlement) {
+      throw new AggregateError([error, settlement], "direct operation and custody settlement failed");
+    }
+    throw error;
+  }
+  await settleStateRootCustody(stateRoot);
+  return result;
+};
+
 const usage =
   "usage: order --version | daemon | setup [--reconfigure] | open | status | tick | provider login <provider>";
 
@@ -95,7 +120,8 @@ export const runCli = async (
     (argv.length === 1 && argv[0] === "setup") ||
     (argv.length === 2 && argv[0] === "setup" && argv[1] === "--reconfigure")
   ) {
-    return runGuidedSetup(argv.length === 2, environment, writeStdout, question);
+    return withDirectStateRootCustody(environment, () =>
+      runGuidedSetup(argv.length === 2, environment, writeStdout, question));
   }
 
   if (argv.length === 1 && argv[0] === "daemon") {
@@ -151,14 +177,15 @@ export const runCli = async (
     argv[1] === "login" &&
     argv[2] !== ""
   ) {
-    const stateRoot = resolveStateRoot(environment);
-    const result = await loginOpenCodeProvider(
-      stateRoot,
-      process.cwd(),
-      argv[2]!,
-      environment,
-    );
-    return result.cancelled ? 130 : result.exitCode;
+    return withDirectStateRootCustody(environment, async () => {
+      const stateRoot = resolveStateRoot(environment);
+      const result = await loginOpenCodeProvider(
+        stateRoot,
+        argv[2]!,
+        environment,
+      );
+      return result.cancelled ? 130 : result.exitCode;
+    });
   }
 
   writeStderr(`${usage}\n`);

@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -13,19 +14,28 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 import {
   GitCommitSchema,
+  GitIdentityValueSchema,
+  RepositoryGitIdentitySchema,
+  admittedGitIdentityValue,
+  gitIdentityValueStatus,
+  type RepositoryGitIdentity,
   MarkdownTextSchema,
   RepositoryPathSchema,
   Sha256Schema,
   type ExpectedHashWriteResult,
   type GitCommit,
   type RepositoryPath,
+  type RunEvent,
+  type RunEventId,
   type Sha256,
   type WorkItemDocumentGitPathStatus,
   type WorkItemDocumentationExpectedPath,
 } from "../core/contracts.ts";
-import { createRegularFileExclusive, replaceRegularFileExpectedHash } from "./file-write.ts";
+import { interpretMarkdownProposal } from "../core/markdown-proposal.ts";
+import { createRegularFileExclusive, replaceRegularFileExpectedHash, requireProposalTemporaryAbsent, settleProposalFilePublication } from "./file-write.ts";
+export { isFilePublicationUncertain } from "./file-write.ts";
 import { runProcess } from "./process.ts";
-import { sha256 } from "./runtime.ts";
+import { byteEqual, sha256 } from "./runtime.ts";
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 const gitTimeoutSeconds = 600;
@@ -57,12 +67,19 @@ const runGit = async (
   );
   if (result.timedOut || result.cancelled || result.exitCode !== 0) {
     const detail = utf8.decode(result.stderr).trim();
-    throw new TypeError(
+    const failure = new TypeError(
       `git ${args[0] ?? ""} failed with exit ${result.exitCode}${detail ? `: ${detail}` : ""}`,
     );
+    if (args[0] === "rev-parse" && result.exitCode === 128 && !existsSync(join(cwd, ".git"))) {
+      throw Object.assign(failure, { orderCode: "REPOSITORY_UNAVAILABLE" as const });
+    }
+    throw failure;
   }
   return result.stdout;
 };
+
+export const isRepositoryUnavailableFailure = (error: unknown): boolean =>
+  error instanceof TypeError && "orderCode" in error && error.orderCode === "REPOSITORY_UNAVAILABLE";
 
 const gitText = async (
   cwd: string,
@@ -148,30 +165,58 @@ export const createFreshCheckout = async (
   }
 };
 
-const parseLsTree = (bytes: Uint8Array, expectedPath: RepositoryPath): string => {
-  const text = utf8.decode(bytes);
-  const records = text.split("\0").filter((record) => record.length > 0);
-  if (records.length !== 1) throw new TypeError("committed path must resolve to exactly one Git tree entry");
-  const record = records[0]!;
+export type CommittedTreeEntry = Readonly<{
+  mode: "100644" | "100755" | "120000" | "160000";
+  type: "blob" | "commit";
+  objectId: string;
+  repositoryPath: RepositoryPath;
+}>;
+
+const parseLsTreeRecord = (record: string): CommittedTreeEntry => {
   const tab = record.indexOf("\t");
   if (tab < 0) throw new TypeError("invalid git ls-tree output");
   const metadata = record.slice(0, tab).split(" ");
   const path = RepositoryPathSchema.parse(record.slice(tab + 1));
-  if (path !== expectedPath || metadata.length !== 3 || metadata[1] !== "blob") {
-    throw new TypeError("committed artifact must resolve to one regular Git blob");
-  }
+  if (metadata.length !== 3) throw new TypeError("invalid git ls-tree metadata");
+  const mode = metadata[0];
+  const type = metadata[1];
   const objectId = metadata[2];
-  if (!objectId || !/^[0-9a-f]{40,64}$/.test(objectId)) {
+  if (
+    (mode !== "100644" && mode !== "100755" && mode !== "120000" && mode !== "160000") ||
+    (type !== "blob" && type !== "commit") ||
+    (mode === "160000" ? type !== "commit" : type !== "blob") ||
+    !objectId ||
+    !/^[0-9a-f]{40,64}$/.test(objectId)
+  ) {
     throw new TypeError("invalid Git blob object id");
   }
-  return objectId;
+  return Object.freeze({
+    mode,
+    type,
+    objectId,
+    repositoryPath: path,
+  });
 };
 
-export const readCommittedFile = async (
+const parseLsTree = (bytes: Uint8Array, expectedPath: RepositoryPath): string => {
+  const records = utf8.decode(bytes).split("\0").filter((record) => record.length > 0);
+  if (records.length !== 1) throw new TypeError("committed path must resolve to exactly one Git tree entry");
+  const entry = parseLsTreeRecord(records[0]!);
+  if (
+    entry.repositoryPath !== expectedPath ||
+    entry.type !== "blob" ||
+    (entry.mode !== "100644" && entry.mode !== "100755")
+  ) {
+    throw new TypeError("committed artifact must resolve to one regular Git blob");
+  }
+  return entry.objectId;
+};
+
+export const readCommittedFileIfPresent = async (
   repositoryRoot: string,
   commit: GitCommit,
   path: RepositoryPath,
-): Promise<Uint8Array> => {
+): Promise<Uint8Array | null> => {
   const canonicalCommit = GitCommitSchema.parse(commit);
   const canonicalPath = RepositoryPathSchema.parse(path);
   await verifyCommit(repositoryRoot, canonicalCommit);
@@ -183,8 +228,48 @@ export const readCommittedFile = async (
     "--",
     canonicalPath,
   ]);
+  if (entry.byteLength === 0) return null;
   const objectId = parseLsTree(entry, canonicalPath);
   return runGit(repositoryRoot, ["cat-file", "blob", objectId]);
+};
+
+export const readCommittedFile = async (
+  repositoryRoot: string, commit: GitCommit, path: RepositoryPath,
+): Promise<Uint8Array> => {
+  const bytes = await readCommittedFileIfPresent(repositoryRoot, commit, path);
+  if (bytes === null) throw new TypeError("committed path must resolve to exactly one Git tree entry");
+  return bytes;
+};
+
+/**
+ * Enumerate only the immutable leaf entries of an approved commit. The live
+ * working tree is deliberately not consulted; callers receive path, Git mode,
+ * object type and object id as facts proved by one recursive NUL-delimited
+ * `ls-tree` result.
+ */
+export const enumerateCommittedTree = async (
+  repositoryRoot: string,
+  commit: GitCommit,
+): Promise<readonly CommittedTreeEntry[]> => {
+  const canonicalCommit = GitCommitSchema.parse(commit);
+  await verifyCommit(repositoryRoot, canonicalCommit);
+  const output = await runGit(repositoryRoot, [
+    "ls-tree",
+    "-r",
+    "-z",
+    "--full-tree",
+    canonicalCommit,
+    "--",
+  ]);
+  const records = utf8.decode(output).split("\0").filter((record) => record.length > 0);
+  const entries = records.map(parseLsTreeRecord);
+  const paths = new Set<string>();
+  for (const entry of entries) {
+    if (paths.has(entry.repositoryPath)) throw new TypeError("committed tree contains a duplicate path");
+    paths.add(entry.repositoryPath);
+  }
+  entries.sort((left, right) => left.repositoryPath < right.repositoryPath ? -1 : left.repositoryPath > right.repositoryPath ? 1 : 0);
+  return Object.freeze(entries);
 };
 
 export const createWorkingTreeFileExclusive = (
@@ -218,6 +303,21 @@ export const readWorkingTreeFile = (
   return new Uint8Array(readFileSync(target));
 };
 
+export const readWorkingTreeFileIfPresent = (
+  repositoryRoot: string, path: RepositoryPath,
+): Uint8Array | null => {
+  try { return readWorkingTreeFile(repositoryRoot, path); }
+  catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
+      // Absence of the repository itself is not absence of a draft.
+      const root = realpathSync(repositoryRoot);
+      if (!lstatSync(root).isDirectory()) throw error;
+      return null;
+    }
+    throw error;
+  }
+};
+
 const ensureInsideRoot = (
   repositoryRoot: string,
   path: RepositoryPath,
@@ -232,11 +332,12 @@ const ensureInsideRoot = (
   for (let index = 0; index < segments.length; index += 1) {
     current = join(current, segments[index]!);
     const isLeaf = index === segments.length - 1;
-    if (!existsSync(current)) {
+    // A dangling symlink is an existing object, not an absent leaf.
+    const stat = lstatSync(current, { throwIfNoEntry: false });
+    if (stat === undefined) {
       if (isLeaf && allowMissingLeaf) break;
-      throw new TypeError(`repository path component does not exist: ${segments[index]}`);
+      throw Object.assign(new TypeError(`repository path component does not exist: ${segments[index]}`), { code: "ENOENT" as const });
     }
-    const stat = lstatSync(current);
     if (stat.isSymbolicLink()) throw new TypeError("repository target may not traverse a symlink");
     if (!isLeaf && !stat.isDirectory()) {
       throw new TypeError("repository target parent must be a directory");
@@ -251,6 +352,23 @@ const ensureInsideRoot = (
     throw new TypeError("repository target escapes the repository root");
   }
   return resolvedTarget;
+};
+
+export const readProposalBase = (
+  repositoryRoot: string,
+  path: RepositoryPath,
+  baseSha256: Sha256 | null,
+): Uint8Array | null => {
+  const target = ensureInsideRoot(repositoryRoot, path, baseSha256 === null);
+  if (baseSha256 === null) {
+    if (lstatSync(target, { throwIfNoEntry: false }) !== undefined)
+      throw new TypeError("new proposal target already exists");
+    return null;
+  }
+  const bytes = new Uint8Array(readFileSync(target));
+  if (sha256(bytes) !== Sha256Schema.parse(baseSha256))
+    throw new TypeError("artifact proposal baseSha256 is stale");
+  return bytes;
 };
 
 const patchPaths = async (
@@ -281,33 +399,112 @@ const patchPaths = async (
   return [...new Set(paths)].sort();
 };
 
+const requireProposalPatchTarget = async (
+  repositoryRoot: string,
+  patch: Uint8Array,
+  canonicalTarget: RepositoryPath,
+): Promise<void> => {
+  const changedPaths = await patchPaths(repositoryRoot, patch);
+  if (changedPaths.length !== 1 || changedPaths[0] !== canonicalTarget) {
+    throw new TypeError("proposal patch must modify exactly its canonical targetPath");
+  }
+};
+
+export type ProposalPatchVerification = Readonly<{
+  baseGitMode: "100644" | "100755" | null;
+  postimage: Uint8Array;
+  postimageSha256: Sha256;
+}>;
+
+// Check the exact proposed postimage away from the live repository. A
+// single-target patch can still delete its target or turn it into a symlink.
+const previewProposalPatch = async (
+  repositoryRoot: string,
+  canonicalTarget: RepositoryPath,
+  target: string,
+  baseSha256: Sha256 | null,
+  patch: Uint8Array,
+  unifiedDiff: string,
+): Promise<ProposalPatchVerification> => {
+  const scratch = mkdtempSync(join(tmpdir(), "order-proposal-preview-"));
+  try {
+    const bytes = readProposalBase(repositoryRoot, canonicalTarget, baseSha256);
+    const executable = bytes !== null && (lstatSync(target).mode & 0o111) !== 0;
+    const baseGitMode = bytes === null ? null : executable ? "100755" : "100644";
+    const interpreted = interpretMarkdownProposal(canonicalTarget, baseSha256, bytes, unifiedDiff);
+    if (interpreted.kind === "failure") throw new TypeError(interpreted.reason);
+    if (bytes !== null) {
+      createWorkingTreeFileExclusive(scratch, canonicalTarget, bytes);
+      chmodSync(join(scratch, canonicalTarget), lstatSync(target).mode & 0o777);
+    }
+    await runGit(scratch, ["apply", "--check", "--binary", "-"], patch);
+    await runGit(scratch, ["apply", "--binary", "-"], patch);
+    const postimage = lstatSync(join(scratch, canonicalTarget), { throwIfNoEntry: false });
+    if (!postimage?.isFile() || ((postimage.mode & 0o111) !== 0) !== executable) {
+      throw new TypeError("proposal must produce a regular target file with the admitted Git mode");
+    }
+    const actual = readWorkingTreeFile(scratch, canonicalTarget);
+    if (!byteEqual(actual, interpreted.postimage))
+      throw new TypeError("Git postimage differs from exact proposal interpretation");
+    const postimageSha256 = sha256(actual);
+    if (baseSha256 !== null && postimageSha256 === Sha256Schema.parse(baseSha256)) {
+      throw new TypeError("proposal postimage must differ from its existing base");
+    }
+    return { baseGitMode, postimage: actual, postimageSha256 };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+};
+
 export const verifyProposalPatchAdoption = async (
   repositoryRoot: string,
   targetPath: RepositoryPath,
   baseSha256: Sha256 | null,
   unifiedDiff: string,
-): Promise<void> => {
+): Promise<ProposalPatchVerification> => {
   const canonicalTarget = RepositoryPathSchema.parse(targetPath);
   const target = ensureInsideRoot(
     repositoryRoot,
     canonicalTarget,
     baseSha256 === null,
   );
-  if (baseSha256 === null) {
-    if (existsSync(target)) throw new TypeError("new proposal target already exists");
-  } else {
-    const currentBytes = readFileSync(target);
-    if (sha256(currentBytes) !== Sha256Schema.parse(baseSha256)) {
-      throw new TypeError("proposal base hash does not match current target bytes");
-    }
-  }
+  readProposalBase(repositoryRoot, canonicalTarget, baseSha256);
 
   const patch = new TextEncoder().encode(unifiedDiff);
-  const changedPaths = await patchPaths(repositoryRoot, patch);
-  if (changedPaths.length !== 1 || changedPaths[0] !== canonicalTarget) {
-    throw new TypeError("proposal patch must modify exactly its canonical targetPath");
-  }
+  await requireProposalPatchTarget(repositoryRoot, patch, canonicalTarget);
+  const verification = await previewProposalPatch(
+    repositoryRoot,
+    canonicalTarget,
+    target,
+    baseSha256,
+    patch,
+    unifiedDiff,
+  );
   await runGit(repositoryRoot, ["apply", "--check", "--binary", "-"], patch);
+  return verification;
+};
+
+export const requireProposalIntentStagingAbsent = (
+  repositoryRoot: string, targetPath: RepositoryPath, intentId: RunEventId,
+): void => requireProposalTemporaryAbsent(ensureInsideRoot(repositoryRoot, targetPath, true), intentId);
+
+export const requireProposalIntentPostimage = (
+  repositoryRoot: string, targetPath: RepositoryPath,
+  intent: Pick<RunEvent, "event">,
+): Uint8Array => {
+  const identity = intent.event;
+  if (identity.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+      !("postimageSha256" in identity)) {
+    throw new TypeError("proposal adoption intent mode/postimage is unproved");
+  }
+  const target = ensureInsideRoot(repositoryRoot, targetPath, false);
+  const observed = new Uint8Array(readFileSync(target));
+  const mode = (lstatSync(target).mode & 0o111) === 0 ? "100644" : "100755";
+  if (sha256(observed) !== identity.postimageSha256 ||
+      mode !== (identity.baseGitMode ?? "100644")) {
+    throw new TypeError("proposal target differs from durable intent postimage or mode");
+  }
+  return observed;
 };
 
 export const adoptProposalPatch = async (
@@ -315,8 +512,15 @@ export const adoptProposalPatch = async (
   targetPath: RepositoryPath,
   baseSha256: Sha256 | null,
   unifiedDiff: string,
-  reconcileAlreadyApplied = false,
+  intent: Pick<RunEvent, "id" | "event">,
+  verified?: ProposalPatchVerification,
 ): Promise<Sha256> => {
+  const identity = intent.event;
+  if (identity.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+      !("postimageSha256" in identity) ||
+      (baseSha256 === null) !== (identity.baseGitMode === null)) {
+    throw new TypeError("proposal adoption intent mode/postimage is unproved");
+  }
   const canonicalTarget = RepositoryPathSchema.parse(targetPath);
   const patch = new TextEncoder().encode(unifiedDiff);
   const target = ensureInsideRoot(
@@ -324,37 +528,69 @@ export const adoptProposalPatch = async (
     canonicalTarget,
     baseSha256 === null,
   );
-  const reconcileApplied = async (): Promise<Sha256> => {
-    if (!reconcileAlreadyApplied || !existsSync(target)) {
-      throw new TypeError("proposal base hash does not match current target bytes");
+  await requireProposalPatchTarget(repositoryRoot, patch, canonicalTarget);
+  const requireIntent = (verification: ProposalPatchVerification): void => {
+    if (verification.baseGitMode !== identity.baseGitMode ||
+        verification.postimageSha256 !== identity.postimageSha256 ||
+        sha256(verification.postimage) !== identity.postimageSha256) {
+      throw new TypeError("proposal verification differs from durable intent");
     }
-    await runGit(
-      repositoryRoot,
-      ["apply", "--reverse", "--check", "--binary", "-"],
-      patch,
-    );
-    const currentTarget = ensureInsideRoot(repositoryRoot, canonicalTarget, false);
-    return sha256(readFileSync(currentTarget));
+  };
+  if (verified !== undefined) requireIntent(verified);
+  const reconcileApplied = async (): Promise<Sha256> => {
+    const observed = requireProposalIntentPostimage(repositoryRoot, canonicalTarget, intent);
+    const observedMode = lstatSync(target).mode & 0o777;
+    const scratch = mkdtempSync(join(tmpdir(), "order-proposal-reconcile-"));
+    try {
+      createWorkingTreeFileExclusive(scratch, canonicalTarget, observed);
+      chmodSync(join(scratch, canonicalTarget), observedMode);
+      await runGit(scratch, ["apply", "--reverse", "--check", "--binary", "-"], patch);
+      await runGit(scratch, ["apply", "--reverse", "--binary", "-"], patch);
+      // Reverse application of a new-file patch can remove its empty parent
+      // directories as well. Prove absence in the isolated scratch tree.
+      if (baseSha256 === null
+        ? lstatSync(join(scratch, canonicalTarget), { throwIfNoEntry: false }) !== undefined
+        : sha256(readWorkingTreeFile(scratch, canonicalTarget)) !== Sha256Schema.parse(baseSha256)) {
+        throw new TypeError("proposal reconstructed base does not match recorded base");
+      }
+      const recovered = baseSha256 === null ? null : readWorkingTreeFile(scratch, canonicalTarget);
+      const interpreted = interpretMarkdownProposal(canonicalTarget, baseSha256, recovered, unifiedDiff);
+      if (interpreted.kind === "failure") throw new TypeError(interpreted.reason);
+      if (!byteEqual(interpreted.postimage, observed))
+        throw new TypeError("observed target differs from exact proposal interpretation");
+      await runGit(scratch, ["apply", "--check", "--binary", "-"], patch);
+      await runGit(scratch, ["apply", "--binary", "-"], patch);
+      const replayMode = lstatSync(join(scratch, canonicalTarget)).mode;
+      if (!byteEqual(readWorkingTreeFile(scratch, canonicalTarget), observed) ||
+          (replayMode & 0o111) !== (observedMode & 0o111)) {
+        throw new TypeError("proposal forward replay does not match observed target bytes and Git mode");
+      }
+      if (!byteEqual(readWorkingTreeFile(repositoryRoot, canonicalTarget), observed) ||
+          (lstatSync(target).mode & 0o777) !== observedMode) {
+        throw new TypeError("proposal target changed during adoption reconciliation");
+      }
+      return settleProposalFilePublication(target, intent.id, baseSha256,
+        identity.baseGitMode, identity.postimageSha256, observed, true);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   };
 
-  if (baseSha256 === null) {
-    if (existsSync(target)) return reconcileApplied();
-  } else {
-    const currentBytes = readFileSync(target);
-    if (sha256(currentBytes) !== Sha256Schema.parse(baseSha256)) {
+  if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) {
+    const currentHash = sha256(readWorkingTreeFile(repositoryRoot, canonicalTarget));
+    if (currentHash === identity.postimageSha256 || currentHash !== baseSha256) {
       return reconcileApplied();
     }
   }
-
-  const changedPaths = await patchPaths(repositoryRoot, patch);
-  if (changedPaths.length !== 1 || changedPaths[0] !== canonicalTarget) {
-    throw new TypeError("proposal patch must modify exactly its canonical targetPath");
-  }
-  await runGit(repositoryRoot, ["apply", "--check", "--binary", "-"], patch);
-  await runGit(repositoryRoot, ["apply", "--binary", "-"], patch);
-
-  const adoptedTarget = ensureInsideRoot(repositoryRoot, canonicalTarget, false);
-  return sha256(readFileSync(adoptedTarget));
+  // A new intent consumes the original scratch-proved bytes. Recovery may
+  // reconstruct them only from the exact admitted base and compare against the
+  // persisted intent before performing any publication.
+  const verification = verified ?? await previewProposalPatch(
+    repositoryRoot, canonicalTarget, target, baseSha256, patch, unifiedDiff,
+  );
+  requireIntent(verification);
+  return settleProposalFilePublication(target, intent.id, baseSha256,
+    identity.baseGitMode, identity.postimageSha256, verification.postimage, false);
 };
 
 export const enumerateAgentInstructions = async (
@@ -429,9 +665,12 @@ export const captureCandidate = async (
   try {
     await runGit(workspace, ["read-tree", "HEAD"], undefined, { GIT_INDEX_FILE: index });
     const opaquePaths = await opaqueRepositoryPaths(workspace, index);
+    // Stage the full candidate in the private index before diffing against
+    // HEAD. Intent-to-add hides tracked deletions from a working-tree diff,
+    // which would silently drop removed material from the proposal patch.
     await runGit(
       workspace,
-      ["add", "--intent-to-add", "--all", "--", "."],
+      ["add", "--all", "--", "."],
       undefined,
       { GIT_INDEX_FILE: index },
     );
@@ -447,6 +686,7 @@ export const captureCandidate = async (
       workspace,
       [
         "diff",
+        "--cached",
         "--binary",
         "--full-index",
         "--no-renames",
@@ -454,6 +694,7 @@ export const captureCandidate = async (
         "--ignore-submodules=all",
         "--src-prefix=a/",
         "--dst-prefix=b/",
+        "HEAD",
         "--",
         ".",
       ],
@@ -660,6 +901,21 @@ export const replaceWorkingTreeMarkdown = (
   );
 };
 
+export const replaceWorkingTreeFile = (
+  repositoryRoot: string,
+  path: RepositoryPath,
+  expectedSha256: Sha256,
+  bytes: Uint8Array,
+): ExpectedHashWriteResult => {
+  const canonicalPath = RepositoryPathSchema.parse(path);
+  const target = ensureInsideRoot(repositoryRoot, canonicalPath, false);
+  return replaceRegularFileExpectedHash(
+    target,
+    Sha256Schema.parse(expectedSha256),
+    bytes,
+  );
+};
+
 type RepositoryDocumentationGitStatus = Readonly<{
   headCommit: GitCommit;
   branch: string | null;
@@ -700,12 +956,110 @@ const optionalGitText = async (
   return value.length === 0 ? null : value;
 };
 
-const repositoryLocalIdentity = async (
+const directLocalGitValues = async (
+  repositoryRoot: string, key: "user.name" | "user.email",
+): Promise<readonly string[]> => {
+  const result = await gitProcess(repositoryRoot, ["config", "--local", "--no-includes", "--null", "--get-all", key]);
+  if (result.timedOut || result.cancelled) throw new TypeError("Git identity observation did not complete");
+  if (result.exitCode === 1 && result.stdout.length === 0 && result.stderr.length === 0) return [];
+  if (result.exitCode !== 0) throw new TypeError("Git identity observation failed for " + key);
+  const output = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.stdout);
+  if (!output.endsWith("\0")) throw new TypeError("Git identity observation is not NUL terminated");
+  return output.slice(0, -1).split("\0");
+};
+
+export const repositoryLocalIdentity = async (repositoryRoot: string): Promise<RepositoryGitIdentity> => {
+  if (await proveRepositoryRoot(repositoryRoot) !== repositoryRoot)
+    throw new TypeError("Git identity requires the exact canonical repository root");
+  return RepositoryGitIdentitySchema.parse({
+    authorNameValues: await directLocalGitValues(repositoryRoot, "user.name"),
+    authorEmailValues: await directLocalGitValues(repositoryRoot, "user.email"),
+  });
+};
+
+const sameIdentityValues = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+const sameGitIdentity = (a: RepositoryGitIdentity, b: RepositoryGitIdentity): boolean =>
+  sameIdentityValues(a.authorNameValues, b.authorNameValues) &&
+  sameIdentityValues(a.authorEmailValues, b.authorEmailValues);
+
+const gitIdentityFields = [
+  ["authorNameValues", "user.name"],
+  ["authorEmailValues", "user.email"],
+] as const;
+
+// Restore only values this invocation can attribute to its own successful
+// writes; unrelated or externally changed values are never overwritten.
+export const restoreRepositoryLocalIdentity = async (
   repositoryRoot: string,
-): Promise<Readonly<{ authorName: string | null; authorEmail: string | null }>> => ({
-  authorName: await optionalGitText(repositoryRoot, ["config", "--local", "--get", "user.name"]),
-  authorEmail: await optionalGitText(repositoryRoot, ["config", "--local", "--get", "user.email"]),
-});
+  before: RepositoryGitIdentity,
+  written: RepositoryGitIdentity,
+): Promise<void> => {
+  let unresolved = false;
+  for (const [field,key] of [...gitIdentityFields].reverse()) {
+    if (sameIdentityValues(before[field],written[field])) continue;
+    try {
+      const observed = await repositoryLocalIdentity(repositoryRoot);
+      if (!sameIdentityValues(observed[field],written[field]) ||
+          written[field].length !== 1 || before[field].length > 1) {
+        unresolved = true; continue;
+      }
+      const prior = before[field];
+      if (prior.length === 0)
+        await runGit(repositoryRoot,["config","--local","--no-includes","--fixed-value","--unset",key,written[field][0]!]);
+      else
+        await runGit(repositoryRoot,["config","--local","--no-includes","--fixed-value",key,prior[0]!,written[field][0]!]);
+      if (!sameIdentityValues((await repositoryLocalIdentity(repositoryRoot))[field],prior))
+        unresolved = true;
+    } catch { unresolved = true; }
+  }
+  if (unresolved) throw new TypeError("Git identity compensation could not safely restore invocation-owned values; inspect repository Settings");
+};
+
+export const repairRepositoryLocalIdentity = async (
+  repositoryRoot: string,
+  expected: RepositoryGitIdentity,
+  authorName: string,
+  authorEmail: string,
+): Promise<RepositoryGitIdentity> => {
+  const before = RepositoryGitIdentitySchema.parse(expected);
+  const desiredName = GitIdentityValueSchema.parse(authorName);
+  const desiredEmail = GitIdentityValueSchema.parse(authorEmail);
+  if ([before.authorNameValues, before.authorEmailValues].some(values =>
+    ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values))))
+    throw new TypeError("ambiguous or invalid direct-local Git values require explicit repository repair");
+  let anticipated = before;
+  const requireExpected = async (): Promise<void> => {
+    if (!sameGitIdentity(await repositoryLocalIdentity(repositoryRoot), anticipated))
+      throw new TypeError("repository-local Git identity changed since observation");
+  };
+  const changes = [
+    ["authorNameValues", "user.name", desiredName],
+    ["authorEmailValues", "user.email", desiredEmail],
+  ] as const;
+  try {
+    await requireExpected();
+    for (const [field, key, desired] of changes) {
+      await requireExpected();
+      if (admittedGitIdentityValue(before[field]) === desired) continue;
+      // A missing direct value must be appended, never replace a concurrent value.
+      // For a singleton, constrain the write to the exact observed value. Git's
+      // fixed-value operation is not compare-and-swap; readback remains mandatory.
+      await runGit(repositoryRoot, before[field].length === 0
+        ? ["config", "--local", "--no-includes", "--add", key, desired]
+        : ["config", "--local", "--no-includes", "--fixed-value", key, desired, before[field][0]!]);
+      anticipated = { ...anticipated, [field]: [desired] };
+      await requireExpected();
+    }
+    const observed = await repositoryLocalIdentity(repositoryRoot);
+    if (!sameGitIdentity(observed, anticipated)) throw new TypeError("Git identity readback changed");
+    return observed;
+  } catch (error) {
+    try { await restoreRepositoryLocalIdentity(repositoryRoot,before,anticipated); }
+    catch (recovery) { throw new AggregateError([error,recovery],"Git identity repair recovery incomplete: "+String(recovery)); }
+    throw error;
+  }
+};
 
 const attachedBranch = async (repositoryRoot: string): Promise<string | null> => {
   const symbolic = await optionalGitText(repositoryRoot, ["symbolic-ref", "-q", "HEAD"]);
@@ -811,7 +1165,9 @@ export const inspectDocumentationGit = async (
   }
   const headCommit = await resolveHeadCommit(repositoryRoot);
   const branch = await attachedBranch(repositoryRoot);
-  const { authorName, authorEmail } = await repositoryLocalIdentity(repositoryRoot);
+  const identity = await repositoryLocalIdentity(repositoryRoot);
+  const authorName = admittedGitIdentityValue(identity.authorNameValues);
+  const authorEmail = admittedGitIdentityValue(identity.authorEmailValues);
   const operationActive = await gitOperationActive(repositoryRoot);
   const statuses: WorkItemDocumentGitPathStatus[] = [];
   for (const path of paths) {
@@ -975,4 +1331,20 @@ export const commitDocumentationPaths = async (
   }
 
   return committed;
+};
+
+/** Isolated manual-test checkout; no Run or retained proof mutation. */
+export const prepareCandidateTestCopy = async (
+  sourceRepositoryRoot: string, baselineCommit: GitCommit,
+  expected: Readonly<{patch: Uint8Array; patchSha256: Sha256; changedPaths: readonly RepositoryPath[]}>,
+): Promise<string> => {
+  const parent = mkdtempSync(join(tmpdir(),"order-acceptance-"));
+  const workspace = join(parent,"candidate");
+  try {
+    await replayAndVerifyCandidate(sourceRepositoryRoot,workspace,baselineCommit,expected);
+    return realpathSync(workspace);
+  } catch (error) {
+    rmSync(parent,{recursive:true,force:true});
+    throw error;
+  }
 };

@@ -116,14 +116,18 @@ export const uniqueSortedRepositoryPaths = (
   return sorted.filter((value, index) => index === 0 || sorted[index - 1] !== value);
 };
 
+type SemanticArtifact = Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "orderSource">;
+type MaterialArtifact = SemanticArtifact & Pick<ArtifactRef, "sha256">;
+
 export const compareArtifactSemanticIdentity = (
-  left: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer">,
-  right: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer">,
+  left: SemanticArtifact, right: SemanticArtifact,
 ): number => {
-  const compare = (leftValue: string, rightValue: string): number =>
-    leftValue < rightValue ? -1 : leftValue > rightValue ? 1 : 0;
-  const path = compare(left.repositoryPath, right.repositoryPath);
-  if (path !== 0) return path;
+  const compare = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
+  if ((left.orderSource === undefined) !== (right.orderSource === undefined))
+    return left.orderSource === undefined ? -1 : 1;
+  const identity = compare(left.orderSource?.ref ?? left.repositoryPath,
+    right.orderSource?.ref ?? right.repositoryPath);
+  if (identity !== 0) return identity;
   const role = compare(left.role, right.role);
   if (role !== 0) return role;
   return compare(left.authorityLayer ?? "", right.authorityLayer ?? "");
@@ -133,22 +137,25 @@ export type ArtifactIdentityProjection = Readonly<
   Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256">
 >;
 
-export const projectArtifactIdentity = (
-  artifact: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256">,
-): ArtifactIdentityProjection => ({
+export const projectArtifactIdentity = (artifact: MaterialArtifact): ArtifactIdentityProjection => ({
   repositoryPath: artifact.repositoryPath,
   role: artifact.role,
   authorityLayer: artifact.authorityLayer,
   sha256: artifact.sha256,
 });
 
-export const artifactSemanticIdentityKey = (
-  artifact: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer">,
-): string => canonicalJson([
-  artifact.repositoryPath,
-  artifact.role,
-  artifact.authorityLayer,
-]);
+export const currentArtifactIdentity = (artifact: MaterialArtifact) =>
+  artifact.orderSource === undefined ? projectArtifactIdentity(artifact) :
+    { ...projectArtifactIdentity(artifact), orderSource: artifact.orderSource };
+
+export const signedArtifactIdentity = (artifact: ArtifactRef) =>
+  artifact.orderSource === undefined ? projectArtifactIdentity(artifact) :
+    { ...projectArtifactIdentity(artifact), orderSource: artifact.orderSource, gitCommit: artifact.gitCommit };
+
+export const artifactSemanticIdentityKey = (artifact: SemanticArtifact): string =>
+  canonicalJson(artifact.orderSource === undefined ?
+    [artifact.repositoryPath, artifact.role, artifact.authorityLayer] :
+    ["ORDER", artifact.orderSource.ref, artifact.role, artifact.authorityLayer]);
 
 export type ApprovalPackageProjection = Readonly<{
   workItemId: WorkItemId;
@@ -156,7 +163,7 @@ export type ApprovalPackageProjection = Readonly<{
   sourceSha256: Sha256;
   plan: ArtifactIdentityProjection;
   r3: ArtifactIdentityProjection;
-  materialArtifacts: readonly ArtifactIdentityProjection[];
+  materialArtifacts: readonly ReturnType<typeof signedArtifactIdentity>[];
 }>;
 
 export const buildApprovalPackageProjection = (input: Readonly<{
@@ -167,6 +174,8 @@ export const buildApprovalPackageProjection = (input: Readonly<{
   r3: ArtifactRef;
   materialArtifacts: readonly ArtifactRef[];
 }>): ApprovalPackageProjection => {
+  if (input.plan.orderSource !== undefined || input.r3.orderSource !== undefined)
+    throw new TypeError("PLAN and R3 must belong to the project execution baseline");
   const complete = [input.plan, input.r3, ...input.materialArtifacts];
   const identities = complete.map(artifactSemanticIdentityKey);
   if (new Set(identities).size !== identities.length) {
@@ -175,7 +184,7 @@ export const buildApprovalPackageProjection = (input: Readonly<{
 
   const materialArtifacts = [...input.materialArtifacts]
     .sort(compareArtifactSemanticIdentity)
-    .map(projectArtifactIdentity);
+    .map(signedArtifactIdentity);
 
   return {
     workItemId: input.workItemId,

@@ -119,10 +119,17 @@ if (mode === "pr") {
     .split("\n")
     .filter((path) => path !== "");
 
-  if (headRef.startsWith("release/")) {
-    if (!headRef.startsWith("release/v")) {
-      fail("release PR branch must be release/vX.Y.Z");
-    }
+  const releaseBranch = headRef.startsWith("release/");
+  if (releaseBranch && !headRef.startsWith("release/v")) {
+    fail("release PR branch must be release/vX.Y.Z");
+  }
+  // The 0.6.0 campaign integrates on release/v0.6.0 without changing the
+  // package version. A branch name alone does not make that integration PR a
+  // release PR; release rules apply when release metadata is actually changed.
+  const releaseFiles = new Set(["package.json", "CHANGELOG.md", "README.md"]);
+  const metadataOnly = changedFiles.length > 0 && changedFiles.every((path) => releaseFiles.has(path));
+  const releaseMode = releaseBranch && (packageVersion !== baseVersion || metadataOnly);
+  if (releaseMode) {
     const target = headRef.slice("release/v".length);
     parseVersion(target);
     if (packageVersion !== target) {

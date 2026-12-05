@@ -1,0 +1,516 @@
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import {
+  bunEval,
+  createFakeOpenCode,
+  createRepository,
+  ensureFixtureDist,
+  providerEnvironment,
+  seedSignoffScript,
+  tempDir,
+  registerDaemonCleanup,
+} from "./daemon-support.ts";
+
+registerDaemonCleanup();
+
+describe("daemon control plane", () => {
+  it("U2-P10-SETTLEMENT-HTTP", () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-exact-settlement-");
+    const output = bunEval(`
+      const contracts = await import("./src/core/contracts.ts");
+      const server = await import("./src/daemon/server.ts");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const fs = await import("node:fs");
+      const root = ${JSON.stringify(repository)};
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
+        version:4,model:null,repositoryRoots:[root],referenceRoots:[],
+      });
+      try {
+        const created = await coord.createWorkItem(runtime,{projectId:"fixture",schemaId:"change-v1",title:"Exact save",concernIds:["shell"]});
+        const source = await coord.getWorkItemSource(runtime,created.id);
+        sql.updateWorkItemLifecycle(database,created.id,{stage:"PLAN",status:"ACTIVE",outcome:null});
+        const before = coord.getWorkItem(runtime,created.id);
+        const path = "docs/order/work-items/"+created.id+"/implementation-plan.md";
+        fs.writeFileSync(root+"/"+path,"# before\\n");
+        const artifact = {id:rt.newArtifactRefId(),workItemId:created.id,repositoryPath:path,role:"PLAN",authorityLayer:"P7",sha256:rt.sha256Text("# before\\n"),gitCommit:null};
+        sql.storeArtifact(database,artifact);
+        const oldArtifacts = JSON.stringify(sql.loadArtifactsForWorkItem(database,created.id));
+        const stale = await coord.saveArtifactContent(runtime,artifact.id,{expectedSha256:rt.sha256Text("wrong"),markdown:"# forbidden\\n"});
+        const stalePreserved = fs.readFileSync(root+"/"+path,"utf8")==="# before\\n";
+        database.exec("CREATE TEMP TRIGGER refuse_artifact_settlement BEFORE INSERT ON artifactRefs BEGIN SELECT RAISE(ABORT,'fixture artifact rollback'); END;");
+        let classified;
+        try { await coord.saveArtifactContent(runtime,artifact.id,{expectedSha256:artifact.sha256,markdown:"# after\\n"}); }
+        catch(error) { classified=server.classifyHttpFailure(error); }
+        const unsettled = {bytes:fs.readFileSync(root+"/"+path,"utf8"),inode:fs.statSync(root+"/"+path).ino,
+          ownerUnchanged:JSON.stringify(coord.getWorkItem(runtime,created.id))===JSON.stringify(before),
+          artifactsUnchanged:JSON.stringify(sql.loadArtifactsForWorkItem(database,created.id))===oldArtifacts,
+          latched:runtime.infrastructureFault!==null};
+        database.exec("DROP TRIGGER refuse_artifact_settlement");
+        const retry = await coord.saveArtifactContent(runtime,artifact.id,{expectedSha256:artifact.sha256,markdown:"# after\\n"});
+        const refusedReplayUnchanged = fs.statSync(root+"/"+path).ino===unsettled.inode;
+        await coord.reconcileSources(runtime,[root],true);
+        const current = (await coord.listCurrentLifecycleArtifacts(runtime,created.id)).find(a=>a.repositoryPath===path);
+        const commandDiagnosticRejected = contracts.WorkItemSourceReconciliationSchema.safeParse({
+          registered:[],updated:[],unchanged:[],diagnostics:[classified.sourceDiagnostic],
+        }).success;
+        console.log(JSON.stringify({classified,commandDiagnosticRejected,stale,stalePreserved,
+          sourcePath:source.path,workItemId:created.id,unsettled,retry,refusedReplayUnchanged,
+          recovered:current?.sha256===rt.sha256Text("# after\\n"),
+          reconciledWithoutReplay:fs.statSync(root+"/"+path).ino===unsettled.inode}));
+      } finally { database.close(); }
+    `) as {
+      classified:{status:number;code:string;message:string;sourceDiagnostic:{code:string;path:string;workItemId:string};staleAuthorityOwner:null};
+      sourcePath:string;workItemId:string;commandDiagnosticRejected:boolean;stale:{tag:string};
+      stalePreserved:boolean;unsettled:{bytes:string;ownerUnchanged:boolean;artifactsUnchanged:boolean;latched:boolean};
+      retry:{tag:string};refusedReplayUnchanged:boolean;recovered:boolean;reconciledWithoutReplay:boolean;
+    };
+    expect(output.classified).toMatchObject({
+      status:409,code:"WORK_ITEM_SOURCE_CONFLICT",sourceDiagnostic:{
+        code:"SOURCE_SETTLEMENT_REQUIRED",path:output.sourcePath,workItemId:output.workItemId,
+      },staleAuthorityOwner:null,
+    });
+    expect(output.classified.message).toContain("fixture artifact rollback");
+    expect(output.commandDiagnosticRejected).toBe(false);
+    expect(output.stale.tag).toBe("STALE");
+    expect(output.stalePreserved).toBe(true);
+    expect(output.unsettled).toMatchObject({bytes:"# after\n",ownerUnchanged:true,artifactsUnchanged:true,latched:false});
+    expect(output.retry.tag).toBe("STALE");
+    expect(output.refusedReplayUnchanged).toBe(true);
+    expect(output.recovered).toBe(true);
+    expect(output.reconciledWithoutReplay).toBe(true);
+  });
+
+  it("U2-P10-SETTLEMENT-HTTP-COMMIT", () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-commit-boundary-");
+    ensureFixtureDist();
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const settings = await import("./src/daemon/settings.ts");
+      const server = await import("./src/daemon/server.ts");
+      const root = ${JSON.stringify(repository)};
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
+        version:4,model:null,repositoryRoots:[root],referenceRoots:[],
+      });
+      const work = await coord.createWorkItem(runtime,{projectId:"fixture",schemaId:"change-v1",title:"Cancel commit",concernIds:["shell"]});
+      sql.promoteIdeaToR1(database,work.id);
+      const hash = rt.sha256Text("cancel commit fixture");
+      const run = runStore.insertRun(runtime,{id:rt.newRunId(),workItemId:work.id,executionTaskId:null,
+        stage:"R1",mode:"INTERACTIVE",role:"STAGE",triggerEventId:null,status:"RUNNING",attempt:1,
+        baselineCommit:await repo.resolveHeadCommit(root),contextHash:hash,providerSessionId:null,
+        terminalClassification:null,startedAt:rt.nowIsoDateTime(),endedAt:null});
+      runStore.appendRunEvent(runtime,run.id,{tag:"STAGE_STARTED",stage:"R1",mode:"INTERACTIVE",contextHash:hash});
+      const snapshot=()=>JSON.stringify({run:coord.getRun(runtime,run.id),events:coord.listRunEvents(runtime,run.id),work:coord.getWorkItem(runtime,work.id)});
+      const before=snapshot();
+      // A real deferred foreign-key violation rejects COMMIT after the actual
+      // Cancel callback returns. No manufactured exception or daemon bypass.
+      database.exec("CREATE TEMP TABLE commit_parent(id TEXT PRIMARY KEY); CREATE TEMP TABLE commit_child(id TEXT REFERENCES commit_parent(id) DEFERRABLE INITIALLY DEFERRED); CREATE TEMP TRIGGER refuse_cancel_commit AFTER UPDATE OF status ON runs WHEN NEW.status='CANCELLED' BEGIN INSERT INTO commit_child VALUES ('missing'); END;");
+      const probe=Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>new Response("probe")});
+      const port=probe.port; await probe.stop(true);
+      const token="a".repeat(64);
+      const http=server.startDaemonServer(settings.createCoordinatorRuntimeOwner(runtime),token,server.resolveDaemonBind("127.0.0.1:"+port));
+      try {
+        const minted=await fetch(http.bind.origin+"/api/auth/connect-token",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:"{}"});
+        const {token:connect}=await minted.json();
+        const connected=await fetch(http.bind.origin+"/connect?token="+connect,{redirect:"manual"});
+        const cookie=connected.headers.get("set-cookie").split(";")[0];
+        const cancel=()=>fetch(http.bind.origin+"/api/runs/"+run.id+"/cancel",{method:"POST",headers:{cookie,origin:http.bind.origin,"content-type":"application/json"},body:"{}"});
+        const first=await cancel();
+        const firstBody=await first.json();
+        const afterFailure={unchanged:snapshot()===before,latched:runtime.infrastructureFault!==null,stopped:runtime.schedulerStopped,
+          unproved:sql.transactionSettlementUnproved(runtime.infrastructureFault),inTransaction:database.inTransaction,
+          mutationReleased:runtime.operatorMutations.size===0};
+        database.exec("DROP TRIGGER refuse_cancel_commit");
+        // Exercise the existing shared writers after a real fault, simulating
+        // a provider callback already admitted before the HTTP transaction.
+        const refuses = operation => { try { operation(); return false; } catch(error) { return error.message.includes("infrastructure custody"); } };
+        const late = {
+          event:refuses(()=>runStore.appendRunEvent(runtime,run.id,{tag:"AGENT_MESSAGE_FINAL",text:"late result",evidence:[]})),
+          terminal:refuses(()=>runStore.updateRun(runtime,run.id,{status:"FAILED",terminalClassification:"COORDINATOR_INTERRUPTED",endedAt:rt.nowIsoDateTime()})),
+          run:refuses(()=>runStore.insertRun(runtime,{...run,id:rt.newRunId(),attempt:2})),
+          evidence:refuses(()=>runStore.writeRunEvidence(runtime,run.id,"late.txt",new TextEncoder().encode("late"),"text/plain")),
+        };
+        const second=await cancel();
+        const secondBody=await second.json();
+        console.log(JSON.stringify({first:first.status,firstBody,afterFailure,late,second:second.status,secondBody,stillUnchanged:snapshot()===before}));
+      } finally { await http.stop(); database.close(); }
+    `);
+    expect(output).toMatchObject({first:500,firstBody:{code:"INTERNAL_ERROR"},
+      afterFailure:{unchanged:true,latched:true,stopped:true,unproved:true,inTransaction:false,mutationReleased:true},
+      late:{event:true,terminal:true,run:true,evidence:true},
+      second:500,secondBody:{code:"INTERNAL_ERROR"},stillUnchanged:true});
+  });
+
+  it("classifies canonical HTTP failures without leaking unexpected daemon detail", () => {
+    const output = bunEval(`
+      const contracts = await import("./src/core/contracts.ts");
+      const server = await import("./src/daemon/server.ts");
+
+      const malformed = server.classifyHttpFailure(
+        Object.assign(new TypeError("invalid request"), { orderHttpStatus: 400 }),
+      );
+      const absent = server.classifyHttpFailure(new TypeError("WorkItem does not exist"));
+      const conflict = server.classifyHttpFailure(new TypeError("WorkItem is not awaiting sign-off"));
+      const unexpected = server.classifyHttpFailure(new Error("secret internal detail"));
+      let unexpectedSchema;
+      try {
+        contracts.WorkItemSchema.parse({});
+      } catch (error) {
+        unexpectedSchema = server.classifyHttpFailure(error);
+      }
+      const staleWithoutOwnerAccepted = contracts.OrderHttpErrorSchema.safeParse({
+        code: "STALE_AUTHORITY",
+        message: "stale",
+        sourceDiagnostic: null,
+        staleAuthorityOwner: null,
+      }).success;
+      const mixedRecoveryOwnersAccepted = contracts.OrderHttpErrorSchema.safeParse({
+        code: "STALE_AUTHORITY",
+        message: "stale",
+        sourceDiagnostic: {
+          projectId: "fixture",
+          path: null,
+          workItemId: null,
+          code: "MISSING_SOURCE",
+          detail: "missing",
+        },
+        staleAuthorityOwner: "PLAN",
+      }).success;
+      console.log(JSON.stringify({
+        malformed,
+        absent,
+        conflict,
+        unexpected,
+        unexpectedSchema,
+        staleWithoutOwnerAccepted,
+        mixedRecoveryOwnersAccepted,
+      }));
+    `) as {
+      malformed: { status: number; code: string; message: string; sourceDiagnostic: unknown; staleAuthorityOwner: unknown };
+      absent: { status: number; code: string; message: string; sourceDiagnostic: unknown; staleAuthorityOwner: unknown };
+      conflict: { status: number; code: string; message: string; sourceDiagnostic: unknown; staleAuthorityOwner: unknown };
+      unexpected: { status: number; code: string; message: string; sourceDiagnostic: unknown; staleAuthorityOwner: unknown };
+      unexpectedSchema: { status: number; code: string; message: string; sourceDiagnostic: unknown; staleAuthorityOwner: unknown };
+      staleWithoutOwnerAccepted: boolean;
+      mixedRecoveryOwnersAccepted: boolean;
+    };
+
+    expect(output.malformed).toMatchObject({
+      status: 400,
+      code: "INVALID_REQUEST",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    });
+    expect(output.absent).toEqual({
+      status: 404,
+      code: "NOT_FOUND",
+      message: "WorkItem does not exist",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    });
+    expect(output.conflict).toEqual({
+      status: 409,
+      code: "CURRENT_STATE_CONFLICT",
+      message: "WorkItem is not awaiting sign-off",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    });
+    expect(output.unexpected).toEqual({
+      status: 500,
+      code: "INTERNAL_ERROR",
+      message: "Internal daemon error",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    });
+    expect(output.unexpected.message).not.toContain("secret internal detail");
+    expect(output.unexpectedSchema).toEqual({
+      status: 500,
+      code: "INTERNAL_ERROR",
+      message: "Internal daemon error",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    });
+    expect(output.staleWithoutOwnerAccepted).toBe(false);
+    expect(output.mixedRecoveryOwnersAccepted).toBe(false);
+  });
+
+  it("preserves the exact canonical source diagnostic on HTTP conflict classification", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-http-source-conflict-");
+
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const server = await import("./src/daemon/server.ts");
+      const repository = ${JSON.stringify(repository)};
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "source conflict",
+        concernIds: ["shell"],
+      });
+      fs.unlinkSync(path.join(repository, created.sourcePath));
+      let classified = null;
+      try {
+        await coord.getWorkItemSource(runtime, created.id);
+      } catch (error) {
+        classified = server.classifyHttpFailure(error);
+      }
+      console.log(JSON.stringify({ created, classified }));
+      database.close();
+    `) as {
+      created: { id: string; projectId: string; sourcePath: string };
+      classified: {
+        status: number;
+        code: string;
+        message: string;
+        sourceDiagnostic: {
+          projectId: string;
+          path: string | null;
+          workItemId: string;
+          code: string;
+          detail: string;
+        };
+        staleAuthorityOwner: null;
+      };
+    };
+
+    expect(output.classified).toMatchObject({
+      status: 409,
+      code: "WORK_ITEM_SOURCE_CONFLICT",
+      sourceDiagnostic: {
+        projectId: output.created.projectId,
+        path: null,
+        workItemId: output.created.id,
+        code: "MISSING_SOURCE",
+      },
+      staleAuthorityOwner: null,
+    });
+    expect(output.classified.message).toBe(output.classified.sourceDiagnostic.detail);
+  });
+
+  it("reconciles orphan candidate evidence before charging interruption recovery", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-orphan-candidate-");
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const execution = await import("./src/daemon/execution.ts");
+      const tasks = await coord.listExecutionTasks(runtime, work);
+      const task = tasks[0];
+      if (!task) throw new Error("missing task");
+      sql.setExecutionTaskState(database, task.id, "RUNNING");
+      const runningTask = { ...task, state: "RUNNING" };
+      const context = await authority.approvalContext(runtime, approval, runningTask, "BUILDER");
+      const run = execution.createExecutionRun(
+        runtime,
+        coord.getWorkItem(runtime, work),
+        runningTask,
+        approval,
+        "BUILDER",
+        null,
+        context.contextHash,
+      );
+      const workspace = execution.workspaceForRun(runtime, run.id);
+      await repo.createFreshCheckout(repositoryRoot, workspace, approval.baselineCommit);
+      await Bun.write(workspace + "/src/target.ts", "recovered candidate\\n");
+      const capture = await repo.captureCandidate(workspace);
+      rt.writeRunEvidenceBytes(
+        ${JSON.stringify(state)},
+        run.id,
+        "candidate/patch.diff",
+        capture.patch,
+      );
+
+      await coord.recoverInterruptedRuns(runtime);
+      const recovered = coord.getRun(runtime, run.id);
+      const events = coord.listRunEvents(runtime, run.id);
+      console.log(JSON.stringify({
+        status: recovered.status,
+        terminalClassification: recovered.terminalClassification,
+        candidateEvents: events.filter((event) => event.event.tag === "CANDIDATE_STATE_RECORDED").length,
+      }));
+    `) as {
+      status: string;
+      terminalClassification: string | null;
+      candidateEvents: number;
+    };
+
+    expect(output).toEqual({
+      status: "COMPLETED",
+      terminalClassification: null,
+      candidateEvents: 1,
+    });
+  });
+
+  it("returns a stage Run before the OpenCode turn completes", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-stage-start-visibility-");
+    const binary = createFakeOpenCode("stage-delay");
+    const providerStarted = join(binary, "..", "provider-started");
+    const providerRelease = join(binary, "..", "provider-release");
+
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "stage start visibility",
+        concernIds: ["shell"],
+      });
+      const startPromise = coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      const result = await Promise.race([
+        startPromise.then((run) => ({ returnedBeforeRelease: true, runId: run.id })),
+        Bun.sleep(15_000).then(() => ({ returnedBeforeRelease: false, runId: null })),
+      ]);
+      const fs = await import("node:fs");
+      for (let attempt = 0; attempt < 500 && !fs.existsSync(${JSON.stringify(providerStarted)}); attempt += 1) {
+        await Bun.sleep(10);
+      }
+      const visibleRun = result.runId === null ? null : coord.getRun(runtime, result.runId);
+      const startedEvent = visibleRun === null
+        ? null
+        : coord.listRunEvents(runtime, visibleRun.id)[0]?.event.tag ?? null;
+      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
+      const run = result.runId === null
+        ? await startPromise
+        : visibleRun;
+      await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
+      const current = coord.getRun(runtime, run.id);
+      if (current.status === "RUNNING" || current.status === "WAITING_FOR_INPUT") {
+        await coord.cancelRun(runtime, run.id);
+      }
+      console.log(JSON.stringify({
+        returnedBeforeRelease: result.returnedBeforeRelease,
+        startedEvent: startedEvent ?? coord.listRunEvents(runtime, run.id)[0]?.event.tag ?? null,
+      }));
+      database.close();
+    `, providerEnvironment(binary, state)) as {
+      returnedBeforeRelease: boolean;
+      startedEvent: string | null;
+    };
+
+    expect(output).toEqual({
+      returnedBeforeRelease: true,
+      startedEvent: "STAGE_STARTED",
+    });
+  });
+
+  it("records causal admission evidence and applies no effects for a provider-success invalid STAGE batch", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-invalid-stage-batch-");
+    const binary = createFakeOpenCode("stage-invalid-batch");
+
+    const output = bunEval(`
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [${JSON.stringify(repository)}],
+          referenceRoots: [],
+        },
+      );
+      const created = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "invalid batch",
+        concernIds: ["shell"],
+      });
+      const run = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
+      const settled = coord.getRun(runtime, run.id);
+      const events = coord.listRunEvents(runtime, run.id);
+      const diagnosticRefs = events
+        .filter((event) => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED")
+        .flatMap((event) => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" ? event.event.evidence : []);
+      const admissionRef = diagnosticRefs.find((ref) =>
+        ref.relativePath.endsWith("/order-stage-batch-admission.json")
+      );
+      const admission = admissionRef === undefined
+        ? null
+        : JSON.parse(new TextDecoder().decode(
+            rt.readRunEvidenceBytes(runtime.stateRoot, run.id, admissionRef.relativePath),
+          ));
+      const failure = events.findLast((event) => event.event.tag === "PROVIDER_FAILED");
+      console.log(JSON.stringify({
+        status: settled.status,
+        classification: settled.terminalClassification,
+        messages: events.filter((event) => event.event.tag === "AGENT_MESSAGE_FINAL").length,
+        admission,
+        failure: failure?.event ?? null,
+      }));
+      database.close();
+    `, providerEnvironment(binary, state)) as {
+      status: string;
+      classification: string | null;
+      messages: number;
+      admission: {
+        phase: string;
+        code: string;
+        eventTags: string[];
+        truncated: boolean;
+      } | null;
+      failure: { tag: string; detail: string; evidence: Array<{ relativePath: string }> } | null;
+    };
+
+    expect(output.status).toBe("FAILED");
+    expect(output.classification).toBe("PROVIDER_FAILURE");
+    expect(output.messages).toBe(0);
+    expect(output.admission).toEqual({
+      phase: "ORDER_STAGE_BATCH_ADMISSION",
+      code: "MULTIPLE_AGENT_MESSAGES",
+      eventTags: ["AGENT_MESSAGE_FINAL", "AGENT_MESSAGE_FINAL"],
+      truncated: false,
+    });
+    expect(output.failure).toMatchObject({
+      tag: "PROVIDER_FAILED",
+      detail: "Agent result could not be accepted",
+    });
+    expect(output.failure?.evidence.some((ref) =>
+      ref.relativePath.endsWith("/order-stage-batch-admission.json")
+    )).toBe(true);
+  });
+});

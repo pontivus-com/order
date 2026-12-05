@@ -63,6 +63,7 @@ try {
     cpSync(path, destination);
   }
 
+  execFileSync(process.execPath, ["scripts/generate-authority-catalog.ts","generate",resolve("."),orderRoot,gitCommit], {stdio:"inherit"});
   cpSync("dist", join(orderRoot, "dist"), { recursive: true });
   writeFileSync(
     join(orderRoot, "RELEASE.json"),

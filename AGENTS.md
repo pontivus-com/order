@@ -36,6 +36,20 @@ For every governed concern:
 - use Git history, merged pull requests, releases and `CHANGELOG.md` as completed implementation provenance; do not retain superseded/completed copies in the live canonical documentation tree unless an older semantic version must remain independently selectable under `GW-P1-DOC-CANONICALITY`.
 
 
+### Mandatory documentation editing discipline
+
+For every coherent documentation change set, follow **Read → Apply → Edit → Audit diff → Commit** under `GW-P1-DOC-CANONICALITY` and `GW-P1-DRY`.
+
+1. **Read:** pin the target branch HEAD and read the complete affected documents, canonical owners and dependent references at that revision. Preserve the original bytes and distinguish current authority from protected history.
+2. **Apply:** understand the authorized semantic delta and applicable governance. Identify the owning passages, valid obligations, affected consumers and redundant, obsolete or contradictory material across the complete change set. Consolidate meaning at its existing owner; dependent documents retain only their local consequences and references.
+3. **Edit:** use exact, unique anchor-based text replacement. Each anchor must match the pinned source or current staged document exactly once; if absent or ambiguous, reread and resolve it before editing. Rewrite existing passages concisely and holistically, including affected tables, task definitions and traceability. Never append corrective explanations or duplicate meaning. Remove superseded material, preserve unrelated content, document identity and protected history. Add material only for genuinely new authorized concerns or required evidence/history.
+4. **Audit diff:** compare the complete staged change set against the pinned originals before committing. Verify actual changed paths, exact replacements, semantic preservation, canonical ownership, completeness, consistency, reference integrity, scope and required task/verification coverage. Read affected documents together, eliminate repetition and contradictions, and correct and re-audit any deficiency. Run applicable checks without bypassing mandatory verification or milestone boundaries.
+5. **Commit:** commit only the audited coherent change set, then verify the committed tree and diff.
+
+**GitHub API environments:** this procedure is mandatory for remote repository editing. Prepare all affected document contents in memory using the exact unique-anchor replacements above. Stage coordinated changes as Git blobs/tree entries and construct a candidate tree from the pinned base tree using the Git Data API. Inspect the complete candidate tree diff and read back the exact changed blob contents **before creating the commit**. Create one coherent commit for the audited change set with the pinned parent and candidate tree; advance only the authorized working branch under `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §2 using a non-force expected-head update or equivalent race-safe operation. Read back the published commit/tree and diff. If the head changes or an audit fails, reconcile the complete set and repeat the audit before publishing. Do not use successive per-file Contents API commits, intermediate incomplete revisions, force-pushes or additive editing as substitutes. If the available interface cannot stage and audit the candidate, use an authorized atomic equivalent or report the blocker rather than bypass the procedure.
+
+Local Git uses the equivalent complete working/staged diff audit. This procedure does not authorize changes outside the current stage, signed scope or repository delivery boundary, rewriting protected evidence, or unrelated documentation cleanup. Existing authorized change-set and verification cadence remains binding.
+
 ## Public repository pull-request delivery
 
 Public repository delivery is governed by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`.
@@ -43,14 +57,14 @@ Public repository delivery is governed by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`.
 Operational consequences for agents:
 
 - do not commit, push or otherwise deliver repository changes directly to `master`;
-- create/use a short-lived branch from current `master` for every documentation, governance, code, test, dependency, configuration or release-metadata change;
-- update `CHANGELOG.md` under `[Unreleased]` in every ordinary work PR and declare the exact release impact/target train in the PR body;
-- open a pull request targeting `master`; repository write access or a user request to apply a change authorizes the scoped branch/PR work, not bypass of the PR boundary;
-- do not merge until required verification/status checks for the PR are green and material review discussion is resolved;
+- for all remaining 0.6.0 work use only `release/v0.6.0`; creating or using another campaign branch or stacked PR is prohibited under `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §2. Resolve the exact branch HEAD before editing; use detached local worktrees/patches for delegation and preserve the single public integration PR boundary;
+- for other work follow §§2–3 short-lived branch/PR delivery. Update `CHANGELOG.md` under `[Unreleased]` and record release impact/target in the governing delivery record;
+- follow the milestone-driven publication and CI cadence in `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §10; use batched branch updates rather than a CI-triggering push after every intermediate commit;
+- satisfy required verification/status checks and material review disposition before public merge; apply the specific campaign transition and verification cadence in §§2, 10;
 - version bumps occur only in dedicated `release/vX.Y.Z` PRs under the canonical release standard;
 - after a release PR merges, tags/GitHub Releases/assets are produced only through the governed release path; never tag an unmerged PR head or move an existing release tag;
 - preserve any user-authored branch state and never force-push/rewrite history unless the user explicitly requests a recovery operation permitted by repository governance;
-- requested repository documents/changes still belong in the repository rather than in ChatGPT attachments or pasted substitute patches; the delivery location is now the PR branch rather than `master`;
+- requested repository documents/changes still belong in the repository rather than in ChatGPT attachments or pasted substitute patches; the delivery location is the authorized working branch rather than `master`;
 - if repository ruleset/administration cannot be modified through the available connection, report that limitation; it does not create permission to bypass the PR process.
 
 Short-lived branch prefixes are limited to the canonical public-delivery set (`feat/`, `fix/`, `docs/`, `chore/`, `release/`, `revert/`).
@@ -100,7 +114,7 @@ This file canonically owns this agent-only operational exception.
 
 Temporary GitHub Actions workflows may be used only as execution scaffolding when an already-authorized implementation or verification activity cannot be run through the available local/runtime/connectors.
 
-Under public PR delivery, this exception remains valid **inside the current short-lived PR branch**. Temporary workflows are branch-scoped execution scaffolding; they are not a bypass around pull-request delivery and are not themselves required to survive merge.
+Under public PR delivery, this exception remains valid only inside the authorized working branch and execution cadence under `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §§2, 10. Temporary workflows are branch-scoped execution scaffolding; they are not a bypass around pull-request delivery and are not themselves required to survive merge.
 
 - the workflow may perform only the already-authorized task or verification command;
 - use the exact pinned versions, commands, inputs and repository baseline required by the canonical authority;
