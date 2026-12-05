@@ -887,6 +887,7 @@ const stageEvidenceSchema = z
       invalidCriterion: z.number(),
       foreignApproval: z.number(),
       incompleteQuery: z.number(),
+      signedContentGuard: guardSchema.optional(),
     }),
     staleQaObservation: z.number(),
     settingsProof: z.object({
@@ -1096,6 +1097,22 @@ const stageEvidenceSchema = z
         after: z.array(z.string().nullable()),
       }),
     }),
+    browserProposal: z.strictObject({
+      work: WorkItemSchema,
+      stageResults: z.array(z.strictObject({
+        stage: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"]),
+        next: z.string(), proposing: RunSchema, completed: RunSchema, adopted: ArtifactRefSchema,
+        proposalTrace: z.array(z.record(z.string(), z.unknown())),
+        completionTrace: z.array(z.record(z.string(), z.unknown())),
+        history: z.array(RunEventSchema), proposalHistory: z.array(RunEventSchema),
+        feedback: z.array(RunEventSchema), rejected: RunEventSchema.nullable(),
+        renderedArtifact: z.string().min(1), marker: z.string().min(1),
+      })).length(5),
+      currentDocuments: z.array(ArtifactRefSchema),
+      initialSource: WorkItemSourceSnapshotSchema, finalSource: WorkItemSourceSnapshotSchema,
+      invalidProposalGuard: guardSchema,
+      mutations: z.array(z.string()),
+    }).optional(),
     browserProof: z.object({
       observations: z
         .object({
@@ -2820,6 +2837,9 @@ describe(mandatoryTitle, () => {
       authorityLayer: "P3",
     });
     expect(proof.closure).toContainEqual(proof.criteria[0]);
+    expect(proof.signedContentGuard?.status).toBe(409);
+    expect(proof.signedContentGuard?.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(proof.signedContentGuard?.message).toContain("read-only in EXECUTION/COMPLETE");
     for (const status of [
       proof.wrongProspective,
       proof.wrongSignoff,
@@ -4092,41 +4112,67 @@ describe(mandatoryTitle, () => {
       );
   });
   it("PV-PROPOSAL", () => {
-    const result = stageEvidence(),
-      guards = result.ingressProof;
-    for (const row of result.stageResults) {
+    const proof = stageEvidence().browserProposal!;
+    expect(proof.work.stage).toBe("AWAITING_SIGNOFF");
+    expect(proof.stageResults.map(row => [row.stage, row.next])).toEqual([
+      ["R1", "R2"], ["R2", "DESIGN"], ["DESIGN", "PLAN"], ["PLAN", "R3"], ["R3", "AWAITING_SIGNOFF"],
+    ]);
+    const expectedMutations: string[] = [];
+    for (const row of proof.stageResults) {
+      const start = "POST /api/work-items/" + proof.work.id + "/runs";
+      expectedMutations.push(start);
+      expect(row.proposing.workItemId).toBe(proof.work.id);
+      expect(row.completed.workItemId).toBe(proof.work.id);
+      expect(row.adopted.workItemId).toBe(proof.work.id);
+      expect(row.completed.status).toBe("COMPLETED");
+      expect(row.proposing.id).not.toBe(row.completed.id);
+      expect(row.proposing.providerSessionId).not.toBe(row.completed.providerSessionId);
       expect(row.adopted.sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
-      expect(
-        row.completionTrace.filter((row) => row.kind === "normal"),
-      ).toHaveLength(1);
-      expect(result.currentDocuments).toContainEqual(row.adopted);
+      expect(row.renderedArtifact).toContain(row.marker);
+      expect(proof.currentDocuments).toContainEqual(row.adopted);
+      expect(row.completionTrace.filter(event => event.kind === "normal")).toHaveLength(1);
+      expect(row.history.some(event => event.event.tag === "CONFORMANCE_PASSED" &&
+        event.event.outputArtifactRefIds.includes(row.adopted.id))).toBe(true);
+      expect(row.history.some(event => event.event.tag === "STAGE_COMPLETED" &&
+        event.event.completion.stage === row.stage)).toBe(true);
+      const proposals = row.proposalHistory.filter(event => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
+      const final = proposals.at(-1)!;
+      expect(row.proposalHistory.some(event => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.proposalEventId === final.id && event.event.disposition === "ADOPTED" &&
+        event.event.adoptedArtifactRefId === row.adopted.id)).toBe(true);
+      if (row.stage === "R1") {
+        expect(proposals).toHaveLength(2);
+        expect(row.proposalTrace.filter(event => event.kind === "normal")).toHaveLength(4);
+        expect(row.feedback.map(event => event.event)).toEqual([
+          expect.objectContaining({tag: "HUMAN_INPUT_RECEIVED", text: "Confirm export value 2.", requestEventId: expect.any(String)}),
+          {tag: "HUMAN_INPUT_RECEIVED", text: "Retain the exact export requirement.", requestEventId: null},
+          {tag: "HUMAN_INPUT_RECEIVED", text: "Record the rendered adopted proposition in the Research document.", requestEventId: null},
+        ]);
+        expect(row.rejected?.event).toEqual({
+          tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposals[0]!.id,
+          disposition: "REJECTED", adoptedArtifactRefId: null,
+        });
+        expect(row.feedback.every(event => event.runId === row.proposing.id && row.proposalHistory.some(actual => actual.id === event.id))).toBe(true);
+        expect(row.rejected!.sequence).toBeLessThan(row.feedback[1]!.sequence);
+        expect(row.feedback[1]!.sequence).toBeLessThan(row.feedback[2]!.sequence);
+        expect(row.feedback[2]!.sequence).toBeLessThan(final.sequence);
+        expectedMutations.push("POST /api/runs/" + row.proposing.id + "/input",
+          "POST /api/run-events/" + proposals[0]!.id + "/reject",
+          "POST /api/runs/" + row.proposing.id + "/input",
+          "POST /api/runs/" + row.proposing.id + "/input");
+      } else {
+        expect(proposals).toHaveLength(1);
+        expect(row.feedback).toEqual([]);
+        expect(row.rejected).toBeNull();
+        expect(row.proposalTrace.filter(event => event.kind === "normal")).toHaveLength(1);
+      }
+      expectedMutations.push("POST /api/run-events/" + final.id + "/adopt", start);
     }
-    expect(result.sourceProof.afterBody.sha256).not.toBe(
-      result.sourceProof.originalSource.sha256,
-    );
-    expect(result.sourceProof.staleSource).toEqual({
-      tag: "STALE",
-      currentSha256: result.sourceProof.afterBody.sha256,
-    });
-    expect(result.sourceProof.foreignSourceStatus).toBeGreaterThanOrEqual(400);
-    expect(guards.proposalRejectGuard.status).toBe(409);
-    expect(guards.proposalRejectGuard.code).toBe("CURRENT_STATE_CONFLICT");
-    expect(guards.proposalRejectGuard.message).toContain(
-      "does not identify an artifact proposal",
-    );
-    expect(guards.contentGuard.status).toBe(409);
-    expect(guards.contentGuard.code).toBe("CURRENT_STATE_CONFLICT");
-    expect(guards.contentGuard.message).toContain(
-      "read-only in EXECUTION/COMPLETE",
-    );
-    expect(result.browserProof.observations.rejectionDisposition).toBe(
-      "REJECTED",
-    );
-    expect(
-      result.browserProof.mutations.some((value) =>
-        /^POST \/api\/run-events\/.+\/reject$/.test(value),
-      ),
-    ).toBe(true);
+    expect(proof.mutations).toEqual(expectedMutations);
+    expect(proof.finalSource.sha256).toBe(proof.initialSource.sha256);
+    expect(proof.invalidProposalGuard.status).toBe(409);
+    expect(proof.invalidProposalGuard.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(proof.invalidProposalGuard.message).toContain("does not identify an artifact proposal");
   });
   it("PV-EXECUTION", () => {
     const result = stageEvidence(),

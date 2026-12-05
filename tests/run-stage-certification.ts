@@ -2500,6 +2500,204 @@ try {
         browserReady: browserReadiness.ready,
       },
     });
+    if (caseId === "PV-PROPOSAL") {
+      // One ordinary WorkItem and real rendered transitions. The API create is
+      // only the intake prerequisite; no API start, input, adoption or promotion.
+      let work = await create("Rendered proposal refinement certification");
+      const initialSource = WorkItemSourceSnapshotSchema.parse(
+        await json("GET", workPath(work.id) + "/source"),
+      );
+      const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() });
+      const stageResults = [];
+      const mutations: string[] = [];
+      let invalidProposalGuard: {status: number; code: string; message: string} | undefined;
+      try {
+        const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+        page.on("request", request => {
+          const path = new URL(request.url()).pathname;
+          if (path.startsWith("/api/") && request.method() !== "GET")
+            mutations.push(request.method() + " " + path);
+        });
+        const connect = await request("POST", "/api/auth/connect-token", {}, { Authorization: "Bearer " + token });
+        assert(connect.status === 200, "rendered proposal browser bootstrap refused");
+        const connectToken = z.object({token: z.string()}).parse(await connect.json()).token;
+        await page.goto(base + "/connect?token=" + encodeURIComponent(connectToken));
+        await page.goto(base + "/?workItem=" + work.id);
+        await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
+        const clickCommand = async (button: import("@playwright/test").Locator, path: string, status: number) => {
+          const responsePromise = page.waitForResponse(response =>
+            response.request().method() === "POST" && new URL(response.url()).pathname === path,
+          );
+          await button.click();
+          const response = await responsePromise;
+          assert(response.status() === status, path + " refused: " + await response.text());
+          return response.json();
+        };
+        const send = async (run: Run, text: string, requestEventId: string | null) => {
+          const composer = page.getByTestId("activity-composer");
+          await composer.getByLabel("Message input").fill(text);
+          const received = RunEventSchema.parse(await clickCommand(
+            composer.getByRole("button", {name: "Send", exact: true}),
+            "/api/runs/" + run.id + "/input", 200,
+          ));
+          assert(received.runId === run.id && received.event.tag === "HUMAN_INPUT_RECEIVED" &&
+            received.event.text === text && received.event.requestEventId === requestEventId,
+            "rendered human input changed exact Run/request/text identity");
+          return received;
+        };
+        const stageLabels = {R1: "Research", R2: "Requirements", DESIGN: "Solution design", PLAN: "Implementation plan", R3: "Readiness review"} as const;
+        const nextStages = {R1: "R2", R2: "DESIGN", DESIGN: "PLAN", PLAN: "R3", R3: "AWAITING_SIGNOFF"} as const;
+        for (const stage of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) {
+          const path = sources.workItemDocumentPath("docs/order/work-items", work.id, stage);
+          const marker = "Rendered adopted proposition for " + stage + ".";
+          const markdown = stageMarkdown(stage).replace(
+            "Certified fixture proposition for " + stage + ".", marker,
+          );
+          const initialMarkdown = stageMarkdown(stage);
+          const proposal = (bytes: string) => [{
+            tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: path, baseSha256: null,
+            role: stage, authorityLayer: null, unifiedDiff: patchFor(path, bytes),
+            rationale: "Exact rendered proposal",
+          }];
+          const requiredContext = ["Order authority (read-only):", "GW-DOC-LIFECYCLE-CONTEXT-V2", sourceMarker, productMarker];
+          const turn = (prompt: string, finalEvents: unknown[]) => ({
+            prompt, requiredContext, forbiddenContext: [dependencyMarker], steps: [], finalEvents,
+          });
+          const questionText = "Confirm the intended export.";
+          const answer = "Confirm export value 2.";
+          const firstFeedback = "Retain the exact export requirement.";
+          const secondFeedback = "Record the rendered adopted proposition in the Research document.";
+          const firstReply = "The exact export requirement is retained; the revision will record it.";
+          const drive = launch({
+            ...turn("Order lifecycle stage: " + stage, stage === "R1"
+              ? [{tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: questionText}]
+              : proposal(markdown)),
+            continuations: stage === "R1" ? [
+              turn("Human input: " + answer, proposal(initialMarkdown)),
+              turn("Human input: " + firstFeedback, [{tag: "AGENT_MESSAGE_FINAL", text: firstReply, evidence: []}]),
+              turn("Human input: " + secondFeedback, proposal(markdown)),
+            ] : [],
+          });
+          const startLabel = stage === "PLAN" ? "Start Implementation planning" : "Start " + stageLabels[stage];
+          const startPath = workPath(work.id) + "/runs";
+          const run = RunSchema.parse(await clickCommand(page.getByRole("button", {name: startLabel, exact: true}), startPath, 201));
+          assert(run.workItemId === work.id && run.stage === stage && run.role === "STAGE", "rendered Start selected a foreign owner");
+          const feedback: RunEvent[] = [];
+          let rejected: RunEvent | null = null;
+          if (stage === "R1") {
+            const question = await waitEvent(work, run, "HUMAN_INPUT_REQUESTED");
+            await waitRun(work, run, "WAITING_FOR_INPUT");
+            await page.getByText(questionText, {exact: true}).first().waitFor({state: "visible"});
+            feedback.push(await send(run, answer, question.id));
+            const first = await waitEvent(work, run, "ARTIFACT_PROPOSAL_CREATED");
+            const review = page.getByTestId("proposal-review-workspace");
+            await review.getByTestId("document-change-region").first().waitFor({state: "visible"});
+            assert((await review.innerText()).includes("Certified fixture proposition for R1"),
+              "rendered first proposal is not the exact initial diff");
+            assert(!existsSync(join(work.repositoryRoot, path)), "unaccepted proposal wrote canonical bytes");
+            rejected = RunEventSchema.parse(await clickCommand(
+              review.getByRole("button", {name: "Reject", exact: true}),
+              "/api/run-events/" + first.id + "/reject", 200,
+            ));
+            assert(rejected.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+              rejected.event.proposalEventId === first.id && rejected.event.disposition === "REJECTED" &&
+              rejected.event.adoptedArtifactRefId === null && !existsSync(join(work.repositoryRoot, path)),
+              "rendered Reject did not settle exact refusal without a write");
+            // This negative uses an actual non-proposal event from this Run.
+            const invalid = await request("POST", "/api/run-events/" + question.id + "/reject", {});
+            invalidProposalGuard = {status: invalid.status, ...z.object({code: z.string(), message: z.string()}).parse(await invalid.json())};
+            assert(invalidProposalGuard.status === 409 && invalidProposalGuard.code === "CURRENT_STATE_CONFLICT",
+              "non-proposal rejection was not refused");
+            feedback.push(await send(run, firstFeedback, null));
+            await page.getByText(firstReply, {exact: true}).first().waitFor({state: "visible"});
+            feedback.push(await send(run, secondFeedback, null));
+          }
+          const proposed = await wait("current rendered proposal " + stage, async () => {
+            const proposals = (await events(run)).filter(event => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
+            return proposals.length === (stage === "R1" ? 2 : 1) ? proposals.at(-1)! : null;
+          });
+          const proposalTrace = await settle(drive);
+          const proposing = await currentRun(work, run);
+          assert(proposing.providerSessionId !== null && !existsSync(join(work.repositoryRoot, path)),
+            "proposal did not retain the session and unchanged canonical target");
+          const review = page.getByTestId("proposal-review-workspace");
+          await review.getByTestId("document-change-region").first().waitFor({state: "visible"});
+          assert((await review.innerText()).includes(marker), "rendered current proposal differs from revised bytes");
+          const adopted = ArtifactRefSchema.parse(await clickCommand(
+            review.getByRole("button", {name: "Adopt", exact: true}),
+            "/api/run-events/" + proposed.id + "/adopt", 200,
+          ));
+          assert(adopted.workItemId === work.id && adopted.role === stage && adopted.repositoryPath === path &&
+            adopted.sha256 === hash(markdown) && readFileSync(join(work.repositoryRoot, path), "utf8") === markdown,
+            "rendered adoption did not publish exact governed bytes");
+          const proposalHistory = await events(run);
+          assert(proposalHistory.some(event => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+            event.event.proposalEventId === proposed.id && event.event.disposition === "ADOPTED" &&
+            event.event.adoptedArtifactRefId === adopted.id), "adoption lineage absent");
+          // Inspect the adopted document from the real current surface when it
+          // is represented as a secondary resource rather than inline material.
+          await review.waitFor({state: "hidden"});
+          const workspace = page.getByTestId("workflow-step-workspace");
+          const renderedMarker = workspace.getByText(marker, {exact: true}).first();
+          if (stage === "R1" || stage === "R3") {
+            const label = stage === "R1" ? "View Research document" : "Read readiness review";
+            const open = page.getByRole("button", {name: label, exact: true});
+            await wait("current adopted material " + stage, async () =>
+              (await renderedMarker.isVisible() || await open.isVisible()) ? true : null);
+            if (!await renderedMarker.isVisible()) await open.click();
+          }
+          await renderedMarker.waitFor({state: "visible"});
+          const renderedArtifact = await workspace.innerText();
+          const back = page.getByRole("button", {name: "Back to Readiness review", exact: true});
+          const returnCurrent = page.getByRole("button", {name: "Return to " + stageLabels[stage], exact: true});
+          if (stage === "R3" && await back.isVisible()) await back.click();
+          else if (await returnCurrent.isVisible()) await returnCurrent.click();
+          const completion = StageCompletionSchema.parse({
+            stage, outcome: stage === "R1" ? "CONFIRMED" : stage === "R3" ? "READY_FOR_SIGNOFF" : "ACCEPTED",
+          });
+          const completionDrive = launch({
+            ...turn("Order lifecycle stage: " + stage, [{
+              tag: "AGENT_MESSAGE_FINAL",
+              text: "Exact adopted output " + path + " at " + adopted.sha256 +
+                " resolves the selected stage and prior feedback. " + (stage === "R1" ? answer + " " + firstFeedback + " " + secondFeedback : "") +
+                " Each declared task is independent on the committed baseline.", evidence: [],
+            }]),
+            completion: {completion, path, sha256: adopted.sha256},
+          });
+          const completing = RunSchema.parse(await clickCommand(
+            page.getByRole("button", {name: "Continue " + stageLabels[stage], exact: true}), startPath, 201,
+          ));
+          assert(completing.id !== run.id && completing.workItemId === work.id && completing.stage === stage,
+            "rendered Continue selected a foreign owner");
+          const completed = await waitRun(work, completing, "COMPLETED");
+          const completionTrace = await settle(completionDrive);
+          await waitForStageRunDrain(completing);
+          const history = await events(completed);
+          assert(completed.providerSessionId !== null && completed.providerSessionId !== proposing.providerSessionId &&
+            history.some(event => event.event.tag === "CONFORMANCE_PASSED" && event.event.outputArtifactRefIds.includes(adopted.id)) &&
+            history.some(event => event.event.tag === "STAGE_COMPLETED" && event.event.completion.stage === stage),
+            "rendered linked continuation did not establish actual conformance");
+          work = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+          assert(work.stage === nextStages[stage], "rendered proposal lifecycle failed to promote");
+          const nextLabel = work.stage === "AWAITING_SIGNOFF" ? "Approval" : stageLabels[nextStages[stage] as keyof typeof stageLabels];
+          await page.getByTestId("workflow-rail").getByRole("button", {name: nextLabel, exact: true}).waitFor({state: "visible"});
+          await wait("rendered current stage " + nextLabel, async () =>
+            (await page.getByTestId("workflow-rail").getByRole("button", {name: nextLabel, exact: true}).getAttribute("aria-current")) === "step" ? true : null);
+          stageResults.push({stage, next: work.stage, proposing, completed, adopted, proposalTrace, completionTrace, history,
+            proposalHistory, feedback, rejected, renderedArtifact, marker});
+        }
+      } finally {
+        await browser.close();
+      }
+      const currentDocuments = ArtifactRefSchema.array().parse(await json("GET", workPath(work.id) + "/lifecycle-artifacts"));
+      const finalSource = WorkItemSourceSnapshotSchema.parse(await json("GET", workPath(work.id) + "/source"));
+      assert(finalSource.sha256 === initialSource.sha256 && invalidProposalGuard !== undefined,
+        "proposal journey changed intake source or omitted the negative guard");
+      stopAt("stage", {
+        candidate, readiness, setupExit, ignoredStillExists: existsSync(join(target, ignored)),
+        browserProposal: {work, stageResults, currentDocuments, initialSource, finalSource, invalidProposalGuard, mutations},
+      });
+    }
     // Matched comparisons change Settings before the first productive chain.
     let matchedSelectedConfig: AgentInstructionsConfig | undefined;
     let matchedEffectiveConfig: AgentInstructionsConfig | undefined;
@@ -6207,7 +6405,24 @@ CREATE TABLE candidateReviewEvents (
           "exact artifact content differs",
         );
       }
+      // The lifecycle-content refusal belongs to the signed Approval owner,
+      // not the unrelated completed execution/QA prefix of proposal proof.
+      let signedContentGuard: {status: number; code: string; message: string} | undefined;
+      if (caseId === "PV-APPROVAL") {
+        const signedDocument = stageResults.at(-1)!.adopted;
+        const before = await runs(work);
+        const bytes = readFileSync(join(work.repositoryRoot, signedDocument.repositoryPath), "utf8");
+        const denied = await request("PUT", "/api/artifacts/" + signedDocument.id + "/content",
+          {expectedSha256: signedDocument.sha256, markdown: "Forbidden signed lifecycle edit"});
+        signedContentGuard = {status: denied.status, ...z.object({code: z.string(), message: z.string()}).parse(await denied.json())};
+        assert(signedContentGuard.status === 409 && signedContentGuard.code === "CURRENT_STATE_CONFLICT" &&
+          signedContentGuard.message.includes("read-only in EXECUTION/COMPLETE") &&
+          bytes === readFileSync(join(work.repositoryRoot, signedDocument.repositoryPath), "utf8") &&
+          JSON.stringify(await runs(work)) === JSON.stringify(before),
+          "signed lifecycle content edit was not refused without effects");
+      }
       const approvalProof = {
+        ...(signedContentGuard === undefined ? {} : {signedContentGuard}),
         currentApproval,
         approvalHistory,
         prospective,

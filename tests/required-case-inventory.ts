@@ -168,7 +168,7 @@ export const caseEvidenceScope: Readonly<Record<string, RequiredCaseScope>> = {
   "PV-TASK": "full",
   "PV-STAGE": "full",
   "PV-RUN": "full",
-  "PV-PROPOSAL": "full",
+  "PV-PROPOSAL": "stage",
   "PV-UI": "full",
   "PV-CONTEXT": "matched-control",
   "PV-METHODS": "matched-control",
@@ -250,6 +250,7 @@ export const evidenceScopeFields: Readonly<
 // selected proposition admits exactly one producer field, so a report cannot
 // satisfy one case with evidence produced for a different model journey.
 export const caseEvidenceFields: Readonly<Record<string, readonly string[]>> = {
+  "PV-PROPOSAL": [...baseEvidenceFields, "browserProposal"],
   "F06-SELECT": [...baseEvidenceFields, "modelSelectionProof"],
   "F06-RETAIN": [...baseEvidenceFields, "modelRetentionProof"],
   "F06-ADMIT": [...baseEvidenceFields, "modelAdmissionProof"],
