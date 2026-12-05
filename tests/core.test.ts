@@ -896,6 +896,22 @@ describe("functional lifecycle and execution policy", () => {
     });
     expect(stageInputIsAdmitted({ tag: "OPEN" }, request.id)).toBe(false);
     const waiting = RunSchema.parse({ ...run, status: "WAITING_FOR_INPUT" });
+    const owner = WorkItemSchema.parse({ ...baseWorkItem(), stage: "R2" });
+    expect(deriveObservationCoherence(owner, [run], [started, request], [])).toBe("CONVERGING");
+    expect(deriveObservationCoherence(owner, [waiting], [started], [])).toBe("CONVERGING");
+    expect(deriveObservationCoherence(owner, [waiting], [started, request], [])).toBe("COHERENT");
+    expect(deriveObservationCoherence(owner, [run], [started], [])).toBe("COHERENT");
+    expect(() => stageRunInteraction(run, [started, request])).toThrow(/cannot have unresolved required input/);
+    expect(() => stageRunInteraction(waiting, [started])).toThrow(/requires one unresolved request/);
+    const received = RunEventSchema.parse({
+      id: `event_${uuidD}`,
+      runId: run.id,
+      sequence: 3,
+      occurredAt: "2026-11-11T03:30:02.000Z",
+      event: { tag: "HUMAN_INPUT_RECEIVED", requestEventId: request.id, text: "Use project authority." },
+    });
+    expect(deriveObservationCoherence(owner, [waiting], [started, request, received], [])).toBe("CONVERGING");
+    expect(deriveObservationCoherence(owner, [run], [started, request, received], [])).toBe("COHERENT");
     expect(stageRunInteraction(waiting, [started, request])).toEqual({
       tag: "REQUIRED_INPUT",
       requestEventId: request.id,

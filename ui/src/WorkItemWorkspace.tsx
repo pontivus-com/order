@@ -476,16 +476,24 @@ export const WorkItemWorkspace = ({
       currentExecutionTasks.some(task => task.id === run.executionTaskId) &&
       runEventQueries[index]?.data === undefined
     );
+  let semanticCoherence: ReturnType<typeof deriveObservationCoherence> | null = null;
+  let stageObservationError: Error | null = null;
+  let proposalDecision: ReturnType<typeof deriveProposalDecision> = { tag: "NONE" };
+  let currentStageInteraction: ReturnType<typeof stageRunInteraction> | null = null;
+  try {
+    semanticCoherence = deriveObservationCoherence(workItem, runs, allRunEvents, coherenceTasks);
+    if (currentStageRun !== null && !currentStageEventsPending &&
+        !mutationRefreshPending && semanticCoherence === "COHERENT") {
+      const interaction = stageRunInteraction(currentStageRun, currentStageEvents);
+      proposalDecision = deriveProposalDecision(currentStageEvents);
+      currentStageInteraction = interaction;
+    }
+  } catch (error) {
+    stageObservationError = error instanceof Error ? error : new Error(String(error));
+  }
   const currentStageObservationPending =
-    currentStageEventsPending || mutationRefreshPending;
-  const proposalDecision =
-    currentStageRun === null || currentStageObservationPending
-      ? { tag: "NONE" as const }
-      : deriveProposalDecision(currentStageEvents);
-  const currentStageInteraction =
-    currentStageRun === null || currentStageObservationPending
-      ? null
-      : stageRunInteraction(currentStageRun, currentStageEvents);
+    currentStageEventsPending || mutationRefreshPending ||
+    (currentStageRun !== null && semanticCoherence !== "COHERENT") || stageObservationError !== null;
   const pendingProposal: ProposalSelection | null =
     currentStageRun !== null && proposalDecision.tag !== "NONE"
       ? {
@@ -593,12 +601,6 @@ export const WorkItemWorkspace = ({
     }
   }
   const recovery = deriveRecoveryDisposition(workItem, runs, currentness,stageContinuationRequired);
-  const semanticCoherence = deriveObservationCoherence(
-    workItem,
-    runs,
-    allRunEvents,
-    coherenceTasks,
-  );
   const currentStageEventsError =
     currentStageRun === null
       ? null
@@ -643,7 +645,7 @@ export const WorkItemWorkspace = ({
     currentExecutionTasksFetching ||
     (currentApprovalRequired && currentApprovalQuery.isPending) ||
     executionEventsPending ||
-    currentStageEventsPending ||
+    currentStageObservationPending ||
     (stageAuthorityRequired && authorityCurrentnessQuery.isFetching) ||
     selectedStageConformancePending ||
     (
@@ -657,6 +659,7 @@ export const WorkItemWorkspace = ({
     sourceQuery.error ??
     diagnosticsQuery.error ??
     currentStageEventsError ??
+    stageObservationError ??
     (stageAuthorityRequired && !sourceAuthorityRequiresReconciliation && !stageContinuationRequired && observedStaleOwner === null
       ? authorityCurrentnessQuery.error : null) ??
     currentExecutionEventsError ??
@@ -702,7 +705,7 @@ export const WorkItemWorkspace = ({
   const currentAttention = deriveCurrentAttention({
     workItem,
     acceptanceDecision,
-    coherence: transportConverging ? "CONVERGING" : semanticCoherence,
+    coherence: transportConverging || semanticCoherence === null ? "CONVERGING" : semanticCoherence,
     mutationConflict,
     stageInteraction: currentStageInteraction,
     proposal: proposalDecision,
@@ -1381,6 +1384,8 @@ export const WorkItemWorkspace = ({
             description:
               "Reconcile the current Work request before continuing this workflow.",
           }
+        : stageObservationError !== null
+          ? { status: "error" as const, title: "Workflow observation unavailable", description: stageObservationError.message }
         : currentAttention === "MUTATION_CONFLICT"
           ? {
               status: "error" as const,

@@ -1424,10 +1424,11 @@ export const deriveObservationCoherence = (
       return "CONVERGING";
     }
     const block = runEvents.findLast((event) => event.event.tag === "STAGE_BLOCKED");
-    if (
-      block?.event.tag === "STAGE_BLOCKED" &&
-      workItem.status === "ACTIVE"
-    ) {
+    if (block?.event.tag === "STAGE_BLOCKED") {
+      return "CONVERGING";
+    }
+    const unresolved = unresolvedInputRequests(orderedEvents(currentStageRun, runEvents));
+    if ((currentStageRun.status === "WAITING_FOR_INPUT") !== (unresolved.length === 1)) {
       return "CONVERGING";
     }
   }

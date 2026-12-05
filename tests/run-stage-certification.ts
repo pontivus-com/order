@@ -2619,6 +2619,11 @@ try {
       let invalidProposalGuard: {status: number; code: string; message: string} | undefined;
       try {
         const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+        const pageErrors: string[] = [];
+        page.on("pageerror", error => {
+          pageErrors.push(error.message);
+          console.error("rendered proposal page error:", error.stack ?? error.message);
+        });
         page.on("request", request => {
           const path = new URL(request.url()).pathname;
           if (path.startsWith("/api/") && request.method() !== "GET")
@@ -2704,7 +2709,7 @@ try {
                   pressed: button.getAttribute("aria-pressed")})));
               throw new Error("rendered required input absent; " + JSON.stringify({
                 stage: observed.stage, run: (await currentRun(work, run)).status, rail,
-                workspace: (await page.getByTestId("work-item-workspace").innerText()).slice(0, 4000),
+                pageErrors, workspace: (await page.evaluate(() => document.body.innerText)).slice(0, 4000),
               }), {cause: error});
             }
             feedback.push(await send(run, answer, question.id));
@@ -2805,6 +2810,7 @@ try {
           stageResults.push({stage, next: work.stage, proposing, completed, adopted, proposalTrace, completionTrace, history,
             proposalHistory, feedback, rejected, renderedArtifact, marker});
         }
+        assert(pageErrors.length === 0, "rendered proposal page errors: " + JSON.stringify(pageErrors));
       } finally {
         await browser.close();
       }
