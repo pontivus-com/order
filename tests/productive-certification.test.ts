@@ -1380,7 +1380,11 @@ const matchedControlEvidence = (id: string) => {
         expect(role.run.executionTaskId).toBe(task.id);
         expect(role.run.workItemId).toBe(approval.workItemId);
         expect(role.run.baselineCommit).toBe(approval.baselineCommit);
-        expect(role.run.providerSessionId).toBe(role.readback.sessionId);
+        // Builder publication retires the live session pointer. A retained
+        // pointer on any other terminal role must still agree with admission.
+        if (role.run.role === "BUILDER") expect(role.run.providerSessionId).toBeNull();
+        else if (role.run.providerSessionId !== null)
+          expect(role.run.providerSessionId).toBe(role.readback.sessionId);
         expect(role.registration.lineage).toEqual(role.readback.lineage);
         expect(role.registration.lineage).toMatchObject({
           runId: role.run.id, workItemId: approval.workItemId, approvalId: approval.id,
@@ -1395,7 +1399,7 @@ const matchedControlEvidence = (id: string) => {
         expect(role.events.every(event => event.runId === role.run.id)).toBe(true);
         const interval = arm.executionIntervals.find(row => row.runId === role.run.id)!;
         expect(interval).toEqual({ runId: role.run.id, workItemId: role.run.workItemId, taskId: task.id,
-          providerSessionId: role.run.providerSessionId, startedAt: role.run.startedAt, endedAt: role.run.endedAt });
+          providerSessionId: role.readback.sessionId, startedAt: role.run.startedAt, endedAt: role.run.endedAt });
         const prefix = role.preparedRequest.relativePath.replace(/\/prepared\.json$/, "");
         expect(role.preparedRequest.relativePath).toMatch(/^provider\/[^/]+\/prepared\.json$/);
         expect(role.submittedRequest.relativePath).toBe(prefix + "/submitted.json");

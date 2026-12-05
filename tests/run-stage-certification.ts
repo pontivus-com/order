@@ -2669,10 +2669,19 @@ try {
           daemon.coordinator.executionDrives.size === 0 ? true : null;
       }, 480_000);
       const historyRows = await actualRuns();
-      const executionIntervals = historyRows.map(({ run }) => executionIntervalSchema.parse({
-        runId: run.id, workItemId: run.workItemId, taskId: run.executionTaskId,
-        providerSessionId: run.providerSessionId, startedAt: run.startedAt, endedAt: run.endedAt,
-      }));
+      // The terminal Run's mutable session pointer can be retired by
+      // publication. Use the independently observed live admission, already
+      // correlated to the persisted Run in register(), not a terminal pointer.
+      const executionIntervals = historyRows.map(({ run }) => {
+        const observed = observationsByRun.get(run.id);
+        assert(observed !== undefined && observed.readback.lineage.runId === run.id &&
+          (run.providerSessionId === null || run.providerSessionId === observed.readback.sessionId),
+          "matched interval lacks exact admitted session for " + run.id);
+        return executionIntervalSchema.parse({
+          runId: run.id, workItemId: run.workItemId, taskId: run.executionTaskId,
+          providerSessionId: observed.readback.sessionId, startedAt: run.startedAt, endedAt: run.endedAt,
+        });
+      });
       const inFlightTasks = requireMatchedCapacityWorkload(executionIntervals);
       assert(inFlightTasks === expectedCapacity && observationsByRun.size === historyRows.length,
         "matched settled workload or observed overlap differs");
@@ -2730,15 +2739,19 @@ try {
             assert(preparedRequest !== undefined && submittedRequest !== undefined, "matched provider evidence absent");
             const prepared = ProviderPreparedRequestSchema.parse(await readJson(run, preparedRequest));
             const submitted = ProviderSubmissionSchema.parse(await readJson(run, submittedRequest));
+            const received = observationsByRun.get(run.id);
+            assert(received !== undefined && received.readback.lineage.runId === run.id &&
+              (run.providerSessionId === null || run.providerSessionId === received.readback.sessionId),
+              "matched independent session readback differs for " + run.id);
             assert(prepared.version === 2 && prepared.kind === "PRODUCTIVE" && prepared.runId === run.id &&
               prepared.rootRunId === builder.id && prepared.bindingSha256 === rootBinding.sha256 &&
-              prepared.providerSessionId === run.providerSessionId && submitted.runId === run.id &&
+              prepared.providerSessionId === received.readback.sessionId &&
+              submitted.version === 2 && submitted.runId === run.id &&
               submitted.promptId === prepared.promptId && submitted.status === "CONFIRMED" &&
               submitted.preparedSha256 === preparedRequest.sha256,
               "matched prepared/submitted/binding lineage differs");
-            const received = observationsByRun.get(run.id);
-            assert(received !== undefined && received.readback.sessionId === run.providerSessionId &&
-              canonicalJson(received.admitted) === canonicalJson(prepared.admittedModel), "matched independent session readback differs");
+            assert(canonicalJson(received.admitted) === canonicalJson(prepared.admittedModel),
+              "matched independently admitted model differs");
             const trace = readFileSync(join(received.drive.dir, "request-observations.jsonl"), "utf8").trim().split("\n").filter(Boolean)
               .map(line => JSON.parse(line) as Record<string, unknown>);
             const registered = trace.filter(row => row.kind === "registration");
