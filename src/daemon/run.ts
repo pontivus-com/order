@@ -152,7 +152,7 @@ export const latestProviderDiagnosticEvidence = (
   runtime: CoordinatorRuntime,
   runId: RunId,
 ): readonly EvidenceRef[] | null => {
-  const diagnostic = listRunEvents(runtime, runId).find(
+  const diagnostic = listRunEvents(runtime, runId).findLast(
     (
       event,
     ): event is RunEvent & {

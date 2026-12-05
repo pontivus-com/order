@@ -109,9 +109,11 @@ export const StageRunMaterial = ({
   const events = runEvents.filter((event) => event.runId === selectedRun.id);
   const newestFirst = (left: RunEvent, right: RunEvent): number =>
     right.sequence - left.sequence || right.id.localeCompare(left.id);
-  // Keep lifecycle folds in their canonical input order elsewhere. These are
-  // presentation copies only, deliberately newest-first by durable sequence.
-  const conversationEvents = [...conversationRunEvents(events)].sort(newestFirst);
+  // Dialogue is a causal transcript: preserve the canonical event order so
+  // each reply follows the human turn that caused it. Operational activity
+  // and workflow logs remain newest-first for current-attention scanning.
+  const conversationEvents = [...conversationRunEvents(events)].sort((left, right) =>
+    left.sequence - right.sequence || left.id.localeCompare(right.id));
   const activityEvents = [...agentActivityRunEvents(events)].sort(newestFirst);
   const workflowEvents = [...workflowRunEvents(events)].sort(newestFirst);
   const selectedIsCurrent = selectedRun.id === currentRunId;

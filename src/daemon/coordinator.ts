@@ -606,8 +606,22 @@ const scheduleCoordinatorWake = (runtime: CoordinatorRuntime): void => {
 export const requestCoalescedRefill = (
   runtime: CoordinatorRuntime,
 ): boolean => {
-  const state = continuationWake.get(runtime);
-  if (state === undefined || runtime.schedulerStopped) return false;
+  let state = continuationWake.get(runtime);
+  if (runtime.schedulerStopped) return false;
+  if (state === undefined) {
+    // A sign-off or other producer may settle immediately before the first
+    // scheduler start. Preserve that already-admitted wake so startup runs
+    // the same coalesced refill after its initial observation; do not arm a
+    // timer before the scheduler owns the runtime.
+    continuationWake.set(runtime, {
+      tick: defaultCoordinatorTick(runtime),
+      pending: true,
+      immediateScheduled: false,
+      paused: true,
+      inFlight: null,
+    });
+    return false;
+  }
   state.pending = true;
   if (state.paused) return false;
   scheduleCoordinatorWake(runtime);
@@ -1852,7 +1866,7 @@ export const startCoordinatorScheduler = async (
   runtime.schedulerStopped = false;
   const state: CoordinatorWake = {
     tick,
-    pending: false,
+    pending: previous?.pending ?? false,
     immediateScheduled: false,
     paused: false,
     inFlight: null,

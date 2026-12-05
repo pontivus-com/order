@@ -802,6 +802,10 @@ const latestStageRun = (
 const currentStageRun = (
   input: WorkflowMaterialResolutionInput,
 ): Run | null => {
+  // The current owner may only supply primary material while the current
+  // workflow step is selected. Historical step inspection must resolve from
+  // that step's own artifact/run, never from the WorkItem's later owner.
+  if (input.selectedStep !== input.workItem.stage) return null;
   if (input.currentStageRunId === null) return null;
   const run = input.runs.find((candidate) => candidate.id === input.currentStageRunId);
   if (

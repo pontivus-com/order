@@ -1597,12 +1597,73 @@ type ProviderTurnFailure = TypeError &
     providerFailurePhase: ProviderFailurePhase;
   }>;
 
+const providerErrorMessage = (error: unknown): string => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (error === null || typeof error !== "object") return message;
+  const records = [error as Record<string, unknown>];
+  const root = records[0];
+  for (const key of ["data", "cause", "error"]) {
+    const value = root[key];
+    if (value !== null && typeof value === "object") records.push(value as Record<string, unknown>);
+  }
+  const details: string[] = [];
+  const detailCharacterLimit = 512;
+  for (const key of [
+    "code",
+    "status",
+    "statusCode",
+    "quota",
+    "quotaLimit",
+    "retryAfter",
+    "retry_after",
+    "retry-after",
+    "retryAfterSeconds",
+  ]) {
+    const value = records.find((record) => record[key] !== undefined)?.[key];
+    if ((typeof value === "string" && value.length > 0) || typeof value === "number") {
+      const text = String(value);
+      details.push(
+        `${key}=${
+          text.length <= detailCharacterLimit
+            ? text
+            : `${text.slice(0, detailCharacterLimit)}...[truncated]`
+        }`,
+      );
+    }
+  }
+  return details.length === 0 ? message : `${message} [${details.join(", ")}]`;
+};
+
+const providerErrorHasStructuredMetadata = (error: unknown): boolean => {
+  if (error === null || typeof error !== "object") return false;
+  const records = [error as Record<string, unknown>];
+  for (const key of ["data", "cause", "error"]) {
+    const value = records[0][key];
+    if (value !== null && typeof value === "object") {
+      records.push(value as Record<string, unknown>);
+    }
+  }
+  return records.some((record) =>
+    [
+      "code",
+      "status",
+      "statusCode",
+      "quota",
+      "quotaLimit",
+      "retryAfter",
+      "retry_after",
+      "retry-after",
+      "retryAfterSeconds",
+    ].some((key) => record[key] !== undefined),
+  );
+};
+
 const providerTurnFailure = (
   providerOutcome: ProviderTurnOutcome,
   providerFailurePhase: ProviderFailurePhase,
   error: unknown,
 ): ProviderTurnFailure => {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = providerErrorMessage(error);
   return Object.assign(
     new TypeError(
       message.length === 0 ? "OpenCode provider turn failed" : message,
@@ -1669,6 +1730,33 @@ const pollForTerminal = async (
   );
 };
 
+const failStructuredProviderPrompt = async (
+  error: unknown,
+  assertSubmission: () => void,
+  onCapture: ProviderInvocationCapture | undefined,
+  promptId: string,
+  selectedModel: SelectedInstructionModel | undefined,
+): Promise<never> => {
+  const recordUnconfirmed = async (): Promise<void> => {
+    if (onCapture === undefined) return;
+    await onCapture({
+      phase: "UNCONFIRMED",
+      promptId,
+      model: selectedModel?.model,
+      modelOrigin: selectedModel?.modelOrigin,
+    });
+  };
+  try {
+    assertSubmission();
+  } catch (assertionError) {
+    await recordUnconfirmed();
+    if (isProviderTurnFailure(assertionError)) throw assertionError;
+    throw providerTurnFailure("TRANSPORT_ERROR", "ADMISSION", assertionError);
+  }
+  await recordUnconfirmed();
+  throw providerTurnFailure("FAILED", "PROVIDER", error);
+};
+
 const promptWithReconciliation = async (
   client: OpenCodeClient,
   sessionID: string,
@@ -1711,7 +1799,15 @@ const promptWithReconciliation = async (
       { sessionID, id: promptId, text },
       { signal: cancellationSignal },
     );
-  } catch {
+  } catch (error) {
+    if (providerErrorHasStructuredMetadata(error))
+      return failStructuredProviderPrompt(
+        error,
+        assertSubmission,
+        onCapture,
+        promptId,
+        selectedModel,
+      );
     try {
       assertSubmission();
       await client.session.prompt(
@@ -2374,7 +2470,9 @@ export const runOpenCodeTurn = async (
 
   const endedAt = nowIsoDateTime();
   const safeFailureMessage =
-    failure === null ? null : server.diagnosticStderr.redact(failure.message);
+    failure === null
+      ? null
+      : boundedDiagnosticLine(server.diagnosticStderr.redact(failure.message));
   const diagnostic = ProviderDiagnosticRecordSchema.parse({
     providerId: admittedModel.providerID,
     modelId: admittedModel.id,

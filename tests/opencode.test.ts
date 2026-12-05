@@ -297,7 +297,10 @@ const server = Bun.serve({
         writeFileSync(config.promptRecordPath, JSON.stringify({ count: promptCounter, body }));
       }
       if (config.failFirstPrompt && promptCounter === 1) {
-        return json({ message: "injected uncertain prompt response" }, 503);
+        const failure = typeof config.failFirstPrompt === "object"
+          ? config.failFirstPrompt
+          : { body: { message: "injected uncertain prompt response" }, status: 503 };
+        return json(failure.body, failure.status);
       }
       const output =
         config.outputs?.[promptCounter - 1] ??
@@ -1681,6 +1684,63 @@ describe("OpenCode shell", () => {
       new TextEncoder().encode(output.stderrText ?? "").byteLength,
     ).toBeLessThan(17_000);
     expect(output.failure).not.toContain("must-not-leak");
+  });
+
+  it("preserves structured provider quota details in the canonical failure evidence", () => {
+    const workspace = tempDir("order-opencode-provider-quota-");
+    const state = tempDir("order-opencode-provider-quota-state-");
+    writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
+    const binary = createFakeOpenCode(workspace, {
+      failFirstPrompt: {
+        body: {
+          message: "provider account limit reached",
+          code: "provider.free-limit",
+          data: { quota: "0/10", retryAfter: 60 },
+        },
+        status: 502,
+      },
+      accountConnections: [{
+        type: "credential",
+        id: "cred_productive",
+        label: "productive@example.com",
+        method: "oauth",
+      }],
+    });
+    const output = bunEval(
+      `
+      const o = await import("./src/shell/opencode.ts");
+      const runtime = await import("./src/shell/runtime.ts");
+      const repository = await import("./src/shell/repository.ts");
+      const admission = await o.admitProductiveOpenCode(
+        ${JSON.stringify(state)}, ${JSON.stringify(workspace)},
+        { providerID: "opencode", id: "glm-5.3-flash-free" }, process.env, "STAGE", null,
+        [{ authorityLayer: "P1", repositoryPath: "AGENTS.md",
+          sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
+        [],
+      );
+      let diagnostics = null;
+      let failure = null;
+      try {
+        await o.runOpenCodeTurn(
+          admission.server, admission.sessionId,
+          { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
+          "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
+          "Return the canonical event array.", null,
+          record => { diagnostics = record; },
+        );
+      } catch (error) { failure = error instanceof Error ? error.message : String(error); }
+      await o.stopOpenCodeServer(admission.server);
+      console.log(JSON.stringify({ diagnostics, failure }));
+    `,
+      providerEnvironment(binary),
+    ) as {
+      diagnostics: { exceptionMessage: string | null };
+      failure: string | null;
+    };
+    expect(output.diagnostics.exceptionMessage).toContain("provider.free-limit");
+    expect(output.diagnostics.exceptionMessage).toContain("quota=0/10");
+    expect(output.diagnostics.exceptionMessage).toContain("retryAfter=60");
+    expect(output.failure).toContain("provider.free-limit");
   });
 
   it("executes guided login without preselecting a provider", () => {

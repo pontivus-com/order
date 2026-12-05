@@ -165,10 +165,10 @@ export const ProposalReview = ({
             }]),
         ]}
         decisions={
-          <>
+          <div className="order-proposal-decisions">
             <WorkbenchAction label="Back to workflow attempt" tone="secondary" onClick={onBack} />
             {decisionOpen ? (
-              <div className="order-proposal-decisions">
+              <>
                 <WorkbenchAction
                   label="Reject"
                   tone="destructive"
@@ -183,7 +183,7 @@ export const ProposalReview = ({
                   disabled={mutationsDisabled || decision.isPending || interpretation?.kind !== "success" || targetQuery.isFetching}
                   onClick={() => decision.mutate("ADOPT")}
                 />
-              </div>
+              </>
             ) : null}
             {adoptionRetryOpen ? (
               <WorkbenchAction
@@ -194,7 +194,7 @@ export const ProposalReview = ({
                 onClick={() => decision.mutate("ADOPT")}
               />
             ) : null}
-          </>
+          </div>
         }
       />
     </section>

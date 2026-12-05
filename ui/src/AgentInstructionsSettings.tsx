@@ -11,7 +11,6 @@ import {
 } from "../../src/core/contracts.ts";
 import {
   assignmentModelKeyOf,
-  assignmentModelChanges,
   modelOriginLabel,
   modelRefKey,
   modelRefLabel,
@@ -169,7 +168,7 @@ export const SkillsSettings = ({
   }));
 
   const detail = state !== null && skill !== null ? (
-    <div className="order-settings-bounded-task" data-testid="skill-detail">
+    <div className="order-settings-editor-task order-settings-skill-editor-task" data-testid="skill-detail">
       <WorkbenchSection
         title={skill.name}
         description="This Markdown is one skill in the single canonical agent-instructions document. Saving replaces that document atomically using its exact observed hash."
@@ -177,7 +176,6 @@ export const SkillsSettings = ({
           <>
             <WorkbenchFacts items={[
               { id: "id", label: "Skill id", value: <code>{skill.id}</code> },
-              { id: "sha", label: "Configuration SHA-256", value: <code>{state.sha256}</code> },
             ]} />
             <MarkdownEditor
               key={skill.id + ":" + editorVersion}
@@ -207,37 +205,41 @@ export const SkillsSettings = ({
           : undefined}
         content={
           <>
-            {stateQuery.isPending ? (
-              <WorkbenchState kind="loading" title="Loading agent instructions…" />
-            ) : null}
-            {stateQuery.isError ? (
-              <WorkbenchNotice
-                tone="danger"
-                title="Agent instructions unavailable"
-                description={errorText(stateQuery.error)}
-                action={<WorkbenchAction label="Retry agent instructions"
-                  onClick={() => { void stateQuery.refetch(); }} />}
-              />
-            ) : null}
-            {conflict ? (
-              <WorkbenchNotice
-                tone="danger"
-                title="Agent instructions changed elsewhere"
-                description="The canonical configuration changed while this buffer was open. The attempted Markdown was kept locally and no stale write was applied."
-                action={<div className="order-inline-actions">
-                  <WorkbenchAction label="Reload canonical" onClick={() => {
-                    void stateQuery.refetch();
-                    resetBuffer();
-                  }} />
-                  <WorkbenchAction label="Discard local buffer" onClick={resetBuffer} />
-                </div>}
-              />
-            ) : null}
+            <div className="order-settings-editor-notices">
+              {stateQuery.isPending ? (
+                <WorkbenchState kind="loading" title="Loading agent instructions…" />
+              ) : null}
+              {stateQuery.isError ? (
+                <WorkbenchNotice
+                  tone="danger"
+                  title="Agent instructions unavailable"
+                  description={errorText(stateQuery.error)}
+                  action={<WorkbenchAction label="Retry agent instructions"
+                    onClick={() => { void stateQuery.refetch(); }} />}
+                />
+              ) : null}
+              {conflict ? (
+                <WorkbenchNotice
+                  tone="danger"
+                  title="Agent instructions changed elsewhere"
+                  description="The canonical configuration changed while this buffer was open. The attempted Markdown was kept locally and no stale write was applied."
+                  action={<div className="order-inline-actions">
+                    <WorkbenchAction label="Reload canonical" onClick={() => {
+                      void stateQuery.refetch();
+                      resetBuffer();
+                    }} />
+                    <WorkbenchAction label="Discard local buffer" onClick={resetBuffer} />
+                  </div>}
+                />
+              ) : null}
+            </div>
             {stateQuery.data !== undefined ? (
-              <WorkbenchMasterDetail
-                master={{ label: "Skills", items: masterItems }}
-                detail={detail}
-              />
+              <div className="order-settings-editor-master-detail">
+                <WorkbenchMasterDetail
+                  master={{ label: "Skills", items: masterItems }}
+                  detail={detail}
+                />
+              </div>
             ) : null}
           </>
         }
@@ -322,15 +324,6 @@ export const WorkflowsSettings = ({
   const effectiveModel = activeAssignment === null
     ? null
     : resolveAssignmentModel(modelSelection, centralizedDefault, activeAssignment);
-  // Read-only, before save: keys whose new chains would resolve differently
-  // under the staged model-selection edit. Admitted/retained bindings are not
-  // touched or re-resolved.
-  const affectedModelChanges = draft === null ? [] : assignmentModelChanges(
-    modelSelectionOf(draftBase?.configuration ?? state?.configuration ?? null),
-    modelSelection,
-    centralizedDefault,
-    assignments,
-  );
   const modelOptions = useMemo(() => {
     const options = [
       { value: "", label: "Inherit centralized default" },
@@ -571,14 +564,8 @@ export const WorkflowsSettings = ({
     onSelect: () => requestAssignment(assignmentKey(item)),
   }));
 
-  const otherPromptKeys = activeAssignment === null ? [] :
-    assignments
-      .filter((item) => item.promptId === activeAssignment.promptId &&
-        assignmentKey(item) !== activeKey)
-      .map(assignmentKey);
-
   const conditionalRows = activeAssignment === null ? null : (
-    <ul className="order-workbench-master-list" data-testid="conditional-skills">
+    <ul className="order-settings-conditional-list" data-testid="conditional-skills">
       {activeAssignment.conditional.map((reference, index) => {
         const stale = isStale(reference);
         return (
@@ -598,14 +585,13 @@ export const WorkflowsSettings = ({
                 />
               </div>
             ) : (
-              <div data-testid="conditional-reference">
+              <div className="order-settings-conditional-row" data-testid="conditional-reference">
                 <Selector
                   label="Skill"
                   options={skillOptions}
                   value={reference.skillId}
                   onChange={(value) => updateConditional(index, { skillId: value })}
                   isDisabled={saving || conflict}
-                  width="100%"
                 />
                 <Selector
                   label="Project"
@@ -621,7 +607,6 @@ export const WorkflowsSettings = ({
                     });
                   }}
                   isDisabled={saving || conflict}
-                  width="100%"
                 />
                 <Selector
                   label="Concern"
@@ -629,7 +614,6 @@ export const WorkflowsSettings = ({
                   value={reference.concernId}
                   onChange={(value) => updateConditional(index, { concernId: value })}
                   isDisabled={saving || conflict}
-                  width="100%"
                 />
                 <WorkbenchAction
                   label="Remove conditional skill"
@@ -647,7 +631,7 @@ export const WorkflowsSettings = ({
 
   const detail = state !== null && config !== null &&
     activeAssignment !== null && prompt !== null ? (
-    <div className="order-settings-bounded-task" data-testid="workflow-detail">
+    <div className="order-settings-editor-task order-settings-workflow-editor-task" data-testid="workflow-detail">
       <WorkbenchSection
         title={assignmentLabel(activeAssignment)}
         description="One prompt and its skill bindings are saved together in one atomic configuration write."
@@ -656,104 +640,69 @@ export const WorkflowsSettings = ({
             <WorkbenchFacts label="Workflow binding" items={[
               { id: "key", label: "Assignment key", value: <code>{assignmentKey(activeAssignment)}</code> },
               { id: "prompt", label: "Prompt", value: prompt.name + " (" + prompt.id + ")" },
-              { id: "sha", label: "Configuration SHA-256", value: <code>{state.sha256}</code> },
-              { id: "shared", label: "Other assignments using this prompt",
-                value: otherPromptKeys.length === 0 ? "None" : otherPromptKeys.join(", ") },
               { id: "required", label: "Required skills",
                 value: activeAssignment.required.map((id) =>
                   config.skills.find((item) => item.id === id)?.name ?? id + " (unavailable)").join(", ") },
             ]} />
-            <WorkbenchSection
-              title="Conditional skill references"
-              description="Exact project and concern selectors are derived from the configured assignments. References whose target is no longer configured are shown explicitly and their selectors are disabled."
-              content={
-                <>
-                  {conditionalRows}
-                  <div className="order-inline-actions">
-                    <Selector label="Skill to bind" options={[
-                      { value: "", label: "Select a skill" },
-                      ...skillOptions,
-                    ]} value={skillChoice} onChange={setSkillChoice}
-                      isDisabled={saving || conflict} width="100%" />
-                    <Selector label="Project" options={projectOptions}
-                      value={addProject} onChange={setProjectChoice}
-                      isDisabled={saving || conflict || projectOptions.length === 0} width="100%" />
-                    <Selector label="Concern" options={concernOptions(addProject)}
-                      value={addConcern} onChange={setConcernChoice}
-                      isDisabled={saving || conflict || addConcerns.length === 0} width="100%" />
-                    <WorkbenchAction
-                      label="Add conditional skill"
-                      disabled={saving || conflict || skillChoice === "" ||
-                        addProject === "" || addConcern === ""}
-                      onClick={addConditional}
-                    />
-                  </div>
-                </>
-              }
-            />
-            <WorkbenchSection
-              title="Model selection"
-              description="Choose a configured model for this exact assignment, or inherit the centralized default. The reference is staged with the prompt and saved once with the whole configuration hash."
-              content={
-                <div data-testid="workflow-model-selection">
-                  <WorkbenchFacts label="Effective model reference" items={[
-                    { id: "central-model", label: "Centralized default",
-                      value: <code>{modelRefLabel(centralizedDefault)}</code> },
-                    { id: "effective-model", label: "Effective model for this assignment",
-                      value: <code>{modelRefLabel(effectiveModel?.model ?? null)}</code> },
-                    { id: "effective-origin", label: "Origin",
-                      value: <code>{modelOriginLabel(effectiveModel?.origin ?? null)}</code> },
-                  ]} />
-                  <Selector
-                    label="Assignment model"
-                    options={modelOptions}
-                    value={activeModelEntry === null ? "" : modelRefKey(activeModelEntry.model)}
-                    onChange={updateAssignmentModel}
-                    isDisabled={saving || conflict || modelsQuery.isPending || modelsQuery.isError}
-                    width="100%"
-                  />
-                  {modelsQuery.isError ? (
-                    <WorkbenchNotice tone="warning" title="Configured models unavailable"
-                      description="Model selection is read-only until the existing models API is available; no model is added." />
-                  ) : null}
-                  {configStateQuery.isError ? (
-                    <WorkbenchNotice tone="warning" title="Centralized default unavailable"
-                      description="Inheritance cannot be presented until the existing configuration read succeeds." />
-                  ) : null}
-                  <div data-testid="workflow-affected-assignments">
-                  <WorkbenchFacts label="Assignments affected by the pending model edit" items={
-                    affectedModelChanges.length === 0
-                      ? [{ id: "affected-none", label: "Affected assignments",
-                          value: draft === null ? "No pending edit" : "None — effective reference unchanged" }]
-                      : affectedModelChanges.map((change) => ({
-                          id: "affected-" + change.key,
-                          label: change.label,
-                          value: <span>
-                            <code>{modelRefLabel(change.before.model)}</code>
-                            {" → "}
-                            <code>{modelRefLabel(change.after.model)}</code>
-                          </span>,
-                        }))
-                  } />
-                  </div>
-                  {state?.modelReadiness?.retainedChains.some((chain) => chain.wouldUseEditedValue) ? (
-                    <div data-testid="workflow-affected-admitted-work">
-                      <WorkbenchFacts label="Admitted and pending work a new chain would re-resolve" items={
-                        state.modelReadiness.retainedChains
-                          .filter((chain) => chain.wouldUseEditedValue)
-                          .map((chain) => ({
-                            id: chain.rootRunId,
-                            label: `${chain.kind}/${chain.stage}/${chain.role}${chain.qa ? " QA" : ""}`,
-                            value: <code>{chain.workItemId} · {chain.rootRunId} · {chain.status}</code>,
-                          }))
-                      } />
-                    </div>
-                  ) : null}
-                  <WorkbenchNotice tone="info" title="Admitted work keeps its retained binding"
-                    description="Only new chains for the listed assignment keys use the edited reference. Retained bindings of admitted and pending Runs are neither re-resolved nor replayed." />
+            <div className="order-settings-workflow-controls">
+              <div className="order-settings-workflow-control-group">
+                <div className="order-settings-control-heading">
+                  <h3>Conditional skill references</h3>
+                  <p>Bind exact skill, project and concern references. Unavailable references remain visible until explicitly removed.</p>
                 </div>
-              }
-            />
+                {conditionalRows}
+                <div className="order-settings-reference-add">
+                  <Selector label="Skill to bind" options={[
+                    { value: "", label: "Select a skill" },
+                    ...skillOptions,
+                  ]} value={skillChoice} onChange={setSkillChoice}
+                    isDisabled={saving || conflict} />
+                  <Selector label="Project" options={projectOptions}
+                    value={addProject} onChange={setProjectChoice}
+                    isDisabled={saving || conflict || projectOptions.length === 0} />
+                  <Selector label="Concern" options={concernOptions(addProject)}
+                    value={addConcern} onChange={setConcernChoice}
+                    isDisabled={saving || conflict || addConcerns.length === 0} />
+                  <WorkbenchAction
+                    label="Add conditional skill"
+                    disabled={saving || conflict || skillChoice === "" ||
+                      addProject === "" || addConcern === ""}
+                    onClick={addConditional}
+                  />
+                </div>
+              </div>
+              <div className="order-settings-workflow-control-group" data-testid="workflow-model-selection">
+                <div className="order-settings-control-heading">
+                  <h3>Model selection</h3>
+                  <p>Choose a model for this assignment or inherit the centralized default. This reference saves with the prompt and other staged edits.</p>
+                </div>
+                <WorkbenchFacts label="Effective model reference" items={[
+                  { id: "central-model", label: "Centralized default",
+                    value: <code>{modelRefLabel(centralizedDefault)}</code> },
+                  { id: "effective-model", label: "Effective model for this assignment",
+                    value: <code>{modelRefLabel(effectiveModel?.model ?? null)}</code> },
+                  { id: "effective-origin", label: "Origin",
+                    value: <code>{modelOriginLabel(effectiveModel?.origin ?? null)}</code> },
+                ]} />
+                <Selector
+                  label="Assignment model"
+                  options={modelOptions}
+                  value={activeModelEntry === null ? "" : modelRefKey(activeModelEntry.model)}
+                  onChange={updateAssignmentModel}
+                  isDisabled={saving || conflict || modelsQuery.isPending || modelsQuery.isError}
+                />
+                {modelsQuery.isError ? (
+                  <WorkbenchNotice tone="warning" title="Configured models unavailable"
+                    description="Model selection is read-only until the existing models API is available; no model is added." />
+                ) : null}
+                {configStateQuery.isError ? (
+                  <WorkbenchNotice tone="warning" title="Centralized default unavailable"
+                    description="Inheritance cannot be presented until the existing configuration read succeeds." />
+                ) : null}
+                <WorkbenchNotice tone="info" title="Admitted work keeps its retained binding"
+                  description="Only new chains for the listed assignment keys use the edited reference. Retained bindings of admitted and pending Runs are neither re-resolved nor replayed." />
+              </div>
+            </div>
             <MarkdownEditor
               key={activeAssignment.promptId + ":" + editorVersion}
               sourceLabel={prompt.name}
@@ -765,7 +714,7 @@ export const WorkflowsSettings = ({
               externalDirty={draft !== null}
               externalConflict={conflict}
               onDiscardExternal={resetBuffer}
-              saveConsequence="Saving writes this prompt Markdown together with all staged conditional reference and model-selection changes in one hash-checked configuration write. Other assignments using this prompt are listed above."
+              saveConsequence="Saving writes this prompt Markdown together with all staged conditional reference and model-selection changes in one hash-checked configuration write."
             />
           </>
         }
@@ -785,40 +734,44 @@ export const WorkflowsSettings = ({
           : undefined}
         content={
           <>
-            {stateQuery.isPending ? (
-              <WorkbenchState kind="loading" title="Loading agent instructions…" />
-            ) : null}
-            {stateQuery.isError ? (
-              <WorkbenchNotice
-                tone="danger"
-                title="Agent instructions unavailable"
-                description={errorText(stateQuery.error)}
-                action={<WorkbenchAction label="Retry agent instructions"
-                  onClick={() => { void stateQuery.refetch(); }} />}
-              />
-            ) : null}
-            {conflict ? (
-              <WorkbenchNotice
-                tone="danger"
-                title="Agent instructions changed elsewhere"
-                description="The canonical configuration changed while the prompt and reference buffer were open. The attempted buffer was kept locally and no stale write was applied."
-                action={<div className="order-inline-actions">
-                  <WorkbenchAction label="Reload canonical" onClick={() => {
-                    void stateQuery.refetch();
-                    resetBuffer();
-                  }} />
-                  <WorkbenchAction label="Discard local buffer" onClick={resetBuffer} />
-                </div>}
-              />
-            ) : null}
-            {saveError !== null ? (
-              <WorkbenchNotice tone="danger" title="Workflow save failed" description={saveError} />
-            ) : null}
+            <div className="order-settings-editor-notices">
+              {stateQuery.isPending ? (
+                <WorkbenchState kind="loading" title="Loading agent instructions…" />
+              ) : null}
+              {stateQuery.isError ? (
+                <WorkbenchNotice
+                  tone="danger"
+                  title="Agent instructions unavailable"
+                  description={errorText(stateQuery.error)}
+                  action={<WorkbenchAction label="Retry agent instructions"
+                    onClick={() => { void stateQuery.refetch(); }} />}
+                />
+              ) : null}
+              {conflict ? (
+                <WorkbenchNotice
+                  tone="danger"
+                  title="Agent instructions changed elsewhere"
+                  description="The canonical configuration changed while the prompt and reference buffer were open. The attempted buffer was kept locally and no stale write was applied."
+                  action={<div className="order-inline-actions">
+                    <WorkbenchAction label="Reload canonical" onClick={() => {
+                      void stateQuery.refetch();
+                      resetBuffer();
+                    }} />
+                    <WorkbenchAction label="Discard local buffer" onClick={resetBuffer} />
+                  </div>}
+                />
+              ) : null}
+              {saveError !== null ? (
+                <WorkbenchNotice tone="danger" title="Workflow save failed" description={saveError} />
+              ) : null}
+            </div>
             {stateQuery.data !== undefined ? (
-              <WorkbenchMasterDetail
-                master={{ label: "Workflow assignments", items: masterItems }}
-                detail={detail}
-              />
+              <div className="order-settings-editor-master-detail">
+                <WorkbenchMasterDetail
+                  master={{ label: "Workflow assignments", items: masterItems }}
+                  detail={detail}
+                />
+              </div>
             ) : null}
           </>
         }

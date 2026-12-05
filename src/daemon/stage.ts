@@ -824,34 +824,26 @@ const persistAndReactStageBatch = async (
       ),
     historicalDecisionEvidence,
   );
-  for (const payload of payloads) {
-    if (
-      payload.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
-      payload.role !== "GOVERNANCE"
-    ) {
-      continue;
-    }
-    if (
-      !permanentAuthorityProposalIsAdmitted(
-        currentStage,
-        payload,
-        currentAuthority,
-      )
-    ) {
-      throw new TypeError(
-        "permanent authority proposal target is not admitted by current resolved authority",
-      );
-    }
-    if (payload.baseSha256 === null) {
-      throw new TypeError(
-        "permanent authority proposal requires the current target baseSha256",
-      );
-    }
-    const currentSha256 = sha256(
-      readWorkingTreeFile(currentWorkItem.repositoryRoot, payload.targetPath),
+  const proposals = payloads.filter(
+    (
+      payload,
+    ): payload is Extract<
+      RunEventPayload,
+      { tag: "ARTIFACT_PROPOSAL_CREATED" }
+    > => payload.tag === "ARTIFACT_PROPOSAL_CREATED",
+  );
+  if (proposals.length > 0) {
+    const project = await loadValidatedProjectManifest(
+      currentWorkItem.repositoryRoot,
     );
-    if (currentSha256 !== payload.baseSha256) {
-      throw new TypeError("permanent authority proposal baseSha256 is stale");
+    for (const proposal of proposals) {
+      await verifyStageProposalApplicability(
+        currentWorkItem,
+        currentStage,
+        currentAuthority,
+        project,
+        proposal,
+      );
     }
   }
   for (const payload of payloads) {
@@ -1674,6 +1666,68 @@ const lifecycleProposalRole = (
   role === "DESIGN" ||
   role === "PLAN" ||
   role === "R3";
+
+const proposalCurrentDrift = (error: unknown): boolean =>
+  error instanceof Error && (
+    error.message === "artifact proposal baseSha256 is stale" ||
+    error.message === "new proposal target already exists" ||
+    error.message.startsWith("repository path component does not exist:") ||
+    error.message === "repository target may not traverse a symlink" ||
+    error.message === "repository target must be a regular file" ||
+    error.message === "repository target parent must be a directory"
+  );
+
+const verifyStageProposalApplicability = async (
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  authority: Awaited<ReturnType<typeof resolveCurrentStageAuthority>>[1],
+  project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
+  proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
+): Promise<void> => {
+  if (lifecycleProposalRole(proposal.role)) {
+    if (proposal.role !== artifactRoleForStage(stage)) {
+      throw new TypeError("lifecycle proposal role must equal owning Run stage");
+    }
+    const expectedPath = workItemDocumentPath(
+      project.workItems.root,
+      workItem.id,
+      stage,
+    );
+    if (proposal.targetPath !== expectedPath) {
+      throw new TypeError(
+        `lifecycle artifact proposal must target deterministic path ${expectedPath}`,
+      );
+    }
+  } else {
+    if (
+      proposal.role !== "GOVERNANCE" ||
+      !permanentAuthorityProposalIsAdmitted(stage, proposal, authority)
+    ) {
+      throw new TypeError(
+        "permanent authority proposal target is not admitted by current resolved authority",
+      );
+    }
+    if (proposal.baseSha256 === null) {
+      throw new TypeError(
+        "permanent authority proposal requires the current target baseSha256",
+      );
+    }
+  }
+
+  try {
+    await verifyProposalPatchAdoption(
+      workItem.repositoryRoot,
+      proposal.targetPath,
+      proposal.baseSha256,
+      proposal.unifiedDiff,
+    );
+  } catch (error) {
+    if (proposalCurrentDrift(error)) {
+      throw productiveInvocationFailure("PRECONDITION_FAILED", error);
+    }
+    throw error;
+  }
+};
 
 const requireCurrentProposalDecision = (
   runtime: CoordinatorRuntime,

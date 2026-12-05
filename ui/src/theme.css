@@ -14,6 +14,13 @@
   --color-text-accent: #1E3A8A;
   --color-icon-accent: #1E3A8A;
   --color-accent-muted: #EFF6FF;
+  --color-overlay: rgb(15 23 42 / 50%);
+  --color-overlay-hover: rgb(15 23 42 / 5%);
+  --color-overlay-pressed: rgb(15 23 42 / 10%);
+  --focus-outline-width: 2px;
+  --focus-outline-style: solid;
+  --focus-outline-color: var(--color-accent);
+  --focus-outline-offset: 3px;
   --font-family-body:
     ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
@@ -40,6 +47,13 @@
   --color-text-accent: #93B4FF;
   --color-icon-accent: #93B4FF;
   --color-accent-muted: #203554;
+  --color-overlay: rgb(0 0 0 / 80%);
+  --color-overlay-hover: rgb(255 255 255 / 8%);
+  --color-overlay-pressed: rgb(255 255 255 / 14%);
+  --focus-outline-width: 2px;
+  --focus-outline-style: solid;
+  --focus-outline-color: var(--color-text-accent);
+  --focus-outline-offset: 3px;
   color-scheme: dark;
 }
 
@@ -57,13 +71,32 @@
     --color-text-accent: #93B4FF;
     --color-icon-accent: #93B4FF;
     --color-accent-muted: #203554;
+    --color-overlay: rgb(0 0 0 / 80%);
+    --color-overlay-hover: rgb(255 255 255 / 8%);
+    --color-overlay-pressed: rgb(255 255 255 / 14%);
+    --focus-outline-width: 2px;
+    --focus-outline-style: solid;
+    --focus-outline-color: var(--color-text-accent);
+    --focus-outline-offset: 3px;
     color-scheme: dark;
+  }
+}
+
+/* Keep the same semantic roles in high-contrast environments: stronger
+   structural boundaries and a visibly distinct keyboard focus ring. */
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme="light"],
+  :root[data-theme="dark"],
+  [data-astryx-theme="neutral"] {
+    --color-border-emphasized: var(--color-text-secondary);
+    --focus-outline-width: 3px;
   }
 }
 
 /* 2. Order-only structural/readability roles. */
 :root {
-  --order-toolbar-height: 3rem;
+  --order-toolbar-height: 3.25rem;
   --order-identity-height: 3rem;
   --order-context-width: 22rem;
   --order-context-max-width: 24rem;
@@ -682,6 +715,11 @@
   border-radius: var(--radius-container);
   overflow: hidden;
 }
+.order-workbench-timeline-list,
+.order-workbench-resource-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
 .order-workbench-timeline-list > li,
 .order-workbench-resource-list > li {
   min-width: 0;
@@ -691,7 +729,7 @@
 .order-workbench-resource-list > li:has(> span:last-child > button) > span:last-child {
   min-width: 0;
   max-width: 100%;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
 }
 .order-workbench-fact dd ul {
   margin: 0;
@@ -861,6 +899,17 @@
 .order-workbench-context-panel .order-workbench-facts {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-2);
+}
+.order-workbench-context-panel .order-workbench-section,
+.order-workbench-context-panel .order-workbench-section-content,
+.order-workbench-context-panel .order-workbench-facts {
+  min-width: 0;
+}
+.order-workbench-context-panel .order-workbench-section {
+  gap: var(--spacing-2);
+}
+.order-workbench-context-panel .order-workbench-resource-list {
+  font-size: var(--font-size-sm);
 }
 .order-workbench-context-panel code,
 .order-workbench-timeline-description code,
@@ -1143,7 +1192,7 @@
 .order-activity-technical>div{min-width:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--spacing-2);align-items:start}
 .order-activity-technical dt{font-weight:700}
 .order-activity-technical dd{min-width:0;margin:0;overflow-wrap:anywhere}
-.order-proposal-decisions{min-width:0;max-width:100%;margin-inline-start:auto;display:flex;align-items:center;justify-content:flex-end;gap:var(--spacing-2);flex-wrap:wrap}
+.order-proposal-decisions{width:100%;min-width:0;max-width:100%;margin-inline-start:0;display:flex;align-items:center;justify-content:flex-end;gap:var(--spacing-2);flex-wrap:wrap}
 .order-workflow-event-history,.order-workflow-event-technical{min-width:0;display:grid;gap:var(--spacing-2)}
 .order-workflow-event-technical pre{max-width:100%;overflow:auto;font-family:var(--font-family-code);font-size:var(--order-font-size-technical-xs)}
 
@@ -1262,6 +1311,7 @@
 .order-settings-primary,
 .order-settings-pane,
 .order-settings-bounded-task,
+.order-settings-editor-task,
 .order-settings-login-task {
   min-width: 0;
   min-height: 0;
@@ -1304,6 +1354,96 @@
   align-content: start;
   max-width: var(--order-prose-max-width);
   gap: var(--spacing-4);
+}
+.order-settings-editor-task {
+  width: 100%;
+  height: 100%;
+  align-content: stretch;
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--spacing-4);
+}
+.order-settings-pane:has(.order-settings-editor-task) {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.order-settings-pane:has(.order-settings-editor-task) > .order-workbench-section {
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.order-settings-pane:has(.order-settings-editor-task) > .order-workbench-section > .order-workbench-section-content {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.order-settings-editor-notices {
+  min-width: 0;
+  display: grid;
+  gap: var(--spacing-3);
+}
+.order-settings-editor-master-detail {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.order-settings-editor-master-detail > * {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.order-settings-editor-task > .order-workbench-section {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.order-settings-editor-task > .order-workbench-section > .order-workbench-section-content {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+.order-settings-skill-editor-task > .order-workbench-section > .order-workbench-section-content {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.order-settings-workflow-editor-task > .order-workbench-section > .order-workbench-section-content {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.order-settings-editor-task .order-markdown-editor {
+  min-height: 0;
+  height: 100%;
+}
+.order-settings-workflow-controls,
+.order-settings-workflow-control-group,
+.order-settings-control-heading {
+  min-width: 0;
+  display: grid;
+  gap: var(--spacing-2);
+}
+.order-settings-workflow-controls { gap: var(--spacing-3); }
+.order-settings-control-heading h3,
+.order-settings-control-heading p { margin: 0; }
+.order-settings-control-heading p { color: var(--color-text-secondary); }
+.order-settings-conditional-list,
+.order-settings-reference-add,
+.order-settings-conditional-row {
+  min-width: 0;
+  display: grid;
+  gap: var(--spacing-2);
+}
+.order-settings-conditional-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.order-settings-conditional-row,
+.order-settings-reference-add {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+}
+.order-settings-conditional-row > *,
+.order-settings-reference-add > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .order-settings-login-instructions {
   display: grid;
@@ -1743,6 +1883,8 @@
   .order-workbench-review-header { grid-template-columns: minmax(0, 1fr); }
   .order-workbench-review-currentness { justify-self: start; }
   .order-implementation-detail { padding-block: var(--spacing-2); }
+  .order-settings-conditional-row,
+  .order-settings-reference-add { grid-template-columns: minmax(0, 1fr); }
   
   .order-evidence-composition { padding: var(--spacing-3); }
   .order-settings-screen { padding: var(--spacing-3); }

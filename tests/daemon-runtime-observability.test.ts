@@ -98,6 +98,159 @@ describe("productive invocation failure origin", () => {
     });
     expect(output.provider).toBeNull();
   });
+
+  it("U2-P10-PROVIDER-FAILURE-SETTLEMENT keeps the current diagnostic and settles once", () => {
+    const state = tempDir("order-daemon-provider-failure-settlement-");
+    const repository = createRepository();
+
+    const output = JSON.parse(execFileSync("bun", ["-e", `
+      const sql = await import("./src/shell/sqlite.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const rt = await import("./src/daemon/runtime.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const shellRuntime = await import("./src/shell/runtime.ts");
+
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const repositoryRoot = ${JSON.stringify(repository)};
+      const runtime = rt.createCoordinatorRuntime(
+        database,
+        ${JSON.stringify(state)},
+        process.env,
+        {
+          version: 4,
+          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [repositoryRoot],
+          referenceRoots: [],
+        },
+      );
+      const workItem = await coord.createWorkItem(runtime, {
+        projectId: "fixture",
+        schemaId: "change-v1",
+        title: "Provider failure settlement",
+        concernIds: ["shell"],
+      });
+      const run = runStore.insertRun(runtime, {
+        id: shellRuntime.newRunId(),
+        workItemId: workItem.id,
+        executionTaskId: null,
+        stage: "R1",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "RUNNING",
+        attempt: 1,
+        baselineCommit: await repo.resolveHeadCommit(repositoryRoot),
+        contextHash: "sha256:" + "c".repeat(64),
+        providerSessionId: "ses_current",
+        terminalClassification: null,
+        startedAt: "2026-11-18T00:00:00.000Z",
+        endedAt: null,
+      });
+      const diagnostic = (promptId, message) => runStore.recordProviderDiagnostics(
+        runtime,
+        run.id,
+        {
+          providerId: "opencode",
+          modelId: "glm-5.3-flash-free",
+          providerSessionId: "ses_current",
+          promptId,
+          startedAt: "2026-11-18T00:00:00.000Z",
+          endedAt: "2026-11-18T00:00:01.000Z",
+          outcome: "FAILED",
+          formatRepairAttempted: false,
+          formatRepairSucceeded: null,
+          failurePhase: "PROVIDER",
+          exceptionMessage: message,
+        },
+        null,
+      );
+      const priorEvidence = diagnostic("msg_prior", "previous turn");
+      const currentEvidence = diagnostic(
+        "msg_current",
+        "provider.free-limit [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]",
+      );
+      const failed = runStore.failRunForProvider(
+        runtime,
+        run.id,
+        new TypeError(
+          "provider.free-limit [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]",
+        ),
+      );
+
+      const second = runStore.insertRun(runtime, {
+        id: shellRuntime.newRunId(),
+        workItemId: workItem.id,
+        executionTaskId: null,
+        stage: "R1",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "RUNNING",
+        attempt: 2,
+        baselineCommit: await repo.resolveHeadCommit(repositoryRoot),
+        contextHash: "sha256:" + "d".repeat(64),
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: "2026-11-18T00:00:02.000Z",
+        endedAt: null,
+      });
+      const unknown = runStore.failRunForProvider(runtime, second.id, new Error(""));
+      const events = runStore.listRunEvents(runtime, run.id).map((event) => event.event);
+      console.log(JSON.stringify({
+        failed: {
+          status: failed.status,
+          terminalClassification: failed.terminalClassification,
+          detail: events.find((event) => event.tag === "PROVIDER_FAILED")?.detail ?? null,
+          evidence: events.find((event) => event.tag === "PROVIDER_FAILED")?.evidence ?? null,
+          providerFailures: events.filter((event) => event.tag === "PROVIDER_FAILED").length,
+          diagnostics: events.filter((event) => event.tag === "PROVIDER_DIAGNOSTICS_RECORDED").length,
+        },
+        expected: { priorEvidence, currentEvidence },
+        unknown: {
+          status: unknown.status,
+          terminalClassification: unknown.terminalClassification,
+          detail: runStore.listRunEvents(runtime, second.id)
+            .find((event) => event.event.tag === "PROVIDER_FAILED")?.event.detail ?? null,
+        },
+      }));
+      database.close();
+    `], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      stdio: "pipe",
+    })) as {
+      failed: {
+        status: string;
+        terminalClassification: string | null;
+        detail: string | null;
+        evidence: unknown[] | null;
+        providerFailures: number;
+        diagnostics: number;
+      };
+      expected: { priorEvidence: unknown[]; currentEvidence: unknown[] };
+      unknown: {
+        status: string;
+        terminalClassification: string | null;
+        detail: string | null;
+      };
+    };
+
+    expect(output.failed.status).toBe("FAILED");
+    expect(output.failed.terminalClassification).toBe("PROVIDER_FAILURE");
+    expect(output.failed.detail).toBe(
+      "provider.free-limit [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]",
+    );
+    expect(output.failed.evidence).toEqual(output.expected.currentEvidence);
+    expect(output.failed.evidence).not.toEqual(output.expected.priorEvidence);
+    expect(output.failed.providerFailures).toBe(1);
+    expect(output.failed.diagnostics).toBe(2);
+    expect(output.unknown).toEqual({
+      status: "FAILED",
+      terminalClassification: "PROVIDER_FAILURE",
+      detail: "provider invocation failed",
+    });
+  });
 });
 
 describe("bounded agent activity persistence", () => {

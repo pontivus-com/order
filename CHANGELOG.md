@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Correct causal Activity dialogue ordering, restore full-height Skills/Workflows Markdown editing with responsive conditional selectors, hide raw configuration hashes from ordinary editing surfaces, and preserve structured provider quota/status details in the existing diagnostic message. Release impact: patch; target: `release/v0.6.0`.
+
 - Strengthen matched-control proof with a restored, drained two-WorkItem/four-task pre-signoff workload, live claim/session/request barriers, actual task overlap, independent candidate and gate evidence, signed project-authority bytes and distinct broad/selected versus prior/enriched method controls. Release impact: patch; target: `release/v0.6.0`; exact-candidate qualification requires executed evidence.
 
 - Pin the OpenCode integration contract to exact v2.4.4 across the client, runtime, CI and certification harness; retain exact provider/model admission and case-local evidence checks. Release impact: patch; target: `release/v0.6.0`.

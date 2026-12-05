@@ -707,6 +707,7 @@ const ModelRuntimeSettings = ({
   const [selection, setSelection] = useState("");
   const [loadedConfigSha, setLoadedConfigSha] = useState<string | null>(null);
   const [configurationConflict, setConfigurationConflict] = useState(false);
+  const [saved, setSaved] = useState(false);
   const loadedSelection = useRef("");
 
   useEffect(() => {
@@ -743,6 +744,7 @@ const ModelRuntimeSettings = ({
     setSelection(configuredKey);
     setLoadedConfigSha(config.sha256);
     setConfigurationConflict(false);
+    setSaved(false);
     updateModel.reset();
   };
 
@@ -767,6 +769,7 @@ const ModelRuntimeSettings = ({
       setSelection(key);
       setLoadedConfigSha(state.sha256);
       setConfigurationConflict(false);
+      setSaved(true);
       queryClient.setQueryData(workbenchQueryKeys.settingsConfig,state);
       await invalidateSettings(queryClient);
     },
@@ -777,6 +780,7 @@ const ModelRuntimeSettings = ({
       <WorkbenchSectionHeader
         title="Model & runtime"
         description="Select the OpenCode model Order will use for productive agent work."
+        action={saved && !dirty ? <WorkbenchStatus tone="success" label="Model saved" /> : undefined}
       />
       {configQuery.isError ? <WorkbenchNotice tone="danger" title="Configuration unavailable"
         description={errorText(configQuery.error)} action={<WorkbenchAction label="Retry configuration" onClick={() => { void configQuery.refetch(); }} />} /> : null}
@@ -819,7 +823,6 @@ const ModelRuntimeSettings = ({
               options={modelOptions}
               value={selection}
               onChange={value => { if (!updateModel.isPending) setSelection(value); }}
-              width="100%"
             />
           }
           actions={
