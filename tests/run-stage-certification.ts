@@ -1959,14 +1959,6 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
       stage,
     );
     const markdown = stageMarkdown(stage, keys);
-    const layer =
-      stage === "R1"
-        ? "P1"
-        : stage === "R2"
-          ? "P3"
-          : stage === "DESIGN"
-            ? "P6"
-            : "P7";
     const proposal = [
       {
         tag: "AGENT_MESSAGE_FINAL",
@@ -1978,7 +1970,7 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
         targetPath: path,
         baseSha256: null,
         role: stage,
-        authorityLayer: layer,
+        authorityLayer: null,
         unifiedDiff: patchFor(path, markdown),
         rationale: "Exact stage fixture",
       },
