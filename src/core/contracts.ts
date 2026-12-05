@@ -1226,7 +1226,7 @@ const RunEventPayloadBaseSchema = z.union([
     targetPath: RepositoryPathSchema,
     baseSha256: Sha256Schema.nullable(),
     role: ArtifactRoleSchema,
-    authorityLayer: AuthorityLayerSchema,
+    authorityLayer: AuthorityLayerSchema.nullable(),
     unifiedDiff: UnifiedDiffSchema,
     rationale: z.string(),
   }),
