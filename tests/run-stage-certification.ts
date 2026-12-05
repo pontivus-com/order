@@ -1626,6 +1626,11 @@ const waitRun = async (
     },
     budget,
   );
+const waitForStageRunDrain = (run: Run) =>
+  wait("stage Run drained for " + run.id, async () =>
+    !daemon.coordinator.stageTurnTasks.has(run.id) &&
+    !daemon.coordinator.activeProviders.has(run.id) &&
+    !daemon.coordinator.activeProviderDrains.has(run.id) ? true : null);
 const waitEvent = async (
   work: WorkItem,
   run: Run,
@@ -2146,6 +2151,7 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
     if ("register" in completeCase) await completeCase.register(completing);
     const completed = await waitRun(work, completing, "COMPLETED");
     const completionTrace = await settle(completeCase);
+    await waitForStageRunDrain(completing);
     const history = await events(completing);
     assert(
       completed.providerSessionId !== null &&
