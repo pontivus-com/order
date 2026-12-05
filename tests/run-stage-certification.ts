@@ -1704,22 +1704,86 @@ const launchRegistered = (value: unknown) => {
       (scenario.task?.approvalId ?? null) === approvalId,
       "registered scenario does not own the persisted Run");
     const expectedRoot = join(runtime.statePaths(state).workspaces, run.id);
-    const claim = await wait("exact Drive claim for " + run.id, async () => {
-      const claimsDir = join(driveRegistry, "claims");
-      const candidates = existsSync(claimsDir) ? readdirSync(claimsDir)
-        .filter(name => /^claim-\d+\.json$/.test(name))
-        .filter(name => !existsSync(join(claimsDir, name.replace(/\.json$/, ".claimed.json"))))
-        .map(name => driveClaimSchema.parse(JSON.parse(readFileSync(join(claimsDir, name), "utf8"))))
-        .filter(value => value.cwd === expectedRoot || (run.role === "STAGE" &&
-          value.cwd.startsWith(expectedRoot + "-stage-") && value.cwd.endsWith("/checkout"))) : [];
-      assert(candidates.length <= 1, "ambiguous Drive claims for " + run.id);
-      if (candidates.length === 1) return candidates[0]!;
-      const current = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
+    // register() is called only after begin() has parsed the POST response as a
+    // Run. Keep that fact explicit in the claim-boundary diagnostic.
+    const postReturnedRun = true;
+    let claimDiagnosticThrown = false;
+    const claimWaitFailure = async (boundary: string, cause?: unknown): Promise<never> => {
+      claimDiagnosticThrown = true;
+      const persistedRun = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
         .find(value => value.id === run.id);
-      assert(current !== undefined && ["PENDING", "RUNNING"].includes(current.status),
-        "Run stopped before its Drive claim: " + JSON.stringify(current));
-      return null;
-    }, 150_000);
+      const claimsDir = join(driveRegistry, "claims");
+      const claimFiles = existsSync(claimsDir) ? readdirSync(claimsDir)
+        .filter(name => /^claim-\d+\.json$/.test(name)) : [];
+      const claims = claimFiles.map(name => {
+        try {
+          return { name, claim: driveClaimSchema.parse(JSON.parse(readFileSync(join(claimsDir, name), "utf8"))) };
+        } catch (error) {
+          return { name, error: error instanceof Error ? error.message : String(error) };
+        }
+      });
+      const coordinator = daemon.coordinator;
+      const daemonCustody = {
+        activeProviders: [...coordinator.activeProviders.keys()],
+        activeProviderDrains: [...coordinator.activeProviderDrains.keys()],
+        stageTurnTasks: [...coordinator.stageTurnTasks.keys()],
+        executionDrives: [...coordinator.executionDrives.keys()],
+        executionGateAborts: [...coordinator.executionGateAborts.keys()],
+        activeAccountControls: coordinator.activeAccountControls.size,
+        operatorMutations: [...coordinator.operatorMutations],
+        repositoryPathMutations: [...coordinator.repositoryPathMutations.entries()].map(([root, paths]) =>
+          [root, [...paths]]),
+        repositorySourceEffects: [...coordinator.repositorySourceEffects],
+        repositorySourceAttention: [...coordinator.repositorySourceAttention],
+        pendingAccountControlOperations: coordinator.pendingAccountControlOperations,
+      };
+      const scheduler = {
+        tickActive: coordinator.tickActive,
+        schedulerStopped: coordinator.schedulerStopped,
+        schedulerTimerArmed: coordinator.schedulerTimer !== null,
+        infrastructureFault: coordinator.infrastructureFault === null ? null : {
+          name: coordinator.infrastructureFault.name,
+          message: coordinator.infrastructureFault.message,
+        },
+      };
+      throw new Error(boundary + ": " + JSON.stringify({
+        postReturnedRun,
+        runIdentity: {
+          id: run.id, workItemId: run.workItemId, executionTaskId: run.executionTaskId,
+          stage: run.stage, role: run.role,
+        },
+        persistedRun,
+        persistedStatus: persistedRun?.status ?? null,
+        cause: cause instanceof Error ? { name: cause.name, message: cause.message } :
+          cause == null ? null : String(cause),
+        events: await events(run), claims, daemonCustody, scheduler,
+      }), { cause });
+    };
+    const claim = await (async () => {
+      try {
+        return await wait("exact Drive claim for " + run.id, async () => {
+          const claimsDir = join(driveRegistry, "claims");
+          const candidates = existsSync(claimsDir) ? readdirSync(claimsDir)
+            .filter(name => /^claim-\d+\.json$/.test(name))
+            .filter(name => !existsSync(join(claimsDir, name.replace(/\.json$/, ".claimed.json"))))
+            .map(name => driveClaimSchema.parse(JSON.parse(readFileSync(join(claimsDir, name), "utf8"))))
+            .filter(value => value.cwd === expectedRoot || (run.role === "STAGE" &&
+              value.cwd.startsWith(expectedRoot + "-stage-") && value.cwd.endsWith("/checkout"))) : [];
+          assert(candidates.length <= 1, "ambiguous Drive claims for " + run.id);
+          if (candidates.length === 1) return candidates[0]!;
+          const current = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
+            .find(value => value.id === run.id);
+          if (current === undefined || !["PENDING", "RUNNING"].includes(current.status))
+            await claimWaitFailure("Run ceased before its exact Drive claim");
+          return null;
+        }, 150_000);
+      } catch (cause) {
+        if (claimDiagnosticThrown || !(cause instanceof Error) ||
+          cause.message !== "Timed out: exact Drive claim for " + run.id)
+          throw cause;
+        return await claimWaitFailure("exact Drive claim wait expired", cause);
+      }
+    })();
     assert(claim.registryRoot === driveRegistry && claim.claimPath ===
       join(driveRegistry, "claims", "claim-" + claim.processId + ".json"),
       "foreign Drive claim");
