@@ -2665,11 +2665,14 @@ try {
             "Certified fixture proposition for " + stage + ".", marker,
           );
           const initialMarkdown = stageMarkdown(stage);
-          const proposal = (bytes: string) => [{
-            tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: path, baseSha256: null,
-            role: stage, authorityLayer: null, unifiedDiff: patchFor(path, bytes),
-            rationale: "Exact rendered proposal",
-          }];
+          const proposal = (bytes: string) => [
+            { tag: "AGENT_MESSAGE_FINAL", text: "Review the exact proposed " + stage + " artifact.", evidence: [] },
+            {
+              tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: path, baseSha256: null,
+              role: stage, authorityLayer: null, unifiedDiff: patchFor(path, bytes),
+              rationale: "Exact rendered proposal",
+            },
+          ];
           const requiredContext = ["Order authority (read-only):", "GW-DOC-LIFECYCLE-CONTEXT-V2", sourceMarker, productMarker];
           const turn = (prompt: string, finalEvents: unknown[]) => ({
             prompt, requiredContext, forbiddenContext: [dependencyMarker], steps: [], finalEvents,
