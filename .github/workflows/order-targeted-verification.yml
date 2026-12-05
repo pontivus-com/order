@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   selected:
-    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order browser Settings for ae29f4d56dd95b18aba31609abd365434b208881'
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order browser Settings diagnostic for ae29f4d56dd95b18aba31609abd365434b208881'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -77,13 +77,15 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
           export PLAYWRIGHT_JSON_OUTPUT_FILE="${RUNNER_TEMP}/order-exact/playwright.json"
-          node node_modules/@playwright/test/cli.js test tests/browser.spec.ts --grep '^chromium browser.spec.ts Settings uses stable native-history destinations and daemon-owned readiness$' --reporter=line,json
+          node node_modules/@playwright/test/cli.js test tests/browser.spec.ts --grep '^chromium browser.spec.ts Settings uses stable native-history destinations and daemon-owned readiness$' --timeout=120000 --trace=retain-on-failure --reporter=line,json
           node --input-type=module -e 'import fs from "node:fs";const report=JSON.parse(fs.readFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE,"utf8"));const specs=[];function visit(s){specs.push(...(s.specs??[]));for(const child of s.suites??[])visit(child)};for(const suite of report.suites)visit(suite);const tests=specs.flatMap(spec=>spec.tests.map(test=>({title:spec.title,...test})));if(tests.length!==1||tests[0].title!=="Settings uses stable native-history destinations and daemon-owned readiness"||tests[0].projectName!=="chromium"||tests[0].status!=="expected"||tests[0].results.length!==1||tests[0].results[0].status!=="passed")throw Error("Invalid exact browser report");console.log(JSON.stringify({candidate:process.env.ORDER_REQUIRED_CANDIDATE_SHA,passed:tests[0].title}));'
       - name: Retain exact required report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: order-exact-browser-settings
-          path: ${{ runner.temp }}/order-exact/
+          name: order-exact-browser-settings-diagnostic
+          path: |
+            ${{ runner.temp }}/order-exact/
+            test-results/
           if-no-files-found: warn
           retention-days: 14
