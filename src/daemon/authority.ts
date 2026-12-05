@@ -1249,8 +1249,8 @@ const latestRunCandidateArtifacts = (
   return [];
 };
 
-/** R3 output is only the exact own-stage adoption from the selected linked
- * attempt chain. A later matching snapshot is not that adoption. */
+/** R3 output is only the exact own-stage adoption from the selected attempt
+ * chain or its exact terminal predecessor. A later matching snapshot is not that adoption. */
 export const linkedR3OutputArtifact = (
   runtime: CoordinatorRuntime, workItem: WorkItem, run: Run,
 ): ArtifactRef | null => {
@@ -1288,10 +1288,19 @@ export const currentStageCompletionArtifacts = (
   stage: PreSignoffStage,
 ): readonly ArtifactRef[] => {
   if (stage === "R3") {
-    const active = listRuns(runtime, workItem.id).findLast(run => run.role === "STAGE" && run.stage === stage &&
+    const stageRuns = listRuns(runtime, workItem.id).filter(run => run.role === "STAGE" && run.stage === stage);
+    const active = stageRuns.findLast(run =>
       (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"));
-    const artifact = active === undefined ? null : linkedR3OutputArtifact(runtime, workItem, active);
-    return artifact === null ? [] : [artifact];
+    if (active === undefined) return [];
+    const predecessor = stageRuns
+      .filter(run => run.attempt === active.attempt - 1)
+      .at(-1) ?? null;
+    for (const candidate of [active, predecessor]) {
+      if (candidate === null) continue;
+      const artifact = linkedR3OutputArtifact(runtime, workItem, candidate);
+      if (artifact !== null) return [artifact];
+    }
+    return [];
   }
   const candidates = latestRunCandidateArtifacts(
     runtime, workItem.id, stage, workItem.schemaId.endsWith("-v2"),
