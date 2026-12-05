@@ -59,4 +59,4 @@ jobs:
           set -euo pipefail
           export TMPDIR="${RUNNER_TEMP}/order-exact"
           mkdir -p "$TMPDIR"
-          node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t '^daemon control plane U2-P03-INTENT-PARTIAL-STAGE
+          node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t '^daemon control plane U2-P03-INTENT-PARTIAL-STAGE$'
