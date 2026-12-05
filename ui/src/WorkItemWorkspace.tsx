@@ -1501,7 +1501,7 @@ export const WorkItemWorkspace = ({
       <WorkbenchAction
         label={"Return to " + workflow.label}
         tone="primary"
-        onClick={followCurrentMaterial}
+        onClick={() => requestSelection({ step: workItem.stage, material: null })}
       />
     ) : currentOwnerAction ?? undefined;
 

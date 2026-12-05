@@ -1547,6 +1547,28 @@ const base = "http://" + bind;
 let cookie = "";
 const children = new Set<ReturnType<typeof Bun.spawn>>();
 const observations: unknown[] = [];
+const stopChild = async (child: ReturnType<typeof Bun.spawn>): Promise<void> => {
+  if (child.exitCode === null) {
+    child.kill("SIGTERM");
+    const exitedGracefully = await Promise.race([
+      child.exited.then(() => true),
+      Bun.sleep(2_000).then(() => false),
+    ]);
+    if (!exitedGracefully) {
+      child.kill("SIGKILL");
+      const exitedAfterKill = await Promise.race([
+        child.exited.then(() => true),
+        Bun.sleep(2_000).then(() => false),
+      ]);
+      if (!exitedAfterKill)
+        throw new Error("matched child process did not exit after SIGKILL");
+      throw new Error("matched child process required SIGKILL during cleanup");
+    }
+  }
+  const exitCode = await child.exited;
+  if (exitCode !== 0)
+    throw new Error("matched child process exited with code " + exitCode);
+};
 const request = async (
   method: string,
   path: string,
@@ -2289,6 +2311,7 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
 };
 let terminalFailure: unknown;
 let terminalFailed = false;
+let terminalSuccess: unknown;
 try {
   try {
     const anonymous = await request("GET", "/api/work-items");
@@ -8059,21 +8082,17 @@ CREATE TABLE candidateReviewEvents (
         },
         ignoredStillExists: existsSync(join(target, ignored)),
       });
-      console.log(
-        JSON.stringify(
-          caseId !== undefined
-            ? { ...observations[0]!, case: caseId }
-            : observations[0]!,
-        ),
-      );
+      terminalSuccess = caseId !== undefined
+        ? { ...observations[0]!, case: caseId }
+        : observations[0]!;
     }
   } catch (error) {
     terminalFailed = true;
     terminalFailure = error;
-    // Emit the actual child failure before cleanup. A stuck daemon stop must
-    // not hide the claim boundary that caused the matched arm to fail.
-    if (error instanceof CaseScopeComplete && caseId !== undefined)
-      console.log(JSON.stringify({ ...error.payload, case: caseId }));
+    if (error instanceof CaseScopeComplete)
+      terminalSuccess = caseId !== undefined
+        ? { ...error.payload, case: caseId }
+        : error.payload;
     else
       console.log(JSON.stringify({
         case: caseId,
@@ -8089,11 +8108,19 @@ CREATE TABLE candidateReviewEvents (
   } finally {
     for (const child of children) {
       try {
-        child.kill();
-        await Promise.race([child.exited, Bun.sleep(2_000)]);
+        await stopChild(child);
       } catch (error) {
         terminalFailed = true;
-        terminalFailure ??= error;
+        if (terminalFailure === undefined || terminalFailure instanceof CaseScopeComplete)
+          terminalFailure = error;
+        console.log(JSON.stringify({
+          case: caseId,
+          cleanup: "child",
+          failure: error instanceof Error ? {
+            name: error.name,
+            message: error.message,
+          } : String(error),
+        }));
       }
     }
     try {
@@ -8105,18 +8132,21 @@ CREATE TABLE candidateReviewEvents (
       ]);
     } catch (error) {
       terminalFailed = true;
-      terminalFailure ??= error;
-      if (terminalFailure === error)
-        console.log(JSON.stringify({
-          case: caseId,
-          failure: error instanceof Error ? {
-            name: error.name,
-            message: error.message,
-          } : String(error),
-        }));
+      if (terminalFailure === undefined || terminalFailure instanceof CaseScopeComplete)
+        terminalFailure = error;
+      console.log(JSON.stringify({
+        case: caseId,
+        cleanup: "daemon",
+        failure: error instanceof Error ? {
+          name: error.name,
+          message: error.message,
+        } : String(error),
+      }));
     }
   }
 } finally {
   if (terminalFailed && !(terminalFailure instanceof CaseScopeComplete))
     throw terminalFailure;
+  if (terminalSuccess !== undefined)
+    console.log(JSON.stringify(terminalSuccess));
 }

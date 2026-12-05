@@ -227,17 +227,19 @@ const gitMode = (mode: number): "100644" | "100755" =>
 
 const inspectProposalTemporary = (
   target: string, temporary: string, bytes: Uint8Array, mode: number,
-  published: boolean, remove: boolean,
-): void => {
+  published: boolean, remove: boolean, requireComplete = false,
+): "ABSENT" | "PREFIX" | "COMPLETE" | "PUBLISHED" => {
   const initial = lstatSync(temporary, { throwIfNoEntry: false });
   if (initial === undefined) {
-    if (remove) return;
-    throw new TypeError("proposal intent staging disappeared");
+    if (!remove && requireComplete) {
+      throw new TypeError("proposal intent staging disappeared");
+    }
+    return "ABSENT";
   }
   const uid = process.getuid?.();
   if (uid === undefined || !initial.isFile() || initial.isSymbolicLink() ||
       initial.uid !== uid || ![0o600, mode].includes(initial.mode & 0o777)) {
-    throw new TypeError("proposal intent staging custody is unproved");
+    throw new TypeError(`proposal intent staging custody is unproved: ${JSON.stringify({ uid, initialUid: initial.uid, isFile: initial.isFile(), isSymlink: initial.isSymbolicLink(), initialMode: initial.mode & 0o777, expectedMode: mode })}`);
   }
   const descriptor = openSync(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -250,8 +252,9 @@ const inspectProposalTemporary = (
     if (observed.length > bytes.length || !byteEqual(observed, bytes.subarray(0, observed.length))) {
       throw new TypeError("proposal intent staging bytes are not an admitted prefix");
     }
-    if (!remove && (before.nlink !== 1 || (before.mode & 0o777) !== mode ||
-        !byteEqual(observed, bytes))) {
+    const complete = before.nlink === 1 && (before.mode & 0o777) === mode &&
+      byteEqual(observed, bytes);
+    if (requireComplete && !complete) {
       throw new TypeError("proposal intent staging is not the complete admitted postimage");
     }
     if (before.nlink !== 1) {
@@ -275,6 +278,8 @@ const inspectProposalTemporary = (
       unlinkSync(temporary);
       afterPublicationEffect(() => fsyncParent(target));
     }
+    if (before.nlink !== 1) return "PUBLISHED";
+    return complete ? "COMPLETE" : "PREFIX";
   } finally {
     closeSync(descriptor);
   }
@@ -318,23 +323,43 @@ export const settleProposalFilePublication = (
   if (current.published !== dispositionOnly) {
     throw new TypeError("proposal target changed between exact proof and settlement");
   }
-  inspectProposalTemporary(target, temporary, bytes, current.mode, current.published, true);
-  if (!current.published) {
-    writeTemporary(target, bytes, current.mode, temporary);
-    inspectProposalTemporary(target, temporary, bytes, current.mode, false, false);
+  if (current.published) {
+    inspectProposalTemporary(target, temporary, bytes, current.mode, true, true);
+  } else {
+    const staged = inspectProposalTemporary(
+      target, temporary, bytes, current.mode, false, false,
+    );
+    if (staged === "PREFIX") {
+      inspectProposalTemporary(target, temporary, bytes, current.mode, false, true);
+    }
+    if (staged !== "COMPLETE") {
+      writeTemporary(target, bytes, current.mode, temporary);
+      inspectProposalTemporary(target, temporary, bytes, current.mode, false, false, true);
+    }
     const checked = observe();
     if (checked.published || checked.mode !== current.mode) {
       throw new TypeError("proposal target changed before publication");
     }
-    if (baseSha256 === null) linkSync(temporary, target);
-    else renameSync(temporary, target);
+    // The staged inode is now the sole publication input. Re-verify its
+    // identity, complete bytes and mode immediately before the effect.
+    inspectProposalTemporary(target, temporary, bytes, current.mode, false, false, true);
+    try {
+      if (baseSha256 === null) linkSync(temporary, target);
+      else renameSync(temporary, target);
+    } catch (error) {
+      // A pre-effect refusal leaves the durable intent and staged bytes for
+      // a later exact reconciliation; it is not post-effect uncertainty.
+      throw error;
+    }
     afterPublicationEffect(() => {
       fsyncParent(target);
       inspectProposalTemporary(target, temporary, bytes, current.mode, true, true);
     });
   }
-  afterPublicationEffect(() => fsyncParent(target));
-  const after = observe();
+  const after = afterPublicationEffect(() => {
+    fsyncParent(target);
+    return observe();
+  });
   if (!after.published) throw new TypeError("proposal publication read-back is not the admitted postimage");
   return postimageSha256;
 };

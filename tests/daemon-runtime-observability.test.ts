@@ -177,6 +177,11 @@ describe("productive invocation failure origin", () => {
           "provider.free-limit [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]",
         ),
       );
+      const settledAgain = runStore.failRunForProvider(
+        runtime,
+        run.id,
+        new Error("foreign second settlement must not be appended"),
+      );
 
       const second = runStore.insertRun(runtime, {
         id: shellRuntime.newRunId(),
@@ -205,6 +210,11 @@ describe("productive invocation failure origin", () => {
           evidence: events.find((event) => event.tag === "PROVIDER_FAILED")?.evidence ?? null,
           providerFailures: events.filter((event) => event.tag === "PROVIDER_FAILED").length,
           diagnostics: events.filter((event) => event.tag === "PROVIDER_DIAGNOSTICS_RECORDED").length,
+          eventCount: events.length,
+        },
+        settledAgain: {
+          status: settledAgain.status,
+          terminalClassification: settledAgain.terminalClassification,
         },
         expected: { priorEvidence, currentEvidence },
         unknown: {
@@ -227,7 +237,9 @@ describe("productive invocation failure origin", () => {
         evidence: unknown[] | null;
         providerFailures: number;
         diagnostics: number;
+        eventCount: number;
       };
+      settledAgain: { status: string; terminalClassification: string | null };
       expected: { priorEvidence: unknown[]; currentEvidence: unknown[] };
       unknown: {
         status: string;
@@ -245,6 +257,11 @@ describe("productive invocation failure origin", () => {
     expect(output.failed.evidence).not.toEqual(output.expected.priorEvidence);
     expect(output.failed.providerFailures).toBe(1);
     expect(output.failed.diagnostics).toBe(2);
+    expect(output.failed.eventCount).toBe(3);
+    expect(output.settledAgain).toEqual({
+      status: "FAILED",
+      terminalClassification: "PROVIDER_FAILURE",
+    });
     expect(output.unknown).toEqual({
       status: "FAILED",
       terminalClassification: "PROVIDER_FAILURE",

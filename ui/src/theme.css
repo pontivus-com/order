@@ -1394,27 +1394,6 @@
   display: grid;
   gap: var(--spacing-3);
 }
-.order-settings-technical-identity {
-  min-width: 0;
-  display: grid;
-  gap: var(--spacing-2);
-  padding-block: var(--spacing-1);
-  border-top: 1px solid var(--color-border-emphasized);
-  border-bottom: 1px solid var(--color-border-emphasized);
-}
-.order-settings-technical-identity summary {
-  width: fit-content;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-}
-.order-settings-technical-identity summary:focus-visible {
-  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
-  outline-offset: var(--focus-outline-offset);
-}
-.order-settings-technical-identity > .order-workbench-facts {
-  padding-block: var(--spacing-1);
-  grid-template-columns: minmax(0, 1fr);
-}
 .order-settings-editor-master-detail {
   min-width: 0;
   min-height: 0;
@@ -1442,7 +1421,7 @@
   grid-template-rows: auto minmax(0, 1fr);
 }
 .order-settings-workflow-editor-task > .order-workbench-section > .order-workbench-section-content {
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) minmax(0, 2fr);
 }
 .order-settings-editor-task .order-markdown-editor {
   min-height: 0;
@@ -1456,6 +1435,11 @@
   gap: var(--spacing-2);
 }
 .order-settings-workflow-controls { gap: var(--spacing-3); }
+.order-settings-workflow-controls {
+  min-height: 0;
+  overflow: auto;
+  align-content: start;
+}
 .order-settings-control-heading h3,
 .order-settings-control-heading p { margin: 0; }
 .order-settings-control-heading p { color: var(--color-text-secondary); }

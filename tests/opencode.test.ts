@@ -302,6 +302,53 @@ const server = Bun.serve({
           : { body: { message: "injected uncertain prompt response" }, status: 503 };
         return json(failure.body, failure.status);
       }
+      const terminalFailure = config.terminalFailure && typeof config.terminalFailure === "object"
+        ? config.terminalFailure
+        : null;
+      if (terminalFailure && (terminalFailure.prompt ?? 1) === promptCounter) {
+        const now = Date.now();
+        session.messages.push({
+          id: body.id,
+          type: "user",
+          text: body.text,
+          time: { created: now },
+        });
+        if (terminalFailure.foreignAssistantError !== undefined) {
+          session.messages.push({
+            id: "msg_foreign_assistant_" + promptCounter,
+            type: "assistant",
+            agent: "build",
+            model: terminalFailure.foreignAssistantModel ?? {
+              providerID: "foreign-provider",
+              id: "foreign-model",
+            },
+            time: { created: now, completed: now },
+            error: terminalFailure.foreignAssistantError,
+            content: [],
+          });
+        }
+        session.messages.push({
+          id: "msg_assistant_" + promptCounter,
+          type: "assistant",
+          agent: "build",
+          model: terminalFailure.assistantModel ?? session.model,
+          time: { created: now, completed: now },
+          ...(terminalFailure.assistantError === undefined
+            ? {}
+            : { error: terminalFailure.assistantError }),
+          content: [],
+        });
+        session.messages.push({
+          id: "msg_idle_" + promptCounter,
+          type: "idle",
+          outcome: terminalFailure.outcome ?? "failed",
+          time: { created: now },
+        });
+        session.time.idle = Math.max(now, (session.time.idle ?? 0) + 1);
+        session.time.updated = now;
+        session.outcome = terminalFailure.outcome ?? "failed";
+        return json({ data: { id: body.id, type: "user", payload: { text: body.text } } });
+      }
       const output =
         config.outputs?.[promptCounter - 1] ??
         '[{"tag":"AGENT_MESSAGE_FINAL","text":"ok","evidence":[]}]';
@@ -320,6 +367,9 @@ const server = Bun.serve({
         agent: "build",
         model: session.model,
         time: { created: now, completed: now },
+        ...(config.previousAssistantError !== undefined
+          ? { error: config.previousAssistantError }
+          : {}),
         content: [{ type: "text", text: output }],
       });
       session.messages.push({
@@ -1741,6 +1791,113 @@ describe("OpenCode shell", () => {
     expect(output.diagnostics.exceptionMessage).toContain("quota=0/10");
     expect(output.diagnostics.exceptionMessage).toContain("retryAfter=60");
     expect(output.failure).toContain("provider.free-limit");
+  });
+
+  it("OpenCode shell / U2-P10-PROVIDER-FAILURE-DETAIL attributes a failed terminal turn to its exact prompt", () => {
+    const workspace = tempDir("order-opencode-terminal-provider-failure-");
+    const state = tempDir("order-opencode-terminal-provider-failure-state-");
+    const promptRecordPath = join(workspace, "prompt-record.json");
+    writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
+    const binary = createFakeOpenCode(workspace, {
+      promptRecordPath,
+      previousAssistantError: {
+        message: "previous prompt must not be attributed",
+        code: "previous.code",
+        status: 500,
+      },
+      terminalFailure: {
+        prompt: 2,
+        foreignAssistantError: {
+          message: "foreign prompt must not be attributed",
+          code: "foreign.code",
+          status: 500,
+        },
+        assistantError: {
+          message: "provider account limit reached",
+          code: "provider.free-limit",
+          status: 429,
+          data: {
+            quota: "0/10",
+            retryAfter: 60,
+            secret: "must-not-leak",
+          },
+        },
+      },
+      accountConnections: [{
+        type: "credential",
+        id: "cred_terminal_failure",
+        label: "productive@example.com",
+        method: "oauth",
+      }],
+    });
+    const output = bunEval(
+      `
+      const o = await import("./src/shell/opencode.ts");
+      const runtime = await import("./src/shell/runtime.ts");
+      const repository = await import("./src/shell/repository.ts");
+      const admission = await o.admitProductiveOpenCode(
+        ${JSON.stringify(state)}, ${JSON.stringify(workspace)},
+        { providerID: "opencode", id: "glm-5.3-flash-free" }, process.env, "STAGE", null,
+        [{ authorityLayer: "P1", repositoryPath: "AGENTS.md",
+          sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
+        [],
+      );
+      const diagnostics = [];
+      let first = null;
+      let failure = null;
+      try {
+        first = await o.runOpenCodeTurn(
+          admission.server, admission.sessionId,
+          { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
+          "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
+          "Return the canonical event array.", null,
+          record => { diagnostics.push(record); },
+        );
+        await o.runOpenCodeTurn(
+          admission.server, admission.sessionId,
+          { id: "run_33333333-3333-4333-8333-333333333333", contextHash: "sha256:" + "b".repeat(64) },
+          "event_44444444-4444-4444-8444-444444444444", "STAGE", null, [],
+          "Return the second canonical event array.", null,
+          record => { diagnostics.push(record); },
+        );
+      } catch (error) { failure = error instanceof Error ? error.message : String(error); }
+      await o.stopOpenCodeServer(admission.server);
+      console.log(JSON.stringify({ first, failure, diagnostics }));
+    `,
+      providerEnvironment(binary),
+    ) as {
+      first: unknown[] | null;
+      failure: string | null;
+      diagnostics: Array<{
+        outcome: string;
+        formatRepairAttempted: boolean;
+        failurePhase: string | null;
+        exceptionMessage: string | null;
+      }>;
+    };
+    const promptRecord = JSON.parse(readFileSync(promptRecordPath, "utf8")) as {
+      count: number;
+    };
+
+    expect(output.first).toEqual([{
+      tag: "AGENT_MESSAGE_FINAL",
+      text: "ok",
+      evidence: [],
+    }]);
+    expect(output.failure).toBe(
+      "provider account limit reached [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]",
+    );
+    expect(output.failure).not.toContain("previous prompt");
+    expect(output.failure).not.toContain("foreign prompt");
+    expect(output.failure).not.toContain("must-not-leak");
+    expect(output.diagnostics).toHaveLength(2);
+    expect(output.diagnostics[1]).toMatchObject({
+      outcome: "FAILED",
+      formatRepairAttempted: false,
+      failurePhase: "PROVIDER",
+      exceptionMessage: output.failure,
+    });
+    expect(promptRecord.count).toBe(2);
   });
 
   it("executes guided login without preselecting a provider", () => {

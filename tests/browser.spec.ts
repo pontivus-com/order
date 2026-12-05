@@ -2622,6 +2622,367 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   await expect(page.getByTestId("settings-opencode")).toBeVisible();
   await expectDaemonReadiness();
 
+  // F07: the actual Settings editor remains the primary canvas at every
+  // Workbench breakpoint. Exercise the visible editor and Save/readback path,
+  // rather than treating navigation or a non-zero container as proof.
+  await settings.getByRole("link", { name: "Skills", exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/skills");
+  const skills = page.getByTestId("settings-skills");
+  const skillDetail = skills.getByTestId("skill-detail");
+  await expect(skillDetail).toBeVisible();
+  const skillEditor = skillDetail.getByTestId("markdown-source-content");
+  await skillDetail.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(skillEditor).toBeVisible();
+  const skillSource = await markdownSourceValue(skillEditor);
+  await replaceMarkdownSource(
+    page,
+    skillEditor,
+    skillSource + "\nBrowser Settings skill readback\n",
+  );
+  await expect(skillDetail.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  await skillDetail.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(skills.getByText("Skill saved", { exact: true })).toBeVisible();
+  await expect
+    .poll(() => markdownSourceValue(skillEditor))
+    .toContain("Browser Settings skill readback");
+
+  const assertSettingsEditorGeometry = async (
+    detail: Locator,
+    width: number,
+    owner: string,
+  ): Promise<void> => {
+    const form = detail.locator("form.order-markdown-editor");
+    const editorBody = detail.getByTestId("markdown-editor-body");
+    const sourcePane = detail.locator(
+      ".order-editor-source-pane:not(.order-editor-source-pane-hidden)",
+    );
+    const previewPane = detail.locator(".order-editor-preview-pane");
+    const preview = detail.getByTestId("markdown-preview");
+    const save = detail.getByRole("button", { name: "Save", exact: true });
+    await expect(form).toBeVisible();
+    await expect(editorBody).toBeVisible();
+    await expect(sourcePane).toBeVisible();
+    await expect(previewPane).toBeVisible();
+    await expect(preview).toBeVisible();
+    await expect(save).toBeVisible();
+
+    const [detailBox, formBox, bodyBox, sourceBox, previewPaneBox, previewBox, saveBox, metrics] =
+      await Promise.all([
+        detail.boundingBox(),
+        form.boundingBox(),
+        editorBody.boundingBox(),
+        sourcePane.boundingBox(),
+        previewPane.boundingBox(),
+        preview.boundingBox(),
+        save.boundingBox(),
+        form.evaluate((node) => {
+          const element = (selector: string): HTMLElement => {
+            const found = node.querySelector(selector);
+            if (!(found instanceof HTMLElement)) {
+              throw new TypeError("missing Settings geometry element: " + selector);
+            }
+            return found;
+          };
+          const measure = (value: HTMLElement) => ({
+            clientHeight: value.clientHeight,
+            clientWidth: value.clientWidth,
+            scrollHeight: value.scrollHeight,
+            scrollWidth: value.scrollWidth,
+          });
+          const clippingAncestors: Array<{
+            className: string;
+            clientWidth: number;
+            overflowX: string;
+            overflowY: string;
+            scrollWidth: number;
+          }> = [];
+          let ancestor = node.parentElement;
+          while (ancestor !== null && ancestor !== document.body) {
+            const style = getComputedStyle(ancestor);
+            if ([style.overflowX, style.overflowY].some((value) =>
+              ["auto", "clip", "hidden", "scroll"].includes(value))) {
+              clippingAncestors.push({
+                className: ancestor.className,
+                clientWidth: ancestor.clientWidth,
+                overflowX: style.overflowX,
+                overflowY: style.overflowY,
+                scrollWidth: ancestor.scrollWidth,
+              });
+            }
+            ancestor = ancestor.parentElement;
+          }
+          return {
+            body: measure(element('[data-testid="markdown-editor-body"]')),
+            clippingAncestors,
+            form: measure(node),
+            preview: measure(element('[data-testid="markdown-preview"]')),
+            previewPane: measure(element(".order-editor-preview-pane")),
+            previewPaneOverflowY: getComputedStyle(
+              element(".order-editor-preview-pane"),
+            ).overflowY,
+            sourcePane: measure(element(
+              ".order-editor-source-pane:not(.order-editor-source-pane-hidden)",
+            )),
+          };
+        }),
+      ]);
+    expect(detailBox, width + "px " + owner + " detail geometry").not.toBeNull();
+    expect(formBox, width + "px " + owner + " form geometry").not.toBeNull();
+    expect(bodyBox, width + "px " + owner + " editor body geometry").not.toBeNull();
+    expect(sourceBox, width + "px " + owner + " source geometry").not.toBeNull();
+    expect(previewPaneBox, width + "px " + owner + " preview pane geometry").not.toBeNull();
+    expect(previewBox, width + "px " + owner + " preview geometry").not.toBeNull();
+    expect(saveBox, width + "px " + owner + " Save geometry").not.toBeNull();
+    expect(bodyBox!.width, width + "px " + owner + " primary editor width").toBeGreaterThan(0);
+    expect(bodyBox!.height, width + "px " + owner + " primary editor height").toBeGreaterThan(0);
+    expect(sourceBox!.width, width + "px " + owner + " source width").toBeGreaterThan(0);
+    expect(sourceBox!.height, width + "px " + owner + " source height").toBeGreaterThan(0);
+    expect(previewPaneBox!.width, width + "px " + owner + " preview pane width").toBeGreaterThan(0);
+    expect(previewPaneBox!.height, width + "px " + owner + " preview pane height").toBeGreaterThan(0);
+    expect(previewBox!.width, width + "px " + owner + " preview width").toBeGreaterThan(0);
+    expect(previewBox!.height, width + "px " + owner + " preview height").toBeGreaterThan(0);
+    expect(saveBox!.x, width + "px " + owner + " Save left edge").toBeGreaterThanOrEqual(
+      formBox!.x - 1,
+    );
+    expect(saveBox!.x + saveBox!.width, width + "px " + owner + " Save right edge").toBeLessThanOrEqual(
+      formBox!.x + formBox!.width + 1,
+    );
+    expect(metrics.form.scrollWidth, width + "px " + owner + " form overflow").toBeLessThanOrEqual(
+      metrics.form.clientWidth + 1,
+    );
+    expect(metrics.body.scrollWidth, width + "px " + owner + " editor overflow").toBeLessThanOrEqual(
+      metrics.body.clientWidth + 1,
+    );
+    expect(metrics.sourcePane.scrollWidth, width + "px " + owner + " source overflow").toBeLessThanOrEqual(
+      metrics.sourcePane.clientWidth + 1,
+    );
+    expect(metrics.previewPaneOverflowY, width + "px " + owner + " preview scroll owner").toMatch(
+      /auto|scroll/,
+    );
+    const renderedLine = preview.locator("h1, h2, h3, h4, h5, h6, p, li, pre").first();
+    await expect(renderedLine, width + "px " + owner + " ordinary-word line").toBeVisible();
+    const renderedLineBox = await renderedLine.boundingBox();
+    expect(renderedLineBox, width + "px " + owner + " ordinary-word line geometry").not.toBeNull();
+    expect(renderedLineBox!.width).toBeGreaterThan(0);
+    expect(metrics.clippingAncestors.length, width + "px " + owner + " clipping ancestry").toBeGreaterThan(0);
+  };
+
+  for (const width of [1440, 1000, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(skillDetail).toBeVisible();
+    await assertSettingsEditorGeometry(skillDetail, width, "Skills");
+    await expect(skillEditor).toBeVisible();
+    await expect
+      .poll(() => markdownSourceValue(skillEditor))
+      .toContain("Browser Settings skill readback");
+  }
+
+  await settings.getByRole("link", { name: "Workflows", exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/workflows");
+  const workflows = page.getByTestId("settings-workflows");
+  const workflowDetail = workflows.getByTestId("workflow-detail");
+  await expect(workflowDetail).toBeVisible();
+  await expect(workflowDetail).toContainText("Workflow binding");
+  await expect(workflowDetail).toContainText("Conditional skill references");
+  await expect(workflowDetail).toContainText("Model selection");
+  await expect(workflowDetail).toContainText("Effective model reference");
+  await expect(workflowDetail).toContainText("Other assignments using this prompt");
+  await expect(workflowDetail.getByTestId("workflow-affected-assignments")).toContainText(
+    "Assignments affected",
+  );
+
+  // Exercise reset of a staged reference mutation before making the persisted
+  // combined edit. This must use the visible owner, not a direct API mutation.
+  const initialConditionalCount = await workflowDetail
+    .getByTestId("conditional-reference")
+    .count();
+  expect(initialConditionalCount, "seeded conditional references").toBeGreaterThan(1);
+  await workflowDetail.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(workflowDetail.getByTestId("markdown-source-content")).toBeVisible();
+  await workflowDetail
+    .getByTestId("conditional-reference")
+    .first()
+    .getByRole("button", { name: "Remove conditional skill", exact: true })
+    .click();
+  await expect(workflowDetail.getByTestId("conditional-reference")).toHaveCount(
+    initialConditionalCount - 1,
+  );
+  await workflowDetail.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(workflowDetail.getByTestId("conditional-reference")).toHaveCount(
+    initialConditionalCount,
+  );
+
+  // Edit one reference, remove another, add the removed binding back, and
+  // change an actual assignment model through the native Selector. The
+  // subsequent Save must carry these references and the prompt edit together.
+  await workflowDetail.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(workflowDetail.getByTestId("markdown-source-content")).toBeVisible();
+  const editableReference = workflowDetail.getByTestId("conditional-reference").first();
+  const referenceSkill = editableReference.getByRole("combobox", {
+    name: "Skill",
+    exact: true,
+  });
+  await referenceSkill.click();
+  const currentReferenceSkill = (
+    await page.getByRole("option", { selected: true }).first().textContent()
+  )?.trim();
+  const alternateReferenceSkill = (
+    await page.getByRole("option").allTextContents()
+  )
+    .map((label) => label.trim())
+    .find((label) => label.length > 0 && label !== currentReferenceSkill);
+  expect(alternateReferenceSkill, "an alternate conditional skill").toBeDefined();
+  await page.getByRole("option", { name: alternateReferenceSkill!, exact: true }).click();
+
+  const removedReference = workflowDetail.getByTestId("conditional-reference").nth(1);
+  const readSelectedOption = async (control: Locator): Promise<string> => {
+    await control.click();
+    const selected = (
+      await page.getByRole("option", { selected: true }).first().textContent()
+    )?.trim();
+    await page.keyboard.press("Escape");
+    if (selected === undefined || selected.length === 0) {
+      throw new TypeError("selected Settings option is missing");
+    }
+    return selected;
+  };
+  const removedSkill = await readSelectedOption(
+    removedReference.getByRole("combobox", { name: "Skill", exact: true }),
+  );
+  const removedProject = await readSelectedOption(
+    removedReference.getByRole("combobox", { name: "Project", exact: true }),
+  );
+  const removedConcern = await readSelectedOption(
+    removedReference.getByRole("combobox", { name: "Concern", exact: true }),
+  );
+  await removedReference
+    .getByRole("button", { name: "Remove conditional skill", exact: true })
+    .click();
+  await expect(workflowDetail.getByTestId("conditional-reference")).toHaveCount(
+    initialConditionalCount - 1,
+  );
+
+  const referenceAdd = workflowDetail.locator(".order-settings-reference-add");
+  const addSkill = referenceAdd.getByRole("combobox", {
+    name: "Skill to bind",
+    exact: true,
+  });
+  await addSkill.click();
+  await page.getByRole("option", { name: removedSkill, exact: true }).click();
+  const addProject = referenceAdd.getByRole("combobox", {
+    name: "Project",
+    exact: true,
+  });
+  await addProject.click();
+  await page.getByRole("option", { name: removedProject, exact: true }).click();
+  const addConcern = referenceAdd.getByRole("combobox", {
+    name: "Concern",
+    exact: true,
+  });
+  await addConcern.click();
+  await page.getByRole("option", { name: removedConcern, exact: true }).click();
+  await workflowDetail.getByRole("button", { name: "Add conditional skill", exact: true }).click();
+  await expect(workflowDetail.getByTestId("conditional-reference")).toHaveCount(
+    initialConditionalCount,
+  );
+
+  // Change an actual assignment model through the native Selector.
+  const assignmentModel = workflowDetail.getByRole("combobox", {
+    name: "Assignment model",
+    exact: true,
+  });
+  await expect(assignmentModel).toBeVisible();
+  await assignmentModel.click();
+  const currentModel = (
+    await page.getByRole("option", { selected: true }).first().textContent()
+  )?.trim();
+  const modelOptionLabels = (await page.getByRole("option").allTextContents())
+    .map((label) => label.trim())
+    .filter((label) => label.length > 0);
+  const selectedModel = modelOptionLabels.find(
+    (label) =>
+      label !== "Inherit centralized default" && label !== currentModel,
+  );
+  expect(selectedModel, "an observed enabled assignment model").toBeDefined();
+  await page.getByRole("option", { name: selectedModel!, exact: true }).click();
+  await expect(workflowDetail.getByTestId("workflow-affected-assignments")).toContainText(
+    "Affected assignments",
+  );
+
+  const workflowEditor = workflowDetail.getByTestId("markdown-source-content");
+  await expect(workflowEditor).toBeVisible();
+  const workflowSource = await markdownSourceValue(workflowEditor);
+  await replaceMarkdownSource(
+    page,
+    workflowEditor,
+    workflowSource + "\nBrowser combined workflow Save readback\n",
+  );
+  await expect(workflowDetail.getByText("Effect of saving", { exact: true })).toBeVisible();
+  await expect(workflowDetail.getByText(/prompt Markdown together with all staged conditional reference and model-selection changes/)).toBeVisible();
+  await workflowDetail.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(workflows.getByText("Workflow saved", { exact: true })).toBeVisible();
+  await expect
+    .poll(() => markdownSourceValue(workflowEditor))
+    .toContain("Browser combined workflow Save readback");
+
+  for (const width of [1440, 1000, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(workflowDetail).toBeVisible();
+    await assertSettingsEditorGeometry(workflowDetail, width, "Workflows");
+    await expect
+      .poll(() => markdownSourceValue(workflowEditor))
+      .toContain("Browser combined workflow Save readback");
+  }
+
+  await settings.getByRole("link", { name: "Repositories", exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/repositories");
+  await settings.getByRole("link", { name: "Workflows", exact: true }).click();
+  const reloadedWorkflows = page.getByTestId("settings-workflows");
+  await expect(reloadedWorkflows).toBeVisible();
+  const reloadedWorkflowDetail = reloadedWorkflows.getByTestId("workflow-detail");
+  await reloadedWorkflowDetail.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect
+    .poll(() => markdownSourceValue(reloadedWorkflowDetail.getByTestId("markdown-source-content")))
+    .toContain("Browser combined workflow Save readback");
+  await expect(reloadedWorkflowDetail.getByTestId("conditional-reference")).toHaveCount(
+    initialConditionalCount,
+  );
+  const reloadedReferenceSkill = reloadedWorkflowDetail
+    .getByTestId("conditional-reference")
+    .first()
+    .getByRole("combobox", { name: "Skill", exact: true });
+  await reloadedReferenceSkill.click();
+  await expect(
+    page.getByRole("option", {
+      name: alternateReferenceSkill!,
+      exact: true,
+      selected: true,
+    }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  const reloadedAssignmentModel = reloadedWorkflowDetail.getByRole("combobox", {
+    name: "Assignment model",
+    exact: true,
+  });
+  await reloadedAssignmentModel.click();
+  await expect(
+    page.getByRole("option", { name: selectedModel!, exact: true, selected: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Return to the canonical repository destination before exercising the
+  // existing Model/OpenCode native-history assertions below.
+  await page.goto("/");
+  await expect(page.getByTestId("work-item-queue")).toBeVisible();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/repositories");
+  await settings
+    .getByRole("link", { name: "Model & runtime", exact: true })
+    .click();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/model");
+  await settings.getByRole("link", { name: "OpenCode", exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/opencode");
+
   await page.goBack();
   await expect(page).toHaveURL((url) => url.pathname === "/settings/model");
   await page.goBack();
@@ -6997,7 +7358,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
     } else {
       await selectCurrentWorkflowMaterial(page, "Attempt 1");
       await page
-        .getByRole("button", { name: "Review proposed document change" })
+        .getByRole("button", { name: "Inspect proposed document change" })
         .click();
       await capture(
         {
@@ -7025,7 +7386,7 @@ test("rendered acceptance IA26 captures downstream Workbench", async ({
       timeout: 5_000,
     });
     await page
-      .getByRole("button", { name: "Review proposed document change" })
+      .getByRole("button", { name: "Inspect proposed document change" })
       .click();
     await capture(
       {
@@ -12224,6 +12585,15 @@ test("historical pre-signoff inspection returns to the current owner before offe
   await expect(
     page.getByRole("button", { name: "Start Requirements", exact: true }),
   ).toHaveCount(0);
+  await returnToRequirements.click();
+  await expect(
+    page
+      .getByTestId("workflow-rail")
+      .getByRole("button", { name: "Requirements", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("button", { name: "Start Requirements", exact: true }),
+  ).toBeVisible();
 });
 
 test("source editor preserves stale buffers, never overwrites newer source, and returns work visibly to R1", async ({

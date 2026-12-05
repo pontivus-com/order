@@ -11,6 +11,7 @@ import {
 } from "../../src/core/contracts.ts";
 import {
   assignmentModelKeyOf,
+  assignmentModelChanges,
   modelOriginLabel,
   modelRefKey,
   modelRefLabel,
@@ -203,12 +204,6 @@ export const SkillsSettings = ({
             <WorkbenchFacts items={[
               { id: "id", label: "Skill id", value: <code>{skill.id}</code> },
             ]} />
-            <details className="order-settings-technical-identity">
-              <summary>Technical identity</summary>
-              <WorkbenchFacts items={[
-                { id: "sha", label: "Loaded configuration SHA-256", value: <code>{loadedSha256 ?? state.sha256}</code> },
-              ]} />
-            </details>
             <MarkdownEditor
               key={skill.id + ":" + editorVersion}
               sourceLabel={skill.name}
@@ -358,6 +353,21 @@ export const WorkflowsSettings = ({
   const effectiveModel = activeAssignment === null
     ? null
     : resolveAssignmentModel(modelSelection, centralizedDefault, activeAssignment);
+  // Read-only pending consequences; retained bindings are never re-resolved.
+  const affectedModelChanges = draft === null ? [] : assignmentModelChanges(
+    modelSelectionOf(draftBase?.configuration ?? state?.configuration ?? null),
+    modelSelection,
+    centralizedDefault,
+    assignments,
+  );
+  const affectedAssignmentFacts = affectedModelChanges.length === 0
+    ? [{ id: "affected-none", label: "Affected assignments",
+        value: draft === null ? "No pending edit" : "None — effective reference unchanged" }]
+    : affectedModelChanges.map((change) => ({
+        id: "affected-" + change.key,
+        label: change.label,
+        value: modelRefLabel(change.before.model) + " → " + modelRefLabel(change.after.model),
+      }));
   const modelOptions = useMemo(() => {
     const options = [
       { value: "", label: "Inherit centralized default" },
@@ -598,6 +608,12 @@ export const WorkflowsSettings = ({
     onSelect: () => requestAssignment(assignmentKey(item)),
   }));
 
+  const otherPromptKeys = activeAssignment === null ? [] :
+    assignments.filter((item) => item.promptId === activeAssignment.promptId &&
+      assignmentKey(item) !== activeKey).map(assignmentKey);
+  const affectedAdmittedWork = (state?.modelReadiness?.retainedChains ?? [])
+    .filter((chain) => chain.wouldUseEditedValue);
+
   const conditionalRows = activeAssignment === null ? null : (
     <ul className="order-settings-conditional-list" data-testid="conditional-skills">
       {activeAssignment.conditional.map((reference, index) => {
@@ -674,16 +690,12 @@ export const WorkflowsSettings = ({
             <WorkbenchFacts label="Workflow binding" items={[
               { id: "key", label: "Assignment key", value: <code>{assignmentKey(activeAssignment)}</code> },
               { id: "prompt", label: "Prompt", value: prompt.name + " (" + prompt.id + ")" },
+              { id: "shared", label: "Other assignments using this prompt",
+                value: otherPromptKeys.length === 0 ? "None" : otherPromptKeys.join(", ") },
               { id: "required", label: "Required skills",
                 value: activeAssignment.required.map((id) =>
                   config.skills.find((item) => item.id === id)?.name ?? id + " (unavailable)").join(", ") },
             ]} />
-            <details className="order-settings-technical-identity">
-              <summary>Technical identity</summary>
-              <WorkbenchFacts items={[
-                { id: "sha", label: "Configuration SHA-256", value: <code>{draftBase?.sha256 ?? state.sha256}</code> },
-              ]} />
-            </details>
             <div className="order-settings-workflow-controls">
               <div className="order-settings-workflow-control-group">
                 <div className="order-settings-control-heading">
@@ -738,6 +750,19 @@ export const WorkflowsSettings = ({
                 {configStateQuery.isError ? (
                   <WorkbenchNotice tone="warning" title="Centralized default unavailable"
                     description="Inheritance cannot be presented until the existing configuration read succeeds." />
+                ) : null}
+                <div data-testid="workflow-affected-assignments">
+                  <WorkbenchFacts label="Assignments affected by the pending model edit" items={affectedAssignmentFacts} />
+                </div>
+                {affectedAdmittedWork.length > 0 ? (
+                  <div data-testid="workflow-affected-admitted-work">
+                    <WorkbenchFacts label="Admitted and pending work a new chain would re-resolve"
+                      items={affectedAdmittedWork.map((chain) => ({
+                        id: chain.rootRunId,
+                        label: `${chain.kind}/${chain.stage}/${chain.role}${chain.qa ? " QA" : ""}`,
+                        value: `${chain.workItemId} · ${chain.rootRunId} · ${chain.status}`,
+                      }))} />
+                  </div>
                 ) : null}
               </div>
             </div>
