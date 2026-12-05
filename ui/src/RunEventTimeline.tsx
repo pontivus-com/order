@@ -31,9 +31,11 @@ export const RunEventTimeline = ({
           tone={presentation.tone === "error" ? "danger" : presentation.tone}
           label={presentation.label}
         />,
-        meta: <time>{new Date(event.occurredAt).toLocaleString()}</time>,
-        body: <span data-event-tag={event.event.tag}>
-          {presentation.detail}{proposalState === null ? "" : " · " + proposalState}
+        meta: <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString()}</time>,
+        body: <span data-event-id={event.id} data-event-tag={event.event.tag}>
+          {presentation.detail}
+          {proposalState === null && event.event.tag === "ARTIFACT_PROPOSAL_CREATED"
+            ? " · Pending review" : proposalState === null ? "" : " · " + proposalState}
         </span>,
         action: event.event.tag === "ARTIFACT_PROPOSAL_CREATED" && onOpenProposalReview !== undefined
           ? <WorkbenchAction label="Inspect proposed document change" tone="ghost" testId="inspect-proposed-document-change"
@@ -42,11 +44,11 @@ export const RunEventTimeline = ({
         evidence: evidence.length === 0 ? undefined : (
           <WorkbenchResourceList
             items={evidence.map((reference) => ({
-              id: reference.relativePath,
+              id: `${event.id}:${reference.relativePath}:${reference.sha256}`,
               label: reference.relativePath,
               detail: "Run evidence",
               action: (
-                <span data-evidence-path={reference.relativePath}>
+                <span data-evidence-event-id={event.id} data-evidence-path={reference.relativePath}>
                   <WorkbenchAction
                     label={"Evidence: " + reference.relativePath}
                     tone="ghost"

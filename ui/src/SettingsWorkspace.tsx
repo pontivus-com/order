@@ -12,6 +12,7 @@ import {
   gitIdentityValueStatus,
   GitIdentityValueSchema,
   type OpenCodeModelRef,
+  type Sha256,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import {
@@ -705,7 +706,7 @@ const ModelRuntimeSettings = ({
     })),
   ];
   const [selection, setSelection] = useState("");
-  const [loadedConfigSha, setLoadedConfigSha] = useState<string | null>(null);
+  const [loadedConfigSha, setLoadedConfigSha] = useState<Sha256 | null>(null);
   const [configurationConflict, setConfigurationConflict] = useState(false);
   const [saved, setSaved] = useState(false);
   const loadedSelection = useRef("");
@@ -746,6 +747,10 @@ const ModelRuntimeSettings = ({
     setConfigurationConflict(false);
     setSaved(false);
     updateModel.reset();
+  };
+
+  const discardSelection = (): void => {
+    reloadCurrentConfiguration();
   };
 
   const updateModel = useMutation({
@@ -822,39 +827,51 @@ const ModelRuntimeSettings = ({
           }
         />
       ) : null}
-      <WorkbenchSection content={<WorkbenchForm
-          content={
-            <Selector
-              label="Configured model"
-              options={modelOptions}
-              value={selection}
-              onChange={value => { if (!updateModel.isPending) setSelection(value); }}
-            />
-          }
-          actions={
-            <WorkbenchAction
-              label="Save model"
-              tone="primary"
-              loading={updateModel.isPending}
-              disabled={
-                updateModel.isPending || configQuery.data === undefined || modelsQuery.isError ||
-                !availableModels.some((model) => modelKey(model) === selection) ||
-                selection === configuredKey || configurationConflict || loadedConfigSha === null ||
-                configQuery.data?.sha256 !== loadedConfigSha
-              }
-              onClick={() => updateModel.mutate()}
-            />
-          }
-          feedback={
-            updateModel.error ? (
-              <WorkbenchNotice
-                tone="danger"
-                title="Model update failed"
-                description={errorText(updateModel.error)}
+      <WorkbenchSection content={
+        <div className="order-settings-bounded-task">
+          <WorkbenchForm
+            content={
+              <Selector
+                label="Configured model"
+                options={modelOptions}
+                value={selection}
+                onChange={value => { if (!updateModel.isPending) setSelection(value); }}
               />
-            ) : undefined
-          }
-        />} />
+            }
+            actions={
+              <>
+                <WorkbenchAction
+                  label="Discard changes"
+                  tone="secondary"
+                  disabled={updateModel.isPending || !dirty}
+                  onClick={discardSelection}
+                />
+                <WorkbenchAction
+                  label="Save model"
+                  tone="primary"
+                  loading={updateModel.isPending}
+                  disabled={
+                    updateModel.isPending || configQuery.data === undefined || modelsQuery.isError ||
+                    !availableModels.some((model) => modelKey(model) === selection) ||
+                    selection === configuredKey || configurationConflict || loadedConfigSha === null ||
+                    configQuery.data?.sha256 !== loadedConfigSha
+                  }
+                  onClick={() => updateModel.mutate()}
+                />
+              </>
+            }
+            feedback={
+              updateModel.error ? (
+                <WorkbenchNotice
+                  tone="danger"
+                  title="Model update failed"
+                  description={errorText(updateModel.error)}
+                />
+              ) : undefined
+            }
+          />
+        </div>
+      } />
     </section>
   );
 };

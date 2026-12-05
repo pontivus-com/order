@@ -575,7 +575,8 @@ export const saveAgentInstructionsExpected = async (
   requireRuntimeInfrastructureSound(runtime);
   if (owner.settingsMutationActive || runtime.tickActive ||
       runtime.operatorMutations.size !== 0 || runtime.openCodeAccountMutationActive ||
-      runtime.openCodeAccountLogin !== null) {
+      runtime.openCodeAccountLogin !== null || runtime.activeAccountControls.size !== 0 ||
+      runtime.pendingAccountControlOperations !== 0) {
     throw new TypeError("Settings configuration is currently changing or work is being admitted");
   }
   owner.settingsMutationActive = true;
@@ -618,6 +619,9 @@ export const saveAgentInstructionsExpected = async (
         confirmedConfig.sha256 !== loadedConfig.sha256 ||
         JSON.stringify(confirmedConfig.config) !== JSON.stringify(loadedConfig.config)) {
       throw new TypeError("Order configuration changed during Settings validation");
+    }
+    if (readAgentInstructionsState(runtime.stateRoot).sha256 !== input.expectedSha256) {
+      throw new TypeError("Order agent instructions changed since they were loaded");
     }
     const written = writeAgentInstructionsExpected(runtime.stateRoot, input.expectedSha256, input.configuration);
     if (written === null) {
@@ -814,7 +818,12 @@ const activateConfigurationUnlocked = async (
       if (oldSchedulerStopped) {
         oldRuntime.schedulerStopped = true;
       } else {
-        await startCoordinatorScheduler(oldRuntime, () => runReadyCoordinatorTick(owner));
+        await startCoordinatorScheduler(
+          oldRuntime,
+          () => runReadyCoordinatorTick(owner),
+          async () => ({ result: "NO_WORK", executionTaskId: null, runId: null }),
+        );
+        requestCoalescedRefill(oldRuntime);
       }
     } catch (recoveryError) {
       throw latchRuntimeInfrastructureFault(oldRuntime, new AggregateError([error, recoveryError], "Settings activation compensation did not converge"));
@@ -1110,6 +1119,11 @@ const beginDocumentRootMigration = (
       "WorkItem document-root migration is blocked while OpenCode account state is changing",
     );
   }
+  if (runtime.activeAccountControls.size !== 0 || runtime.pendingAccountControlOperations !== 0) {
+    throw new TypeError(
+      "WorkItem document-root migration is blocked while OpenCode account control is active",
+    );
+  }
   pauseCoordinatorScheduler(runtime);
   owner.settingsMutationActive = true;
   return runtime;
@@ -1124,10 +1138,11 @@ const resumeAfterDocumentRootMigration = async (
     runtime.schedulerStopped = true;
     return;
   }
+  requestCoalescedRefill(runtime);
   await startCoordinatorScheduler(
     runtime,
     () => runReadyCoordinatorTick(owner),
-    () => runReadyCoordinatorTick(owner, true),
+    async () => ({ result: "NO_WORK", executionTaskId: null, runId: null }),
   );
 };
 
@@ -1262,6 +1277,10 @@ export const resumeSchedulerForReadiness = async (
   const runtime = owner.current;
   const tick = () => runReadyCoordinatorTick(owner);
   if (!requestCoalescedRefill(runtime) && !runtime.tickActive) {
-    await startCoordinatorScheduler(runtime, tick);
+    await startCoordinatorScheduler(
+      runtime,
+      tick,
+      async () => ({ result: "NO_WORK", executionTaskId: null, runId: null }),
+    );
   }
 };

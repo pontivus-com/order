@@ -1902,9 +1902,9 @@ export const stopCoordinatorScheduler = async (
   }
   clearCoordinatorTimer(runtime);
   try {
-    await state?.inFlight?.catch(() => undefined);
-    while (runtime.tickActive) await Bun.sleep(10);
-    continuationWake.delete(runtime);
+    // Stop live effects before awaiting scheduler bookkeeping. An in-flight
+    // decision pass may be settling a cold owner whose stale effect custody
+    // must be interrupted before that pass can release its decision lock.
     for (const controller of runtime.executionGateAborts.values())
       controller.abort();
     const stops = await Promise.allSettled(
@@ -1918,6 +1918,9 @@ export const stopCoordinatorScheduler = async (
         failed.map((result) => result.reason),
         "provider drainage failed",
       );
+    await state?.inFlight?.catch(() => undefined);
+    while (runtime.tickActive) await Bun.sleep(10);
+    continuationWake.delete(runtime);
     await Promise.all(
       [...runtime.stageTurnTasks.values()].map((task) =>
         task.catch(() => undefined),

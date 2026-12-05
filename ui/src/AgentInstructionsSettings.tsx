@@ -148,6 +148,14 @@ export const SkillsSettings = ({
     if (loaded === undefined || active === null) {
       throw new TypeError("A loaded skill is required to save agent instructions");
     }
+    if (loaded.sha256 !== expectedSha256) {
+      setConflict(true);
+      void stateQuery.refetch();
+      return {
+        tag: "STALE",
+        currentSha256: await conflictSha256(expectedSha256),
+      };
+    }
     try {
       const updated = await api.putAgentInstructions({
         configuration: {
@@ -198,7 +206,7 @@ export const SkillsSettings = ({
             <details className="order-settings-technical-identity">
               <summary>Technical identity</summary>
               <WorkbenchFacts items={[
-                { id: "sha", label: "Configuration SHA-256", value: <code>{state.sha256}</code> },
+                { id: "sha", label: "Loaded configuration SHA-256", value: <code>{loadedSha256 ?? state.sha256}</code> },
               ]} />
             </details>
             <MarkdownEditor
@@ -209,6 +217,8 @@ export const SkillsSettings = ({
               readOnly={false}
               onDirtyChange={handleDirtyChange}
               onSave={onSave}
+              externalConflict={conflict}
+              onDiscardExternal={resetBuffer}
               saveConsequence="Saving changes this skill for every workflow that binds it. The complete agent-instructions configuration is written once, with the loaded hash used for the expected hash."
             />
           </>
@@ -729,8 +739,6 @@ export const WorkflowsSettings = ({
                   <WorkbenchNotice tone="warning" title="Centralized default unavailable"
                     description="Inheritance cannot be presented until the existing configuration read succeeds." />
                 ) : null}
-                <WorkbenchNotice tone="info" title="Admitted work keeps its retained binding"
-                  description="Only new chains for the listed assignment keys use the edited reference. Retained bindings of admitted and pending Runs are neither re-resolved nor replayed." />
               </div>
             </div>
             <MarkdownEditor

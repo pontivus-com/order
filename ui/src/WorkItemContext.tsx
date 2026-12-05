@@ -272,13 +272,20 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
       promptId,runId:instructionRunId,rootRunId,rootExpectedSha,preparedRef,prepared:parsedPrepared,
       submissionRef,submission:parsedSubmission,
       requests:instructionEvidence.requests,requestBytes,
+      providerSessionId:selectedRun?.providerSessionId??null,
+      triggerEventIds:instructionEvents.map(event=>event.id),
     });
     const {prepared,submission}=validated;
     const linkedRequest=validated.requestRef;
-    const turnModelBytes=prepared===null?undefined:preparedBytes;
+    const turnModelSelection=prepared===null||preparedBytes===undefined?null:readTurnModelSelection(preparedBytes);
+    const selectedModel=prepared?.version===2
+      ?prepared.model===undefined||prepared.modelOrigin===undefined?null
+        :{model:prepared.model,origin:prepared.modelOrigin}
+      :turnModelSelection;
+    const admittedModel=prepared?.version===2?turnModelSelection:null;
     return {
-      promptId,runId:instructionRunId,preparedRef,prepared,submission,requestRef:linkedRequest,
-      modelSelection:turnModelBytes===undefined?null:readTurnModelSelection(turnModelBytes),
+      promptId,runId:instructionRunId,preparedRef,prepared,submissionRef,submission,requestRef:linkedRequest,
+      selectedModel,admittedModel,
       requestSelection:linkedRequest!==null
         ?{kind:"EVIDENCE" as const,runId:instructionRunId,relativePath:linkedRequest.relativePath}:null,
       stateLabel:submission?.status!==undefined?providerSubmissionLabel(submission.status)
@@ -453,13 +460,19 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
                 description="No prepared or submitted turn is recorded for this Run."/>
             ):turnInspections.map(turn=>(
               <WorkbenchFacts key={"turn-"+turn.promptId} label={"Submitted turn "+turn.promptId} items={[
+                {id:"turn-prompt-"+turn.promptId,label:"Prompt id",value:<code>{turn.promptId}</code>,emphasis:"strong"},
+                {id:"turn-session-"+turn.promptId,label:"Provider session",value:<code>{turn.prepared?.providerSessionId??"Unknown — no retained session"}</code>},
+                {id:"turn-trigger-"+turn.promptId,label:"Trigger event",value:<code>{turn.prepared?.triggeringRunEventId??"Unknown — no retained trigger"}</code>},
                 {id:"turn-kind-"+turn.promptId,label:"Request kind",value:<code>{turn.prepared?.kind??"—"}</code>},
                 {id:"turn-state-"+turn.promptId,label:"Submission state",value:<WorkbenchStatus tone={turn.status==="CONFIRMED"?"success":turn.status==="UNCONFIRMED"?"danger":"neutral"} label={turn.stateLabel}/>},
+                {id:"turn-prepared-path-"+turn.promptId,label:"Prepared evidence",value:<code>{turn.preparedRef?.relativePath??"Unknown — no retained evidence"}</code>},
                 {id:"turn-prepared-sha-"+turn.promptId,label:"Prepared evidence SHA",value:<code>{turn.preparedRef?.sha256??"—"}</code>},
+                {id:"turn-submission-path-"+turn.promptId,label:"Submission evidence",value:<code>{turn.submissionRef?.relativePath??"Unknown — no retained evidence"}</code>},
                 {id:"turn-binding-sha-"+turn.promptId,label:"Bound method SHA",value:<code>{turn.prepared?.bindingSha256??"—"}</code>},
-                {id:"turn-model-"+turn.promptId,label:"Selected model (turn evidence)",value:<code>{modelRefLabel(turn.modelSelection?.model??null)}</code>},
-                {id:"turn-model-origin-"+turn.promptId,label:"Selection origin (turn evidence)",value:<code>{modelOriginLabel(turn.modelSelection?.origin??null)}</code>},
-                {id:"turn-admitted-model-"+turn.promptId,label:"Observed admitted model",value:<code>{turn.prepared?.version===2?modelRefLabel(turn.prepared.admittedModel):"Unknown — no recorded readback"}</code>},
+                {id:"turn-model-"+turn.promptId,label:"Selected model (turn evidence)",value:<code>{turn.selectedModel===null?"Unknown — no retained selection":modelRefLabel(turn.selectedModel.model)}</code>},
+                {id:"turn-model-origin-"+turn.promptId,label:"Selection origin (turn evidence)",value:<code>{turn.selectedModel===null?"Unknown — no retained selection":modelOriginLabel(turn.selectedModel.origin)}</code>},
+                {id:"turn-admitted-model-"+turn.promptId,label:"Observed admitted model",value:<code>{turn.admittedModel===null?"Unknown — no recorded admission":modelRefLabel(turn.admittedModel.model)}</code>},
+                {id:"turn-admitted-model-origin-"+turn.promptId,label:"Admitted model origin",value:<code>{turn.admittedModel===null?"Unknown — no recorded admission":modelOriginLabel(turn.admittedModel.origin)}</code>},
                 ...(turn.requestSelection!==null&&onOpenEvidence!==undefined?[
                   {id:"turn-request-"+turn.promptId,label:"Exact request bytes",value:<WorkbenchAction label="View prepared request" testId={"view-prepared-request-"+turn.promptId} onClick={()=>onOpenEvidence(turn.requestSelection!)}/>}
                 ]:[]),
@@ -605,21 +618,25 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
 const validateTurnEvidence = <
   TRef extends Readonly<{relativePath:string;sha256:string}>,
   TPrepared extends Readonly<{
-    runId:string;promptId:string;rootRunId:string;bindingSha256:string;request?:TRef;
+    runId:string;promptId:string;rootRunId:string;bindingSha256:string;
+    providerSessionId:string;triggeringRunEventId:string;request?:TRef;
   }>,
   TSubmission extends Readonly<{runId:string;promptId:string;preparedSha256:string}>,
 >({
   promptId,runId,rootRunId,rootExpectedSha,preparedRef,prepared,submissionRef,submission,requests,
-  requestBytes,
+  requestBytes,providerSessionId,triggerEventIds,
 }:Readonly<{
   promptId:string;runId:string;rootRunId:string|null;rootExpectedSha:string|null;
   preparedRef:TRef|null;prepared:TPrepared|null;submissionRef:TRef|null;submission:TSubmission|null;
-  requests:readonly TRef[];requestBytes?:Uint8Array;
+  requests:readonly TRef[];requestBytes?:Uint8Array;providerSessionId:string|null;
+  triggerEventIds:readonly string[];
 }>):Readonly<{prepared:TPrepared|null;submission:TSubmission|null;requestRef:TRef|null}>=>{
   const preparedPathIsValid=preparedRef!==null&&instructionPromptId(preparedRef.relativePath)===promptId;
   const preparedIsValid=preparedPathIsValid&&
     prepared?.runId===runId&&prepared?.promptId===promptId&&
-    prepared?.rootRunId===rootRunId&&prepared?.bindingSha256===rootExpectedSha;
+    prepared?.rootRunId===rootRunId&&prepared?.bindingSha256===rootExpectedSha&&
+    prepared?.providerSessionId===providerSessionId&&
+    triggerEventIds.includes(prepared?.triggeringRunEventId??"");
   const validPrepared=preparedIsValid?prepared:null;
   const preparedRequest=validPrepared?.request;
   const requestRef=preparedRequest!==undefined

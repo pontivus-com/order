@@ -70,8 +70,14 @@ const stateFromAccounts = (
     mutationBlockers: mutationBlockers(runtime),
   });
 
-const startOwnedAccountControl = async (runtime: CoordinatorRuntime): Promise<OpenCodeProviderProcess> => {
+const startOwnedAccountControl = async (
+  runtime: CoordinatorRuntime,
+  allowActiveMutation = false,
+): Promise<OpenCodeProviderProcess> => {
   requireRuntimeInfrastructureSound(runtime);
+  if (runtime.openCodeAccountMutationActive && !allowActiveMutation) {
+    throw new TypeError("OpenCode account control is blocked: ACCOUNT_MUTATION_ACTIVE");
+  }
   runtime.pendingAccountControlOperations++;
   try {
     const control = await startOpenCodeAccountControl(runtime.stateRoot, runtime.environment);
@@ -98,8 +104,9 @@ const stopOwnedAccountControl = async (runtime: CoordinatorRuntime, control: Ope
 const withAccountControl = async <T>(
   runtime: CoordinatorRuntime,
   effect: (control: OpenCodeProviderProcess) => Promise<T>,
+  allowActiveMutation = false,
 ): Promise<T> => {
-  const control = await startOwnedAccountControl(runtime);
+  const control = await startOwnedAccountControl(runtime, allowActiveMutation);
   let operationFailure: unknown = null;
   try {
     return await effect(control);
@@ -145,6 +152,16 @@ const requireMutationAdmission = (
 const beginMutation = (runtime: CoordinatorRuntime): void => {
   requireRuntimeInfrastructureSound(runtime);
   requireMutationAdmission(runtime);
+  if (runtime.tickActive || runtime.operatorMutations.size !== 0) {
+    throw new TypeError(
+      "OpenCode account mutation is blocked while coordinator work is being admitted",
+    );
+  }
+  if (runtime.activeAccountControls.size !== 0 || runtime.pendingAccountControlOperations !== 0) {
+    throw new TypeError(
+      "OpenCode account mutation is blocked while account control is active",
+    );
+  }
   runtime.openCodeAccountMutationActive = true;
 };
 
@@ -206,7 +223,7 @@ export const activateSavedOpenCodeAccount = async (
         throw new TypeError("OpenCode account activation was not retained");
       }
       return after;
-    });
+    }, true);
   } finally {
     runtime.openCodeAccountMutationActive = false;
   }
@@ -234,7 +251,7 @@ export const renameSavedOpenCodeAccount = async (
         throw new TypeError("OpenCode account rename was not retained");
       }
       return after;
-    });
+    }, true);
   } finally {
     runtime.openCodeAccountMutationActive = false;
   }
@@ -265,7 +282,7 @@ export const removeSavedOpenCodeAccount = async (
         throw new TypeError("OpenCode account removal was not retained");
       }
       return after;
-    });
+    }, true);
   } finally {
     runtime.openCodeAccountMutationActive = false;
   }
@@ -309,7 +326,7 @@ export const startSavedOpenCodeAccountLogin = async (
   beginMutation(runtime);
   let control: OpenCodeProviderProcess | null = null;
   try {
-    control = await startOwnedAccountControl(runtime);
+    control = await startOwnedAccountControl(runtime, true);
     repeatMutationAdmission(runtime);
     const currentAccounts = await listOpenCodeAccounts(control);
     requireUniqueLabel(currentAccounts, command.label, null);

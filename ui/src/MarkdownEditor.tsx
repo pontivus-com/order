@@ -127,8 +127,8 @@ export const MarkdownEditor = ({
   // Keep the owning navigation guard in sync with the rendered dirty state
   // before the browser can act on a newly clean editor.
   useLayoutEffect(() => {
-    onDirtyChangeRef.current?.(textDirty, loadedSha256);
-  }, [textDirty, loadedSha256]);
+    onDirtyChangeRef.current?.(dirty, loadedSha256);
+  }, [dirty, loadedSha256]);
   useEffect(() => {
     if (externalDirty && !readOnly) setEditing(true);
   }, [externalDirty, readOnly]);
