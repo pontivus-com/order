@@ -2676,6 +2676,9 @@ test("Settings uses stable native-history destinations and daemon-owned readines
         preview.boundingBox(),
         save.boundingBox(),
         form.evaluate((node) => {
+          if (!(node instanceof HTMLElement)) {
+            throw new TypeError("Settings editor form is not an HTML element");
+          }
           const element = (selector: string): HTMLElement => {
             const found = node.querySelector(selector);
             if (!(found instanceof HTMLElement)) {

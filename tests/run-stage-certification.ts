@@ -1585,8 +1585,8 @@ const request = async (
         ? {}
         : { Origin: base, "Content-Type": "application/json" }),
       ...extra,
-      signal,
     },
+    signal,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 };

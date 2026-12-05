@@ -1320,7 +1320,7 @@ export const WorkItemWorkspace = ({
     const origin = returnSelection;
     const focusName = returnFocusName;
     const returnToCurrentProposal = origin !== null && material.kind === "PROPOSAL" &&
-      origin.step === workItem.stage && origin.material.kind === "STAGE_RUN" &&
+      origin.step === workItem.stage && origin.material?.kind === "STAGE_RUN" &&
       origin.material.runId === currentStageRun?.id;
     setReturnSelection(null);
     setReturnFocusName(null);

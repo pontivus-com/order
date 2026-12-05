@@ -1319,7 +1319,8 @@ const assertExpectedAdoptedArtifact = (
       artifact.authorityLayer !== null) {
     throw new TypeError("stage Continue adopted artifact has foreign or partial identity");
   }
-  const proposal = events.find((event) => event.id === adopted.event.proposalEventId);
+  const { proposalEventId } = adopted.event;
+  const proposal = events.find((event) => event.id === proposalEventId);
   if (proposal === undefined || proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
       proposal.runId !== adopted.runId || proposal.event.role !== context.targetStage ||
       proposal.event.authorityLayer !== null || proposal.event.targetPath !== artifact.repositoryPath) {

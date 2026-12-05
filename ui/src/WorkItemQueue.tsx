@@ -131,7 +131,7 @@ export const WorkItemQueue = ({
       const result = await api.reconcileProjectSources(target.projectId, target.repositoryRoot);
       if (sourceDiagnosticsForWorkItem(target, result.diagnostics).length > 0) throw new TypeError("Restore settlement remains unresolved");
       const current = await api.readReconciledWorkItem(target.projectId, target.id, target.sourcePath, target.repositoryRoot);
-      if (!restoredTargetMatches(current, target))
+      if (current === null || !restoredTargetMatches(current, target))
         throw new TypeError("Submitted WorkItem is absent or still archived after reconciliation");
       return current;
     },
