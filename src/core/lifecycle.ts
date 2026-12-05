@@ -543,6 +543,15 @@ const artifactProposalPayload = (
 export const deriveProposalDecision = (
   events: readonly RunEvent[],
 ): ProposalDecision => {
+  const eventIds = new Set<RunEventId>();
+  let priorSequence = 0;
+  for (const event of events) {
+    if (eventIds.has(event.id) || event.sequence <= priorSequence) {
+      throw new TypeError("proposal history must be unique and ordered");
+    }
+    eventIds.add(event.id);
+    priorSequence = event.sequence;
+  }
   const created = events.filter(
     (event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
   );
@@ -986,8 +995,15 @@ export const deriveReachedStages = (
     reached.add("AWAITING_SIGNOFF");
     reached.add("EXECUTION");
   }
-  if (reviewEvents.some(entry => entry.event.tag === "OPENED" &&
-      admittedApprovals.some(approval => approval.id === entry.approvalId))) reached.add("AWAITING_ACCEPTANCE");
+  const reviewOpened = admittedApprovals.some((approval) => {
+    const history = reviewEvents.filter(entry => entry.approvalId === approval.id);
+    const seen = new Set(history.map(entry => entry.id));
+    return history.length > 0 &&
+      seen.size === history.length &&
+      history.every((entry, index) => entry.sequence === index + 1) &&
+      history.some(entry => entry.event.tag === "OPENED");
+  });
+  if (reviewOpened) reached.add("AWAITING_ACCEPTANCE");
   if (workItem.stage === "COMPLETE") reached.add("COMPLETE");
   return reached;
 };
@@ -1461,6 +1477,11 @@ export const deriveCurrentAttention = (input: Readonly<{
 }>): CurrentAttentionTag => {
   if (input.coherence === "CONVERGING") return "CONVERGING";
   if (input.mutationConflict) return "MUTATION_CONFLICT";
+  if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
+  if (
+    input.workItem.status === "BLOCKED" ||
+    input.executionOwner.tag === "BLOCKED_TASK"
+  ) return "BLOCKER";
   if (input.workItem.stage === "AWAITING_ACCEPTANCE") {
     switch (input.acceptanceDecision?.tag) {
       case "RECONCILE_AUTHORITY": case "RECONCILE_SOURCE": return "STALE_AUTHORITY";
@@ -1472,13 +1493,8 @@ export const deriveCurrentAttention = (input: Readonly<{
   }
   if (input.proposal.tag === "PENDING") return "PROPOSAL_DECISION";
   if (input.proposal.tag === "ADOPTION_IN_PROGRESS") return "PROPOSAL_ADOPTION";
-  if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
   if (input.recovery.tag === "CONTINUE_CURRENT_STAGE") return "RECOVERY";
   if (input.stageInteraction?.tag === "REQUIRED_INPUT") return "REQUIRED_INPUT";
-  if (
-    input.workItem.status === "BLOCKED" ||
-    input.executionOwner.tag === "BLOCKED_TASK"
-  ) return "BLOCKER";
   if (input.recovery.tag !== "NONE") return "RECOVERY";
   if (
     input.stageInteraction?.tag === "PROCESSING" ||

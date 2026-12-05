@@ -88,6 +88,7 @@ export const SkillsSettings = ({
   const [conflict, setConflict] = useState(false);
   const [saved, setSaved] = useState(false);
   const [editorVersion, setEditorVersion] = useState(0);
+  const [loadedSha256, setLoadedSha256] = useState<Sha256 | null>(null);
 
   const state = stateQuery.data ?? null;
   const skills = state?.configuration.skills ?? [];
@@ -98,15 +99,32 @@ export const SkillsSettings = ({
     onDirtyChange?.(editorDirty);
   }, [editorDirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  useEffect(() => {
+    if (state === null) return;
+    if (!editorDirty && !conflict) {
+      setLoadedSha256(state.sha256);
+    } else if (editorDirty && loadedSha256 !== null && state.sha256 !== loadedSha256) {
+      setConflict(true);
+    }
+  }, [conflict, editorDirty, loadedSha256, state?.sha256]);
 
-  const handleDirtyChange = (dirty: boolean): void => {
+  const handleDirtyChange = (dirty: boolean, editorLoadedSha256?: Sha256): void => {
     setEditorDirty(dirty);
-    if (dirty) setSaved(false);
+    if (dirty) {
+      setSaved(false);
+      if (loadedSha256 === null) setLoadedSha256(editorLoadedSha256 ?? state?.sha256 ?? null);
+      if (editorLoadedSha256 !== undefined && state !== null && editorLoadedSha256 !== state.sha256) {
+        setConflict(true);
+      }
+    } else {
+      setLoadedSha256(null);
+    }
   };
 
   const resetBuffer = (): void => {
     setEditorDirty(false);
     setConflict(false);
+    setLoadedSha256(null);
     setEditorVersion((version) => version + 1);
   };
 
@@ -177,6 +195,12 @@ export const SkillsSettings = ({
             <WorkbenchFacts items={[
               { id: "id", label: "Skill id", value: <code>{skill.id}</code> },
             ]} />
+            <details className="order-settings-technical-identity">
+              <summary>Technical identity</summary>
+              <WorkbenchFacts items={[
+                { id: "sha", label: "Configuration SHA-256", value: <code>{state.sha256}</code> },
+              ]} />
+            </details>
             <MarkdownEditor
               key={skill.id + ":" + editorVersion}
               sourceLabel={skill.name}
@@ -644,6 +668,12 @@ export const WorkflowsSettings = ({
                 value: activeAssignment.required.map((id) =>
                   config.skills.find((item) => item.id === id)?.name ?? id + " (unavailable)").join(", ") },
             ]} />
+            <details className="order-settings-technical-identity">
+              <summary>Technical identity</summary>
+              <WorkbenchFacts items={[
+                { id: "sha", label: "Configuration SHA-256", value: <code>{draftBase?.sha256 ?? state.sha256}</code> },
+              ]} />
+            </details>
             <div className="order-settings-workflow-controls">
               <div className="order-settings-workflow-control-group">
                 <div className="order-settings-control-heading">

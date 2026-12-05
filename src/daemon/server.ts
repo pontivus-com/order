@@ -596,6 +596,7 @@ const resumeSchedulerAfterOpenCodeAccountMutation = async (
 ): Promise<void> => {
   if (
     owner.current === runtime &&
+    !runtime.schedulerStopped &&
     runtime.openCodeAccountLogin === null &&
     !runtime.openCodeAccountMutationActive
   ) {
@@ -1502,9 +1503,13 @@ export const startOrderDaemon = async (
       throw new TypeError("Git version probe returned an unexpected result");
     }
 
-    const readyRoots = await readyRepositoryRoots(config);
-    await reconcileCoherentRepositorySources(initial, readyRoots);
-    await recoverInterruptedRuns(initial, readyRoots);
+    // Structural root discovery is deliberately separate from post-reconcile
+    // readiness. Each structurally coherent root gets its own source pass;
+    // only roots that prove source convergence may enter cold recovery.
+    const configuredRoots = await readyRepositoryRoots(config);
+    await reconcileCoherentRepositorySources(initial, configuredRoots);
+    const coherentRoots = await readyRepositoryRoots(config, initial);
+    await recoverInterruptedRuns(initial, coherentRoots);
     await resumeSchedulerForReadiness(owner);
 
     http = startDaemonServer(owner, daemonToken);

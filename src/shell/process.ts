@@ -528,12 +528,15 @@ const inheritedEnvironment = (
 };
 
 const resolveGateCwd = (repositoryRoot: string, cwd: string): string => {
-  const root = resolve(repositoryRoot);
+  const lexicalRoot = resolve(repositoryRoot);
+  const root = realpathSync(lexicalRoot);
+  if (root !== lexicalRoot) throw new TypeError("verification repository root must be canonical");
   const target = cwd === "." ? root : resolve(root, cwd);
-  if (target !== root && !target.startsWith(`${root}${sep}`)) {
+  const physicalTarget = realpathSync(target);
+  if (physicalTarget !== root && !physicalTarget.startsWith(`${root}${sep}`)) {
     throw new TypeError("verification cwd escapes repository root");
   }
-  return target;
+  return physicalTarget;
 };
 
 export const runVerificationGate = async (

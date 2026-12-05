@@ -118,6 +118,7 @@ export const latchRuntimeInfrastructureFault = (runtime: CoordinatorRuntime, err
     runtime.schedulerTimer = null;
   }
   for (const controller of runtime.executionGateAborts.values()) controller.abort();
+  for (const provider of runtime.activeProviders.values()) provider.cancellation.abort();
   return runtime.infrastructureFault;
 };
 
@@ -156,7 +157,10 @@ export const rethrowUnprovedInfrastructureFailure = (runtime: CoordinatorRuntime
 };
 
 export const requireRuntimeProcessSettlement = (runtime: CoordinatorRuntime): void => {
-  if (runtime.unprovedProcessSettlement !== null || runtime.activeAccountControls.size !== 0 || runtime.pendingAccountControlOperations !== 0) {
+  if (runtime.unprovedProcessSettlement !== null || runtime.activeAccountControls.size !== 0 ||
+      runtime.pendingAccountControlOperations !== 0 || runtime.activeProviders.size !== 0 ||
+      runtime.activeProviderDrains.size !== 0 || runtime.executionGateAborts.size !== 0 ||
+      runtime.executionDrives.size !== 0 || runtime.stageTurnTasks.size !== 0) {
     throw new Error("Coordinator process settlement remains unproved", { cause: runtime.unprovedProcessSettlement });
   }
 };

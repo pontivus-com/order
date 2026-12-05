@@ -348,6 +348,7 @@ const claimInvocation = (
     }
     installCustodyExitHook();
     writeCustodyRecord(stateRoot, "OWNED", identity);
+    requireInvocationOwner(custody);
     stateRootCustody.set(stateRoot, custody);
     return prior === null;
   } catch (error) {

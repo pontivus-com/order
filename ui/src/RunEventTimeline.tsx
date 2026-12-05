@@ -36,7 +36,7 @@ export const RunEventTimeline = ({
           {presentation.detail}{proposalState === null ? "" : " · " + proposalState}
         </span>,
         action: event.event.tag === "ARTIFACT_PROPOSAL_CREATED" && onOpenProposalReview !== undefined
-          ? <WorkbenchAction label="Inspect proposed document change" tone="ghost"
+          ? <WorkbenchAction label="Inspect proposed document change" tone="ghost" testId="inspect-proposed-document-change"
               onClick={() => onOpenProposalReview({ runId: run.id, eventId: event.id })} />
           : undefined,
         evidence: evidence.length === 0 ? undefined : (

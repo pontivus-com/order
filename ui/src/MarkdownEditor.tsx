@@ -193,7 +193,7 @@ export const MarkdownEditor = ({
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    if (readOnly || saveDisabled || !dirty || hasConflict || saving) return;
+    if (readOnly || saveDisabled || currentReadbackUnavailable || !dirty || hasConflict || saving) return;
     const submitted = {
       baseSha256: loadedSha256,
       markdown: buffer,
@@ -331,22 +331,23 @@ export const MarkdownEditor = ({
   }
 
   return (
-    <form className="order-markdown-editor" onSubmit={(event) => void submit(event)}>
+    <form className="order-markdown-editor" onSubmit={(event) => void submit(event)}
+      data-loaded-sha256={loadedSha256} data-current-sha256={sha256}>
       <div className="order-markdown-editor-controls" data-testid="markdown-editor-controls">
         {presentation}
         {formatting}
         <div className="order-markdown-editor-actions">
           {toolbarAccessory}
           <WorkbenchStatus
-            tone={dirty ? "warning" : "success"}
-            label={dirty ? "Unsaved" : "No unsaved edits"}
+            tone={saving || submittedMutation !== null ? "info" : dirty ? "warning" : "success"}
+            label={saving ? "Saving…" : submittedMutation !== null ? "Waiting for readback" : dirty ? "Unsaved" : "No unsaved edits"}
           />
           <WorkbenchAction
             type="submit"
             label={saving ? "Saving…" : "Save"}
             tone="primary"
             loading={saving}
-            disabled={readOnly || saveDisabled || !dirty || hasConflict || saving}
+            disabled={readOnly || saveDisabled || currentReadbackUnavailable || !dirty || hasConflict || saving}
           />
           <WorkbenchAction
             label="Cancel"

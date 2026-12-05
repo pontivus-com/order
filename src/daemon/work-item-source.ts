@@ -577,6 +577,15 @@ export const reconcileWorkItemSources = async (
     const priorById = new Map(loadWorkItems(runtime.database).map(item => [item.id, item] as const));
     const changedPlans = plans.filter(plan => JSON.stringify(priorById.get(plan.workItem.id)) !== JSON.stringify(plan.workItem));
     const affectedIds = changedPlans.map(plan => plan.workItem.id).sort();
+    const stablePlanProjection = (values: readonly QueuePlan[]) => values.map((plan) => ({
+      disposition: plan.disposition,
+      source: plan.source,
+      // Registration timestamps are invocation-local; every source/marker and
+      // persisted identity field remains part of the guarded projection.
+      workItem: Object.fromEntries(
+        Object.entries(plan.workItem).filter(([key]) => key !== "createdAt"),
+      ),
+    }));
 
     for (const workItemId of affectedIds) {
       if (workItemOperatorMutationIsActive(runtime, workItemId)) {
@@ -592,6 +601,14 @@ export const reconcileWorkItemSources = async (
 
     return await withSourceMutationGuards(runtime, affectedIds, async () => {
       for (const [root, hash] of manifests) requireSelectedRepositorySourcePaths(runtime, root, hash);
+      const reinspection = await inspectQueue(runtime, repositoryRoots);
+      if (
+        JSON.stringify(stablePlanProjection(reinspection.plans)) !==
+          JSON.stringify(stablePlanProjection(inspected.plans)) ||
+        JSON.stringify(reinspection.diagnostics) !== JSON.stringify(inspected.diagnostics)
+      ) {
+        throw new TypeError("WorkItem source or marker projection changed during reconciliation");
+      }
       for (const plan of plans) {
         const project = inspected.projects.get(plan.workItem.projectId);
         if (project === undefined) throw new TypeError("WorkItem source project disappeared during reconciliation");
@@ -603,7 +620,7 @@ export const reconcileWorkItemSources = async (
       withTransaction(runtime.database, () => {
         for (const plan of changedPlans) applyPlan(runtime, plan);
       });
-      for (const plan of plans) {
+      for (const plan of changedPlans.filter((value) => value.disposition !== "UNCHANGED")) {
         const project = inspected.projects.get(plan.workItem.projectId);
         if (project !== undefined) {
           await materializeLifecycleDrafts(runtime, plan.workItem, project);
@@ -892,43 +909,67 @@ export const createWorkItemFromSource = async (
   }
   if (loadWorkItems(runtime.database).some(value => value.id === id)) throw new TypeError("WorkItem identity already exists");
   const sourcePath = workItemDocumentPath(project.manifest.workItems.root, id, "SOURCE");
-  // Creation and durable registration below are synchronous; refuse an
-  // overlapping claim before the first effect, without holding a second lock.
-  requireRepositoryMutationAvailable(runtime, project.repositoryRoot, [sourcePath]);
-  let created: ReturnType<typeof createWorkItemSourceFile>;
-  try {
-    created = createWorkItemSourceFile(project.repositoryRoot, project.manifest.workItems.root, id, markdown);
-  } catch (error) {
-    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(runtime, command.projectId, sourcePath, id, error);
-    throw error;
-  }
-  let source: ParsedWorkItemSource;
-  try {
-    source = readWorkItemSource(project.repositoryRoot, created.path);
-  } catch (error) {
-    throw sourceSettlementFailure(runtime, project.manifest.projectId, created.path, id, error);
-  }
-  if (source.path !== sourcePath || source.metadata.id !== id || source.sha256 !== created.sha256 ||
-      source.markdown !== markdown) {
-    throw sourceSettlementFailure(runtime, command.projectId, sourcePath, id, new TypeError("created source readback identity differs"));
-  }
-  const plan = planNewSource(source, project, "CREATED", false);
-  settlePublishedSourceMutation(runtime, plan.workItem, "source creation", () => {
-    requireSelectedRepositorySourcePaths(runtime, project.repositoryRoot, admittedManifest.sha256);
-    const observed = readWorkItemSource(project.repositoryRoot, sourcePath);
-    if (observed.metadata.id !== id || observed.sha256 !== created.sha256 || observed.markdown !== markdown)
-      throw new TypeError("created source identity changed before registration");
-    if (parentId !== null && !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId))
-      throw new TypeError("derived remediation parent changed before registration");
-    const registered = loadWorkItems(runtime.database).find(item => item.id === id);
-    if (registered !== undefined) {
-      if (JSON.stringify(registered) !== JSON.stringify(plan.workItem))
-        throw new TypeError("created source registration identity differs");
-      return;
-    }
-    applyPlan(runtime, plan);
-  });
-  return plan.workItem;
+  // The deterministic source path and its containing WorkItem root remain
+  // claimed through publication readback and durable registration. A check
+  // without this held claim leaves the source parent open to a concurrent
+  // create/reconcile between admission and the first filesystem effect.
+  return withRepositoryMutation(
+    runtime,
+    project.repositoryRoot,
+    [project.manifest.workItems.root, sourcePath],
+    async () => {
+      requireRuntimeInfrastructureSound(runtime);
+      const selected = requireSelectedRepositorySourcePaths(runtime, project.repositoryRoot);
+      if (selected.sha256 !== admittedManifest.sha256 ||
+          JSON.stringify(selected.manifest) !== JSON.stringify(project.manifest) ||
+          currentProject.repositoryRoot !== project.repositoryRoot ||
+          JSON.stringify(currentProject.manifest) !== JSON.stringify(project.manifest)) {
+        throw new TypeError("WorkItem creation project or manifest changed before publication");
+      }
+      requireResolvedConcerns(project, command.concernIds);
+      if (parentId !== null && !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId)) {
+        throw new TypeError("derived remediation parent changed before publication");
+      }
+      if (loadWorkItems(runtime.database).some(value => value.id === id)) {
+        throw new TypeError("WorkItem identity already exists");
+      }
+
+      let created: ReturnType<typeof createWorkItemSourceFile>;
+      try {
+        created = createWorkItemSourceFile(project.repositoryRoot, project.manifest.workItems.root, id, markdown);
+      } catch (error) {
+        if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(runtime, command.projectId, sourcePath, id, error);
+        throw error;
+      }
+      let source: ParsedWorkItemSource;
+      try {
+        source = readWorkItemSource(project.repositoryRoot, created.path);
+      } catch (error) {
+        throw sourceSettlementFailure(runtime, project.manifest.projectId, created.path, id, error);
+      }
+      if (source.path !== sourcePath || source.metadata.id !== id || source.sha256 !== created.sha256 ||
+          source.markdown !== markdown) {
+        throw sourceSettlementFailure(runtime, command.projectId, sourcePath, id, new TypeError("created source readback identity differs"));
+      }
+      const plan = planNewSource(source, project, "CREATED", false);
+      settlePublishedSourceMutation(runtime, plan.workItem, "source creation", () => {
+        requireSelectedRepositorySourcePaths(runtime, project.repositoryRoot, admittedManifest.sha256);
+        const observed = readWorkItemSource(project.repositoryRoot, sourcePath);
+        if (observed.metadata.id !== id || observed.sha256 !== created.sha256 || observed.markdown !== markdown)
+          throw new TypeError("created source identity changed before registration");
+        if (parentId !== null && !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId))
+          throw new TypeError("derived remediation parent changed before registration");
+        const registered = loadWorkItems(runtime.database).find(item => item.id === id);
+        if (registered !== undefined) {
+          if (JSON.stringify(registered) !== JSON.stringify(plan.workItem))
+            throw new TypeError("created source registration identity differs");
+          return;
+        }
+        applyPlan(runtime, plan);
+      });
+      return plan.workItem;
+    },
+  );
 };
 
 const activeRunExists = (
@@ -1185,7 +1226,10 @@ const setWorkItemArchivedUnlocked = async (
   );
   // The diagnostic remains a WorkItem source diagnostic: callers can recover
   // through the source boundary while the detail identifies the marker effect.
-  const markerPath = workItem.sourcePath;
+  const markerPath = workItemArchiveMarkerPath(
+    project.manifest.workItems.root,
+    workItem.id,
+  );
   const markerState = readWorkItemArchived(
     project.repositoryRoot,
     project.manifest.workItems.root,

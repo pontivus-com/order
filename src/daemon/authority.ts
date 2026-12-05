@@ -305,6 +305,45 @@ export type SignedClosure = Readonly<{
   material: readonly ArtifactRef[];
 }>;
 
+const assertSignedClosureMembers = (
+  workItemId: WorkItemId,
+  baselineCommit: GitCommit,
+  closure: SignedClosure,
+): readonly ArtifactRef[] => {
+  const signed = [closure.plan, closure.r3, ...closure.material];
+  if (closure.plan.role !== "PLAN" || closure.r3.role !== "R3" ||
+      closure.plan.orderSource !== undefined || closure.r3.orderSource !== undefined ||
+      closure.plan.workItemId !== workItemId || closure.r3.workItemId !== workItemId ||
+      closure.plan.gitCommit !== baselineCommit || closure.r3.gitCommit !== baselineCommit ||
+      closure.plan.id === closure.r3.id) {
+    throw new TypeError("signed Approval roots are foreign, partial, or outside the baseline");
+  }
+  const identities = new Set<string>();
+  signed.forEach((artifact, index) => {
+    if (artifact.workItemId !== workItemId) {
+      throw new TypeError("signed closure contains an artifact from another WorkItem");
+    }
+    if (index >= 2 && (artifact.role === "PLAN" || artifact.role === "R3")) {
+      throw new TypeError("signed closure contains an unbound PLAN or R3 member");
+    }
+    if (artifact.orderSource === undefined) {
+      if (artifact.gitCommit !== baselineCommit) {
+        throw new TypeError("signed project artifact is outside the Approval baseline");
+      }
+    } else if (artifact.role !== "GOVERNANCE" || artifact.gitCommit === null ||
+        artifact.authorityLayer === null ||
+        !["P1", "P3", "P4", "P6"].includes(artifact.authorityLayer)) {
+      throw new TypeError("signed Order authority member is partial or malformed");
+    }
+    const identity = artifactSemanticIdentityKey(artifact);
+    if (identities.has(identity)) {
+      throw new TypeError("signed closure contains duplicate artifact identity");
+    }
+    identities.add(identity);
+  });
+  return signed;
+};
+
 // The immutable baseline manifest is the only manifest law a signed closure may
 // use. Shared with the signed criterion resolver so both consume the same exact
 // committed bytes, never a current manifest, working tree or catalog.
@@ -314,7 +353,11 @@ export const signedManifestForClosure = async (
   closure: SignedClosure,
 ): Promise<Readonly<{manifest:ProjectManifest;signed:readonly ArtifactRef[]}>> => {
   const workItem = getWorkItem(runtime, approval.workItemId);
-  const signed = [closure.plan, closure.r3, ...closure.material];
+  const signed = assertSignedClosureMembers(
+    approval.workItemId,
+    approval.baselineCommit,
+    closure,
+  );
   const manifests = signed.filter(value => value.role === "PROJECT_MANIFEST");
   if (manifests.length !== 1) throw new TypeError("signed project manifest membership is inconsistent");
   const manifestRef = manifests[0]!;
@@ -379,9 +422,10 @@ export const selectSignedExecutionPromptMaterial = (
   input: SignedPromptSelectionInput,
 ): readonly ArtifactRef[] => {
   const { workItemId, closure, manifest, task } = input;
-  const signed = [closure.plan, closure.r3, ...closure.material];
-  if (signed.some((artifact) => artifact.workItemId !== workItemId))
-    throw new TypeError("signed prompt material contains an artifact outside its WorkItem");
+  if (closure.plan.gitCommit === null) {
+    throw new TypeError("signed PLAN has no immutable baseline binding");
+  }
+  const signed = assertSignedClosureMembers(workItemId, closure.plan.gitCommit, closure);
   const resolve = (ref: AuthorityRef): ArtifactRef => signedAuthorityMember(manifest, signed, ref);
   const ordered = [...signed].sort(comparePromptArtifacts);
   const selected: ArtifactRef[] = [];
@@ -944,6 +988,7 @@ const resolvedContext = (
         sourceSha256: workItem.sourceSha256,
         resolvedAuthority: authority,
         materialArtifacts: sortedMaterialProjection(resolved),
+        upstreamConformance: upstreamConformance.length === 0 ? undefined : upstreamConformance,
       }),
     ),
     upstreamConformance: upstreamConformance.length === 0 ? undefined : upstreamConformance,
@@ -1027,8 +1072,13 @@ const applicableAuthorityPaths = async (
   orderRefs:readonly AuthorityRef[];
 }>> => {
   const currentV2=workItem.schemaId.endsWith("-v2");
-  if(currentV2&&producingOutput!==null&&producingOutput.role!==stage)
-    throw new TypeError("producing output does not belong to the current stage");
+  if (currentV2 && producingOutput !== null &&
+      (producingOutput.workItemId !== workItem.id ||
+       producingOutput.role !== stage ||
+       producingOutput.authorityLayer !== null ||
+       producingOutput.repositoryPath !== workItemDocumentPath(manifest.workItems.root, workItem.id, stage))) {
+    throw new TypeError("producing output does not have the exact current-stage identity");
+  }
   const declarations=[...upstreamArtifacts,...(currentV2&&producingOutput!==null?[producingOutput]:[])]
     .map(artifact=>stageArtifactAuthorityRefs(workItem,manifest,authority,artifact,
       readWorkingTreeFile(workItem.repositoryRoot,artifact.repositoryPath)));
@@ -1217,10 +1267,12 @@ export const linkedR3OutputArtifact = (
           disposition.disposition !== "ADOPTED" || disposition.adoptedArtifactRefId === null) continue;
       const artifact = getArtifact(runtime, disposition.adoptedArtifactRefId);
       if (artifact.workItemId !== workItem.id) throw new TypeError("R3 adopted artifact belongs to another WorkItem");
+      if (artifact.authorityLayer !== null) throw new TypeError("R3 adopted artifact has a partial authority identity");
       if (artifact.role !== "R3") continue;
       const proposal = events.find(candidate => candidate.id === disposition.proposalEventId);
       if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
-          proposal.sequence >= event.sequence || proposal.event.role !== "R3" ||
+          proposal.runId !== member.id || proposal.sequence >= event.sequence || proposal.event.role !== "R3" ||
+          proposal.event.authorityLayer !== null ||
           proposal.event.targetPath !== artifact.repositoryPath) {
         throw new TypeError("R3 adoption does not identify its exact proposed output");
       }
@@ -1403,9 +1455,13 @@ export const resolveStageContextState = async (
     priorOutputs.push(...conformance.outputs);
     if (stage === "R3" && conformance.admission !== undefined) {
       const run = getRun(runtime, conformance.admission.runId);
-      const event = listRunEvents(runtime, run.id).find(value => value.event.tag === "CONFORMANCE_PASSED");
+      const event = listRunEvents(runtime, run.id).findLast(value => value.event.tag === "CONFORMANCE_PASSED");
       if (event === undefined) throw new TypeError("upstream conformance event is unavailable");
-      upstreamConformance.push({...conformance.admission, feedback:readStageConformanceFeedback(runtime, run, event)});
+      const feedback = readStageConformanceFeedback(runtime, run, event);
+      if (workItem.schemaId.endsWith("-v2") && feedback === null) {
+        throw new TypeError("current upstream conformance lacks exact captured input and rationale evidence");
+      }
+      upstreamConformance.push({...conformance.admission, feedback});
     }
   }
 
@@ -1653,7 +1709,9 @@ export const approvalClosure = (
   const material = ids
     .filter((id) => id !== plan.id && id !== r3.id)
     .map((id) => getArtifact(runtime, id));
-  return { plan, r3, material };
+  const closure = { plan, r3, material };
+  assertSignedClosureMembers(approval.workItemId, approval.baselineCommit, closure);
+  return closure;
 };
 
 const verifyDurableApprovalClosure = (

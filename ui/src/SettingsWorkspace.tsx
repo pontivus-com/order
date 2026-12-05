@@ -773,6 +773,12 @@ const ModelRuntimeSettings = ({
       queryClient.setQueryData(workbenchQueryKeys.settingsConfig,state);
       await invalidateSettings(queryClient);
     },
+    onError: error => {
+      if (api.isCurrentStateConflict(error)) {
+        setConfigurationConflict(true);
+        void configQuery.refetch();
+      }
+    },
   });
 
   return (

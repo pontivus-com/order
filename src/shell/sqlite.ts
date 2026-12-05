@@ -1280,8 +1280,12 @@ export const migrateWorkItemSourcePathsForRepository = (
   fromWorkItemsRoot: RepositoryPath,
   toWorkItemsRoot: RepositoryPath,
 ): readonly WorkItemId[] => withTransaction(database, () => {
+  if (fromWorkItemsRoot === toWorkItemsRoot) {
+    throw new TypeError("WorkItem source-path migration must change the document root");
+  }
   const workItems = loadWorkItems(database)
     .filter((workItem) => workItem.repositoryRoot === repositoryRoot);
+  const targetPaths = new Set<WorkItemSourcePath>();
   const update = database.query(
     "UPDATE workItemSources SET sourcePath=?2 WHERE workItemId=?1;",
   );
@@ -1292,10 +1296,21 @@ export const migrateWorkItemSourcePathsForRepository = (
         `persisted WorkItem source path does not match current document root: ${workItem.id}`,
       );
     }
+    const target = workItemSourcePathForId(toWorkItemsRoot, workItem.id);
+    if (targetPaths.has(target)) {
+      throw new TypeError("WorkItem source-path migration produced a duplicate target path");
+    }
+    targetPaths.add(target);
     update.run(
       workItem.id,
-      workItemSourcePathForId(toWorkItemsRoot, workItem.id),
+      target,
     );
+  }
+  for (const workItem of loadWorkItems(database).filter((item) => item.repositoryRoot === repositoryRoot)) {
+    const expected = workItemSourcePathForId(toWorkItemsRoot, workItem.id);
+    if (workItem.sourcePath !== expected) {
+      throw new TypeError("WorkItem source-path migration did not settle exact target paths");
+    }
   }
   return workItems.map((workItem) => workItem.id);
 });

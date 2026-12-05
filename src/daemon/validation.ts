@@ -239,6 +239,7 @@ export const runCheckpointGate = async (
   workspace: string,
   ordinal: number,
 ): Promise<RunEvent | PendingValidationFailure | null> => {
+  if (run.role !== "BUILDER") throw new TypeError("checkpoint gates are admitted only for BUILDER Runs");
   if (task.approvalId !== approval.id || task.id !== run.executionTaskId ||
       !task.gateIds.includes(gateId)) throw new TypeError("checkpoint is not an admitted signed task gate");
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
@@ -250,6 +251,9 @@ export const runCheckpointGate = async (
   if (refusal !== null) return refusal;
   const result = await runOwnedGate(runtime, run, approval, manifest, gateId, workspace);
   if (result === null) return null;
+  const beforeEvidence = await gateRefusal(runtime, run, approval, "V1", workspace);
+  if (beforeEvidence === "RETIRED" || runtime.schedulerStopped) return null;
+  if (beforeEvidence !== null) return beforeEvidence;
   const ref = writeRunEvidence(
     runtime, run.id, `validation/checkpoint-${ordinal}-${gateId}.json`,
     new TextEncoder().encode(canonicalJson({
@@ -278,6 +282,7 @@ export const runRequiredGates = async (
   workspace: string,
   stage: "V3" | "V5" | "V7",
 ): Promise<RunEvent | readonly [PendingValidationFailure, readonly RunEventPayload[]] | null> => {
+  if (run.role !== "REVIEWER") throw new TypeError("required validation gates are admitted only for REVIEWER Runs");
   if (task.approvalId !== approval.id || task.id !== run.executionTaskId)
     throw new TypeError("required gates lack exact signed task identity");
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
@@ -291,6 +296,9 @@ export const runRequiredGates = async (
     if (refusal !== null) return [refusal, []];
     const result = await runOwnedGate(runtime, run, approval, manifest, gateId, workspace);
     if (result === null) return null;
+    const beforeEvidence = await gateRefusal(runtime, run, approval, stage, workspace);
+    if (beforeEvidence === "RETIRED" || runtime.schedulerStopped) return null;
+    if (beforeEvidence !== null) return [beforeEvidence, []];
     const ref = gateEvidence(runtime, run, stage, gateId, result, index + 1);
     evidence.push(ref);
     const after = await gateRefusal(runtime, run, approval, stage);

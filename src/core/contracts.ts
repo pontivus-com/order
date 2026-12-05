@@ -630,6 +630,12 @@ export const OrderHttpErrorSchema = z.strictObject({
       message: "stale authority and source diagnostic recovery owners are mutually exclusive",
     });
   }
+  if ((value.code === "WORK_ITEM_SOURCE_CONFLICT") !== (value.sourceDiagnostic !== null)) {
+    ctx.addIssue({
+      code: "custom",
+      message: "source diagnostics require and only belong to the source-conflict error boundary",
+    });
+  }
   if (value.sourceDiagnostic?.code === "SOURCE_SETTLEMENT_REQUIRED" &&
       (value.code !== "WORK_ITEM_SOURCE_CONFLICT" || value.staleAuthorityOwner !== null)) {
     ctx.addIssue({
@@ -951,8 +957,14 @@ export const RunSchema = z
       if (value.executionTaskId !== null || value.triggerEventId !== null || value.mode !== "INTERACTIVE") {
         ctx.addIssue({ code: "custom", message: "STAGE run must be interactive and pre-signoff" });
       }
-      if (value.stage === "EXECUTION" || value.stage === "AWAITING_ACCEPTANCE" || value.stage === "COMPLETE") {
-        ctx.addIssue({ code: "custom", message: "STAGE run cannot use aggregate execution/complete stage" });
+      if (
+        value.stage !== "R1" &&
+        value.stage !== "R2" &&
+        value.stage !== "DESIGN" &&
+        value.stage !== "PLAN" &&
+        value.stage !== "R3"
+      ) {
+        ctx.addIssue({ code: "custom", message: "STAGE run must own an individual pre-signoff lifecycle stage" });
       }
     } else {
       if (value.executionTaskId === null || value.stage !== "EXECUTION" || value.mode !== "UNATTENDED") {

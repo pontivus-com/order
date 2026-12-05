@@ -67,6 +67,7 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
 }>)=>{
   const step=selectedStep??workItem.stage;
   const material:WorkflowMaterial=selectedMaterial??{kind:"STEP_STATE"};
+  const historicalStep=step!==workItem.stage;
   const acceptanceSelected=material.kind==="ACCEPTANCE_REVIEW";
   const selectedRunId=workflowMaterialRunId(material);
   const artifactId=selectedContextArtifactId(material,selectedDocument);
@@ -302,7 +303,10 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
       key="selected-view"
       title="Selected view"
       content={
-        <div data-testid="selected-view-context" className="order-workbench-context-selected">
+        <div data-testid="selected-view-context" className="order-workbench-context-selected"
+          data-context-currentness={historicalStep?"historical":"current"}>
+          <WorkbenchStatus tone={historicalStep?"warning":"info"}
+            label={historicalStep?"Historical inspection":"Current workflow"}/>
           <WorkbenchStatus tone="info" label={workflowPresentation(step).label+" · "+workflowMaterialLabel(material)}/>
           {artifactId!==null&&selectedDocumentArtifact===null?(
             <WorkbenchNotice tone={artifactsQuery.isPending?"info":"warning"}

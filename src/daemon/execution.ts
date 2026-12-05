@@ -619,7 +619,8 @@ export const startProviderForExecutionRun = async (
   const workItem = getWorkItem(runtime, run.workItemId);
   const approvalId = task.approvalId;
   if (!runAcceptsFinalization(runtime, run.id, approvalId) || runtime.schedulerStopped ||
-      runtime.activeProviders.has(run.id))
+      runtime.activeProviders.has(run.id) || run.executionTaskId !== task.id ||
+      run.workItemId !== workItem.id || context.contextHash !== run.contextHash)
     throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("execution provider admission owner changed or already owns a session"));
   const retainedModel = resolveRetainedModelForRun(runtime, run, approvalId, {
     kind: workItemKindForSchema(workItem.schemaId),
@@ -796,6 +797,7 @@ export const executeMutatingRun = async (
       if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
       assertExecutionTransportOwner(runtime, run, approval.id, active);
       confirmTurn();
+      assertExecutionTransportOwner(runtime, run, approval.id, active);
       const checkpointRequest = builderCheckpointRequestForTurn(run.role, payloads);
       if (checkpointRequest !== null && !task.gateIds.includes(checkpointRequest.gateId)) {
         throw new TypeError(`BUILDER requested unsigned checkpoint gate: ${checkpointRequest.gateId}`);
@@ -824,6 +826,7 @@ export const executeMutatingRun = async (
         confirmTerminalTurn = confirmTurn;
         break;
       }
+      assertExecutionTransportOwner(runtime, run, approval.id, active);
       const accepted = persistExecutionProviderEvents(runtime, run, approval, payloads, confirmTurn);
       if (accepted === null) return;
       if (checkpointRequest === null) break;
@@ -1082,6 +1085,7 @@ export const executeReviewerRun = async (
   }
   const v2 = appendValidationPassed(runtime, run.id, "V2");
 
+  const context = await approvalContextForRun(runtime, approval, task, run);
   const v3 = await runRequiredGates(runtime, run, approval, task, workspace, "V3");
   if (v3 === null) return;
   if (!("event" in v3)) {
@@ -1089,7 +1093,6 @@ export const executeReviewerRun = async (
     return;
   }
 
-  const context = await approvalContextForRun(runtime, approval, task, run);
   let reviewPayloads: readonly RunEventPayload[];
   let confirmReviewTurn: () => readonly EvidenceRef[];
   let diagnosticEvidence: readonly EvidenceRef[] = [];
@@ -1147,6 +1150,7 @@ export const executeReviewerRun = async (
     }
     assertExecutionTransportOwner(runtime, run, approval.id, active);
     confirmReviewTurn();
+    assertExecutionTransportOwner(runtime, run, approval.id, active);
     const submission = context.qa?.events[0];
     const submitted = submission?.event.tag === "SUBMIT" ? submission.event.findingIds : null;
     const results = payloads.filter(value => value.tag === "REVIEW_PASSED" || value.tag === "REVIEW_FAILED");
@@ -1669,6 +1673,7 @@ export const startExactExecutionTask = async (
     throw new TypeError("current Approval material is stale");
   }
 
+  await verifyInitialSignedTaskSpecification(runtime, approval, task);
   const context = await approvalContext(runtime, approval, task, "BUILDER");
   const run = withTransaction(runtime.database, () => {
     const currentWorkItem = getWorkItem(runtime, workItem.id);

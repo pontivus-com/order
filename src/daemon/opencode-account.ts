@@ -143,11 +143,16 @@ const requireMutationAdmission = (
 };
 
 const beginMutation = (runtime: CoordinatorRuntime): void => {
+  requireRuntimeInfrastructureSound(runtime);
   requireMutationAdmission(runtime);
   runtime.openCodeAccountMutationActive = true;
 };
 
 const repeatMutationAdmission = (runtime: CoordinatorRuntime): void => {
+  requireRuntimeInfrastructureSound(runtime);
+  if (!runtime.openCodeAccountMutationActive) {
+    throw new TypeError("OpenCode account mutation ownership changed");
+  }
   if (activeRunExists(runtime)) {
     throw new TypeError("OpenCode account mutation is blocked: ACTIVE_RUN");
   }

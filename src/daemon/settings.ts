@@ -79,6 +79,7 @@ import {
   requireRuntimeProcessSettlement,
   requireRepositorySourceAvailable,
   requireRepositoryMutationAvailable,
+  withRepositoryMutation,
   type CoordinatorRuntime,
 } from "./runtime.ts";
 import {
@@ -580,6 +581,10 @@ export const saveAgentInstructionsExpected = async (
   owner.settingsMutationActive = true;
   try {
     const current = readAgentInstructionsState(runtime.stateRoot);
+    const loadedConfig = readOrderConfigState(runtime.stateRoot);
+    if (JSON.stringify(loadedConfig.config) !== JSON.stringify(runtime.config)) {
+      throw new TypeError("persisted Order configuration differs from the active runtime");
+    }
     if (current.sha256 !== input.expectedSha256) {
       throw new TypeError("Order agent instructions changed since they were loaded");
     }
@@ -607,8 +612,11 @@ export const saveAgentInstructionsExpected = async (
         throw new TypeError("OpenCode account changed during Settings validation");
       }
     }
+    const confirmedConfig = readOrderConfigState(runtime.stateRoot);
     if (owner.current !== runtime || runtime.tickActive || runtime.openCodeAccountMutationActive ||
-        runtime.openCodeAccountLogin !== null) {
+        runtime.openCodeAccountLogin !== null ||
+        confirmedConfig.sha256 !== loadedConfig.sha256 ||
+        JSON.stringify(confirmedConfig.config) !== JSON.stringify(loadedConfig.config)) {
       throw new TypeError("Order configuration changed during Settings validation");
     }
     const written = writeAgentInstructionsExpected(runtime.stateRoot, input.expectedSha256, input.configuration);
@@ -677,6 +685,19 @@ export const updateRepositoryGitIdentity = async (
       throw new TypeError("configured repository does not exist");
     const observed = await repairRepositoryLocalIdentity(command.repositoryRoot,
       command.expectedGitIdentity, command.authorName, command.authorEmail);
+    const confirmedConfig = readOrderConfigState(runtime.stateRoot);
+    if (confirmedConfig.sha256 !== current.sha256 ||
+        JSON.stringify(confirmedConfig.config) !== JSON.stringify(current.config)) {
+      try {
+        await restoreRepositoryLocalIdentity(command.repositoryRoot, command.expectedGitIdentity, observed);
+      } catch (restoreError) {
+        throw new AggregateError([
+          new TypeError("Order configuration changed during Git identity repair"),
+          restoreError,
+        ], "Git identity repair recovery is unproved");
+      }
+      throw new TypeError("Order configuration changed during Git identity repair");
+    }
     const state = await repositoryState(command.repositoryRoot);
     if (JSON.stringify(state.gitIdentity) !== JSON.stringify(observed))
       throw new TypeError("Git identity changed after repair; inspect repository Settings");
@@ -802,16 +823,6 @@ const activateConfigurationUnlocked = async (
   }
 };
 
-const activateConfiguration = async (
-  owner: CoordinatorRuntimeOwner,
-  expectedConfigSha256: OrderConfigState["sha256"],
-  proposed: OrderConfig,
-): Promise<SettingsActivationResult> => {
-  const runtime = beginSettingsMutation(owner);
-  try { return await activateConfigurationUnlocked(owner,runtime,expectedConfigSha256,proposed); }
-  finally { owner.settingsMutationActive = false; }
-};
-
 export const connectRepository = async (
   owner: CoordinatorRuntimeOwner,
   input: ConnectRepository,
@@ -891,61 +902,122 @@ export const disconnectRepository = async (
   owner: CoordinatorRuntimeOwner,
   input: DisconnectRepository,
 ): Promise<SettingsActivationResult> => {
-  const current = orderConfigState(owner);
-  if (current.sha256 !== input.expectedConfigSha256) {
-    throw new TypeError("Order configuration changed since it was loaded");
+  const runtime = beginSettingsMutation(owner);
+  try {
+    const current = readOrderConfigState(runtime.stateRoot);
+    if (current.sha256 !== input.expectedConfigSha256 ||
+        JSON.stringify(current.config) !== JSON.stringify(runtime.config)) {
+      throw new TypeError("Order configuration changed since it was loaded");
+    }
+    if (!current.config.repositoryRoots.includes(input.repositoryRoot)) {
+      throw new TypeError("configured repository does not exist");
+    }
+    return await activateConfigurationUnlocked(
+      owner,
+      runtime,
+      input.expectedConfigSha256,
+      OrderConfigSchema.parse({
+        ...current.config,
+        repositoryRoots: current.config.repositoryRoots
+          .filter((root) => root !== input.repositoryRoot),
+      }),
+    );
+  } finally {
+    owner.settingsMutationActive = false;
   }
-  if (!current.config.repositoryRoots.includes(input.repositoryRoot)) {
-    throw new TypeError("configured repository does not exist");
-  }
-  return activateConfiguration(
-    owner,
-    input.expectedConfigSha256,
-    OrderConfigSchema.parse({
-      ...current.config,
-      repositoryRoots: current.config.repositoryRoots
-        .filter((root) => root !== input.repositoryRoot),
-    }),
-  );
 };
 
 export const updateConfiguredModel = async (
   owner: CoordinatorRuntimeOwner,
   input: UpdateConfiguredModel,
 ): Promise<SettingsActivationResult> => {
-  const current = orderConfigState(owner);
-  if (current.sha256 !== input.expectedConfigSha256) {
-    throw new TypeError("Order configuration changed since it was loaded");
+  // The provider/catalog reads are part of the Settings mutation admission.
+  // Acquiring the exclusion after those awaits allowed account/configuration
+  // changes to race the model decision.
+  const runtime = beginSettingsMutation(owner);
+  try {
+    const current = readOrderConfigState(runtime.stateRoot);
+    if (current.sha256 !== input.expectedConfigSha256 ||
+        JSON.stringify(current.config) !== JSON.stringify(runtime.config)) {
+      throw new TypeError("Order configuration changed since it was loaded");
+    }
+
+    const account = await openCodeAccountState(runtime);
+    const activeAccount = usableActiveOpenCodeAccount(account.accounts);
+    if (activeAccount === undefined || activeAccount.id !== account.activeAccountId) {
+      throw new TypeError("selected OpenCode model requires a usable active account");
+    }
+    const models = await availableOpenCodeModels(owner);
+    if (!models.some((model) =>
+      model.providerID === input.model.providerID &&
+      model.id === input.model.id
+    )) {
+      throw new TypeError("selected OpenCode model is not currently available");
+    }
+
+    const proposed = OrderConfigSchema.parse({ ...current.config, model: input.model });
+    const requireStableAdmission = async (): Promise<void> => {
+      const active = owner.current;
+      const persisted = readOrderConfigState(runtime.stateRoot);
+      if (owner.current === runtime) {
+        if (persisted.sha256 !== current.sha256 ||
+            JSON.stringify(persisted.config) !== JSON.stringify(current.config)) {
+          throw new TypeError("Order configuration changed during model activation");
+        }
+      } else if (JSON.stringify(persisted.config) !== JSON.stringify(active.config)) {
+        throw new TypeError("persisted Order configuration differs from the active runtime");
+      }
+
+      const observedAccount = await openCodeAccountState(active);
+      const observedActive = usableActiveOpenCodeAccount(observedAccount.accounts);
+      if (observedActive === undefined ||
+          observedAccount.activeAccountId !== activeAccount.id ||
+          observedActive.id !== activeAccount.id) {
+        throw new TypeError("OpenCode account changed during model activation");
+      }
+      const available = await availableOpenCodeModels(owner);
+      const selected = active === runtime ? input.model : active.config.model;
+      if (selected === null || !available.some((model) =>
+        model.providerID === selected.providerID && model.id === selected.id
+      )) {
+        throw new TypeError("selected OpenCode model is no longer available");
+      }
+    };
+
+    return await activateConfigurationUnlocked(
+      owner,
+      runtime,
+      input.expectedConfigSha256,
+      proposed,
+      requireStableAdmission,
+    );
+  } finally {
+    owner.settingsMutationActive = false;
   }
-  const models = await availableOpenCodeModels(owner);
-  if (!models.some((model) =>
-    model.providerID === input.model.providerID &&
-    model.id === input.model.id
-  )) {
-    throw new TypeError("selected OpenCode model is not currently available");
-  }
-  return activateConfiguration(
-    owner,
-    input.expectedConfigSha256,
-    OrderConfigSchema.parse({ ...current.config, model: input.model }),
-  );
 };
 
 export const updateReferenceRoots = async (
   owner: CoordinatorRuntimeOwner,
   input: UpdateReferenceRoots,
 ): Promise<SettingsActivationResult> => {
-  const current = orderConfigState(owner);
-  if (current.sha256 !== input.expectedConfigSha256) {
-    throw new TypeError("Order configuration changed since it was loaded");
+  const runtime = beginSettingsMutation(owner);
+  try {
+    const current = readOrderConfigState(runtime.stateRoot);
+    if (current.sha256 !== input.expectedConfigSha256 ||
+        JSON.stringify(current.config) !== JSON.stringify(runtime.config)) {
+      throw new TypeError("Order configuration changed since it was loaded");
+    }
+    const references = proveConfiguredDirectoryRoots(input.referenceRoots);
+    assertNoOverlap(current.config.repositoryRoots, references);
+    return await activateConfigurationUnlocked(
+      owner,
+      runtime,
+      input.expectedConfigSha256,
+      OrderConfigSchema.parse({ ...current.config, referenceRoots: references }),
+    );
+  } finally {
+    owner.settingsMutationActive = false;
   }
-  const references = proveConfiguredDirectoryRoots(input.referenceRoots);
-  assertNoOverlap(current.config.repositoryRoots, references);
-  return activateConfiguration(
-    owner,
-    input.expectedConfigSha256,
-    OrderConfigSchema.parse({ ...current.config, referenceRoots: references }),
-  );
 };
 
 export const reconcileCoherentRepositorySources = async (
@@ -984,21 +1056,22 @@ export const reconcileExactRepositorySources = async (
   requireSelectedRepositorySourcePaths(runtime, repositoryRoot, expectedManifestSha256);
   if (repositoryWorkItems(runtime, repositoryRoot).some(item => runtime.operatorMutations.has(item.id)))
     throw new TypeError("repository source reconciliation conflicts with active work");
-  requireRepositoryMutationAvailable(runtime, repositoryRoot, ["."]);
-  runtime.repositorySourceEffects.add(repositoryRoot);
-  try {
-    const result = await reconcileSources(runtime, [repositoryRoot], true, repositoryRoot, expectedManifestSha256);
-    requireSelectedRepositorySourcePaths(runtime, repositoryRoot, expectedManifestSha256);
-    runtime.repositorySourceAttention.delete(repositoryRoot);
-    return result;
-  } catch (error) {
-    runtime.repositorySourceAttention.add(repositoryRoot);
-    rethrowUnprovedInfrastructureFailure(runtime, error);
-    throw error;
-  } finally {
-    runtime.repositorySourceEffects.delete(repositoryRoot);
-    if (!runtime.repositorySourceAttention.has(repositoryRoot)) requestCoalescedRefill(runtime);
-  }
+  return withRepositoryMutation(runtime, repositoryRoot, ["."], async () => {
+    runtime.repositorySourceEffects.add(repositoryRoot);
+    try {
+      const result = await reconcileSources(runtime, [repositoryRoot], true, repositoryRoot, expectedManifestSha256);
+      requireSelectedRepositorySourcePaths(runtime, repositoryRoot, expectedManifestSha256);
+      runtime.repositorySourceAttention.delete(repositoryRoot);
+      return result;
+    } catch (error) {
+      runtime.repositorySourceAttention.add(repositoryRoot);
+      rethrowUnprovedInfrastructureFailure(runtime, error);
+      throw error;
+    } finally {
+      runtime.repositorySourceEffects.delete(repositoryRoot);
+      if (!runtime.repositorySourceAttention.has(repositoryRoot)) requestCoalescedRefill(runtime);
+    }
+  });
 };
 
 const beginDocumentRootMigration = (
@@ -1038,7 +1111,6 @@ const beginDocumentRootMigration = (
     );
   }
   pauseCoordinatorScheduler(runtime);
-  runtime.repositorySourceEffects.add(repositoryRoot);
   owner.settingsMutationActive = true;
   return runtime;
 };
@@ -1072,94 +1144,116 @@ export const migrateWorkItemDocumentRoot = async (
   if (beforeRepository?.status !== "READY" || beforeRepository.workItemsRoot === null) {
     throw new TypeError("repository must be READY before its WorkItem document root can migrate");
   }
+  if (beforeRepository.manifestSha256 !== command.expectedManifestSha256) {
+    throw new TypeError("project manifest changed since it was loaded");
+  }
 
   if (owner.current !== runtime) throw new TypeError("configuration changed during document-root admission");
   const activeRuntime = beginDocumentRootMigration(owner, command.repositoryRoot);
   const schedulerWasStopped = activeRuntime.schedulerStopped;
-  let staged: StagedWorkItemsRootMigration | null = null;
-  let sourcePathsMigrated = false;
-  let committed = false;
-  let migrationFailure: unknown = null;
+  const performMigration = async (): Promise<ConnectedRepositoryState> => {
+    let staged: StagedWorkItemsRootMigration | null = null;
+    let sourcePathsMigrated = false;
+    let committed = false;
 
-  try {
-    const prepared = await prepareWorkItemsRootMigration(
-      command.repositoryRoot,
-      command.expectedManifestSha256,
-      command.targetWorkItemsRoot,
-    );
-    if (prepared.oldWorkItemsRoot !== beforeRepository.workItemsRoot) {
-      throw new TypeError("repository WorkItem root changed during migration admission");
-    }
-
-    requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, command.expectedManifestSha256);
-    staged = stageWorkItemsRootMigration(prepared);
-    activateWorkItemsRootManifest(staged);
-
-    migrateWorkItemSourcePathsForRepository(
-      activeRuntime.database,
-      command.repositoryRoot,
-      staged.oldWorkItemsRoot,
-      staged.targetWorkItemsRoot,
-    );
-    sourcePathsMigrated = true;
-
-    await verifyWorkItemsRootMigration(staged);
-    requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
-    finalizeWorkItemsRootMigration(staged);
-    const afterRepository = await repositoryState(command.repositoryRoot);
-    if (
-      afterRepository.status !== "READY" ||
-      afterRepository.workItemsRoot !== staged.targetWorkItemsRoot ||
-      afterRepository.manifestSha256 !== staged.afterManifestSha256
-    ) {
-      throw new TypeError("document-root migration did not activate one coherent repository state");
-    }
-    requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
-    committed = true;
-    // Ordinary source and draft effects belong exclusively to the committed root.
-    await reconcileSources(activeRuntime, [command.repositoryRoot], false, command.repositoryRoot, staged.afterManifestSha256);
-    requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
-    activeRuntime.repositorySourceAttention.delete(command.repositoryRoot);
-    return afterRepository;
-  } catch (error) {
-    migrationFailure = error;
-    if (committed) {
-      activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
-      throw new TypeError("WorkItem document root committed; source convergence requires recovery", { cause: error });
-    }
-    if (staged !== null) {
-      // Prove restoration of the physical tree and manifest before returning
-      // durable source ownership to it. No ordinary source writes occur here.
-      try {
-        rollbackWorkItemsRootMigration(staged, () => {
-          if (sourcePathsMigrated) {
-            migrateWorkItemSourcePathsForRepository(activeRuntime.database, command.repositoryRoot,
-              staged!.targetWorkItemsRoot, staged!.oldWorkItemsRoot);
-          }
-          requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged!.beforeManifestSha256);
-        });
-      } catch (rollbackError) {
-        activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
-        throw new AggregateError([error, rollbackError], "failed to restore repository bytes and persisted paths after document-root migration failure");
-      }
-    }
     try {
-      requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, beforeRepository.manifestSha256 ?? undefined);
-    } catch (proofError) {
-      activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
-      throw new AggregateError([error, proofError], "document-root migration compensation remains unproved");
+      const prepared = await prepareWorkItemsRootMigration(
+        command.repositoryRoot,
+        command.expectedManifestSha256,
+        command.targetWorkItemsRoot,
+      );
+      if (prepared.oldWorkItemsRoot !== beforeRepository.workItemsRoot) {
+        throw new TypeError("repository WorkItem root changed during migration admission");
+      }
+
+      requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, command.expectedManifestSha256);
+      staged = stageWorkItemsRootMigration(prepared);
+      activateWorkItemsRootManifest(staged);
+
+      migrateWorkItemSourcePathsForRepository(
+        activeRuntime.database,
+        command.repositoryRoot,
+        staged.oldWorkItemsRoot,
+        staged.targetWorkItemsRoot,
+      );
+      sourcePathsMigrated = true;
+
+      await verifyWorkItemsRootMigration(staged);
+      requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
+      finalizeWorkItemsRootMigration(staged);
+      const afterRepository = await repositoryState(command.repositoryRoot);
+      if (
+        afterRepository.status !== "READY" ||
+        afterRepository.workItemsRoot !== staged.targetWorkItemsRoot ||
+        afterRepository.manifestSha256 !== staged.afterManifestSha256
+      ) {
+        throw new TypeError("document-root migration did not activate one coherent repository state");
+      }
+      requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
+      committed = true;
+      // Ordinary source and draft effects belong exclusively to the committed root.
+      await reconcileSources(activeRuntime, [command.repositoryRoot], false, command.repositoryRoot, staged.afterManifestSha256);
+      requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
+      activeRuntime.repositorySourceAttention.delete(command.repositoryRoot);
+      return afterRepository;
+    } catch (error) {
+      if (committed) {
+        activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
+        throw new TypeError("WorkItem document root committed; source convergence requires recovery", { cause: error });
+      }
+      if (staged !== null) {
+        // Prove restoration of the physical tree and manifest before returning
+        // durable source ownership to it. No ordinary source writes occur here.
+        try {
+          rollbackWorkItemsRootMigration(staged, () => {
+            if (sourcePathsMigrated) {
+              migrateWorkItemSourcePathsForRepository(activeRuntime.database, command.repositoryRoot,
+                staged!.targetWorkItemsRoot, staged!.oldWorkItemsRoot);
+            }
+            requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged!.beforeManifestSha256);
+          });
+        } catch (rollbackError) {
+          activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
+          throw new AggregateError([error, rollbackError], "failed to restore repository bytes and persisted paths after document-root migration failure");
+        }
+      }
+      try {
+        requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, beforeRepository.manifestSha256 ?? undefined);
+      } catch (proofError) {
+        activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
+        throw new AggregateError([error, proofError], "document-root migration compensation remains unproved");
+      }
+      throw error;
+    } finally {
+      activeRuntime.repositorySourceEffects.delete(command.repositoryRoot);
     }
-    throw error;
+  };
+
+  let result: ConnectedRepositoryState;
+  let migrationCompleted = false;
+  try {
+    result = await withRepositoryMutation(
+      activeRuntime,
+      command.repositoryRoot,
+      ["."],
+      async () => {
+        activeRuntime.repositorySourceEffects.add(command.repositoryRoot);
+        return performMigration();
+      },
+    );
+    migrationCompleted = true;
   } finally {
-    activeRuntime.repositorySourceEffects.delete(command.repositoryRoot);
     owner.settingsMutationActive = false;
     try {
       await resumeAfterDocumentRootMigration(owner, activeRuntime, schedulerWasStopped);
     } catch (rearmError) {
-      if (migrationFailure !== null) console.error("Document-root migration scheduler rearm failed", rearmError);
-      else throw rearmError;
+      // A failed migration remains represented by its source-attention state;
+      // preserve the original failure while logging the independent rearm issue.
+      if (migrationCompleted) throw rearmError;
+      console.error("Document-root migration scheduler rearm failed", rearmError);
     }
   }
+  return result;
 };
 
 export const resumeSchedulerForReadiness = async (

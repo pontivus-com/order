@@ -39,6 +39,7 @@ import {
   stageProviderBatchRejectionCode,
   stageRunInteraction,
   transitionWorkItem,
+  durableDecisionCompletionIsAdmitted,
   validateStageProviderTurn,
 } from "../core/lifecycle.ts";
 import {
@@ -102,6 +103,7 @@ import {
   rethrowUnprovedInfrastructureFailure,
   requireRepositoryMutationAvailable,
   withRepositoryMutation,
+  overlappingDurableAdoption,
   withWorkItemOperatorMutation,
   withWorkItemOperatorMutationSync,
 } from "./runtime.ts";
@@ -491,6 +493,7 @@ const persistStageCompletionBatch = async (
   completionPayload: Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }>,
   offeredArtifacts: readonly ArtifactRef[],
   confirmTurn: () => readonly EvidenceRef[],
+  historicalDecisionEvidence: readonly RunEvent[] = [],
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
   const completion = completionPayload.completion;
   if (!isPreSignoffStage(run.stage) || completion.stage !== run.stage) {
@@ -686,6 +689,15 @@ const persistStageCompletionBatch = async (
         .map(ref => [ref.relativePath + "\0" + ref.sha256, ref] as const),
     ).values()];
     const persisted = persistProviderEvents(runtime, currentRun, payloads);
+    if (!durableDecisionCompletionIsAdmitted(
+      currentRun,
+      listRunEvents(runtime, currentRun.id),
+      historicalDecisionEvidence,
+    )) {
+      throw new TypeError(
+        "STAGE completion lacks rationale for the exact selected decision input",
+      );
+    }
 
     if (settlementReturnTo !== null) {
       const transition = transitionWorkItem(currentWorkItem, {
@@ -864,6 +876,7 @@ const persistAndReactStageBatch = async (
       completion,
       offeredArtifacts,
       confirmTurn,
+      historicalDecisionEvidence,
     );
   }
 
@@ -1292,6 +1305,21 @@ const assertExpectedAdoptedArtifact = (
   if (adoptedArtifactRefId !== context.expectedAdoptedArtifactRefId) {
     throw new TypeError("stage Continue adopted artifact predecessor is stale");
   }
+  if (adoptedArtifactRefId === null || adopted === undefined) return;
+  if (adopted.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED") {
+    throw new TypeError("stage Continue adopted artifact disposition is malformed");
+  }
+  const artifact = getArtifact(context.runtime, adoptedArtifactRefId);
+  if (artifact.workItemId !== context.workItemId || artifact.role !== context.targetStage ||
+      artifact.authorityLayer !== null) {
+    throw new TypeError("stage Continue adopted artifact has foreign or partial identity");
+  }
+  const proposal = events.find((event) => event.id === adopted.event.proposalEventId);
+  if (proposal === undefined || proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+      proposal.runId !== adopted.runId || proposal.event.role !== context.targetStage ||
+      proposal.event.authorityLayer !== null || proposal.event.targetPath !== artifact.repositoryPath) {
+    throw new TypeError("stage Continue adopted artifact does not bind its exact proposal");
+  }
 };
 
 const assertPredecessor = (
@@ -1442,6 +1470,9 @@ const startStageRunUnlocked = async (
     : storedWorkItem;
   if (!isPreSignoffStage(targetStage) || workItem.status !== "ACTIVE") {
     throw new TypeError("WorkItem cannot start a lifecycle Run in its current state");
+  }
+  if (overlappingDurableAdoption(runtime, workItem.repositoryRoot, ["."], null)) {
+    throw new TypeError("repository has an unresolved artifact adoption intent");
   }
   const predecessorId = "continueFromRunId" in start
     ? start.continueFromRunId
@@ -1685,6 +1716,9 @@ const verifyStageProposalApplicability = async (
   proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
 ): Promise<void> => {
   if (lifecycleProposalRole(proposal.role)) {
+    if (proposal.authorityLayer !== null) {
+      throw new TypeError("lifecycle artifact proposal must not carry an authority layer");
+    }
     if (proposal.role !== artifactRoleForStage(stage)) {
       throw new TypeError("lifecycle proposal role must equal owning Run stage");
     }
@@ -1735,6 +1769,9 @@ const requireCurrentProposalDecision = (
   run: Run,
 ): ReturnType<typeof deriveProposalDecision> => {
   const currentRun = getRun(runtime, run.id);
+  if (proposal.runId !== currentRun.id || proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposal does not belong to the current STAGE Run");
+  }
   const workItem = getWorkItem(runtime, currentRun.workItemId);
   if (
     workItem.stage !== currentRun.stage ||
@@ -1756,9 +1793,11 @@ const requireCurrentProposalDecision = (
   if (
     proposal.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
     lifecycleProposalRole(proposal.event.role) &&
-    proposal.event.role !== currentRun.stage
+    (proposal.runId !== currentRun.id ||
+      proposal.event.role !== currentRun.stage ||
+      proposal.event.authorityLayer !== null)
   ) {
-    throw new TypeError("lifecycle proposal role must equal owning Run stage");
+    throw new TypeError("lifecycle proposal identity must match the owning Run stage");
   }
   return decision;
 };
@@ -1844,6 +1883,9 @@ const adoptArtifactProposalUnlocked = async (
     }
   }
   if (lifecycleProposalRole(proposal.event.role)) {
+    if (proposal.event.authorityLayer !== null) {
+      throw new TypeError("lifecycle artifact proposal must not carry an authority layer");
+    }
     const expectedPath = workItemDocumentPath(
       project.workItems.root,
       workItem.id,

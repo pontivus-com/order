@@ -297,6 +297,13 @@ export const entitledExecutionContinuation = (input: Readonly<{
     (latestRun.status !== "FAILED" && latestRun.status !== "COMPLETED")
   ) return null;
 
+  const taskRuns = input.runHistory.filter(
+    (run) => run.executionTaskId === task.id && isPostSignoffRole(run.role),
+  );
+  const latestAttempt = Math.max(...taskRuns.map((run) => run.attempt), 0);
+  const latestTaskRuns = taskRuns.filter((run) => run.attempt === latestAttempt);
+  if (latestTaskRuns.length !== 1 || latestTaskRuns[0]?.id !== latestRun.id) return null;
+
   const events = input.runEvents.filter((event) => event.runId === latestRun.id);
   const eventIds = new Set<RunEventId>();
   let priorSequence = 0;
@@ -374,6 +381,12 @@ export const executionRecoveryBudgetIsExhausted = (
 ): boolean => {
   if (latestRun.executionTaskId === null || !isPostSignoffRole(latestRun.role) ||
       (latestRun.status !== "FAILED" && latestRun.status !== "BLOCKED")) return false;
+  const taskRuns = history.filter(
+    (run) => run.executionTaskId === latestRun.executionTaskId && isPostSignoffRole(run.role),
+  );
+  const latestAttempt = Math.max(...taskRuns.map((run) => run.attempt), 0);
+  const latestTaskRuns = taskRuns.filter((run) => run.attempt === latestAttempt);
+  if (latestTaskRuns.length !== 1 || latestTaskRuns[0]?.id !== latestRun.id) return false;
   if (latestRun.terminalClassification === "PROVIDER_FAILURE" ||
       latestRun.terminalClassification === "COORDINATOR_INTERRUPTED")
     return decideOperationalRecovery(history,{
