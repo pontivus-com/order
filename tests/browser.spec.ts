@@ -1542,7 +1542,7 @@ const workItemForTitle = async (page: Page, title: string) => {
   return workItem!;
 };
 
-test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expiry-aware", async ({
+test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expiry-aware", { annotation: { type: "fixture-seed", description: "empty:expire-connect-token" } }, async ({
   page,
   request,
   browserFixture,
@@ -1598,7 +1598,7 @@ test("browser bootstrap is local, one-time, exact-cookie, origin-bound, and expi
   expect(expired.status()).toBe(401);
 });
 
-test("appearance uses a direct compact mode switcher, follows system mode, and persists explicit overrides", async ({
+test("appearance uses a direct compact mode switcher, follows system mode, and persists explicit overrides", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
   page,
   request,
   browserFixture,
@@ -2495,7 +2495,7 @@ test("System, Light and Dark preserve representative Workbench semantic roles", 
   }
 });
 
-test("Settings uses stable native-history destinations and daemon-owned readiness", async ({
+test("Settings uses stable native-history destinations and daemon-owned readiness", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
   page,
   request,
   browserFixture,
@@ -2992,7 +2992,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   await expect(page.getByTestId("settings-workspace")).toBeVisible();
 });
 
-test("global OpenCode account utility switches, renames, signs in, blocks during active Runs, and remains responsive", async ({
+test("global OpenCode account utility switches, renames, signs in, blocks during active Runs, and remains responsive", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
   page,
   request,
   browserFixture,
@@ -3287,7 +3287,7 @@ test("global OpenCode account utility switches, renames, signs in, blocks during
   await expect(page.getByTestId("settings-workspace")).toBeVisible();
 });
 
-test("P6 installation readiness exposes every blocker owner and OpenCode login terminal states stay bounded", async ({
+test("P6 installation readiness exposes every blocker owner and OpenCode login terminal states stay bounded", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
   page,
   request,
   browserFixture,
@@ -3529,7 +3529,7 @@ test("CodeMirror editor preserves exact source, formats Markdown, previews one b
   ).toBeVisible();
 });
 
-test("browser surfaces the canonical typed API failure message", async ({
+test("browser surfaces the canonical typed API failure message", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
   page,
   request,
   browserFixture,
@@ -9718,7 +9718,7 @@ test("queue filtering composes archive dataset, project and search exactly once"
   await expect(rowFor(page, "Matrix archived other")).toHaveCount(0);
 });
 
-test("repository-native WorkItem management keeps project, Git, title, and archive state explicit", async ({
+test("repository-native WorkItem management keeps project, Git, title, and archive state explicit", { annotation: { type: "fixture-seed", description: "empty" } }, async ({
   page,
   request,
   browserFixture,

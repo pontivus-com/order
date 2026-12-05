@@ -97,7 +97,7 @@ import {
   updateWorkItemLifecycle,
   withTransaction,
 } from "../src/shell/sqlite.ts";
-import { isDeclaredBrowserCase } from "./browser-fixture.ts";
+import { emptyBrowserFixtureSelection, isDeclaredBrowserCase } from "./browser-fixture.ts";
 
 const selectedCase = process.env.PONTIVUS_ORDER_E2E_CASE;
 if (selectedCase === undefined || !isDeclaredBrowserCase(selectedCase)) {
@@ -108,6 +108,8 @@ if (selectedCase === undefined || !isDeclaredBrowserCase(selectedCase)) {
           selectedCase,
   );
 }
+
+const emptySelection = emptyBrowserFixtureSelection(selectedCase);
 
 const requiredEnvironment = (name: string): string => {
   const value = process.env[name];
@@ -653,73 +655,75 @@ writeFileSync(
   join(repositoryRoot, "docs", "authority-p6.md"),
   "# Browser fixture canonical contracts authority\n",
 );
-writeFileSync(join(repositoryRoot, "docs", "r1.md"), researchText);
-writeFileSync(join(repositoryRoot, "docs", "change-r1.md"), changeResearchText);
-writeFileSync(join(repositoryRoot, "docs", "defect-r1.md"), defectResearchText);
-writeFileSync(
-  join(repositoryRoot, "docs", "investigation-r1.md"),
-  investigationResearchText,
-);
-writeFileSync(join(repositoryRoot, "docs", "audit-r1.md"), auditResearchText);
-writeFileSync(join(repositoryRoot, "docs", "r2.md"), requirementsText);
-writeFileSync(
-  join(repositoryRoot, "docs", "change-r2.md"),
-  changeRequirementsContractText,
-);
-writeFileSync(
-  join(repositoryRoot, "docs", "defect-r2.md"),
-  defectRequirementsContractText,
-);
-writeFileSync(
-  join(repositoryRoot, "docs", "change-design.md"),
-  changeDesignContractText,
-);
-writeFileSync(
-  join(repositoryRoot, "docs", "defect-design.md"),
-  defectDesignContractText,
-);
-writeFileSync(
-  join(repositoryRoot, "docs", "change-plan.md"),
-  changePlanContractText,
-);
-writeFileSync(
-  join(repositoryRoot, "docs", "defect-plan.md"),
-  defectPlanContractText,
-);
-writeFileSync(join(repositoryRoot, "docs", "design.md"), designText);
-writeFileSync(join(repositoryRoot, "docs", "plan.md"), planText);
-const nativeAcceptancePlanText = planText.replace(
-  '"acceptanceRefs":[]',
-  '"acceptanceRefs":["GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"]',
-);
-writeFileSync(
-  join(repositoryRoot, "docs", "native-acceptance-plan.md"),
-  nativeAcceptancePlanText,
-);
-writeFileSync(
-  join(repositoryRoot, "docs", "native-acceptance-stale-plan.md"),
-  nativeAcceptancePlanText,
-);
-const nativeMixedPlanText = nativeAcceptancePlanText.replace(
-  '"concernIds":[]}]}',
-  '"concernIds":[]},{"id":"T2","objective":"Verify existing behavior needs no change","dependsOn":[],"scope":["src/b.ts"],"exclusions":[],"acceptanceRefs":[],"changeSurface":["src/b.ts"],"gateIds":[],"authorityRefs":[],"concernIds":[]}]}',
-);
-writeFileSync(
-  join(repositoryRoot, "docs", "native-acceptance-mixed-plan.md"),
-  nativeMixedPlanText,
-);
-writeFileSync(
-  join(repositoryRoot, "docs", "historical-selection-plan.md"),
-  historicalSelectionPlanText,
-);
-writeFileSync(join(repositoryRoot, "docs", "stale-approval-plan.md"), planText);
-writeFileSync(join(repositoryRoot, "docs", "long-wide-plan.md"), planText);
-writeFileSync(join(repositoryRoot, "docs", "long-narrow-plan.md"), planText);
-writeFileSync(join(repositoryRoot, "docs", "r3.md"), r3Text);
-writeFileSync(
-  join(repositoryRoot, "docs", "invalid-lifecycle.md"),
-  "invalid lifecycle\r\nbytes\r\n",
-);
+if (emptySelection === undefined) {
+  writeFileSync(join(repositoryRoot, "docs", "r1.md"), researchText);
+  writeFileSync(join(repositoryRoot, "docs", "change-r1.md"), changeResearchText);
+  writeFileSync(join(repositoryRoot, "docs", "defect-r1.md"), defectResearchText);
+  writeFileSync(
+    join(repositoryRoot, "docs", "investigation-r1.md"),
+    investigationResearchText,
+  );
+  writeFileSync(join(repositoryRoot, "docs", "audit-r1.md"), auditResearchText);
+  writeFileSync(join(repositoryRoot, "docs", "r2.md"), requirementsText);
+  writeFileSync(
+    join(repositoryRoot, "docs", "change-r2.md"),
+    changeRequirementsContractText,
+  );
+  writeFileSync(
+    join(repositoryRoot, "docs", "defect-r2.md"),
+    defectRequirementsContractText,
+  );
+  writeFileSync(
+    join(repositoryRoot, "docs", "change-design.md"),
+    changeDesignContractText,
+  );
+  writeFileSync(
+    join(repositoryRoot, "docs", "defect-design.md"),
+    defectDesignContractText,
+  );
+  writeFileSync(
+    join(repositoryRoot, "docs", "change-plan.md"),
+    changePlanContractText,
+  );
+  writeFileSync(
+    join(repositoryRoot, "docs", "defect-plan.md"),
+    defectPlanContractText,
+  );
+  writeFileSync(join(repositoryRoot, "docs", "design.md"), designText);
+  writeFileSync(join(repositoryRoot, "docs", "plan.md"), planText);
+  const nativeAcceptancePlanText = planText.replace(
+    '"acceptanceRefs":[]',
+    '"acceptanceRefs":["GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"]',
+  );
+  writeFileSync(
+    join(repositoryRoot, "docs", "native-acceptance-plan.md"),
+    nativeAcceptancePlanText,
+  );
+  writeFileSync(
+    join(repositoryRoot, "docs", "native-acceptance-stale-plan.md"),
+    nativeAcceptancePlanText,
+  );
+  const nativeMixedPlanText = nativeAcceptancePlanText.replace(
+    '"concernIds":[]}]}',
+    '"concernIds":[]},{"id":"T2","objective":"Verify existing behavior needs no change","dependsOn":[],"scope":["src/b.ts"],"exclusions":[],"acceptanceRefs":[],"changeSurface":["src/b.ts"],"gateIds":[],"authorityRefs":[],"concernIds":[]}]}',
+  );
+  writeFileSync(
+    join(repositoryRoot, "docs", "native-acceptance-mixed-plan.md"),
+    nativeMixedPlanText,
+  );
+  writeFileSync(
+    join(repositoryRoot, "docs", "historical-selection-plan.md"),
+    historicalSelectionPlanText,
+  );
+  writeFileSync(join(repositoryRoot, "docs", "stale-approval-plan.md"), planText);
+  writeFileSync(join(repositoryRoot, "docs", "long-wide-plan.md"), planText);
+  writeFileSync(join(repositoryRoot, "docs", "long-narrow-plan.md"), planText);
+  writeFileSync(join(repositoryRoot, "docs", "r3.md"), r3Text);
+  writeFileSync(
+    join(repositoryRoot, "docs", "invalid-lifecycle.md"),
+    "invalid lifecycle\r\nbytes\r\n",
+  );
+}
 writeFileSync(join(repositoryRoot, "src", "a.ts"), "export const a = 1;\n");
 
 const git = (...args: readonly string[]): string => {
@@ -768,6 +772,50 @@ if (process.env.PONTIVUS_ORDER_SKIP_BUILD !== "1") {
 
 const database = openOrderDatabase(stateRoot);
 openedDatabase = database;
+const expireConnectToken = (
+  daemon: Awaited<ReturnType<typeof startOrderDaemon>>,
+  token: unknown,
+): Response => {
+  if (typeof token !== "string" || !daemon.http.sessions.connectTokens.has(token))
+    return new Response("exact connect token required", { status: 409 });
+  daemon.http.sessions.connectTokens.set(token, Date.now() - 1);
+  return Response.json({ ok: true });
+};
+
+// Use the same daemon startup and custody lifecycle for selected minimal cases.
+const startSelectedFixture = async (expireControl = false): Promise<never> => {
+  await closeOrderDatabase(stateRoot, database);
+  openedDatabase = undefined;
+  daemonStartAttempted = true;
+  const daemon = await startOrderDaemon({
+    ...process.env,
+    PONTIVUS_ORDER_STATE_ROOT: stateRoot,
+    PONTIVUS_ORDER_BIND: browserBind,
+  });
+  runningDaemon = daemon;
+  if (expireControl) {
+    fixtureControl = Bun.serve({
+      hostname: "127.0.0.1",
+      port: fixturePort,
+      async fetch(request) {
+        if (request.method !== "POST")
+          return new Response("fixture mutation requires POST", { status: 405 });
+        if (new URL(request.url).pathname !== "/expire-connect-token")
+          return new Response("fixture mutation not found", { status: 404 });
+        const raw = await request.json();
+        if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+          return new Response("fixture mutation body must be an object", { status: 400 });
+        return expireConnectToken(daemon, (raw as Record<string, unknown>).token);
+      },
+    });
+  }
+  console.log(JSON.stringify({ status: "ready", repositoryRoot, case: selectedCase }));
+  return new Promise<never>(() => undefined);
+};
+
+if (emptySelection !== undefined)
+  await startSelectedFixture(emptySelection === "empty:expire-connect-token");
+
 const seedRuntime = createCoordinatorRuntime(
   database,
   stateRoot,
@@ -856,31 +904,6 @@ const workItem = (
     createdAt: stamp,
   });
 };
-
-// Selected cases that require no fixture mutation endpoint use the same
-// daemon startup and custody lifecycle without seeding unrelated scenarios.
-const startSelectedFixture = async (): Promise<never> => {
-  await closeOrderDatabase(stateRoot, database);
-  openedDatabase = undefined;
-  daemonStartAttempted = true;
-  runningDaemon = await startOrderDaemon({
-    ...process.env,
-    PONTIVUS_ORDER_STATE_ROOT: stateRoot,
-    PONTIVUS_ORDER_BIND: browserBind,
-  });
-  console.log(
-    JSON.stringify({
-      status: "ready",
-      repositoryRoot,
-      case: selectedCase,
-    }),
-  );
-  return new Promise<never>(() => undefined);
-};
-
-if (selectedCase === "Settings uses stable native-history destinations and daemon-owned readiness") {
-  await startSelectedFixture();
-}
 
 if (selectedCase === "U2-P10 provider failure detail") {
   const item = workItem("Research provider quota failure", "R1", "ACTIVE", null);
@@ -3519,17 +3542,7 @@ fixtureControl = Bun.serve({
     }
 
     if (url.pathname === "/expire-connect-token") {
-      // Deterministically move an already-minted connect token past its
-      // server-side expiry boundary inside the daemon's own process.
-      const token = body.token;
-      if (
-        typeof token !== "string" ||
-        !daemon.http.sessions.connectTokens.has(token)
-      ) {
-        return new Response("exact connect token required", { status: 409 });
-      }
-      daemon.http.sessions.connectTokens.set(token, Date.now() - 1);
-      return Response.json({ ok: true });
+      return expireConnectToken(daemon, body.token);
     }
 
     if (url.pathname === "/acceptance-proof-fault") {

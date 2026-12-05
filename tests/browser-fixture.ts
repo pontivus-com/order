@@ -7,7 +7,8 @@ import { z } from "zod";
 
 import { test as base } from "@playwright/test";
 
-const declaredCases = [...readFileSync(join(process.cwd(), "tests/browser.spec.ts"), "utf8").matchAll(
+const browserDeclarations = readFileSync(join(process.cwd(), "tests/browser.spec.ts"), "utf8");
+const declaredCases = [...browserDeclarations.matchAll(
   /^(?:test|\(renderedAcceptanceDir[^;]*? \? test\.skip : test\))\(\s*"([^"]+)"/gm,
 )].map((match) => match[1]!);
 const declaredCaseIdentities = new Set(declaredCases);
@@ -17,6 +18,18 @@ if (declaredCaseIdentities.size !== declaredCases.length) {
 
 export const isDeclaredBrowserCase = (selectedCase: string): boolean =>
   selectedCase.length > 0 && declaredCaseIdentities.has(selectedCase);
+
+// Empty cases declare their seed/control selection at the owning test.
+// The child independently reads the same exact declaration before seeding.
+const emptySelections = new Map<string, "empty" | "empty:expire-connect-token">();
+for (const match of browserDeclarations.matchAll(/^test\("([^"]+)", \{ annotation: \{ type: "fixture-seed", description: "(empty|empty:expire-connect-token)" \} \},/gm)) {
+  const title = match[1]!;
+  const selection = z.enum(["empty", "empty:expire-connect-token"]).parse(match[2]);
+  if (!isDeclaredBrowserCase(title) || emptySelections.has(title))
+    throw new TypeError("Invalid empty browser fixture declaration: " + title);
+  emptySelections.set(title, selection);
+}
+export const emptyBrowserFixtureSelection = (title: string) => emptySelections.get(title);
 
 export type BrowserFixture = Readonly<{
   baseURL: string;
@@ -186,6 +199,12 @@ export const test = base.extend<{ browserFixture: BrowserFixture }>({
                 selectedCase,
         );
       }
+      const declaredSelection = emptyBrowserFixtureSelection(selectedCase);
+      const annotations = testInfo.annotations.filter(annotation => annotation.type === "fixture-seed");
+      if (declaredSelection !== undefined
+        ? annotations.length !== 1 || annotations[0]?.description !== declaredSelection
+        : annotations.length !== 0)
+        throw new TypeError("Browser fixture annotation disagrees with exact declaration: " + selectedCase);
       const options = invocationOptions();
       const addresses = await reservePorts(options);
       mkdirSync(options.namespace, { recursive: true, mode: 0o700 });

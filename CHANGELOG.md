@@ -18,7 +18,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 - Route Settings WorkItem cache invalidation through the canonical query-key owner. Release impact: patch; target: `release/v0.6.0`.
 
-- Preserve Markdown editor draft and settlement-required state across lifecycle ArtifactRef refreshes, synchronize the existing navigation guard with the rendered dirty state, and isolate the directly affected browser fixture with fresh case-owned state and addresses, selected Settings setup, declaration-time capture exclusion, page/request origin and token readback, and fail-closed child-group cleanup under T07. Release impact: patch; target: `release/v0.6.0`.
+- Preserve Markdown editor draft and settlement-required state across lifecycle ArtifactRef refreshes, synchronize the existing navigation guard with the rendered dirty state, and isolate the directly affected browser fixture with fresh case-owned state and addresses, explicit empty seed declarations for seven cases (only the bootstrap case exposes token expiry), declaration-time capture exclusion, page/request origin and token readback, and fail-closed child-group cleanup under T07. Release impact: patch; target: `release/v0.6.0`.
 - Release state-root custody before direct setup reconfiguration in the installed certification producer. Release impact: patch; target: `release/v0.6.0`.
 - Use the explicit terminal Run predecessor contract for certification retries after provider failure or restart. Release impact: patch; target: `release/v0.6.0`.
 
