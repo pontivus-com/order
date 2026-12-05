@@ -2497,6 +2497,18 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   request,
   browserFixture,
 }) => {
+  // Save requires settlement of actual account/catalog controls. Observe the
+  // browser's real requests, not sleeps, mocked responses or disabled guards.
+  const pendingProviderReads = new Set<import("@playwright/test").Request>();
+  page.on("request", (req) => {
+    if (req.method() === "GET" && ["/api/opencode/accounts", "/api/settings/models", "/api/settings/readiness"].includes(new URL(req.url()).pathname))
+      pendingProviderReads.add(req);
+  });
+  page.on("requestfinished", (req) => { pendingProviderReads.delete(req); });
+  page.on("requestfailed", (req) => { pendingProviderReads.delete(req); });
+  const awaitProviderReadSettlement = async (): Promise<void> => {
+    await expect.poll(() => pendingProviderReads.size, { message: "actual provider observation settlement" }).toBe(0);
+  };
   await authenticate(browserFixture, page, request);
 
   await page.getByRole("link", { name: "Settings", exact: true }).click();
@@ -2621,6 +2633,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
     skillSource + "\nBrowser Settings skill readback\n",
   );
   await expect(skillDetail.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  await awaitProviderReadSettlement();
   await skillDetail.getByRole("button", { name: "Save", exact: true }).click();
   await expect(skills.getByText("Skill saved", { exact: true })).toBeVisible();
   await expect
@@ -2908,6 +2921,7 @@ test("Settings uses stable native-history destinations and daemon-owned readines
   );
   await expect(workflowDetail.getByText("Effect of saving", { exact: true })).toBeVisible();
   await expect(workflowDetail.getByText(/prompt Markdown together with all staged conditional reference and model-selection changes/)).toBeVisible();
+  await awaitProviderReadSettlement();
   await workflowDetail.getByRole("button", { name: "Save", exact: true }).click();
   await expect(workflows.getByText("Workflow saved", { exact: true })).toBeVisible();
   await expect

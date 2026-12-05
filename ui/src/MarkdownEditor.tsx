@@ -17,7 +17,7 @@ import {
   MarkdownSourceEditor,
   type MarkdownSourceEditorHandle,
 } from "./MarkdownSourceEditor.tsx";
-import { sourceSettlementDiagnostic } from "./http.ts";
+import { isCurrentStateConflict, sourceSettlementDiagnostic } from "./http.ts";
 import type { MarkdownFormatCommand } from "./markdown-source-formatting.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import {
@@ -218,6 +218,7 @@ export const MarkdownEditor = ({
       });
     } catch (error) {
       if (sourceSettlementDiagnostic(error) !== null) setSettlementRequired(true);
+      else if (isCurrentStateConflict(error)) setSubmittedMutation(null);
       setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);

@@ -651,7 +651,7 @@ The review assessed contradictory authority and missing verification evidence.
 The exact conformed artifact identifies the reviewed package.
 `;
 const manifestText = `version = 1
-projectId = "order-e2e"
+projectId = "${simulatedSettings ? "order" : "order-e2e"}"
 
 [authority]
 p1 = []
@@ -681,7 +681,10 @@ GW-DOC-CANONICAL-CONTRACTS-V2 = "docs/authority-p6.md"
 authority = []
 paths = ["src/**"]
 gates = []
-`;
+` + (simulatedSettings
+  ? ["daemon", "shell", "ui", "foundation", "verification"].map(concern =>
+      "\n[concerns." + concern + "]\nauthority = []\npaths = [\"src/**\"]\ngates = []\n").join("")
+  : "");
 
 writeFileSync(join(repositoryRoot, "pontivus-order.toml"), manifestText);
 writeFileSync(

@@ -88,6 +88,7 @@ export const SkillsSettings = ({
   const [requestedId, setRequestedId] = useState<string | null>(null);
   const [editorDirty, setEditorDirty] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [editorVersion, setEditorVersion] = useState(0);
   const [loadedSha256, setLoadedSha256] = useState<Sha256 | null>(null);
@@ -102,13 +103,13 @@ export const SkillsSettings = ({
   }, [editorDirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {
-    if (state === null) return;
+    if (state === null || saving) return;
     if (!editorDirty && !conflict) {
       setLoadedSha256(state.sha256);
     } else if (editorDirty && loadedSha256 !== null && state.sha256 !== loadedSha256) {
       setConflict(true);
     }
-  }, [conflict, editorDirty, loadedSha256, state?.sha256]);
+  }, [conflict, editorDirty, loadedSha256, saving, state?.sha256]);
 
   const handleDirtyChange = (dirty: boolean, editorLoadedSha256?: Sha256): void => {
     setEditorDirty(dirty);
@@ -158,6 +159,7 @@ export const SkillsSettings = ({
         currentSha256: await conflictSha256(expectedSha256),
       };
     }
+    setSaving(true);
     try {
       const updated = await api.putAgentInstructions({
         configuration: {
@@ -167,20 +169,27 @@ export const SkillsSettings = ({
         },
         expectedSha256,
       });
+      setLoadedSha256(updated.sha256);
       queryClient.setQueryData(workbenchQueryKeys.settingsAgentInstructions, updated);
       await invalidateInstructions(queryClient);
       setSaved(true);
       return { tag: "UPDATED", sha256: updated.sha256 };
     } catch (error) {
       if (api.isCurrentStateConflict(error)) {
+        // A busy admission guard is not evidence of changed canonical bytes.
+        // Require actual readback before classifying this as a stale draft.
+        const observed = await api.getAgentInstructionsState().catch(() => null);
+        if (observed !== null && observed.sha256 === expectedSha256) throw error;
         setConflict(true);
         void stateQuery.refetch();
         return {
           tag: "STALE",
-          currentSha256: await conflictSha256(expectedSha256),
+          currentSha256: observed?.sha256 ?? expectedSha256,
         };
       }
       throw error;
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -584,11 +593,15 @@ export const WorkflowsSettings = ({
       return { tag: "UPDATED", sha256: updated.sha256 };
     } catch (error) {
       if (api.isCurrentStateConflict(error)) {
+        // A busy admission guard is not evidence of changed canonical bytes.
+        // Require actual readback before classifying this as a stale draft.
+        const observed = await api.getAgentInstructionsState().catch(() => null);
+        if (observed !== null && observed.sha256 === expectedSha256) throw error;
         setConflict(true);
         void stateQuery.refetch();
         return {
           tag: "STALE",
-          currentSha256: await conflictSha256(expectedSha256),
+          currentSha256: observed?.sha256 ?? expectedSha256,
         };
       }
       setSaveError(errorText(error));
