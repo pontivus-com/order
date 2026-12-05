@@ -35,6 +35,7 @@ import {
   workflowMaterialIdentity,
   workflowMaterialLabel,
   lifecycleArtifactLabel,
+  runEventPresentation,
   workflowPresentation,
   workflowSteps,
   type ActivityDraft,
@@ -1004,6 +1005,14 @@ export const WorkItemWorkspace = ({
     await refreshWorkbenchMutation();
   };
 
+  const followCurrentMaterial = (): void => {
+    returnFocusCleanup.current?.();
+    setSelectedStep(workItem.stage);
+    setExplicitMaterial(null);
+    setReturnSelection(null);
+    setReturnFocusName(null);
+  };
+
   const reportMutationError = (error: unknown): void => {
     const diagnostic = api.sourceSettlementDiagnostic(error);
     if (diagnostic !== null && diagnostic.projectId === workItem.projectId && diagnostic.workItemId === workItem.id && diagnostic.path === workItem.sourcePath) {
@@ -1092,10 +1101,10 @@ export const WorkItemWorkspace = ({
     },
     onSuccess: async (run) => {
       setIndependentPredecessor(null);
-      commitSelection({
-        step: run.stage,
-        material: { kind: "STAGE_RUN", runId: run.id },
-      });
+      // Start is a current-following transition. Do not pin the returned Run
+      // as deliberate inspection or it will hide a later current proposal or
+      // required action.
+      followCurrentMaterial();
       queryClient.setQueryData<readonly Run[]>(
         workbenchQueryKeys.runs(workItem.id),
         (current) => [...(current ?? []).filter((item) => item.id !== run.id), run],
@@ -1310,15 +1319,14 @@ export const WorkItemWorkspace = ({
   const returnFromTransient = (): void => {
     const origin = returnSelection;
     const focusName = returnFocusName;
+    const returnToCurrentProposal = origin !== null && material.kind === "PROPOSAL" &&
+      origin.step === workItem.stage && origin.material.kind === "STAGE_RUN" &&
+      origin.material.runId === currentStageRun?.id;
     setReturnSelection(null);
     setReturnFocusName(null);
-    if (origin) {
-      commitSelection(origin);
-    } else if (material.kind === "PROPOSAL") {
-      commitSelection({
-        step: selectedStep,
-        material: { kind: "STAGE_RUN", runId: material.runId },
-      });
+    if (origin && !returnToCurrentProposal) commitSelection(origin);
+    else if (material.kind === "PROPOSAL") {
+      followCurrentMaterial();
     } else {
       setExplicitMaterial(null);
     }
@@ -1342,6 +1350,10 @@ export const WorkItemWorkspace = ({
     (sourceAuthorityRequiresReconciliation || packageStaleOwner !== null || authorityRecoveryReady) &&
     (!runs.some(runIsActive) || (stageAuthorityRequired && !sourceAuthorityRequiresReconciliation &&
       (currentStageInteraction?.tag === "OPEN" || currentStageInteraction?.tag === "REQUIRED_INPUT")));
+  const currentProviderFailure = currentStageEvents.findLast(event =>
+    event.event.tag === "PROVIDER_FAILED" || event.event.tag === "PRODUCTIVE_INVOCATION_FAILED");
+  const currentProviderFailurePresentation = currentProviderFailure === undefined
+    ? null : runEventPresentation(currentProviderFailure);
   const summaryBlocker = sourceSettlement !== null
     ? { status: "error" as const, title: "Source settlement requires reconciliation", description: sourceSettlement.detail }
     : sourceDiagnostics[0]
@@ -1394,15 +1406,16 @@ export const WorkItemWorkspace = ({
             ? {
                 status: "error" as const,
                 title: workflow.label + " is blocked",
-                description: currentStageEvents.findLast(event => event.event.tag === "STAGE_BLOCKED")?.event.tag === "STAGE_BLOCKED"
-                  ? currentStageEvents.flatMap(event => event.event.tag === "STAGE_BLOCKED" ? [event.event.reason] : []).at(-1) ?? "Resolve the current canonical blocker before continuing."
-                  : "Resolve the current canonical blocker before continuing.",
+                description: currentProviderFailurePresentation?.detail ??
+                  (currentStageEvents.findLast(event => event.event.tag === "STAGE_BLOCKED")?.event.tag === "STAGE_BLOCKED"
+                    ? currentStageEvents.flatMap(event => event.event.tag === "STAGE_BLOCKED" ? [event.event.reason] : []).at(-1) ?? "Resolve the current canonical blocker before continuing."
+                    : "Resolve the current canonical blocker before continuing."),
               }
             : currentAttention === "RECOVERY"
               ? {
                   status: "warning" as const,
-                  title: workflow.label + " requires recovery",
-                  description:
+                  title: currentProviderFailurePresentation?.label ?? workflow.label + " requires recovery",
+                  description: currentProviderFailurePresentation?.detail ??
                     "Use the current governed recovery action before continuing.",
                 }
               : currentness.tag === "STALE"
@@ -1488,7 +1501,7 @@ export const WorkItemWorkspace = ({
       <WorkbenchAction
         label={"Return to " + workflow.label}
         tone="primary"
-        onClick={() => requestSelection({ step: workItem.stage, material: canonicalCurrentMaterial })}
+        onClick={followCurrentMaterial}
       />
     ) : currentOwnerAction ?? undefined;
 

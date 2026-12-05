@@ -185,10 +185,11 @@ export const App = () => {
     queryFn: api.getInstallationReadiness,
   });
   const refresh = useMutation({
-    mutationFn: api.reconcileWorkItemSources,
+    mutationFn: (projectId: string) => api.reconcileProjectSources(projectId),
     onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItems }),
+        queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemsIncludingArchived }),
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.projects }),
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsRepositories }),
         queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsReadiness }),
@@ -371,6 +372,7 @@ export const App = () => {
   const refreshCreationObservations = async (id?: WorkItemId): Promise<void> => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItems }),
+      queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemsIncludingArchived }),
       queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemSourceDiagnostics }),
       queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.projects }),
       queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsRepositories }),
@@ -546,7 +548,9 @@ export const App = () => {
         loading={workItemsQuery.isPending}
         onShowArchivedChange={setShowArchived}
         onSearchChange={setSearch}
-        onRefresh={() => refresh.mutate()}
+        onRefresh={() => {
+          if (activeProjectId.length > 0) refresh.mutate(activeProjectId);
+        }}
         onCreate={() => {
           resetCreate();
           setCreateOpen(true);

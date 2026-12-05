@@ -158,6 +158,9 @@ export const activityDraftCanRebind = (
 ): boolean => {
   if (current.role !== "STAGE" || draft.workItemId !== current.workItemId ||
       draft.stage !== current.stage) return false;
+  if (draft.requestEventId !== null && !events.some(event =>
+    event.runId === draft.runId && event.id === draft.requestEventId &&
+    event.event.tag === "HUMAN_INPUT_REQUESTED")) return false;
   let run = current;
   while (run.id !== draft.runId) {
     const starts = events.filter(event => event.runId === run.id && event.event.tag === "STAGE_STARTED");

@@ -76,6 +76,20 @@ const validationBoundaryLabel = (
           ? scope + " boundary: complete"
           : scope + " boundary: not started";
 
+const taskIdentityFacts = (
+  task: ExecutionTask,
+  currentApprovalId: string | null,
+  run: Run | null,
+) => [
+  {
+    id: "approval-identity",
+    label: "Approval",
+    value: task.approvalId + " · " + (task.approvalId === currentApprovalId ? "current" : "historical"),
+  },
+  { id: "task-identity", label: "Task", value: task.id },
+  { id: "run-identity", label: "Run", value: run?.id ?? "No attempt selected" },
+];
+
 const taskStateToneFor = (
   tag: ExecutionTaskStateTag | undefined,
 ): "neutral" | "info" | "success" | "warning" | "danger" =>
@@ -616,6 +630,7 @@ export const ExecutionWorkspace = ({
             label={taskStateLabelFor(selectedState?.tag)}
           />} />
         <WorkbenchFacts label="Task overview" items={[
+          ...taskIdentityFacts(selectedTask, currentApprovalId, selectedRun),
           { id: "objective", label: "Objective", value: selectedTask.objective, emphasis: "strong" },
           { id: "attempt", label: "Current attempt", value: activeTaskRun === null
             ? "No active Run"

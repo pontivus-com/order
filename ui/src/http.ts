@@ -591,11 +591,18 @@ export const adoptProposal = async (
 
 export const rejectProposal = async (
   proposalEventId: RunEventId,
-): Promise<RunEvent> =>
-  RunEventSchema.parse(await json(
+): Promise<RunEvent> => {
+  const event = RunEventSchema.parse(await json(
     `/api/run-events/${encodeURIComponent(proposalEventId)}/reject`,
     mutation("POST", {}),
   ));
+  if (event.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+      event.event.proposalEventId !== proposalEventId ||
+      event.event.disposition !== "REJECTED") {
+    throw new TypeError("proposal rejection response did not match the requested proposal");
+  }
+  return event;
+};
 
 export const startExecutionTask = async (
   workItemId: WorkItemId,

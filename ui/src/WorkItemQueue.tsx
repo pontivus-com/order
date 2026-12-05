@@ -43,6 +43,29 @@ const statusLabel = (workItem: WorkItem): string => {
   return workItem.status === "BLOCKED" ? "Blocked" : "Active";
 };
 
+const restoreSettlementRecoveryRequired = (error: unknown): boolean =>
+  error !== null &&
+  (api.sourceSettlementDiagnostic(error) !== null ||
+    !api.isOrderHttpRequestFailure(error) ||
+    error.status >= 500);
+
+const restoreDiagnosticMatchesTarget = (
+  diagnostic: WorkItemSourceDiagnostic | null,
+  target: WorkItem,
+): boolean =>
+  diagnostic === null ||
+  (diagnostic.workItemId === target.id &&
+    diagnostic.projectId === target.projectId &&
+    diagnostic.path === target.sourcePath);
+
+const restoredTargetMatches = (current: WorkItem | null, target: WorkItem): boolean =>
+  current !== null &&
+  current.id === target.id &&
+  current.projectId === target.projectId &&
+  current.sourcePath === target.sourcePath &&
+  current.repositoryRoot === target.repositoryRoot &&
+  !current.archived;
+
 export const WorkItemQueue = ({
   workItems,
   schemas,
@@ -99,16 +122,17 @@ export const WorkItemQueue = ({
     },
   });
 
-  const restoreNeedsRecovery = api.sourceSettlementDiagnostic(restore.error) !== null;
+  const restoreNeedsRecovery = restoreSettlementRecoveryRequired(restore.error);
   const recoverRestore = useMutation({
     mutationFn: async (target: WorkItem): Promise<WorkItem> => {
       const diagnostic = api.sourceSettlementDiagnostic(restore.error);
-      if (diagnostic?.workItemId !== target.id || diagnostic.projectId !== target.projectId || diagnostic.path !== target.sourcePath)
+      if (!restoreDiagnosticMatchesTarget(diagnostic, target))
         throw new TypeError("Submitted restore identity is not proved");
       const result = await api.reconcileProjectSources(target.projectId, target.repositoryRoot);
       if (sourceDiagnosticsForWorkItem(target, result.diagnostics).length > 0) throw new TypeError("Restore settlement remains unresolved");
       const current = await api.readReconciledWorkItem(target.projectId, target.id, target.sourcePath, target.repositoryRoot);
-      if (current === null) throw new TypeError("Submitted WorkItem is absent after reconciliation");
+      if (!restoredTargetMatches(current, target))
+        throw new TypeError("Submitted WorkItem is absent or still archived after reconciliation");
       return current;
     },
     onSuccess: () => { restore.reset(); },
@@ -340,8 +364,8 @@ export const WorkItemQueue = ({
                   description={
                     <ul>
                       {sourceDiagnostics.map((item, index) => (
-                        <li key={item.code + "-" + (item.path ?? String(index))}>
-                          <strong>{item.path ?? item.projectId}</strong>
+                        <li key={item.projectId + ":" + item.code + ":" + (item.workItemId ?? "project") + ":" + (item.path ?? "project") + ":" + index}>
+                          <strong>{item.projectId + " · " + (item.path ?? "project")}</strong>
                           {" — "}
                           {item.detail}
                         </li>

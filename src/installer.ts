@@ -1706,15 +1706,19 @@ export const runInstaller = async (
       predecessor ? legacy.launcher : launcher,
       predecessor ? legacy.unitPath : unitPath,
     ) && (await confirmInstallationHistory(historyRoot, question));
+  const currentDeployment = [locations.installRoot, launcher, unitPath].filter(
+    footprintEntryExists,
+  );
   const retainedBackups = [locations.installRoot, launcher, unitPath].flatMap(
     retainedDeploymentBackups,
   );
+  if (!established && (currentDeployment.length > 0 || retainedBackups.length > 0)) {
+    fail(
+      "installation history is unproven; explicitly resolve retained prior deployment before retry: " +
+        [...currentDeployment, ...retainedBackups].join(", "),
+    );
+  }
   if (retainedBackups.length > 0) {
-    if (!established)
-      fail(
-        "installation history is unproven; explicitly resolve retained prior deployment before retry: " +
-          retainedBackups.join(", "),
-      );
     process.stdout.write(
       "Earlier recovery material is retained for explicit operator disposition: " +
         retainedBackups.join(", ") +

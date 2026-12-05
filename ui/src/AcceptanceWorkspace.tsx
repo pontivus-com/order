@@ -337,9 +337,9 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
       case "ACCEPT":return {label:"Verified candidate",tone:"success",description:"Awaiting human review."};
       case "SUBMIT_FINDINGS":return {label:"Findings open",tone:"warning",description:"Action required."};
       case "RETEST":return {label:"Ready for retest",tone:"warning",description:"Action required."};
-      case "QUEUED":return {label:"Correction queued",tone:"info",description:"Processing."};
+      case "QUEUED":return {label:"Correction queued",tone:"info",description:`Independent review is queued for submission ${decision.submissionId}.`};
       case "REANALYSE_NO_OP":return {label:"No-change task challenged",tone:"warning",description:"Return to planning."};
-      case "REANALYSE_PROOF_UNAVAILABLE":return {label:"Candidate proof unavailable",tone:"danger",description:"Blocked."};
+      case "REANALYSE_PROOF_UNAVAILABLE":return {label:"Candidate proof unavailable",tone:"danger",description:input.diagnostic?.message??"Exact candidate proof is unavailable; return to planning."};
       case "RECONCILE_SOURCE":case "RECONCILE_AUTHORITY":return {label:"Authority changed",tone:"warning",description:"Reconciliation required."};
       default:return {label:observationError?"Candidate proof unavailable":"Loading current review",tone:observationError?"danger":"info",description:"No decision is admitted until current proof is available."};
     }

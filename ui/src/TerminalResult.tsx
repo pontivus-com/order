@@ -21,6 +21,7 @@ import {
   type EvidenceSelection,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
+import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchResult } from "./primitives/WorkbenchResult.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
@@ -165,7 +166,7 @@ export const TerminalResult = ({
     ? "Loading acceptance provenance…"
     : accepted !== undefined && accepted.actor !== null
       ? "Accepted by " + accepted.actor + " · " + new Date(accepted.occurredAt).toLocaleString()
-      : exactProofEvents !== null && qaHistoryQuery.data?.length === 0
+      : exactProofEvents !== null
         ? "Human acceptance not recorded."
         : "Acceptance provenance unavailable.";
   const noOpConclusions = (exactProofEvents ?? []).flatMap(event => {
@@ -208,7 +209,13 @@ export const TerminalResult = ({
       resources={candidateDone || signedExecution ? {
         title: candidateDone ? "Verified candidate resources" : "No change required",
         content: <div data-testid={candidateDone ? "candidate-result-material" : "no-op-result-material"}>
-          {candidateDone ? <p>{acceptanceProvenance}</p> : null}
+          <WorkbenchFacts
+            label="Terminal proof identity"
+            items={[
+              { id: "final-approval", label: "Final Approval", value: proofPending ? "Loading final Approval…" : finalApprovalId ?? "Unavailable" },
+              { id: "human-acceptance", label: "Human acceptance", value: acceptanceProvenance },
+            ]}
+          />
           {noOpConclusions.length === 0 ? null : <WorkbenchResourceList
             items={noOpConclusions.map(conclusion => ({
               id: conclusion.id, label: conclusion.objective, detail: conclusion.summary,
