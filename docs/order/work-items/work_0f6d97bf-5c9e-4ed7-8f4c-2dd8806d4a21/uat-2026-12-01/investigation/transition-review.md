@@ -97,7 +97,7 @@ DESIGN SD07 owns correction; PLAN P05/P06/P07/P08/P10 own proof. Earlier F01–F
 
 ## 4. Verification disposition
 
-Existing exact case-body evidence and proof gaps are consolidated in [coverage audit §3.4](coverage-audit.md#34-proof-mapping-and-existing-case-body-dispositions). PLAN P01–P10 own decisive proof including §2.3 source cases; preserve narrower useful cases.
+Existing exact case-body evidence and proof gaps are consolidated in [coverage audit §3.4](coverage-audit.md#34-proof-mapping-and-existing-case-body-dispositions). PLAN §§4–5 own current execution; §2.3 source cases and earlier proof allocations are historical investigation evidence.
 
 Acceptance C08: P6 §38.3 requires exact current WorkItem/Approval/sequence first, source/material freshness before candidate proof, then exact member lineage, round hashes, criterion/evidence. authority.ts:500–594 performs observation/recheck; coordinator.ts:187–287 repeats current admission and transactional sequence; lifecycle.ts:1745–2014 derives report, one-task submission, retest, withdrawal, no-op challenge, accept. server.ts:916–969 has strict commands, work-item-source.ts:639–680 targeted source reconciliation. execution.ts:1679–1726 queued-admission atomically creates reviewer/REVIEW_STARTED, task/WorkItem changes; stale/unavailable proof prevents admission. E22 is the specific downstream recovery break. Preserve all nine CandidateReviewEvent tags, both reanalysis reasons, independent QA assessment set, human disposition and exact candidate replacement. Remaining proof: every one-task submission, queued diagnostic, withdrawal/retest/reanalysis and historical branch, exact late changes. No generic chat or new workflow engine.
 
