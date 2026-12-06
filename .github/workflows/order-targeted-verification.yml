@@ -1,0 +1,32 @@
+name: Stop superseded Order verification
+on:
+  pull_request_review:
+    types: [submitted]
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: order-targeted-verification-96
+  cancel-in-progress: true
+jobs:
+  stop:
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Stop superseded Order verification for cbd374b7a87d9e2ce88683e0bbcf9b649d0928aa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: order-rendered-qa-successor-96
+      cancel-in-progress: true
+    steps:
+      - name: Cancel only superseded runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for id in 47601839227 47603342484; do
+            status="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$id" --jq '.status')"
+            if test "$status" != completed; then
+              gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/$id/cancel" || true
+            fi
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$id" --jq '{id,status,conclusion}'
+          done
