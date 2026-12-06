@@ -583,7 +583,8 @@ const requireConfiguredModel = async (
   // a freshly started server can briefly report an empty catalog. Poll the
   // configured entry within the existing startup deadline instead of treating
   // the first empty answer as a permanent unavailability.
-  for (;;) {
+  let observedCatalogue = false;
+  while (Date.now() < deadline) {
     const result = await client.model.list(
       { location: { directory: workspace } },
       {
@@ -603,13 +604,17 @@ const requireConfiguredModel = async (
     ) {
       return;
     }
-    if (Date.now() >= deadline) {
-      throw new TypeError(
-        `configured OpenCode model is unavailable: ${model.providerID}/${model.id}`,
-      );
+    observedCatalogue = true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 100) {
+      if (remaining > 0) await sleep(remaining);
+      break;
     }
     await sleep(100);
   }
+  throw new TypeError(observedCatalogue
+    ? `configured OpenCode model is unavailable: ${model.providerID}/${model.id}`
+    : `OpenCode model binding deadline expired before catalogue observation: ${model.providerID}/${model.id}`);
 };
 
 /** Wait briefly for plugin-provided capabilities to load. OpenCode 2.4 returns
