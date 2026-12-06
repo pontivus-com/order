@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Define the unified, filterable Run Activity chronology and compact event-specific presentation across Dialogue and Implementation; preserve exact event/inspection identity, live reading continuity and canonical event contracts. Documentation only; patch target `release/v0.6.0`.
+
 - Correct workflow Settings and curated skill-library functional/technical designs; specify stable live observation, command continuity and non-obstructing Dialogue composition for December 6 UAT defects. Documentation only; patch target `release/v0.6.0`.
 
 - Preserve deterministic SOURCE recovery identity for archive-marker publication/removal uncertainty; use the shared publication owner's verified readback and exercise both marker synchronization-failure paths. Release impact: patch; target: `release/v0.6.0`.
