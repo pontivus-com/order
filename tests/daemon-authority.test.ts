@@ -3881,13 +3881,23 @@ describe("daemon control plane", () => {
       const providerRoot = path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN);
       const outputsPath = path.join(providerRoot, "ordered-outputs.json");
       const writeBatch = batch => fs.writeFileSync(outputsPath, JSON.stringify([JSON.stringify(batch)]));
+      const writeBatches = batches => fs.writeFileSync(outputsPath, JSON.stringify(batches.map(b => JSON.stringify(b))));
+      const proposalBatch = [
+        {tag: "AGENT_MESSAGE_FINAL", text: "readiness proposal rationale", evidence: []},
+        {tag: "ARTIFACT_PROPOSAL_CREATED", targetPath, role: cfg.stage, authorityLayer: null,
+          baseSha256: rt.sha256Text(oldText), unifiedDiff: unified(targetPath, oldText, newText),
+          rationale: "readiness approval fixture proposal"},
+      ];
       const waitTurns = () => Promise.all([...runtime.stageTurnTasks.values()]);
 
       let first;
       let capturedAnswer = null;
       if (cfg.humanDecision) {
-        writeBatch([{tag: "HUMAN_INPUT_REQUESTED", category: "AUTHORITY_DECISION",
-          question: "Which exact adopted upstream conformance governs readiness?"}]);
+        writeBatches([
+          [{tag: "HUMAN_INPUT_REQUESTED", category: "AUTHORITY_DECISION",
+            question: "Which exact adopted upstream conformance governs readiness?"}],
+          proposalBatch,
+        ]);
         first = await coord.startStageRun(runtime, work, "INTERACTIVE");
         await waitTurns();
         const request = coord.listRunEvents(runtime, first.id).find(event => event.event.tag === "HUMAN_INPUT_REQUESTED");
@@ -3921,15 +3931,6 @@ describe("daemon control plane", () => {
         selectionChanged = edited.sha256 !== initial.sha256;
       }
 
-      if (cfg.humanDecision) {
-        writeBatch([
-          {tag: "AGENT_MESSAGE_FINAL", text: "readiness proposal rationale", evidence: []},
-          {tag: "ARTIFACT_PROPOSAL_CREATED", targetPath, role: cfg.stage, authorityLayer: null,
-            baseSha256: rt.sha256Text(oldText), unifiedDiff: unified(targetPath, oldText, newText),
-            rationale: "readiness approval fixture proposal"},
-        ]);
-        await waitTurns();
-      }
       const firstEvents = coord.listRunEvents(runtime, first.id);
       const proposed = firstEvents.find(event => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
       if (!proposed) {
