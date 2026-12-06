@@ -92,6 +92,136 @@ describe("daemon control plane", () => {
     expect(output.currentSha256).toBe(output.created.sha256);
   });
 
+
+  // Each selection invokes only its own real source publication and failed
+  // durable settlement. Recovery must adopt that exact effect, never replay it.
+  it.each([
+    ["U2-C02.01", "create"],
+    ["U2-C02.03", "body"],
+    ["U2-C02.03-FULL-SOURCE", "full-source"],
+    ["U2-C02.04", "title"],
+    ["U2-C02.05-ARCHIVE", "archive"],
+    ["U2-C02.05-RESTORE", "restore"],
+  ] as const)("%s", (_caseName, effect) => {
+    const repository = createRepository();
+    const unrelated = createRepository("unrelated-settlement");
+    const state = tempDir("order-source-settlement-");
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const settings = await import("./src/daemon/settings.ts");
+      const project = await import("./src/shell/project.ts");
+      const shell = await import("./src/shell/work-item-source.ts");
+      const core = await import("./src/core/work-item-source.ts");
+      const server = await import("./src/daemon/server.ts");
+      const root = ${JSON.stringify(repository)};
+      const otherRoot = ${JSON.stringify(unrelated)};
+      const effect = ${JSON.stringify(effect)};
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
+        version:4,model:null,repositoryRoots:[root,otherRoot],referenceRoots:[],
+      });
+      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const manifest = project.readProjectManifestSnapshot(root);
+      const sourceRoot = manifest.manifest.workItems.root;
+      const recover = () => settings.reconcileExactRepositorySources(owner,root,manifest.sha256);
+      const create = (projectId,title) => coord.createWorkItem(runtime,{
+        projectId,schemaId:"change-v1",title,concernIds:["shell"],
+      });
+      try {
+        const other = await create("unrelated-settlement","Unrelated owner");
+        const unrelatedSnapshot = JSON.stringify({
+          item:coord.getWorkItem(runtime,other.id),
+          artifacts:sql.loadArtifactsForWorkItem(database,other.id),
+          bytes:fs.readFileSync(otherRoot+"/"+other.sourcePath,"utf8"),
+        });
+        let item = effect==="create" ? null : await create("fixture","Original title");
+        if(effect==="restore") item=await coord.setArchived(runtime,item.id,{expectedArchived:false,archived:true});
+        const oldSource = item===null ? null : shell.readWorkItemSource(root,item.sourcePath);
+        const oldRows = JSON.stringify(sql.loadWorkItems(database));
+        const oldCount = sql.loadWorkItems(database).length;
+        const oldHistory = item===null ? null : JSON.stringify({
+          runs:coord.listRuns(runtime,item.id),artifacts:sql.loadArtifactsForWorkItem(database,item.id),
+        });
+        const expectedBody = oldSource===null ? null : oldSource.bodyMarkdown+String.fromCharCode(10,10)+"Exact settlement recovery proof."+String.fromCharCode(10);
+        const expectedBytes = oldSource===null ? null :
+          effect==="body"||effect==="full-source" ? core.recomposeWorkItemSourceBody(oldSource.markdown,expectedBody) :
+          effect==="title" ? core.rewriteWorkItemSourceTitle(oldSource.markdown,"Revised title") : oldSource.markdown;
+        database.exec(effect==="create"
+          ? "CREATE TEMP TRIGGER refuse_source_settlement BEFORE INSERT ON workItems BEGIN SELECT RAISE(ABORT,'fixture source rollback'); END;"
+          : "CREATE TEMP TRIGGER refuse_source_settlement BEFORE UPDATE ON workItems BEGIN SELECT RAISE(ABORT,'fixture source rollback'); END;");
+        let failure = null;
+        try {
+          if(effect==="create") await create("fixture","Recovered creation");
+          else if(effect==="body") await coord.saveSourceBody(runtime,item.id,{expectedSha256:oldSource.sha256,bodyMarkdown:expectedBody});
+          else if(effect==="full-source") await coord.saveSource(runtime,item.id,{expectedSha256:oldSource.sha256,markdown:expectedBytes});
+          else if(effect==="title") await coord.updateTitle(runtime,item.id,{expectedSourceSha256:oldSource.sha256,title:"Revised title"});
+          else await coord.setArchived(runtime,item.id,{expectedArchived:effect==="restore",archived:effect==="archive"});
+        } catch(error) { failure=server.classifyHttpFailure(error); }
+        if(failure===null || failure.sourceDiagnostic===null) throw Error("settlement failure lacked its exact diagnostic");
+        const diagnostic=failure.sourceDiagnostic;
+        const id=diagnostic.workItemId;
+        const path=diagnostic.path;
+        const published=shell.readWorkItemSource(root,path);
+        const markerPath=root+"/"+core.workItemArchiveMarkerPath(sourceRoot,id);
+        const sourcePath=root+"/"+path;
+        const fileIdentity=()=>{const stat=fs.statSync(sourcePath);return [stat.dev,stat.ino,fs.readFileSync(sourcePath,"utf8")];};
+        const markerIdentity=()=>{if(!fs.existsSync(markerPath))return null;const stat=fs.statSync(markerPath);return [stat.dev,stat.ino,fs.readFileSync(markerPath,"utf8")];};
+        const publication=JSON.stringify({source:fileIdentity(),marker:markerIdentity()});
+        const marker=shell.readWorkItemArchived(root,sourceRoot,id);
+        const afterFailure={
+          exactDiagnostic:failure.status===409&&failure.code==="WORK_ITEM_SOURCE_CONFLICT"&&
+            diagnostic.code==="SOURCE_SETTLEMENT_REQUIRED"&&diagnostic.projectId==="fixture"&&
+            diagnostic.path===core.workItemDocumentPath(sourceRoot,id,"SOURCE")&&
+            diagnostic.workItemId===published.metadata.id&&(item===null||id===item.id)&&
+            failure.staleAuthorityOwner===null&&failure.message.includes("fixture source rollback"),
+          rowsUnchanged:JSON.stringify(sql.loadWorkItems(database))===oldRows,
+          publishedExact:effect==="create" ?
+            published.title==="Recovered creation"&&published.metadata.projectId==="fixture"&&
+            published.metadata.schemaId==="change-v1"&&JSON.stringify(published.metadata.concernIds)===JSON.stringify(["shell"]) :
+            published.markdown===expectedBytes&&JSON.stringify(published.metadata)===JSON.stringify(oldSource.metadata),
+          markerExact:marker===(effect==="archive"),
+          notLatched:runtime.infrastructureFault===null,
+          guardsReleased:runtime.operatorMutations.size===0&&runtime.repositoryPathMutations.size===0&&runtime.repositorySourceEffects.size===0,
+        };
+        database.exec("DROP TRIGGER refuse_source_settlement");
+        await recover();
+        const recovered=coord.getWorkItem(runtime,id);
+        const recoveredSnapshot=JSON.stringify(recovered);
+        const recoveredCount=sql.loadWorkItems(database).length;
+        await recover();
+        const history=JSON.stringify({runs:coord.listRuns(runtime,id),artifacts:sql.loadArtifactsForWorkItem(database,id)});
+        const result={
+          afterFailure,
+          exactRecovery:recovered.id===id&&recovered.sourcePath===path&&recovered.sourceSha256===published.sha256&&
+            recovered.title===published.title&&recovered.stage==="IDEA"&&recovered.status==="ACTIVE"&&
+            recovered.outcome===null&&recovered.archived===(effect==="archive"),
+          noDuplicate:recoveredCount===oldCount+(effect==="create"?1:0)&&sql.loadWorkItems(database).length===recoveredCount,
+          noReplay:publication===JSON.stringify({source:fileIdentity(),marker:markerIdentity()}),
+          idempotent:recoveredSnapshot===JSON.stringify(coord.getWorkItem(runtime,id)),
+          historyPreserved:coord.listRuns(runtime,id).length===0&&(oldHistory===null||history===oldHistory),
+          queueExact:coord.listWorkItems(runtime).some(row=>row.id===id)===(effect!=="archive")&&
+            coord.listWorkItems(runtime,true).filter(row=>row.id===id).length===1,
+          unrelatedUnchanged:unrelatedSnapshot===JSON.stringify({
+            item:coord.getWorkItem(runtime,other.id),
+            artifacts:sql.loadArtifactsForWorkItem(database,other.id),
+            bytes:fs.readFileSync(otherRoot+"/"+other.sourcePath,"utf8"),
+          }),
+          guardsReleased:runtime.operatorMutations.size===0&&runtime.repositoryPathMutations.size===0&&runtime.repositorySourceEffects.size===0,
+        };
+        console.log(JSON.stringify(result));
+      } finally { database.close(); }
+    `);
+    expect(output).toEqual({
+      afterFailure:{
+        exactDiagnostic:true,rowsUnchanged:true,publishedExact:true,markerExact:true,notLatched:true,guardsReleased:true,
+      },
+      exactRecovery:true,noDuplicate:true,noReplay:true,idempotent:true,historyPreserved:true,
+      queueExact:true,unrelatedUnchanged:true,guardsReleased:true,
+    });
+  });
+
   it("U2-C02.02", () => {
     const selected = createRepository("root-recovery-selected");
     const other = createRepository("root-recovery-other");
