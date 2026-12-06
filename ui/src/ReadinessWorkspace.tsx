@@ -33,6 +33,7 @@ import {
   type ActivityDraftUpdate,
   type EvidenceSelection,
   type ProposalSelection,
+  type RunEventDetailSelection,
   type WorkflowMaterial,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -102,6 +103,7 @@ export const ReadinessWorkspace = ({
   onOpenArtifactEvidence,
   onOpenEvidence,
   onOpenProposalReview,
+  onOpenEventDetail,
   onReturnFromTransient,
   onContextDocumentChange,
   onMutationRefresh,
@@ -129,6 +131,7 @@ export const ReadinessWorkspace = ({
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
   onOpenEvidence: (selection: EvidenceSelection) => void;
   onOpenProposalReview: (selection: ProposalSelection) => void;
+  onOpenEventDetail?: (selection: RunEventDetailSelection) => void;
   onReturnFromTransient: () => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null) => void;
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
@@ -370,6 +373,7 @@ export const ReadinessWorkspace = ({
               onSelectMaterial({ kind: "STAGE_RUN", runId })}
             onOpenEvidence={onOpenEvidence}
             onOpenProposalReview={onOpenProposalReview}
+            onOpenEventDetail={onOpenEventDetail}
             onMutationRefresh={onMutationRefresh}
             onMutationError={onMutationError}
           />

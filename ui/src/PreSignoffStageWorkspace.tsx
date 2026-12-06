@@ -11,7 +11,8 @@ import { EvidenceViewer } from "./EvidenceViewer.tsx";
 import { ProposalReview } from "./ProposalReview.tsx";
 import {
   lifecycleArtifactLabel, materialPresentationStateLabel, runStatusLabel,
-  type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection, type WorkflowMaterial,
+  type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection,
+  type RunEventDetailSelection, type WorkflowMaterial,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
@@ -44,7 +45,7 @@ export const PreSignoffStageWorkspace = ({
   activityDraft, onActivityDraftChange,
   mutationsDisabled=false, authoringMutationsDisabled=false, authoringBlockedReason, onRequiredInputFocused,
   onSelectMaterial, onDirtyChange, onOpenArtifactEvidence, onOpenEvidence,
-  onOpenProposalReview, onOpenSupportingMaterial, onReturnFromTransient, onProposalDecisionSettled,
+  onOpenProposalReview, onOpenEventDetail, onOpenSupportingMaterial, onReturnFromTransient, onProposalDecisionSettled,
   onContextDocumentChange, onMutationRefresh, onMutationError,
 }: Readonly<{
   workItem: WorkItem; stage: SharedPreSignoffStage; runs: readonly Run[];
@@ -63,6 +64,7 @@ export const PreSignoffStageWorkspace = ({
   onOpenArtifactEvidence:(artifactId:ArtifactRef["id"])=>void;
   onOpenEvidence:(selection:EvidenceSelection)=>void;
   onOpenProposalReview:(selection:ProposalSelection)=>void;
+  onOpenEventDetail?:(selection:RunEventDetailSelection)=>void;
   onOpenSupportingMaterial:(material:WorkflowMaterial)=>void; onReturnFromTransient:()=>void;
   onProposalDecisionSettled:()=>void;
   onContextDocumentChange:(path:string|null,sha256:Sha256|null)=>void;
@@ -177,6 +179,7 @@ export const PreSignoffStageWorkspace = ({
         mutationsDisabled={mutationsDisabled} onRequiredInputFocused={onRequiredInputFocused}
         onSelectedRunChange={(runId)=>onSelectMaterial({kind:"STAGE_RUN",runId})}
         onOpenEvidence={onOpenEvidence} onOpenProposalReview={onOpenProposalReview}
+        onOpenEventDetail={onOpenEventDetail}
         onMutationRefresh={onMutationRefresh} onMutationError={onMutationError} />;
       case "STAGE_DOCUMENT": {
         const artifact = artifacts.find((candidate) => candidate.id === material.artifactId);

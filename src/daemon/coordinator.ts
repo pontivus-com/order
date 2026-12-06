@@ -2136,6 +2136,7 @@ export const signOffWorkItem = async (
 };
 export {
   adoptArtifactProposal,
+  observeProposalAdoptionEligibility,
   readArtifactProposalTarget,
   rejectArtifactProposal,
   startStageRun,

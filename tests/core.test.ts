@@ -29,6 +29,9 @@ import {
   WorkItemSourceReconciliationSchema,
   type ApprovalId,
   type CandidateReviewEventPayload,
+  artifactProposalMatchesAdmittedTuple,
+  qaAssessmentsAreAdmitted,
+  type AdmittedArtifactProposalTuple,
   type ArtifactRef,
   type ArtifactRefId,
   type ExecutionTask,
@@ -56,6 +59,7 @@ import {
   evaluateStageConformance,
   invalidatedArtifactIds,
   permanentAuthorityProposalIsAdmitted,
+  permanentAuthorityProposalLayerIsAdmitted,
   projectAuthorityForLayers,
   resolveApplicableArtifactIds,
   resolveConcernIds,
@@ -621,6 +625,185 @@ describe("canonical scalar and strict ingress contracts", () => {
         changedPaths: ["b.ts", "a.ts"],
       }).success,
     ).toBe(false);
+  });
+
+  it("U2-DEC06-PROPOSAL-ROLE-LAYER-LIFECYCLE", () => {
+    const emptyFileHash =
+      `sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` as Sha256;
+    const proposal = (baseSha256: Sha256 | null) => ({
+      tag: "ARTIFACT_PROPOSAL_CREATED" as const,
+      targetPath: "docs/requirements.md",
+      baseSha256,
+      role: "GOVERNANCE" as const,
+      authorityLayer: "P3" as const,
+      unifiedDiff:
+        "--- a/docs/requirements.md\n+++ b/docs/requirements.md\n@@ -1 +1 @@\n-old\n+new\n",
+      rationale: "exact correlated tuple",
+    });
+    // The persisted decoder accepts an absent base and an empty-file base alike.
+    expect(RunEventPayloadSchema.safeParse(proposal(null)).success).toBe(true);
+    expect(RunEventPayloadSchema.safeParse(proposal(emptyFileHash)).success).toBe(true);
+    // A null authority layer still parses but is never admitted at any stage.
+    const nullLayer = { ...proposal(null), authorityLayer: null };
+    expect(RunEventPayloadSchema.safeParse(nullLayer).success).toBe(true);
+    expect(
+      permanentAuthorityProposalLayerIsAdmitted("R2", {
+        role: nullLayer.role,
+        authorityLayer: nullLayer.authorityLayer,
+      }),
+    ).toBe(false);
+    // All five stage tuples with exact role/layer membership; non-GOVERNANCE
+    // role and every unlisted layer refuse without schema coercion.
+    const stages = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
+    const layers = ["P1", "P2", "P3", "P4", "P5", "P6"] as const;
+    for (const stage of stages) {
+      for (const layer of layers) {
+        const admitted =
+          (stage === "R2" && (layer === "P2" || layer === "P3")) ||
+          (stage === "DESIGN" &&
+            (layer === "P4" || layer === "P5" || layer === "P6"));
+        expect(
+          permanentAuthorityProposalLayerIsAdmitted(stage, {
+            role: "GOVERNANCE",
+            authorityLayer: layer,
+          }),
+        ).toBe(admitted);
+      }
+      expect(
+        permanentAuthorityProposalLayerIsAdmitted(stage, {
+          role: "R2",
+          authorityLayer: "P2",
+        }),
+      ).toBe(false);
+    }
+    // Unknown role is refused by strict ingress, not normalized into GOVERNANCE.
+    expect(
+      RunEventPayloadSchema.safeParse({
+        ...proposal(null),
+        role: "NOT_A_ROLE",
+      }).success,
+    ).toBe(false);
+    // The correlated-tuple producer accepts exactly one generated tuple and
+    // refuses every role/layer/path/base substitution without normalization.
+    const admitted: readonly AdmittedArtifactProposalTuple[] = [
+      {
+        role: "GOVERNANCE",
+        authorityLayer: "P3",
+        targetPath: "docs/requirements.md",
+        baseSha256: null,
+      },
+    ];
+    expect(artifactProposalMatchesAdmittedTuple(proposal(null), admitted)).toBe(true);
+    expect(artifactProposalMatchesAdmittedTuple(proposal(emptyFileHash), admitted)).toBe(false);
+    expect(
+      artifactProposalMatchesAdmittedTuple(
+        { ...proposal(null), authorityLayer: "P2" },
+        admitted,
+      ),
+    ).toBe(false);
+    expect(
+      artifactProposalMatchesAdmittedTuple(
+        { ...proposal(null), targetPath: "docs/product.md" },
+        admitted,
+      ),
+    ).toBe(false);
+    expect(
+      artifactProposalMatchesAdmittedTuple(
+        { ...proposal(null), role: "R2" },
+        admitted,
+      ),
+    ).toBe(false);
+  });
+
+  it("U2-DEC06-PROPOSAL-ROLE-LAYER-GOVERNANCE", () => {
+    const manifest = ProjectManifestSchema.parse({
+      version: 1,
+      projectId: "order",
+      authority: {
+        p1: ["AGENTS.md"],
+        p2: ["docs/product.md"],
+        p3: ["docs/requirements.md"],
+        p4: ["docs/architecture.md"],
+        p5: ["docs/qa.md"],
+        p6: ["docs/plan.md"],
+      },
+      refs: {
+        "P1-STRICT": "AGENTS.md",
+        "P2-PRODUCT": "docs/product.md",
+        "P3-REQ": "docs/requirements.md",
+        "P4-CURRENT": "docs/architecture.md",
+      },
+      precedence: {},
+      governance: { overrides: [], extensions: [], fitness: {} },
+      verification: {
+        architecture: {
+          argv: ["node", "architecture.js"],
+          timeoutSeconds: 10,
+          inheritEnv: [],
+          materialRefs: [],
+        },
+        test: {
+          argv: ["node", "test.js"],
+          timeoutSeconds: 10,
+          inheritEnv: [],
+          materialRefs: [],
+        },
+      },
+    });
+    const sources = {
+      p1: ["AGENTS.md"],
+      p2: ["docs/product.md"],
+      p3: ["docs/requirements.md"],
+      p4: ["docs/architecture.md"],
+      p5: ["docs/qa.md"],
+      p6: ["docs/plan.md"],
+    } as const;
+    const authority = resolveProjectAuthority(manifest, sources);
+    // P2/P3 belong to R2, P4/P5/P6 to DESIGN.
+    const stageFor = (layer: "P1" | "P2" | "P3" | "P4" | "P5" | "P6"): "R2" | "DESIGN" =>
+      layer === "P2" || layer === "P3" ? "R2" : "DESIGN";
+    const target = (role: "GOVERNANCE" | "R2", layer: "P1" | "P2" | "P3" | "P4" | "P5" | "P6", targetPath: string) =>
+      permanentAuthorityProposalIsAdmitted(stageFor(layer), { role, authorityLayer: layer, targetPath }, authority);
+    expect(target("GOVERNANCE", "P2", "docs/product.md")).toBe(true);
+    expect(target("GOVERNANCE", "P3", "docs/requirements.md")).toBe(true);
+    expect(target("GOVERNANCE", "P4", "docs/architecture.md")).toBe(true);
+    expect(target("GOVERNANCE", "P5", "docs/qa.md")).toBe(true);
+    expect(target("GOVERNANCE", "P6", "docs/plan.md")).toBe(true);
+    // Cross-target, cross-layer, and Order-source (P1) targets refuse.
+    expect(target("GOVERNANCE", "P2", "docs/requirements.md")).toBe(false);
+    expect(target("GOVERNANCE", "P4", "docs/product.md")).toBe(false);
+    expect(target("GOVERNANCE", "P1", "AGENTS.md")).toBe(false);
+    expect(target("R2", "P2", "docs/product.md")).toBe(false);
+    // The same correlated tuples gate the provider proposal projection: one
+    // exact role/layer/path/base tuple is admitted, every cross substitution
+    // and an Order-source (P1) tuple is refused at the shared pure owner.
+    const tuples: readonly AdmittedArtifactProposalTuple[] = [
+      { role: "GOVERNANCE", authorityLayer: "P2", targetPath: "docs/product.md", baseSha256: hashA },
+      { role: "GOVERNANCE", authorityLayer: "P3", targetPath: "docs/requirements.md", baseSha256: hashA },
+      { role: "GOVERNANCE", authorityLayer: "P4", targetPath: "docs/architecture.md", baseSha256: hashA },
+      { role: "GOVERNANCE", authorityLayer: "P5", targetPath: "docs/qa.md", baseSha256: hashA },
+      { role: "GOVERNANCE", authorityLayer: "P6", targetPath: "docs/plan.md", baseSha256: hashA },
+    ];
+    const created = (
+      authorityLayer: "P1" | "P2" | "P3" | "P4" | "P5" | "P6",
+      targetPath: string,
+      baseSha256: Sha256,
+    ) => ({
+      tag: "ARTIFACT_PROPOSAL_CREATED" as const,
+      targetPath,
+      baseSha256,
+      role: "GOVERNANCE" as const,
+      authorityLayer,
+      unifiedDiff:
+        "--- a/docs/x.md\n+++ b/docs/x.md\n@@ -1 +1 @@\n-old\n+new\n",
+      rationale: "correlated proposal",
+    });
+    expect(artifactProposalMatchesAdmittedTuple(created("P2", "docs/product.md", hashA), tuples)).toBe(true);
+    expect(artifactProposalMatchesAdmittedTuple(created("P3", "docs/requirements.md", hashA), tuples)).toBe(true);
+    expect(artifactProposalMatchesAdmittedTuple(created("P2", "docs/requirements.md", hashA), tuples)).toBe(false);
+    expect(artifactProposalMatchesAdmittedTuple(created("P3", "docs/product.md", hashA), tuples)).toBe(false);
+    expect(artifactProposalMatchesAdmittedTuple(created("P2", "docs/product.md", hashB), tuples)).toBe(false);
+    expect(artifactProposalMatchesAdmittedTuple(created("P1", "AGENTS.md", hashA), tuples)).toBe(false);
   });
 });
 
@@ -1868,6 +2051,157 @@ describe("functional lifecycle and execution policy", () => {
     expect(executionAggregateIsBlocked([{ ...blocked, state: "CANDIDATE_DONE" }, dependent])).toBe(false);
     expect(executionTaskIsEligible(dependent, [blocked, dependent])).toBe(false);
     expect(executionTaskIsEligible({ ...independent, state: "RUNNING" }, [independent])).toBe(false);
+  });
+
+  it("U2-DEC06-EXECUTION-ADMISSION-REVIEW", () => {
+    type QaId = NonNullable<Parameters<typeof qaAssessmentsAreAdmitted>[1]>[number];
+    const findingA = "review_11111111-1111-4111-8111-111111111111" as QaId;
+    const findingB = "review_22222222-2222-4222-8222-222222222222" as QaId;
+    const foreign = "review_33333333-3333-4333-8333-333333333333" as QaId;
+    const assessment = (
+      findingId: string,
+      verdict: "SATISFIED" | "NOT_REPRODUCED" | "FAIL_REPAIRABLE" | "UPSTREAM",
+    ) => ({ findingId, verdict, rationale: "checked", evidence: [] });
+
+    // No submitted findings: the assessment field must be absent, not empty.
+    expect(qaAssessmentsAreAdmitted({ tag: "REVIEW_PASSED" }, null)).toBe(true);
+    expect(
+      qaAssessmentsAreAdmitted(
+        { tag: "REVIEW_FAILED", classification: "REVIEW_FAILURE" },
+        null,
+      ),
+    ).toBe(true);
+    expect(qaAssessmentsAreAdmitted({ tag: "REVIEW_PASSED", qaAssessments: [] }, null)).toBe(false);
+    expect(qaAssessmentsAreAdmitted({ tag: "AGENT_MESSAGE_FINAL" }, null)).toBe(false);
+
+    // Exactly one assessment per submitted finding, in any order; no missing,
+    // duplicate, foreign, non-array or inconsistent member survives admission.
+    expect(
+      qaAssessmentsAreAdmitted(
+        {
+          tag: "REVIEW_PASSED",
+          qaAssessments: [
+            assessment(findingB, "SATISFIED"),
+            assessment(findingA, "SATISFIED"),
+          ],
+        },
+        [findingA, findingB],
+      ),
+    ).toBe(true);
+    expect(
+      qaAssessmentsAreAdmitted(
+        { tag: "REVIEW_PASSED", qaAssessments: [assessment(findingA, "SATISFIED")] },
+        [findingA, findingB],
+      ),
+    ).toBe(false);
+    expect(
+      qaAssessmentsAreAdmitted(
+        {
+          tag: "REVIEW_PASSED",
+          qaAssessments: [
+            assessment(findingA, "SATISFIED"),
+            assessment(findingA, "SATISFIED"),
+          ],
+        },
+        [findingA, findingB],
+      ),
+    ).toBe(false);
+    expect(
+      qaAssessmentsAreAdmitted(
+        {
+          tag: "REVIEW_PASSED",
+          qaAssessments: [
+            assessment(findingA, "SATISFIED"),
+            assessment(foreign, "SATISFIED"),
+          ],
+        },
+        [findingA, findingB],
+      ),
+    ).toBe(false);
+    expect(
+      qaAssessmentsAreAdmitted(
+        { tag: "REVIEW_PASSED", qaAssessments: "not-an-array" },
+        [findingA],
+      ),
+    ).toBe(false);
+    expect(
+      qaAssessmentsAreAdmitted(
+        { tag: "REVIEW_PASSED", qaAssessments: [assessment(findingA, "SATISFIED")] },
+        [findingA, findingA],
+      ),
+    ).toBe(false);
+
+    // Verdicts constrain classification; an ordinary V4 failure may still fail
+    // a separate signed obligation.
+    expect(
+      qaAssessmentsAreAdmitted(
+        { tag: "REVIEW_PASSED", qaAssessments: [assessment(findingA, "UPSTREAM")] },
+        [findingA],
+      ),
+    ).toBe(false);
+    expect(
+      qaAssessmentsAreAdmitted(
+        { tag: "REVIEW_PASSED", qaAssessments: [assessment(findingA, "FAIL_REPAIRABLE")] },
+        [findingA],
+      ),
+    ).toBe(false);
+    expect(
+      qaAssessmentsAreAdmitted(
+        {
+          tag: "REVIEW_FAILED",
+          classification: "BLOCKED_FOR_REANALYSIS",
+          qaAssessments: [assessment(findingA, "UPSTREAM")],
+        },
+        [findingA],
+      ),
+    ).toBe(true);
+    expect(
+      qaAssessmentsAreAdmitted(
+        {
+          tag: "REVIEW_FAILED",
+          classification: "REVIEW_FAILURE",
+          qaAssessments: [assessment(findingA, "FAIL_REPAIRABLE")],
+        },
+        [findingA],
+      ),
+    ).toBe(true);
+    expect(
+      qaAssessmentsAreAdmitted(
+        {
+          tag: "REVIEW_FAILED",
+          classification: "TEST_FAILURE",
+          qaAssessments: [assessment(findingA, "UPSTREAM")],
+        },
+        [findingA],
+      ),
+    ).toBe(false);
+    expect(
+      qaAssessmentsAreAdmitted(
+        {
+          tag: "REVIEW_FAILED",
+          classification: "REVIEW_FAILURE",
+          qaAssessments: [assessment(findingA, "NOT_REPRODUCED")],
+        },
+        [findingA],
+      ),
+    ).toBe(true);
+    // The persisted historical decoder still accepts every verdict payload.
+    for (const verdict of [
+      "SATISFIED",
+      "NOT_REPRODUCED",
+      "FAIL_REPAIRABLE",
+      "UPSTREAM",
+    ] as const) {
+      expect(
+        RunEventPayloadSchema.safeParse({
+          tag: "REVIEW_FAILED",
+          classification: "REVIEW_FAILURE",
+          summary: "review failed",
+          evidence: [],
+          qaAssessments: [assessment(findingA, verdict)],
+        }).success,
+      ).toBe(true);
+    }
   });
 
   it("admits exactly one terminal checkpoint request only for BUILDER", () => {

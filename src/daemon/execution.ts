@@ -2,11 +2,13 @@ import {
   type Approval,
   type ApprovalId,
   type CandidateReviewEvent,
+  type CandidateReviewEventId,
   CandidateReviewEventSchema,
   CandidateMembersSchema,
   type EvidenceRef,
   type ExecutionTask,
   type ExecutionTaskId,
+  type GateId,
   type InstructionMethod,
   type Run,
   type RunEvent,
@@ -42,6 +44,7 @@ import {
   executionCapacityAvailable,
   executionTaskIsEligible,
   isPostSignoffRole,
+  providerEventIsAdmitted,
   qaReviewAssessmentsAreAdmitted,
   semanticRepairIsAllowed,
 } from "../core/execution.ts";
@@ -68,6 +71,8 @@ import {
 } from "../shell/repository.ts";
 import {
   admitProductiveOpenCode,
+  type ProviderOutputProjection,
+  providerOutputProjectionForRole,
   productiveInvocationFailure,
   productiveInvocationFailureClassification,
   runOpenCodeTurn,
@@ -121,6 +126,7 @@ import {
   persistProviderEvents,
   readConfirmedProviderTurnEvidence,
   readEvidenceRef,
+  readRequiredTextEvidence,
   renderRequiredEventEvidence,
   renderRequiredQaEvidence,
   type RetainedModelSelection,
@@ -190,6 +196,9 @@ export const executionPrompt = async (
   const prompt = [
     `Order execution role: ${role}`,
     roleInstruction,
+    role === "BUILDER" && task.gateIds.length > 0
+      ? `Signed checkpoint gates admitted for this task: ${canonicalJson(task.gateIds)}. Request at most one as the terminal action of a turn.`
+      : "",
     "Return only a JSON array of canonical provider-emittable RunEventPayload values for this role.",
     `ExecutionTask: ${canonicalJson(context.qa === undefined && !signedContextUsesV4(context.artifacts) ? task : immutableTask)}`,
     context.qa === undefined ? "" : [
@@ -353,6 +362,94 @@ export const loadCandidateCapture = (
     patchSha256: event.event.patch.sha256,
     changedPaths: event.event.changedPaths,
   };
+};
+
+type MutatingControlOutcome = Readonly<
+  | { tag: "REFUSE"; detail: string }
+  | { tag: "NONE" }
+  | { tag: "CHECKPOINT"; gateId: GateId }
+  | { tag: "BLOCK" }
+  | { tag: "NO_OP" }
+>;
+
+/**
+ * Whole-batch, mutually exclusive controlling-outcome admission for a mutating
+ * provider turn. This composes the canonical core role/schema admission with
+ * the signed task's gate membership. The decision is made before any provider
+ * event persistence, gate launch or terminal/candidate effect: a valid-shaped
+ * but contradictory or foreign batch is refused as a whole, never partially
+ * settled by later event selection. Provider invocation success is not effect
+ * authority. The checkpoint decision delegates to the core shared policy so
+ * prompt projection and machine admission use one admitted gate membership.
+ */
+const admitMutatingControl = (
+  role: Exclude<RunRole, "STAGE">,
+  payloads: readonly RunEventPayload[],
+  task: ExecutionTask,
+): MutatingControlOutcome => {
+  for (const payload of payloads) {
+    if (!providerEventIsAdmitted(role, payload)) {
+      return { tag: "REFUSE", detail: `provider output ${payload.tag} is not admitted for ${role}` };
+    }
+  }
+  // The core shared policy already refuses duplicate/contradictory controlling
+  // actions for the whole batch, including when no checkpoint was requested.
+  let checkpoint: ReturnType<typeof builderCheckpointRequestForTurn> = null;
+  try {
+    checkpoint = builderCheckpointRequestForTurn(role, payloads);
+  } catch (error) {
+    return { tag: "REFUSE", detail: error instanceof Error ? error.message : String(error) };
+  }
+  if (checkpoint !== null) {
+    if (!task.gateIds.includes(checkpoint.gateId)) {
+      return { tag: "REFUSE", detail: `BUILDER requested unsigned checkpoint gate ${checkpoint.gateId}` };
+    }
+    return { tag: "CHECKPOINT", gateId: checkpoint.gateId };
+  }
+  const blocks = payloads.filter((payload) => payload.tag === "STAGE_BLOCKED");
+  const noOps = payloads.filter((payload) => payload.tag === "TASK_ALREADY_SATISFIED");
+  if (blocks.length === 1) return { tag: "BLOCK" };
+  if (noOps.length === 1) {
+    if (role !== "BUILDER") {
+      return { tag: "REFUSE", detail: "TASK_ALREADY_SATISFIED requires a BUILDER turn" };
+    }
+    return { tag: "NO_OP" };
+  }
+  return { tag: "NONE" };
+};
+
+type ReviewerControlOutcome = Readonly<
+  | { tag: "REFUSE"; detail: string }
+  | { tag: "FAIL" }
+  | { tag: "PASS" }
+>;
+
+/**
+ * Whole-batch admission for an independent or QA-linked REVIEWER turn: exactly
+ * one verdict, the canonical QA assessment membership, and no foreign branch.
+ * The shared core QA predicate remains the sole assessment authority; this
+ * gate only makes its refusal precede persistence and validation effects.
+ */
+const admitReviewerControl = (
+  payloads: readonly RunEventPayload[],
+  submitted: readonly CandidateReviewEventId[] | null,
+): ReviewerControlOutcome => {
+  for (const payload of payloads) {
+    if (!providerEventIsAdmitted("REVIEWER", payload)) {
+      return { tag: "REFUSE", detail: `provider output ${payload.tag} is not admitted for REVIEWER` };
+    }
+  }
+  const results = payloads.filter(
+    (payload): payload is Extract<RunEventPayload, { tag: "REVIEW_PASSED" | "REVIEW_FAILED" }> =>
+      payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED",
+  );
+  if (results.length !== 1) {
+    return { tag: "REFUSE", detail: "REVIEWER turn requires exactly one verdict" };
+  }
+  if (!qaReviewAssessmentsAreAdmitted(results[0]!, submitted)) {
+    return { tag: "REFUSE", detail: "REVIEWER result lacks the exact admitted QA assessment set" };
+  }
+  return results[0]!.tag === "REVIEW_FAILED" ? { tag: "FAIL" } : { tag: "PASS" };
 };
 
 export const markTaskState = (
@@ -744,6 +841,7 @@ export const executeMutatingRun = async (
     evidence: [],
   });
   let terminalBatch: readonly RunEventPayload[] = [];
+  let terminalOutcome: "BLOCK" | "NO_OP" | null = null;
   let confirmTerminalTurn: (() => readonly EvidenceRef[]) | null = null;
   let diagnosticEvidence: readonly EvidenceRef[] = [];
   let providerPhase = false;
@@ -781,8 +879,11 @@ export const executeMutatingRun = async (
       providerPhase = true;
       const triggerId = triggeringEvent.id;
       const turnPrompt = prompt;
+      // One role/context projection drives both the transport contract and the
+      // same-turn confirmation proof; no legacy role-only adapter fallback.
+      const projection: ProviderOutputProjection = providerOutputProjectionForRole(run.role);
       const confirmTurn = () => readConfirmedProviderTurnEvidence(
-        runtime, run, approval.id, triggerId, binding, selectedModel, turnPrompt);
+        runtime, run, approval.id, triggerId, binding, selectedModel, turnPrompt, projection);
       const payloads = await runOpenCodeTurn(
         active.server,
         active.sessionId,
@@ -805,18 +906,23 @@ export const executeMutatingRun = async (
         createInvocationEvidenceSink(runtime, run, approval.id, triggerId, binding, selectedModel),
         () => assertExecutionTransportOwner(runtime, run, approval.id, active),
         active.cancellation.signal,
+        projection,
       );
 
       if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
       assertExecutionTransportOwner(runtime, run, approval.id, active);
       confirmTurn();
       assertExecutionTransportOwner(runtime, run, approval.id, active);
-      const checkpointRequest = builderCheckpointRequestForTurn(run.role, payloads);
-      if (checkpointRequest !== null && !task.gateIds.includes(checkpointRequest.gateId)) {
-        throw new TypeError(`BUILDER requested unsigned checkpoint gate: ${checkpointRequest.gateId}`);
-      }
+      // Admit the whole batch as one mutually exclusive controlling outcome
+      // before any provider event persistence, gate launch or terminal effect.
+      const outcome = admitMutatingControl(run.role, payloads, task);
       providerPhase = false;
-      if (checkpointRequest !== null) {
+      if (outcome.tag === "REFUSE") {
+        await settleExecutionRunFailure(runtime, run, approval, task, "PRECONDITION_FAILED",
+          new TypeError(outcome.detail), diagnosticEvidence);
+        return;
+      }
+      if (outcome.tag === "CHECKPOINT") {
         if (!(await executionAuthorityIsFreshForSuccess(runtime, run, approval, task))) {
           return;
         }
@@ -833,16 +939,16 @@ export const executeMutatingRun = async (
         }
       }
 
-      if (checkpointRequest === null && payloads.some(payload =>
-          payload.tag === "STAGE_BLOCKED" || payload.tag === "TASK_ALREADY_SATISFIED")) {
+      if (outcome.tag === "BLOCK" || outcome.tag === "NO_OP") {
         terminalBatch = payloads;
+        terminalOutcome = outcome.tag;
         confirmTerminalTurn = confirmTurn;
         break;
       }
       assertExecutionTransportOwner(runtime, run, approval.id, active);
       const accepted = persistExecutionProviderEvents(runtime, run, approval, payloads, confirmTurn);
       if (accepted === null) return;
-      if (checkpointRequest === null) break;
+      if (outcome.tag === "NONE") break;
 
       checkpointOrdinal += 1;
       const result = await runCheckpointGate(
@@ -850,7 +956,7 @@ export const executeMutatingRun = async (
         getRun(runtime, run.id),
         approval,
         task,
-        checkpointRequest.gateId,
+        outcome.gateId,
         workspace,
         checkpointOrdinal,
       );
@@ -883,8 +989,7 @@ export const executeMutatingRun = async (
 
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
 
-  const stageBlocked = terminalBatch.findLast(payload => payload.tag === "STAGE_BLOCKED");
-  if (stageBlocked !== undefined) {
+  if (terminalOutcome === "BLOCK") {
     const plan = await signedPlanBytes(runtime, approval);
     withTransaction(runtime.database, () => {
       if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
@@ -904,8 +1009,7 @@ export const executeMutatingRun = async (
 
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
   const capture = await captureCandidate(workspace);
-  const alreadySatisfied = terminalBatch.findLast(payload => payload.tag === "TASK_ALREADY_SATISFIED");
-  if (alreadySatisfied !== undefined) {
+  if (terminalOutcome === "NO_OP") {
     if (run.role !== "BUILDER" || capture.changedPaths.length !== 0) {
       await settleExecutionRunFailure(runtime, run, approval, task, null,
         new TypeError("TASK_ALREADY_SATISFIED requires a zero-diff BUILDER Run"), diagnosticEvidence);
@@ -1031,16 +1135,24 @@ const executionAuthorityIsFreshForSuccess = async (
 
 const reviewerInputs = (
   runtime: CoordinatorRuntime,
+  candidateEvent: RunEvent,
   capture: CandidateCapture,
   mechanicalEvents: readonly RunEvent[],
 ): string => {
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  if (candidateEvent.event.tag !== "CANDIDATE_STATE_RECORDED") {
+    throw new TypeError("reviewer inputs require the exact candidate-state event");
+  }
+  // Use the shared run-owned required-text reader so the rendered diff and
+  // every cited evidence ref pass identical hash, media-type and fatal UTF-8
+  // proof; rendering policy is not duplicated at this consumer.
+  const patchText = readRequiredTextEvidence(
+    runtime, candidateEvent.runId, candidateEvent.event.patch);
   const evidence = renderRequiredEventEvidence(runtime, mechanicalEvents);
   return [
     "V4 reviewer inputs supplied by the coordinator:",
     `Replayed candidate changed paths: ${canonicalJson(capture.changedPaths)}`,
     "Exact resulting candidate diff:",
-    decoder.decode(capture.patch),
+    patchText,
     "Mechanical validation events completed before V4:",
     ...mechanicalEvents.map((event) => canonicalJson(event.event)),
     evidence.length === 0 ? "" : "Mechanical validation evidence bytes:",
@@ -1110,10 +1222,11 @@ export const executeReviewerRun = async (
 
   let reviewPayloads: readonly RunEventPayload[];
   let confirmReviewTurn: () => readonly EvidenceRef[];
+  let reviewOutcome: "PASS" | "FAIL" | null = null;
   let diagnosticEvidence: readonly EvidenceRef[] = [];
   const prompt = await executionPrompt(
     workItem, "REVIEWER", task, context, undefined,
-    [reviewerInputs(runtime, capture, [...preflight, v2, v3]),
+    [reviewerInputs(runtime, candidateEvent, capture, [...preflight, v2, v3]),
       renderRequiredQaEvidence(runtime, context.qa?.events ?? [])].filter(Boolean).join("\n\n"),
     runtime.stateRoot, boundMethodForExecutionRun(runtime, run, workItem, task, context),
   );
@@ -1134,8 +1247,14 @@ export const executeReviewerRun = async (
     const selectedModel = retainedModelForExecutionTurn(runtime, run, workItem, approval.id, context);
     if (binding === null || selectedModel === null) throw productiveInvocationFailure(
       "PRECONDITION_FAILED", new TypeError("review turn requires exact retained binding and model"));
+    const submission = context.qa?.events[0];
+    const submitted = submission?.event.tag === "SUBMIT" ? submission.event.findingIds : null;
+    // QA-linked REVIEWER binds the exact submitted finding IDs in the one
+    // projection used for both transport schema and same-turn confirmation.
+    const projection: ProviderOutputProjection = providerOutputProjectionForRole(
+      "REVIEWER", submitted === null ? {} : { qaFindingIds: submitted });
     confirmReviewTurn = () => readConfirmedProviderTurnEvidence(
-      runtime, run, approval.id, v3.id, binding, selectedModel, prompt);
+      runtime, run, approval.id, v3.id, binding, selectedModel, prompt, projection);
     const payloads = await runOpenCodeTurn(
       active.server,
       active.sessionId,
@@ -1158,6 +1277,7 @@ export const executeReviewerRun = async (
       createInvocationEvidenceSink(runtime, run, approval.id, v3.id, binding, selectedModel),
       () => assertExecutionTransportOwner(runtime, run, approval.id, active),
       active.cancellation.signal,
+      projection,
     );
     if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) {
       await stopActiveProvider(runtime, run.id);
@@ -1166,12 +1286,15 @@ export const executeReviewerRun = async (
     assertExecutionTransportOwner(runtime, run, approval.id, active);
     confirmReviewTurn();
     assertExecutionTransportOwner(runtime, run, approval.id, active);
-    const submission = context.qa?.events[0];
-    const submitted = submission?.event.tag === "SUBMIT" ? submission.event.findingIds : null;
-    const results = payloads.filter(value => value.tag === "REVIEW_PASSED" || value.tag === "REVIEW_FAILED");
-    if (results.length !== 1 || !qaReviewAssessmentsAreAdmitted(results[0]!, submitted)) {
-      throw new TypeError("REVIEWER result lacks exact admitted QA assessment set");
+    // Admit the whole verdict batch before any validation/event effect.
+    const outcome = admitReviewerControl(payloads, submitted);
+    if (outcome.tag === "REFUSE") {
+      await stopActiveProvider(runtime, run.id);
+      await settleExecutionRunFailure(runtime, run, approval, task, "PRECONDITION_FAILED",
+        new TypeError(outcome.detail), diagnosticEvidence);
+      return;
     }
+    reviewOutcome = outcome.tag;
     reviewPayloads = payloads;
   } catch (error) {
     await stopActiveProvider(runtime, run.id);
@@ -1181,8 +1304,12 @@ export const executeReviewerRun = async (
   }
   await stopActiveProvider(runtime, run.id);
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
-  const reviewFailure = reviewPayloads.find((event) => event.tag === "REVIEW_FAILED");
-  if (reviewFailure?.tag === "REVIEW_FAILED") {
+  if (reviewOutcome === null) return;
+  if (reviewOutcome === "FAIL") {
+    const reviewFailure = reviewPayloads.find((event) => event.tag === "REVIEW_FAILED");
+    if (reviewFailure?.tag !== "REVIEW_FAILED") {
+      throw new TypeError("admitted REVIEW_FAILED payload missing from review batch");
+    }
     const failure = validationFailure("V4", reviewFailure.classification, reviewFailure.summary, reviewFailure.evidence);
     await reviewFailureReaction(runtime, run, approval, task, failure, reviewPayloads, confirmReviewTurn);
     return;
@@ -1489,7 +1616,10 @@ export const continuationForRunningTask = async (
   if (workItem.id !== approval.workItemId || task.approvalId !== approval.id) {
     throw new TypeError("execution continuation lacks exact current identity");
   }
-  if (runtime.schedulerStopped || activeExecutionRun(runtime, task.id) !== null) return null;
+  // A registered drive is the §23 admission exclusion: no second continuation
+  // may be dispatched for a task that already owns an in-flight effect.
+  if (runtime.schedulerStopped || runtime.executionDrives.has(task.id) ||
+      activeExecutionRun(runtime, task.id) !== null) return null;
   const history = runHistoryForTask(runtime, task.id);
   const last = history.at(-1);
   if (last === undefined) {
@@ -1508,7 +1638,8 @@ export const continuationForRunningTask = async (
     history.flatMap(value => listRunEvents(runtime, value.id)), qaHistory);
   const continuationOwnerIsCurrent = (): boolean => {
     const current = getWorkItem(runtime, workItem.id);
-    return !runtime.schedulerStopped && current.stage === "EXECUTION" && current.status === "ACTIVE" &&
+    return !runtime.schedulerStopped && !runtime.executionDrives.has(task.id) &&
+      current.stage === "EXECUTION" && current.status === "ACTIVE" &&
       canonicalJson(currentApprovalForWorkItem(runtime, current.id)) === canonicalJson(approval) &&
       loadTaskStatesForApproval(runtime.database, approval.id)
         .some(([id, state]) => id === task.id && state === "RUNNING") &&

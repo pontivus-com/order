@@ -1,12 +1,16 @@
 import {
   AgentInstructionsConfigSchema,
+  SkillLibrarySourceCatalogSchema,
   type AgentInstructionsConfig,
+  type CuratedSkillSourceRecord,
   type InstructionAssignment,
   type InstructionMethod,
   type InstructionModelOrigin,
   type InstructionSkill,
+  type InstructionSkillOrigin,
   type OpenCodeModelRef,
   type Sha256,
+  type SkillLibrarySourceCatalog,
 } from "./contracts.ts";
 import { canonicalJson } from "./canonical.ts";
 import type { ConcernId, ProjectId, WorkItemKind, InstructionStage, RunRole } from "./contracts.ts";
@@ -25,6 +29,48 @@ export const parseAgentInstructionsConfig = (bytes: Uint8Array): AgentInstructio
 /** Deterministic serialization of a complete configuration document (one canonical JSON + LF). */
 export const serializeAgentInstructionsConfig = (config: AgentInstructionsConfig): string =>
   canonicalJson(config) + "\n";
+
+/** Parse the single immutable packaged source-record catalog (D05.7). */
+export const parseSkillLibrarySourceCatalog = (bytes: Uint8Array): SkillLibrarySourceCatalog =>
+  SkillLibrarySourceCatalogSchema.parse(JSON.parse(decodeAgentInstructionsBytes(bytes)));
+
+/** Stable curated identity: provenance and effective bytes, never prose labels. */
+export const curatedSkillSourceIdentity = (
+  record: CuratedSkillSourceRecord,
+): string => canonicalJson({
+  sourceId: record.sourceId,
+  repository: record.repository,
+  commit: record.commit,
+  originalPath: record.originalPath,
+  originalBlob: record.originalBlob,
+  sha256: record.sha256,
+});
+
+/**
+ * Validate every v2 skill origin against the immutable catalog. A CURATED
+ * origin must name an exact record with matching id and effective bytes; a
+ * LOCAL origin must not claim packaged provenance. v1 skills are LOCAL by
+ * construction and are preserved unchanged. No provenance is inferred.
+ */
+export const validateSkillSourceRecords = (
+  config: AgentInstructionsConfig,
+  catalog: SkillLibrarySourceCatalog,
+  sha256Text: (text: string) => Sha256,
+): void => {
+  const byId = new Map(catalog.records.map((record) => [record.sourceId, record] as const));
+  for (const skill of config.skills) {
+    if (!("origin" in skill)) continue; // retained v1: LOCAL by construction
+    if (skill.origin.kind === "LOCAL") continue;
+    const record = byId.get(skill.origin.sourceId);
+    if (record === undefined) {
+      throw new TypeError(`curated skill origin ${skill.origin.sourceId} has no reviewed source record`);
+    }
+    if (skill.id !== record.sourceId || skill.name !== record.name ||
+        skill.markdown !== record.markdown || sha256Text(skill.markdown) !== record.sha256) {
+      throw new TypeError(`curated skill ${skill.id} does not match its immutable source record`);
+    }
+  }
+};
 
 export const assignmentKey = (a: Readonly<InstructionAssignment>): string =>
   `${a.kind}/${a.stage}/${a.role}/${a.qa ? "QA" : "ORDINARY"}`;
@@ -92,8 +138,13 @@ export const resolveInstructionMethod = (input: Readonly<{
     return skill;
   };
   const concerns = new Set(concernIds);
+  const originOf = (skill: InstructionSkill): { origin: InstructionSkillOrigin } | Record<string, never> =>
+    "origin" in skill && skill.origin !== undefined
+      ? { origin: skill.origin as InstructionSkillOrigin }
+      : {};
   const selected: {
     id: string; sha256: Sha256; markdown: string;
+    origin?: InstructionSkillOrigin;
     selection: "REQUIRED" | "CONDITIONAL";
     matches: readonly { projectId: ProjectId; concernId: ConcernId }[];
   }[] = [];
@@ -103,7 +154,10 @@ export const resolveInstructionMethod = (input: Readonly<{
     if (seen.has(id)) continue;
     const skill = byId(id);
     seen.add(id);
-    selected.push({ id: skill.id, markdown: skill.markdown, sha256: sha256Text(skill.markdown), selection: "REQUIRED", matches: [] });
+    selected.push({
+      id: skill.id, markdown: skill.markdown, sha256: sha256Text(skill.markdown),
+      ...originOf(skill), selection: "REQUIRED", matches: [],
+    });
   }
   const conditional = [...assignment.conditional].sort((a, b) =>
     a.skillId < b.skillId ? -1 : a.skillId > b.skillId ? 1 : 0,
@@ -117,6 +171,7 @@ export const resolveInstructionMethod = (input: Readonly<{
       id: skill.id,
       markdown: skill.markdown,
       sha256: sha256Text(skill.markdown),
+      ...originOf(skill),
       selection: "CONDITIONAL",
       matches: [{ projectId: c.projectId, concernId: c.concernId }],
     });
@@ -198,7 +253,12 @@ export const instructionMethodIdentity = (method: InstructionMethod): string =>
   canonicalJson({
     ...(method.model === undefined ? {} : { model: method.model, modelOrigin: method.modelOrigin }),
     prompt: { id: method.prompt.id, sha256: method.prompt.sha256 },
-    skills: method.skills.map((skill) => ({ id: skill.id, sha256: skill.sha256 })),
+    skills: method.skills.map((skill) => ({
+      id: skill.id,
+      sha256: skill.sha256,
+      // v1 skills carry no origin; retained identities stay byte-identical.
+      ...("origin" in skill && skill.origin !== undefined ? { origin: skill.origin } : {}),
+    })),
   });
 
 /** Render the resolved method as separately labelled, non-authority instructions. */

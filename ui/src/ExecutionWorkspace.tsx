@@ -31,7 +31,6 @@ import {
   workbenchQueryKeys,
 } from "./query-keys.ts";
 import {
-  agentActivityRunEvents,
   executionQaSubmissionEvents,
   executionTaskStateLabel,
   executionTaskStateTone,
@@ -42,6 +41,7 @@ import {
   runStatusLabel,
   runTerminalClassificationLabel,
   type EvidenceSelection,
+  type RunEventDetailSelection,
   type WorkflowMaterial,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -56,7 +56,6 @@ import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
 import { WorkbenchTable } from "./primitives/WorkbenchTable.tsx";
-import { WorkbenchTimeline } from "./primitives/WorkbenchTimeline.tsx";
 
 const validationStages: readonly ValidationStage[] = [
   "V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7",
@@ -262,6 +261,7 @@ export const ExecutionWorkspace = ({
   mutationsDisabled = false,
   onSelectMaterial,
   onOpenEvidence,
+  onOpenEventDetail,
   onReturnFromEvidence,
   onReturnToAcceptance,
   reviewEvents = [],
@@ -285,6 +285,7 @@ export const ExecutionWorkspace = ({
   mutationsDisabled?: boolean;
   onSelectMaterial: (material: WorkflowMaterial) => void;
   onOpenEvidence: (selection: EvidenceSelection) => void;
+  onOpenEventDetail?: (selection: RunEventDetailSelection) => void;
   onReturnFromEvidence: () => void;
   onReturnToAcceptance?: () => void;
   reviewEvents?: readonly CandidateReviewEvent[];
@@ -368,7 +369,6 @@ export const ExecutionWorkspace = ({
       selectedRun !== null && runIsActive(selectedRun) ? 1000 : false,
   });
   const events = eventsQuery.data ?? [];
-  const activityEvents = agentActivityRunEvents(events);
 
   const invalidate = (): Promise<void> =>
     invalidateWorkbenchMutation(queryClient, workItem.id);
@@ -674,25 +674,6 @@ export const ExecutionWorkspace = ({
               failed={eventsQuery.isError}
             />
 
-            {activityEvents.length === 0 ? null : (
-              <WorkbenchTimeline
-                label="Agent activity"
-                items={activityEvents.map((event) => {
-                  const presentation = runEventPresentation(event);
-                  return {
-                    id: event.id,
-                    heading: <strong>{presentation.detail}</strong>,
-                    meta: <time>{new Date(event.occurredAt).toLocaleString()}</time>,
-                    body:
-                      event.event.tag === "AGENT_ACTIVITY_RECORDED" &&
-                      event.event.resource
-                        ? <code>{event.event.resource}</code>
-                        : undefined,
-                  };
-                })}
-              />
-            )}
-
             {eventsQuery.isPending ? (
               <WorkbenchState kind="loading" title="Loading attempt chronology…" />
             ) : eventsQuery.isError ? (
@@ -712,6 +693,7 @@ export const ExecutionWorkspace = ({
                 run={selectedRun}
                 events={events}
                 onOpenEvidence={onOpenEvidence}
+                onOpenEventDetail={onOpenEventDetail}
               />
             )}
           </>} />

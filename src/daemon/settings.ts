@@ -26,10 +26,18 @@ import {
   type AgentInstructionsState,
   type AgentInstructionsConfig,
   type AgentInstructionsPut,
+  type Sha256,
 } from "../core/contracts.ts";
 import { assignmentKey } from "../core/agent-instructions.ts";
 import { readCurrentOrderAuthorityCatalog } from "../shell/authority-catalog.ts";
-import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../shell/agent-instructions-config.ts";
+import {
+  agentSkillLibrarySha256,
+  assertInstructionCatalogIntegrity,
+  readAgentInstructionsState,
+  readAgentSkillLibrary,
+  writeAgentInstructionsExpected,
+  type AgentSkillLibraryCatalog,
+} from "../shell/agent-instructions-config.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
 import {
   proveConfiguredDirectoryRoots,
@@ -513,6 +521,20 @@ export const agentInstructionsState = (
 };
 
 /**
+ * SD02/D05.7: read-only packaged source-record catalog for the Settings/HTTP
+ * consumer. It is the same immutable resource the shell config owner validates
+ * and the browser imports; this accessor owns no Settings state and performs no
+ * config, account or workflow mutation.
+ */
+export const agentSkillLibraryState = (): Readonly<{
+  catalog: AgentSkillLibraryCatalog;
+  sha256: Sha256;
+}> => ({
+  catalog: readAgentSkillLibrary(),
+  sha256: agentSkillLibrarySha256(),
+});
+
+/**
  * D06.4: read-only affected-work readiness. Projects the currently effective
  * selection for every assignment and the retained selection of every admitted
  * chain; it never re-resolves, mutates or replays admitted work.
@@ -583,6 +605,10 @@ export const saveAgentInstructionsExpected = async (
   owner.settingsMutationActive = true;
   try {
     const current = readAgentInstructionsState(runtime.stateRoot);
+    // D05.7: a new curated addition must equal its reviewed packaged record;
+    // curated skills already adopted in `current` may keep local edits. No
+    // awaited catalog/account observation or mutation precedes this check.
+    assertInstructionCatalogIntegrity(input.configuration, current.configuration);
     const loadedConfig = readOrderConfigState(runtime.stateRoot);
     if (JSON.stringify(loadedConfig.config) !== JSON.stringify(runtime.config)) {
       throw new TypeError("persisted Order configuration differs from the active runtime");

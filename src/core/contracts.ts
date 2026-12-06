@@ -825,6 +825,30 @@ export type AuthorityLayer = z.infer<typeof AuthorityLayerSchema>;
 export type ArtifactRole = z.infer<typeof ArtifactRoleSchema>;
 export type ArtifactRef = Readonly<z.infer<typeof ArtifactRefSchema>>;
 
+// P6 §§10-11/25/37.2: provider proposal identity is one correlated tuple, not
+// a Cartesian product of independent role/layer/path/base choices. The daemon
+// computes the exact admitted tuples from current authority; prompt projection,
+// productive/repair schema and pure admission all consume this same contract.
+export const AdmittedArtifactProposalTupleSchema = z.strictObject({
+  role: ArtifactRoleSchema,
+  authorityLayer: AuthorityLayerSchema.nullable(),
+  targetPath: RepositoryPathSchema,
+  baseSha256: Sha256Schema.nullable(),
+});
+export type AdmittedArtifactProposalTuple = Readonly<z.infer<typeof AdmittedArtifactProposalTupleSchema>>;
+
+type ArtifactProposalCreated = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
+
+/** True only when a proposal's identity is exactly one admitted correlated tuple. */
+export const artifactProposalMatchesAdmittedTuple = (
+  proposal: ArtifactProposalCreated,
+  admitted: readonly AdmittedArtifactProposalTuple[],
+): boolean => admitted.some((tuple) =>
+  proposal.role === tuple.role &&
+  proposal.authorityLayer === tuple.authorityLayer &&
+  proposal.targetPath === tuple.targetPath &&
+  proposal.baseSha256 === tuple.baseSha256);
+
 export const ApprovalSchema = z.strictObject({
   id: ApprovalIdSchema,
   workItemId: WorkItemIdSchema,
@@ -1085,6 +1109,34 @@ export type QaFindingAssessment = Readonly<z.infer<typeof QaFindingAssessmentSch
 const qaAssessments = z.array(QaFindingAssessmentSchema).min(1)
   .refine(values => unique(values.map(value => value.findingId)), "duplicate QA finding assessments").readonly();
 
+// P6 §38.3/§10: the exact QA result projection. One shared pure owner is used
+// by runtime batch admission and by the contextual provider schema projection;
+// it never infers a verdict, classification or human disposition.
+export const qaAssessmentsAreAdmitted = (
+  payload: Readonly<{ tag: string; qaAssessments?: unknown; classification?: unknown }>,
+  submitted: readonly CandidateReviewEventId[] | null,
+): boolean => {
+  if (payload.tag !== "REVIEW_PASSED" && payload.tag !== "REVIEW_FAILED") return false;
+  if (submitted === null) return payload.qaAssessments === undefined;
+  const assessments = payload.qaAssessments;
+  if (
+    submitted.length === 0 || new Set(submitted).size !== submitted.length ||
+    !Array.isArray(assessments) || assessments.length !== submitted.length
+  ) return false;
+  const ids = assessments.map((value) =>
+    value !== null && typeof value === "object" && "findingId" in value ? value.findingId : undefined);
+  if (ids.some((id) => typeof id !== "string" || !submitted.includes(id as CandidateReviewEventId))) return false;
+  if (new Set(ids).size !== ids.length) return false;
+  const verdicts = assessments.map((value) =>
+    value !== null && typeof value === "object" && "verdict" in value ? value.verdict : undefined);
+  const upstream = verdicts.includes("UPSTREAM");
+  const repairable = verdicts.includes("FAIL_REPAIRABLE");
+  if (payload.tag === "REVIEW_PASSED") return !upstream && !repairable;
+  if (upstream) return payload.classification === "BLOCKED_FOR_REANALYSIS";
+  if (repairable) return payload.classification === "REVIEW_FAILURE";
+  return true; // ordinary V4 may fail a separate signed obligation
+};
+
 export const ProviderTurnOutcomeSchema = z.enum([
   "SUCCEEDED",
   "FAILED",
@@ -1159,6 +1211,7 @@ export const StageProviderBatchRejectionCodeSchema = z.enum([
   "PROPOSAL_WITH_CONTROL",
   "UNRESOLVED_LIFECYCLE_PROPOSAL",
   "PROPOSAL_ROLE_MISMATCH",
+  "PROPOSAL_IDENTITY_MISMATCH",
   "COMPLETION_STAGE_MISMATCH",
   "BLOCK_STAGE_MISMATCH",
   "OPEN_REQUIRES_AGENT_MESSAGE",
@@ -1435,9 +1488,11 @@ export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((valu
 
 export type RunEventPayloadTag = RunEventPayload["tag"];
 
-type RunEventPayloadJsonSchemaOptions = Readonly<{
+export type RunEventPayloadJsonSchemaOptions = Readonly<{
   stageBlockedOwningStage?: WorkStage;
   requireReviewerMinimumChange?: boolean;
+  admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[];
+  qaFindingIds?: readonly CandidateReviewEventId[];
 }>;
 
 const isJsonSchemaObject = (value: unknown): value is z.core.JSONSchema.JSONSchema =>
@@ -1459,51 +1514,94 @@ const projectRunEventPayloadJsonSchema = (
     throw new TypeError("canonical RunEventPayload JSON Schema must be a union");
   }
   const allowed = new Set<string>(allowedTags);
-  const projected = branches
-    .filter((branch) => allowed.has(jsonSchemaTag(branch) ?? ""))
-    .map((branch) => {
-      const tag = jsonSchemaTag(branch);
-      if (tag !== "STAGE_BLOCKED" && tag !== "REVIEW_PASSED") return branch;
-      const properties = branch.properties;
-      if (properties === undefined) return branch;
-      const projectedProperties = { ...properties };
-      if (tag === "STAGE_BLOCKED" && options.stageBlockedOwningStage !== undefined) {
-        const owningStage = properties.owningStage;
-        if (!isJsonSchemaObject(owningStage)) {
-          throw new TypeError("STAGE_BLOCKED JSON Schema must expose owningStage");
-        }
-        projectedProperties.owningStage = {
-          ...owningStage,
-          enum: undefined,
-          const: options.stageBlockedOwningStage,
-        };
+  const constField = (existing: unknown, value: string | null, field: string) => {
+    if (!isJsonSchemaObject(existing)) {
+      throw new TypeError("canonical proposal JSON Schema must expose " + field);
+    }
+    return { ...existing, enum: undefined, const: value };
+  };
+  const projected = branches.flatMap((branch) => {
+    const tag = jsonSchemaTag(branch);
+    if (!allowed.has(tag ?? "")) return [];
+    const properties = branch.properties;
+    if (properties === undefined) return [branch];
+
+    // P6 §25: one correlated tuple per admitted proposal. Expanding the single
+    // canonical branch into const-constrained branches keeps role/layer/path/
+    // base bound together and prevents a Cartesian product of independent fields.
+    if (tag === "ARTIFACT_PROPOSAL_CREATED" && options.admittedProposalTuples !== undefined) {
+      if (options.admittedProposalTuples.length === 0) return [];
+      return options.admittedProposalTuples.map((tuple) => ({
+        ...branch,
+        properties: {
+          ...properties,
+          role: constField(properties.role, tuple.role, "role"),
+          authorityLayer: constField(properties.authorityLayer, tuple.authorityLayer, "authorityLayer"),
+          targetPath: constField(properties.targetPath, tuple.targetPath, "targetPath"),
+          baseSha256: constField(properties.baseSha256, tuple.baseSha256, "baseSha256"),
+        },
+      }));
+    }
+
+    const projectedProperties = { ...properties };
+    if (tag === "STAGE_BLOCKED" && options.stageBlockedOwningStage !== undefined) {
+      projectedProperties.owningStage = constField(
+        properties.owningStage, options.stageBlockedOwningStage, "owningStage");
+    }
+
+    const required = new Set(branch.required ?? []);
+    if (
+      (tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") &&
+      options.qaFindingIds !== undefined
+    ) {
+      const existing = properties.qaAssessments;
+      if (!isJsonSchemaObject(existing)) {
+        throw new TypeError("review JSON Schema must expose qaAssessments");
       }
-      if (tag === "REVIEW_PASSED" && options.requireReviewerMinimumChange === true) {
-        const required = new Set(branch.required ?? []);
-        required.add("minimumChange");
-        required.add("minimumChangeSummary");
-        return {
-          ...branch,
-          properties: projectedProperties,
-          required: [...required],
-          oneOf: [
-            {
-              properties: {
-                minimumChange: { const: "MINIMUM_SUFFICIENT" as const },
-                minimumChangeSummary: { const: null as null },
-              },
+      const items = isJsonSchemaObject(existing.items) ? existing.items : {};
+      const itemProperties = isJsonSchemaObject(items.properties) ? items.properties : {};
+      const constrainedItems = {
+        ...items,
+        properties: {
+          ...itemProperties,
+          findingId: { type: "string", enum: [...options.qaFindingIds] },
+        },
+        required: ["findingId", "verdict", "rationale", "evidence"],
+      } as unknown as z.core.JSONSchema.JSONSchema;
+      projectedProperties.qaAssessments = {
+        ...existing,
+        minItems: options.qaFindingIds.length,
+        maxItems: options.qaFindingIds.length,
+        items: constrainedItems,
+      };
+      required.add("qaAssessments");
+    }
+
+    if (tag === "REVIEW_PASSED" && options.requireReviewerMinimumChange === true) {
+      required.add("minimumChange");
+      required.add("minimumChangeSummary");
+      return [{
+        ...branch,
+        properties: projectedProperties,
+        required: [...required],
+        oneOf: [
+          {
+            properties: {
+              minimumChange: { const: "MINIMUM_SUFFICIENT" as const },
+              minimumChangeSummary: { const: null as null },
             },
-            {
-              properties: {
-                minimumChange: { const: "CHANGE_BLOAT" as const },
-                minimumChangeSummary: { type: "string" as const, minLength: 1 },
-              },
+          },
+          {
+            properties: {
+              minimumChange: { const: "CHANGE_BLOAT" as const },
+              minimumChangeSummary: { type: "string" as const, minLength: 1 },
             },
-          ],
-        };
-      }
-      return { ...branch, properties: projectedProperties };
-    });
+          },
+        ],
+      }];
+    }
+    return [{ ...branch, properties: projectedProperties, required: [...required] }];
+  });
   return { ...full, anyOf: projected };
 };
 
@@ -1534,6 +1632,20 @@ export const runEventPayloadSchemaForTags = (
     value.minimumChange === undefined
   ) {
     ctx.addIssue({ code: "custom", message: "REVIEW_PASSED requires current minimum-change fields" });
+  }
+  if (
+    value.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+    options.admittedProposalTuples !== undefined &&
+    !artifactProposalMatchesAdmittedTuple(value, options.admittedProposalTuples)
+  ) {
+    ctx.addIssue({ code: "custom", message: "proposal identity is not an admitted correlated tuple" });
+  }
+  if (
+    (value.tag === "REVIEW_PASSED" || value.tag === "REVIEW_FAILED") &&
+    options.qaFindingIds !== undefined &&
+    !qaAssessmentsAreAdmitted(value, options.qaFindingIds)
+  ) {
+    ctx.addIssue({ code: "custom", message: "QA result is not an admitted finding assessment projection" });
   }
 });
 
@@ -1757,6 +1869,18 @@ export const InstructionSkillSchema = z.strictObject({
   markdown: InstructionMarkdownSchema,
 });
 
+// D05.3a: v1 skills are LOCAL by construction; v2 skills carry a closed origin
+// referring either to a locally authored resource or to an immutable packaged
+// curated source record. No origin bag, vendor object or runtime fetch.
+export const InstructionSkillOriginSchema = z.union([
+  z.strictObject({ kind: z.literal("LOCAL") }),
+  z.strictObject({ kind: z.literal("CURATED"), sourceId: NonEmptyNoNulStringSchema }),
+]);
+export type InstructionSkillOrigin = Readonly<z.infer<typeof InstructionSkillOriginSchema>>;
+export const InstructionSkillV2Schema = InstructionSkillSchema.extend({
+  origin: InstructionSkillOriginSchema,
+});
+
 export const InstructionPromptSchema = z.strictObject({
   id: NonEmptyNoNulStringSchema,
   name: NonEmptyNoNulStringSchema,
@@ -1816,62 +1940,120 @@ export const InstructionModelSelectionSchema = z.strictObject({
 });
 export type InstructionModelSelection = Readonly<z.infer<typeof InstructionModelSelectionSchema>>;
 
-export const AgentInstructionsConfigSchema = z
-  .strictObject({
-    version: z.literal(1),
-    skills: z.array(InstructionSkillSchema).readonly(),
-    prompts: z.array(InstructionPromptSchema).readonly(),
-    assignments: z.array(InstructionAssignmentSchema).readonly(),
-    modelSelection: InstructionModelSelectionSchema.optional(),
-  })
-  .superRefine((value, ctx) => {
-    const skillIds = new Set(value.skills.map((s) => s.id));
-    const promptIds = new Set(value.prompts.map((p) => p.id));
-    if (skillIds.size !== value.skills.length) {
-      ctx.addIssue({ code: "custom", message: "duplicate instruction skill id" });
+type InstructionConfigFields = Readonly<{
+  skills: readonly z.infer<typeof InstructionSkillSchema>[];
+  prompts: readonly z.infer<typeof InstructionPromptSchema>[];
+  assignments: readonly z.infer<typeof InstructionAssignmentSchema>[];
+  modelSelection?: z.infer<typeof InstructionModelSelectionSchema>;
+}>;
+
+const refineInstructionConfig = (
+  value: InstructionConfigFields,
+  ctx: z.RefinementCtx,
+): void => {
+  const skillIds = new Set(value.skills.map((s) => s.id));
+  const promptIds = new Set(value.prompts.map((p) => p.id));
+  if (skillIds.size !== value.skills.length) {
+    ctx.addIssue({ code: "custom", message: "duplicate instruction skill id" });
+  }
+  if (promptIds.size !== value.prompts.length) {
+    ctx.addIssue({ code: "custom", message: "duplicate instruction prompt id" });
+  }
+  const keys = value.assignments.map(instructionAssignmentKey);
+  const admittedKeys = new Set(keys);
+  if (admittedKeys.size !== keys.length) {
+    ctx.addIssue({ code: "custom", message: "duplicate instruction assignment key" });
+  }
+  if (value.modelSelection !== undefined) {
+    const modelKeys = value.modelSelection.assignmentModels.map(instructionAssignmentKey);
+    if (new Set(modelKeys).size !== modelKeys.length) {
+      ctx.addIssue({ code: "custom", message: "duplicate model selection assignment key" });
     }
-    if (promptIds.size !== value.prompts.length) {
-      ctx.addIssue({ code: "custom", message: "duplicate instruction prompt id" });
-    }
-    const keys = value.assignments.map(instructionAssignmentKey);
-    const admittedKeys = new Set(keys);
-    if (new Set(keys).size !== keys.length) {
-      ctx.addIssue({ code: "custom", message: "duplicate instruction assignment key" });
-    }
-    if (value.modelSelection !== undefined) {
-      const modelKeys = value.modelSelection.assignmentModels.map(instructionAssignmentKey);
-      if (new Set(modelKeys).size !== modelKeys.length) {
-        ctx.addIssue({ code: "custom", message: "duplicate model selection assignment key" });
-      }
-      for (const entry of value.modelSelection.assignmentModels) {
-        const key = instructionAssignmentKey(entry);
-        if (!admittedKeys.has(key)) {
-          ctx.addIssue({ code: "custom", message: `model selection key has no admitted assignment: ${key}` });
-        }
-      }
-    }
-    for (const assignment of value.assignments) {
-      if (!promptIds.has(assignment.promptId)) {
-        ctx.addIssue({ code: "custom", message: `unresolved step prompt ${assignment.promptId}` });
-      }
-      for (const id of assignment.required) {
-        if (!skillIds.has(id)) ctx.addIssue({ code: "custom", message: `unresolved required skill ${id}` });
-      }
-      const triples = assignment.conditional.map((c) => `${c.skillId}/${c.projectId}/${c.concernId}`);
-      if (new Set(triples).size !== triples.length) {
-        ctx.addIssue({ code: "custom", message: "duplicate conditional selector" });
-      }
-      for (const c of assignment.conditional) {
-        if (!skillIds.has(c.skillId)) {
-          ctx.addIssue({ code: "custom", message: `unresolved conditional skill ${c.skillId}` });
-        }
+    for (const entry of value.modelSelection.assignmentModels) {
+      const key = instructionAssignmentKey(entry);
+      if (!admittedKeys.has(key)) {
+        ctx.addIssue({ code: "custom", message: `model selection key has no admitted assignment: ${key}` });
       }
     }
-  });
+  }
+  for (const assignment of value.assignments) {
+    if (!promptIds.has(assignment.promptId)) {
+      ctx.addIssue({ code: "custom", message: `unresolved step prompt ${assignment.promptId}` });
+    }
+    for (const id of assignment.required) {
+      if (!skillIds.has(id)) ctx.addIssue({ code: "custom", message: `unresolved required skill ${id}` });
+    }
+    const triples = assignment.conditional.map((c) => `${c.skillId}/${c.projectId}/${c.concernId}`);
+    if (new Set(triples).size !== triples.length) {
+      ctx.addIssue({ code: "custom", message: "duplicate conditional selector" });
+    }
+    for (const c of assignment.conditional) {
+      if (!skillIds.has(c.skillId)) {
+        ctx.addIssue({ code: "custom", message: `unresolved conditional skill ${c.skillId}` });
+      }
+    }
+  }
+};
+
+const AgentInstructionsConfigV1Schema = z.strictObject({
+  version: z.literal(1),
+  skills: z.array(InstructionSkillSchema).readonly(),
+  prompts: z.array(InstructionPromptSchema).readonly(),
+  assignments: z.array(InstructionAssignmentSchema).readonly(),
+  modelSelection: InstructionModelSelectionSchema.optional(),
+}).superRefine(refineInstructionConfig);
+
+const AgentInstructionsConfigV2Schema = z.strictObject({
+  version: z.literal(2),
+  skills: z.array(InstructionSkillV2Schema).readonly(),
+  prompts: z.array(InstructionPromptSchema).readonly(),
+  assignments: z.array(InstructionAssignmentSchema).readonly(),
+  modelSelection: InstructionModelSelectionSchema.optional(),
+}).superRefine(refineInstructionConfig);
+
+export const AgentInstructionsConfigSchema = z.union([
+  AgentInstructionsConfigV1Schema, AgentInstructionsConfigV2Schema,
+]);
 export type AgentInstructionsConfig = Readonly<z.infer<typeof AgentInstructionsConfigSchema>>;
+export type AgentInstructionsConfigV1 = Readonly<z.infer<typeof AgentInstructionsConfigV1Schema>>;
+export type AgentInstructionsConfigV2 = Readonly<z.infer<typeof AgentInstructionsConfigV2Schema>>;
 export type InstructionSkill = Readonly<z.infer<typeof InstructionSkillSchema>>;
+export type InstructionSkillV2 = Readonly<z.infer<typeof InstructionSkillV2Schema>>;
 export type InstructionPrompt = Readonly<z.infer<typeof InstructionPromptSchema>>;
 export type InstructionAssignment = Readonly<z.infer<typeof InstructionAssignmentSchema>>;
+
+// D05.7: one immutable packaged source-record catalog. Records carry exact
+// provenance (repository/commit/original blob/license/notices) and the exact
+// effective Markdown bytes/hash. No remote fetch, arbitrary provenance or
+// mutable source record is admitted.
+export const CuratedSkillSourceRecordSchema = z.strictObject({
+  sourceId: NonEmptyNoNulStringSchema,
+  name: NonEmptyNoNulStringSchema,
+  purpose: NonEmptyNoNulStringSchema,
+  markdown: InstructionMarkdownSchema,
+  sha256: Sha256Schema,
+  repository: NonEmptyNoNulStringSchema,
+  commit: GitCommitSchema,
+  originalPath: NonEmptyNoNulStringSchema,
+  originalBlob: GitCommitSchema,
+  license: NonEmptyNoNulStringSchema,
+  notices: z.array(NonEmptyNoNulStringSchema).readonly(),
+  includedReferences: z.array(z.strictObject({
+    path: NonEmptyNoNulStringSchema, blob: GitCommitSchema,
+  })).readonly(),
+  omissions: z.array(z.strictObject({
+    path: NonEmptyNoNulStringSchema, reason: NonEmptyNoNulStringSchema,
+  })).readonly(),
+});
+export type CuratedSkillSourceRecord = Readonly<z.infer<typeof CuratedSkillSourceRecordSchema>>;
+
+export const SkillLibrarySourceCatalogSchema = z.strictObject({
+  version: z.literal(1),
+  records: z.array(CuratedSkillSourceRecordSchema).min(1).readonly()
+    .refine((records) => unique(records.map((record) => record.sourceId)),
+      "duplicate curated source id"),
+});
+export type SkillLibrarySourceCatalog = Readonly<z.infer<typeof SkillLibrarySourceCatalogSchema>>;
 
 export const InstructionModelReadinessAssignmentSchema = z.strictObject({
   kind: WorkItemKindSchema,
@@ -1928,6 +2110,8 @@ export const InstructionMethodSchema = z.strictObject({
     id: NonEmptyNoNulStringSchema,
     sha256: Sha256Schema,
     markdown: InstructionMarkdownSchema,
+    // v1 methods omit origin; v2 methods bind the immutable curated identity.
+    origin: InstructionSkillOriginSchema.optional(),
     selection: z.enum(["REQUIRED", "CONDITIONAL"]),
     matches: z.array(z.strictObject({ projectId: ProjectIdSchema, concernId: ConcernIdSchema })).readonly(),
   })).readonly(),

@@ -87,6 +87,7 @@ import {
   observeApprovalHistory,
   observeApprovalArtifacts,
   observeCandidateReviewEvents,
+  observeProposalAdoptionEligibility,
   acceptanceObservationCodeForFailure,
   recordCandidateReviewDecision,
   prepareAcceptanceTestCopy,
@@ -602,6 +603,31 @@ const resumeSchedulerAfterOpenCodeAccountMutation = async (
   ) {
     await resumeSchedulerForReadiness(owner);
   }
+};
+
+const parseProposalEligibilityQuery = (url: URL): number => {
+  const entries = [...url.searchParams.entries()];
+  const expected = ["view", "expectedRunEventSequence"];
+  const actual = entries.map(([key]) => key);
+  if (
+    entries.length !== expected.length ||
+    new Set(actual).size !== expected.length ||
+    actual.some((key) => !expected.includes(key))
+  ) {
+    throw badRequest("adoption eligibility requires exactly the canonical query parameters");
+  }
+  if (url.searchParams.get("view") !== "adoption-eligibility") {
+    throw badRequest("unsupported proposal-target view");
+  }
+  const raw = url.searchParams.getAll("expectedRunEventSequence");
+  if (raw.length !== 1 || !/^(0|[1-9]\d*)$/.test(raw[0]!)) {
+    throw badRequest("expectedRunEventSequence must be a canonical nonnegative integer");
+  }
+  const sequence = Number(raw[0]);
+  if (!Number.isSafeInteger(sequence)) {
+    throw badRequest("expectedRunEventSequence must be a safe integer");
+  }
+  return sequence;
 };
 
 const parseActionEligibilityQuery = async (
@@ -1294,10 +1320,19 @@ const routeApi = async (
     parts.length === 4 &&
     request.method === "GET"
   ) {
-    return rawResponse(readArtifactProposalTarget(
-      runtime,
-      await parseRequest(() => RunEventIdSchema.parse(parts[2])),
-    ));
+    const proposalEventId = await parseRequest(() =>
+      RunEventIdSchema.parse(parts[2])
+    );
+    if (url.searchParams.has("view")) {
+      const sequence = parseProposalEligibilityQuery(url);
+      return jsonResponse(
+        await observeProposalAdoptionEligibility(runtime, proposalEventId, sequence),
+      );
+    }
+    if ([...url.searchParams.keys()].length !== 0) {
+      throw badRequest("unsupported proposal-target query");
+    }
+    return rawResponse(readArtifactProposalTarget(runtime, proposalEventId));
   }
 
   if (

@@ -1502,17 +1502,27 @@ describe("daemon control plane", () => {
       const exec = await import("./src/daemon/execution.ts");
       const validation = await import("./src/daemon/validation.ts");
       const processOwner = await import("./src/shell/process.ts");
+      const controlling = value => [
+        "VALIDATION_PASSED","VALIDATION_FAILED","GATE_PASSED","GATE_FAILED",
+        "REVIEW_PASSED","REVIEW_FAILED","CANDIDATE_RECORDED","AGENT_MESSAGE_FINAL",
+      ].includes(value.event.tag);
       const task = (await authority.canonicalTasksForApproval(runtime,approval))[0];
-      const run = sql.withTransaction(database,()=>{
-        exec.markTaskState(runtime,task.id,"RUNNING");
-        return runStore.insertRun(runtime,{
-          id:rt.newRunId(),workItemId:work,executionTaskId:task.id,stage:"EXECUTION",mode:"UNATTENDED",
-          role:"BUILDER",triggerEventId:null,status:"RUNNING",attempt:1,baselineCommit:approval.baselineCommit,
-          contextHash:rt.sha256Text("gate fence"),providerSessionId:null,terminalClassification:null,
-          startedAt:rt.nowIsoDateTime(),endedAt:null,
-        });
-      });
+      const workItem = coord.getWorkItem(runtime,work);
+      sql.setExecutionTaskState(database,task.id,"RUNNING");
       const running = (await authority.canonicalTasksForApproval(runtime,approval))[0];
+      // V0-V7 required gates are REVIEWER-only. Seed a real persisted trigger:
+      // a BUILDER candidate-state event from the same signed task.
+      const builderContext = await authority.approvalContext(runtime,approval,running,"BUILDER");
+      const builder = exec.createExecutionRun(
+        runtime,workItem,running,approval,"BUILDER",null,builderContext.contextHash);
+      const patch = runStore.writeRunEvidence(
+        runtime,builder.id,"candidate/patch.diff",new TextEncoder().encode("fixed\\n"),"text/x-diff");
+      const candidateState = runStore.appendRunEvent(runtime,builder.id,{
+        tag:"CANDIDATE_STATE_RECORDED",patch,changedPaths:["src/target.ts"]});
+      runStore.updateRun(runtime,builder.id,{status:"COMPLETED",endedAt:rt.nowIsoDateTime()});
+      const reviewerContext = await authority.approvalContext(runtime,approval,running,"REVIEWER");
+      const run = exec.createExecutionRun(
+        runtime,workItem,running,approval,"REVIEWER",candidateState.id,reviewerContext.contextHash);
       const workspace = exec.workspaceForRun(runtime,run.id);
       await repo.createFreshCheckout(repositoryRoot,workspace,approval.baselineCommit);
       const signed = (await authority.signedManifestForClosure(runtime,approval,
@@ -1527,7 +1537,7 @@ describe("daemon control plane", () => {
       const wrongWorkspace = await validation.runRequiredGates(runtime,run,approval,running,repositoryRoot,"V3");
       const wrongWorkspaceRefused = Array.isArray(wrongWorkspace) &&
         wrongWorkspace[0].classification==="PRECONDITION_FAILED";
-      const beforeEffects = coord.listRunEvents(runtime,run.id).length===0 &&
+      const beforeEffects = !coord.listRunEvents(runtime,run.id).some(controlling) &&
         !fs.existsSync(workspace+"/gate-entered") && !fs.existsSync(repositoryRoot+"/gate-entered");
       const pending = validation.runRequiredGates(runtime,run,approval,running,workspace,"V3");
       const drive = pending.then(()=>undefined).finally(()=>runtime.executionDrives.delete(task.id));
@@ -1545,7 +1555,8 @@ describe("daemon control plane", () => {
           exactCwd:observedCwd===workspace,aborted:activeGate.signal.aborted,late,
           run:cancelled.status,task:(await authority.canonicalTasksForApproval(runtime,approval))[0].state,
           work:coord.getWorkItem(runtime,work).status,
-          events:coord.listRunEvents(runtime,run.id),drained:!runtime.executionGateAborts.has(run.id),
+          events:coord.listRunEvents(runtime,run.id).filter(controlling),
+          drained:!runtime.executionGateAborts.has(run.id),
           finished:fs.existsSync(workspace+"/gate-finished"),
         }));
       } finally {

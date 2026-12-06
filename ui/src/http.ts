@@ -581,6 +581,31 @@ export const readProposalTarget = async (
     )
   ).arrayBuffer());
 
+// P6 §18 read-only pending-adoption proof. This is an independent observation
+// keyed by exact proposal identity and Run sequence; it returns the unchanged
+// persisted CREATED RunEvent, never an eligibility model or an authority grant.
+// Raw target inspection above remains a separate, independent observation.
+export const observeProposalAdoptionEligibility = async (
+  proposalEventId: RunEventId,
+  expectedRunEventSequence: number,
+): Promise<RunEvent> => {
+  if (!Number.isInteger(expectedRunEventSequence) || expectedRunEventSequence < 0) {
+    throw new TypeError("proposal eligibility requires a canonical nonnegative sequence");
+  }
+  const query = new URLSearchParams({
+    view: "adoption-eligibility",
+    expectedRunEventSequence: String(expectedRunEventSequence),
+  });
+  const observed = RunEventSchema.parse(await json(
+    `/api/run-events/${encodeURIComponent(proposalEventId)}/proposal-target?${query}`,
+  ));
+  if (observed.id !== proposalEventId ||
+      observed.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposal eligibility response is not the exact CREATED event");
+  }
+  return observed;
+};
+
 export const adoptProposal = async (
   proposalEventId: RunEventId,
 ): Promise<ArtifactRef> =>

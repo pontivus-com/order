@@ -29,6 +29,43 @@ const failureDescription = (error: unknown): string =>
     ? error.orderError.message
     : error instanceof Error ? error.message : String(error);
 
+type CreatedProposal = Extract<
+  import("../../src/core/contracts.ts").RunEvent["event"],
+  { readonly tag: "ARTIFACT_PROPOSAL_CREATED" }
+>;
+
+// The eligibility GET returns the unchanged persisted CREATED event. A proof
+// for any other proposal content, role, layer, target, base or diff is not a
+// proof for the displayed decision, even when it is syntactically successful.
+const sameCreatedProposal = (left: CreatedProposal, right: CreatedProposal): boolean =>
+  left.targetPath === right.targetPath &&
+  left.baseSha256 === right.baseSha256 &&
+  left.role === right.role &&
+  left.authorityLayer === right.authorityLayer &&
+  left.unifiedDiff === right.unifiedDiff &&
+  left.rationale === right.rationale;
+
+const eligibilityRefusal = (error: unknown, unproved: boolean): string => {
+  if (api.isOrderHttpRequestFailure(error)) {
+    switch (error.orderError.code) {
+      case "CURRENT_STATE_CONFLICT":
+        return "Adopt is unavailable: the proposal is no longer applicable to the current owner, material or target. " + error.orderError.message;
+      case "NOT_FOUND":
+        return "Adopt is unavailable: the exact proposal or Run could not be resolved.";
+      case "STALE_AUTHORITY":
+        return "Adopt is unavailable: the approved authority is stale and must be reconciled first.";
+      case "WORK_ITEM_SOURCE_CONFLICT":
+      case "SOURCE_AUTHORITY_STALE":
+        return "Adopt is unavailable: the governed source requires settlement or reconciliation first.";
+      default:
+        return "Adopt is unavailable: authoritative applicability could not be proved. " + error.orderError.message;
+    }
+  }
+  return unproved
+    ? "Adopt is unavailable until authoritative applicability is observed for this exact proposal and Run sequence."
+    : error instanceof Error ? error.message : String(error);
+};
+
 export const ProposalReview = ({
   workItem, selection, currentRunId, currentInteraction,
   mutationsDisabled = false, onBack, onDecisionSettled, onMutationError,
@@ -58,12 +95,47 @@ export const ProposalReview = ({
   });
   const disposition = proposal === null
     ? null : proposalDispositionFor(events, selection.eventId);
+  const expectedSequence = events.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
+  const currentDecision = deriveProposalDecision(events);
+  const ownsDecision = selection.runId === currentRunId && currentInteraction?.tag === "OPEN";
+  const decisionOpen = ownsDecision && currentDecision.tag === "PENDING" &&
+    currentDecision.proposalEventId === selection.eventId;
+  // Authoritative, read-only pending-adoption proof. Raw target inspection is
+  // never publication eligibility; the browser does not interpret the patch to
+  // grant authority.
+  const eligibilityQuery = useQuery({
+    queryKey: workbenchQueryKeys.proposalEligibility(selection.eventId, expectedSequence),
+    queryFn: () => api.observeProposalAdoptionEligibility(selection.eventId, expectedSequence),
+    enabled: proposal !== null && decisionOpen && !mutationsDisabled,
+    retry: false,
+    refetchInterval: 1000,
+  });
+  const eligibilityProof =
+    proposal !== null &&
+    eligibilityQuery.data !== undefined &&
+    eligibilityQuery.data.id === selection.eventId &&
+    eligibilityQuery.data.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+    sameCreatedProposal(eligibilityQuery.data.event, proposal)
+      ? eligibilityQuery.data : null;
+  const adoptRefusal =
+    !decisionOpen || eligibilityProof !== null || eligibilityQuery.isPending
+      ? null
+      : eligibilityRefusal(eligibilityQuery.error, !eligibilityQuery.isError);
   const invalidate = (): Promise<void> =>
     invalidateWorkbenchMutation(queryClient, workItem.id);
   const decision = useMutation({
-    mutationFn: async (action: "ADOPT" | "REJECT") => {
-      if (action === "ADOPT") await api.adoptProposal(selection.eventId);
-      else await api.rejectProposal(selection.eventId);
+    mutationFn: async (action: "ADOPT" | "REJECT" | "RETRY_ADOPTION") => {
+      // Reject keeps its own decision/state admission; durable ADOPTION_IN_PROGRESS
+      // reconciliation uses its own intent identity, not pending applicability
+      // proof. Only a fresh pending Adopt requires the authoritative CREATED
+      // proof — no browser interpretation or raw target read can stand in for it.
+      if (action === "REJECT") {
+        await api.rejectProposal(selection.eventId);
+      } else {
+        if (action === "ADOPT" && eligibilityProof === null)
+          throw new TypeError("authoritative proposal applicability is not proved");
+        await api.adoptProposal(selection.eventId);
+      }
     },
     onSuccess: async () => { await invalidate(); onDecisionSettled(); },
     onError: async (error) => {
@@ -84,11 +156,7 @@ export const ProposalReview = ({
           proposal.baseSha256 === null ? null : targetQuery.data, proposal.unifiedDiff)
     : null;
 
-  const ownsDecision = selection.runId === currentRunId && currentInteraction?.tag === "OPEN";
-  const currentDecision = deriveProposalDecision(events);
   const adoptionRequested = currentDecision.tag === "ADOPTION_IN_PROGRESS" &&
-    currentDecision.proposalEventId === selection.eventId;
-  const decisionOpen = ownsDecision && currentDecision.tag === "PENDING" &&
     currentDecision.proposalEventId === selection.eventId;
   const adoptionRetryOpen = ownsDecision && adoptionRequested;
   const verdict =
@@ -150,6 +218,18 @@ export const ProposalReview = ({
               ),
             }]
             : []),
+          ...(adoptRefusal === null
+            ? []
+            : [{
+              id: "adopt-refusal",
+              title: "Adopt unavailable",
+              content: (
+                <div data-testid="proposal-eligibility-refusal">
+                  <WorkbenchNotice tone="warning" title="Adopt is not currently admissible"
+                    description={adoptRefusal} />
+                </div>
+              ),
+            }]),
           ...(decision.error === null
             ? []
             : [{
@@ -180,7 +260,7 @@ export const ProposalReview = ({
                   label="Adopt"
                   tone="primary"
                   loading={decision.isPending}
-                  disabled={mutationsDisabled || decision.isPending || interpretation?.kind !== "success" || targetQuery.isFetching}
+                  disabled={mutationsDisabled || decision.isPending || eligibilityProof === null}
                   onClick={() => decision.mutate("ADOPT")}
                 />
               </>
@@ -191,7 +271,7 @@ export const ProposalReview = ({
                 tone="primary"
                 loading={decision.isPending}
                 disabled={mutationsDisabled || decision.isPending}
-                onClick={() => decision.mutate("ADOPT")}
+                onClick={() => decision.mutate("RETRY_ADOPTION")}
               />
             ) : null}
           </div>

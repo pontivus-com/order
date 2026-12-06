@@ -10,6 +10,7 @@ export const WorkbenchMasterDetail = ({
 }: Readonly<{
   master: Readonly<{
     label: string;
+    groupLabel?: string;
     items: readonly Readonly<{
       id: string;
       label: string;
@@ -26,6 +27,7 @@ export const WorkbenchMasterDetail = ({
   const responsiveClass = useWorkbenchResponsiveClass();
   const [masterOpen, setMasterOpen] = useState(false);
   const masterLabel = master.label;
+  const childGroupLabel = master.groupLabel ?? "Attempts";
   const masterContent = (
     <nav aria-label={masterLabel} className="order-workbench-master-navigation">
       <header className="order-workbench-master-heading"><strong>{masterLabel}</strong></header>
@@ -46,7 +48,7 @@ export const WorkbenchMasterDetail = ({
                 </button>
                 {attempts.length === 0 ? null : (
                   <div className="order-workbench-master-attempt-group">
-                    <div className="order-workbench-master-attempt-heading">Attempts</div>
+                    <div className="order-workbench-master-attempt-heading">{childGroupLabel}</div>
                     <ul className="order-workbench-master-attempts" aria-label={"Attempts for " + item.label}>
                       {attempts.map((attempt) => (
                         <li key={attempt.id}>

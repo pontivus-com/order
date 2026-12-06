@@ -1885,9 +1885,17 @@ describe("OpenCode shell", () => {
       evidence: [],
     }]);
     expect(output.failure).toBe(attributable
-      ? "provider account limit reached [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]"
+      ? "provider account limit reached [code=provider.free-limit, status=429, retry=60]"
       : "OpenCode productive turn ended with outcome failed");
-    if (!attributable) {
+    if (attributable) {
+      // The discriminating cause is the exact supplied code/status/retry facts,
+      // not neighbouring prompt attribution or unprojected diagnostic data.
+      expect(output.failure).toContain("code=provider.free-limit");
+      expect(output.failure).toContain("status=429");
+      expect(output.failure).toContain("retry=60");
+      expect(output.failure).not.toContain("quota");
+      expect(output.failure).not.toContain("retryAfter");
+    } else {
       expect(output.failure).not.toContain("provider.free-limit");
       expect(output.failure).not.toContain("status=429");
     }
@@ -1904,9 +1912,90 @@ describe("OpenCode shell", () => {
     expect(promptRecord.count).toBe(2);
   };
 
+  it("U2-DEC06-PROPOSAL-PRODUCTIVE-REPAIR-STAGE", () => {
+    const output = bunEval(
+      `
+      const o = await import("./src/shell/opencode.ts");
+      const tuple = {
+        role: "GOVERNANCE", authorityLayer: "P2",
+        targetPath: "docs/product.md", baseSha256: null,
+      };
+      const projection = o.providerOutputProjectionForRole("STAGE", {
+        admittedProposalTuples: [tuple],
+      });
+      const legacy = o.providerOutputProjectionForRole("STAGE");
+      const proposal = {
+        tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: "docs/product.md",
+        baseSha256: null, role: "GOVERNANCE", authorityLayer: "P2",
+        unifiedDiff: "--- a/docs/product.md\\n+++ b/docs/product.md\\n@@ -1 +1 @@\\n-old\\n+new\\n",
+        rationale: "correlated proposal",
+      };
+      const refuse = (value) => {
+        try { projection.parseEvent(value); return null; }
+        catch (error) { return error instanceof Error ? error.message.slice(0, 90) : String(error); }
+      };
+      console.log(JSON.stringify({
+        role: projection.role,
+        tuples: projection.context.admittedProposalTuples?.length ?? null,
+        legacyTuples: legacy.context.admittedProposalTuples === undefined,
+        schemaCorrelated: projection.schemaText.includes("docs/product.md") &&
+          projection.schemaText.includes("GOVERNANCE"),
+        admitted: projection.parseEvent(proposal).tag === "ARTIFACT_PROPOSAL_CREATED",
+        wrongLayer: refuse({ ...proposal, authorityLayer: "P4" }),
+        wrongPath: refuse({ ...proposal, targetPath: "docs/requirements.md" }),
+        wrongBase: refuse({ ...proposal, baseSha256: "sha256:" + "a".repeat(64) }),
+        tagAdmitted: projection.tags.includes("ARTIFACT_PROPOSAL_CREATED"),
+        repairUsesContext: o.providerOutputProjectionForRole("STAGE", {
+          admittedProposalTuples: [tuple],
+        }).schemaText === projection.schemaText,
+      }));
+    `,
+    ) as {
+      role: string;
+      tuples: number | null;
+      legacyTuples: boolean;
+      schemaCorrelated: boolean;
+      admitted: boolean;
+      wrongLayer: string | null;
+      wrongPath: string | null;
+      wrongBase: string | null;
+      tagAdmitted: boolean;
+      repairUsesContext: boolean;
+    };
+    expect(output.role).toBe("STAGE");
+    expect(output.tuples).toBe(1);
+    expect(output.legacyTuples).toBe(true);
+    expect(output.schemaCorrelated).toBe(true);
+    expect(output.admitted).toBe(true);
+    expect(output.wrongLayer).not.toBeNull();
+    expect(output.wrongPath).not.toBeNull();
+    expect(output.wrongBase).not.toBeNull();
+    expect(output.tagAdmitted).toBe(true);
+    expect(output.repairUsesContext).toBe(true);
+  });
+
   it("U2-P10-PROVIDER-FAILURE-DETAIL", () => {
     terminalProviderFailure(true);
     terminalProviderFailure(false);
+    const detail = bunEval(
+      `
+      const o = await import("./src/shell/opencode.ts");
+      const base = { promptId: "p", providerSessionId: "s" };
+      console.log(JSON.stringify({
+        exact: o.providerFailureDetailText({ ...base, message: "account limit",
+          code: "provider.free-limit", status: "429", retry: "60" }),
+        generic: o.providerFailureDetailText({ ...base, message: "",
+          code: null, status: null, retry: null }),
+        messageOnly: o.providerFailureDetailText({ ...base, message: "turn failed",
+          code: null, status: null, retry: null }),
+      }));
+    `,
+    ) as { exact: string; generic: string; messageOnly: string };
+    expect(detail.exact).toBe(
+      "account limit [code=provider.free-limit, status=429, retry=60]",
+    );
+    expect(detail.generic).toBe("OpenCode provider turn failed without a supplied diagnostic");
+    expect(detail.messageOnly).toBe("turn failed");
   });
 
   it("executes guided login without preselecting a provider", () => {

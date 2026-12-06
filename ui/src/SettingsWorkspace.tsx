@@ -818,14 +818,18 @@ const ModelRuntimeSettings = ({
       !configuredAvailable ? (
         <WorkbenchNotice
           tone="warning"
-          title="Configured model is unavailable"
+          title="Configured default is unavailable"
           description={
             configured.providerID +
             "/" +
             configured.id +
-            " is not currently available. Select an available model and save to restore productive readiness."
+            " is not currently available. This is a bootstrap/default blocker for work that inherits the default; assignments with an explicit model keep their own selection and are not substituted. Select an available model here only to repair the centralized default."
           }
         />
+      ) : null}
+      {configured === null ? (
+        <WorkbenchNotice tone="info" title="No centralized default configured"
+          description="Assignments with explicit model selections can still be used. Configure a default to enable inherited assignments and installation readiness." />
       ) : null}
       <WorkbenchSection content={
         <div className="order-settings-bounded-task">

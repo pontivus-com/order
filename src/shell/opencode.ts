@@ -17,7 +17,6 @@ import {
   type ModelSelectionOrigin,
   ProviderDiagnosticRecordSchema,
   ProviderTurnOutcomeSchema,
-  RunEventPayloadSchema,
   type ArtifactRef,
   type ExecutionTask,
   type OpenCodeAccount,
@@ -32,12 +31,14 @@ import {
   type Run,
   type RunEventId,
   type RunEventPayload,
+  type RunEventPayloadJsonSchemaOptions,
+  type RunEventPayloadTag,
   type RunRole,
 } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
   providerEventJsonSchemaTextForRole,
-  providerEventIsAdmitted,
+  providerEventSchemaForRole,
   providerTagsForRole,
 } from "../core/execution.ts";
 import {
@@ -1600,6 +1601,7 @@ type ProviderTurnFailure = TypeError &
   Readonly<{
     providerOutcome: ProviderTurnOutcome;
     providerFailurePhase: ProviderFailurePhase;
+    providerCause: unknown;
   }>;
 
 const providerErrorRecords = (error: unknown): readonly Record<string, unknown>[] => {
@@ -1632,15 +1634,17 @@ const providerErrorRecords = (error: unknown): readonly Record<string, unknown>[
   return records;
 };
 
+const providerBaseMessage = (error: unknown): string =>
+  error instanceof Error
+    ? error.message
+    : error !== null &&
+        typeof error === "object" &&
+        typeof (error as Record<string, unknown>).message === "string"
+      ? ((error as Record<string, unknown>).message as string)
+      : String(error);
+
 const providerErrorMessage = (error: unknown): string => {
-  const message =
-    error instanceof Error
-      ? error.message
-      : error !== null &&
-          typeof error === "object" &&
-          typeof (error as Record<string, unknown>).message === "string"
-        ? (error as Record<string, unknown>).message as string
-        : String(error);
+  const message = providerBaseMessage(error);
   const records = providerErrorRecords(error);
   const details: string[] = [];
   const detailCharacterLimit = 512;
@@ -1690,6 +1694,45 @@ const providerErrorHasStructuredMetadata = (error: unknown): boolean => {
   );
 };
 
+/**
+ * Bounded, redacted provider cause for one admitted turn (P6 §34). Code,
+ * status and retry facts are present only when the pinned protocol actually
+ * supplied them; they are never inferred from neighbouring diagnostics.
+ */
+export type ProviderTurnFailureDetail = Readonly<{
+  promptId: string;
+  providerSessionId: string;
+  message: string;
+  code: string | null;
+  status: string | null;
+  retry: string | null;
+}>;
+
+const providerFailureFact = (error: unknown, key: string): string | null => {
+  const value = providerErrorRecords(error).find(
+    (record) => record[key] !== undefined,
+  )?.[key];
+  if (typeof value === "string") return value.length > 0 ? value : null;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return null;
+};
+
+export const providerFailureDetailText = (
+  detail: ProviderTurnFailureDetail,
+): string => {
+  const facts = [
+    detail.code === null ? null : `code=${detail.code}`,
+    detail.status === null ? null : `status=${detail.status}`,
+    detail.retry === null ? null : `retry=${detail.retry}`,
+  ].filter((fact): fact is string => fact !== null);
+  if (facts.length === 0) {
+    return detail.message.length === 0
+      ? "OpenCode provider turn failed without a supplied diagnostic"
+      : detail.message;
+  }
+  return `${detail.message} [${facts.join(", ")}]`;
+};
+
 const providerTurnFailure = (
   providerOutcome: ProviderTurnOutcome,
   providerFailurePhase: ProviderFailurePhase,
@@ -1703,6 +1746,7 @@ const providerTurnFailure = (
     {
       providerOutcome,
       providerFailurePhase,
+      providerCause: error,
     },
   );
 };
@@ -2000,34 +2044,102 @@ const parseProviderJsonArray = (text: string): readonly unknown[] => {
   return parsed;
 };
 
+/**
+ * The exact contextual projection owned by the canonical core (Lane A) and
+ * consumed unchanged at the shell transport boundary. It carries the role,
+ * the admitted tag set, the projected canonical JSON Schema text and the
+ * matching runtime parser; the shell never rebuilds a full-union contract or
+ * a role-only tag selector of its own.
+ */
+export type ProviderOutputProjection = Readonly<{
+  role: RunRole;
+  /** Exact admitted contextual inputs used for both schema text and parser. */
+  context: RunEventPayloadJsonSchemaOptions;
+  tags: readonly RunEventPayloadTag[];
+  schemaText: string;
+  /** Canonical role-tag parse only. No admittedProposalTuples/qaFindingIds:
+   * a malformed canonical encoding may take the one deny-all repair turn. */
+  canonicalParseEvent: (value: unknown) => RunEventPayload;
+  /** Contextual admission parse: foreign tuples/findings fail here, after the
+   * repair boundary, as a distinct admission refusal with no repair turn. */
+  parseEvent: (value: unknown) => RunEventPayload;
+}>;
+
+/** Build the shell projection from Lane A's exact contextual core projection.
+ * The context carries the admitted proposal tuples for STAGE and the submitted
+ * QA finding IDs for REVIEWER; it is supplied by the owning daemon call site. */
+export const providerOutputProjectionForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+): ProviderOutputProjection =>
+  Object.freeze({
+    role,
+    // STAGE carries admittedProposalTuples; REVIEWER carries qaFindingIds.
+    // The same context drives the rendered schema and the runtime parser, and
+    // is carried here so confirmation readers cannot substitute a different
+    // (role-only) contract for the admitted turn.
+    context: Object.freeze({ ...context }),
+    tags: providerTagsForRole(role),
+    schemaText: providerEventJsonSchemaTextForRole(role, context),
+    canonicalParseEvent: (value: unknown): RunEventPayload =>
+      providerEventSchemaForRole(role).parse(value),
+    parseEvent: (value: unknown): RunEventPayload =>
+      providerEventSchemaForRole(role, context).parse(value),
+  });
+
+const asProviderOutputProjection = (
+  value: ProviderOutputProjection | RunRole,
+): ProviderOutputProjection =>
+  typeof value === "string"
+    ? providerOutputProjectionForRole(value, {})
+    : value;
+
 const parseCanonicalProviderEvents = (
   text: string,
+  projection: ProviderOutputProjection,
 ): readonly RunEventPayload[] =>
-  parseProviderJsonArray(text).map((value) =>
-    RunEventPayloadSchema.parse(value),
-  );
+  parseProviderJsonArray(text).map((value) => projection.canonicalParseEvent(value));
 
 const validateProviderAdmission = (
-  role: RunRole,
+  projection: ProviderOutputProjection,
   events: readonly RunEventPayload[],
 ): readonly RunEventPayload[] => {
   for (const event of events) {
-    if (!providerEventIsAdmitted(role, event)) {
+    if (!projection.tags.includes(event.tag)) {
       throw new TypeError(
-        `OpenCode emitted an event not admitted for role ${role}: ${event.tag}`,
+        `OpenCode emitted an event not admitted for role ${projection.role}: ${event.tag}`,
+      );
+    }
+    try {
+      // Contextual constraints (admittedProposalTuples / qaFindingIds) are the
+      // decisive core predicates. They are applied only here, after the single
+      // deny-all format-repair boundary: a valid-shaped but wrong-identity
+      // proposal is an admission refusal, never a coercion or a repair turn.
+      projection.parseEvent(event);
+    } catch (error) {
+      // Carry the core's discriminating rejection reason (which tuple/finding
+      // was refused) into providerCause, so it reaches the bounded/redacted
+      // INVALID_OUTPUT / ADMISSION detail. No new taxonomy or repair path.
+      const reason =
+        error instanceof Error ? error.message : String(error);
+      throw new TypeError(
+        `contextual admission refusal for ${projection.role} event ${event.tag}: ${
+          reason.length === 0 ? "core predicate rejected the event" : reason
+        } (no format repair)`,
+        { cause: error },
       );
     }
   }
   return events;
 };
 
-const providerOutputContract = (role: RunRole): string =>
+const providerOutputContract = (projection: ProviderOutputProjection): string =>
   [
     "Output contract:",
     "Return only a JSON array. Every array item must satisfy the canonical RunEventPayload JSON Schema below.",
-    `For role ${role}, only these event tags are admitted: ${providerTagsForRole(role).join(", ")}.`,
+    `For role ${projection.role}, only these event tags are admitted: ${projection.tags.join(", ")}.`,
     "Do not rename fields, add wrapper keys, or substitute synonyms.",
-    role === "STAGE"
+    projection.role === "STAGE"
       ? [
           "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
           "HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, and STAGE_COMPLETED are mutually exclusive controlling events.",
@@ -2037,7 +2149,7 @@ const providerOutputContract = (role: RunRole): string =>
           "For ARTIFACT_PROPOSAL_CREATED, unifiedDiff must be a complete Git unified diff whose decoded string ends with LF (U+000A); in JSON encode that final LF as \\n immediately before the closing quote. Do not omit it and do not rely on Order to append or normalize patch bytes.",
         ].join(" ")
       : "",
-    `Canonical role-specific RunEventPayload JSON Schema: ${providerEventJsonSchemaTextForRole(role)}`,
+    `Canonical role-specific RunEventPayload JSON Schema: ${projection.schemaText}`,
   ]
     .filter((value) => value.length > 0)
     .join("\n");
@@ -2381,14 +2493,18 @@ const runPromptToText = async (
   }
 };
 
-export const productiveRequestText = (role: RunRole, prompt: string): string =>
-  [prompt, providerOutputContract(role)].join("\n\n");
+export const productiveRequestText = (
+  projection: ProviderOutputProjection | RunRole,
+  prompt: string,
+): string => [prompt, providerOutputContract(asProviderOutputProjection(projection))].join("\n\n");
 
-export const formatRepairPrompt = (role: RunRole): string =>
+export const formatRepairPrompt = (
+  projection: ProviderOutputProjection | RunRole,
+): string =>
   [
     "Re-encode the immediately preceding answer without changing its meaning.",
     "Return only a valid JSON array. Do not add commentary, markdown fences, or new substantive content.",
-    providerOutputContract(role),
+    providerOutputContract(asProviderOutputProjection(projection)),
   ].join("\n\n");
 
 export const runOpenCodeTurn = async (
@@ -2409,7 +2525,9 @@ export const runOpenCodeTurn = async (
   onCapture?: ProviderInvocationCapture,
   assertAdmittedOwner?: () => void,
   cancellationSignal?: AbortSignal,
+  projection?: ProviderOutputProjection | RunRole,
 ): Promise<readonly RunEventPayload[]> => {
+  const output = asProviderOutputProjection(projection ?? role);
   const requiredPermissions = openCodePermissionRules(
     role,
     task,
@@ -2513,7 +2631,7 @@ export const runOpenCodeTurn = async (
       server.client,
       sessionID,
       promptId,
-      productiveRequestText(role, prompt),
+      productiveRequestText(output, prompt),
       productiveTurnTimeoutMillis,
       admittedModel,
       productivePermissions,
@@ -2526,7 +2644,7 @@ export const runOpenCodeTurn = async (
     );
 
     try {
-      events = parseCanonicalProviderEvents(text);
+      events = parseCanonicalProviderEvents(text, output);
     } catch {
       formatRepairAttempted = true;
       formatRepairSucceeded = false;
@@ -2550,7 +2668,7 @@ export const runOpenCodeTurn = async (
         server.client,
         sessionID,
         formatRepairPromptId(promptId),
-        formatRepairPrompt(role),
+        formatRepairPrompt(output),
         productiveTurnTimeoutMillis,
         admittedModel,
         [denyAllRule()],
@@ -2584,7 +2702,7 @@ export const runOpenCodeTurn = async (
       }
 
       try {
-        events = parseCanonicalProviderEvents(repairedText);
+        events = parseCanonicalProviderEvents(repairedText, output);
       } catch (error) {
         throw providerTurnFailure("INVALID_OUTPUT", "FORMAT_REPAIR", error);
       }
@@ -2599,7 +2717,7 @@ export const runOpenCodeTurn = async (
     }
     assertOwner();
     try {
-      events = validateProviderAdmission(role, events);
+      events = validateProviderAdmission(output, events);
     } catch (error) {
       throw providerTurnFailure("INVALID_OUTPUT", "ADMISSION", error);
     }
@@ -2611,10 +2729,44 @@ export const runOpenCodeTurn = async (
   }
 
   const endedAt = nowIsoDateTime();
-  const safeFailureMessage =
+  // Retain the actual pinned-protocol cause of this exact admitted turn. Facts
+  // are read only from the failure's own error graph, bounded and redacted with
+  // the same capture rules as stderr. A failure that supplies no code/status/
+  // retry stays an honest generic failure rather than a fabricated detail.
+  const failureDetail: ProviderTurnFailureDetail | null =
     failure === null
       ? null
-      : boundedDiagnosticLine(server.diagnosticStderr.redact(failure.message));
+      : (() => {
+          const cause = failure.providerCause;
+          const redactedFact = (key: string): string | null => {
+            const value = providerFailureFact(cause, key);
+            return value === null
+              ? null
+              : boundedDiagnosticLine(server.diagnosticStderr.redact(value));
+          };
+          return {
+            promptId,
+            providerSessionId: sessionID,
+            message: boundedDiagnosticLine(
+              server.diagnosticStderr.redact(providerBaseMessage(cause)),
+            ),
+            code: redactedFact("code"),
+            status: redactedFact("status") ?? redactedFact("statusCode"),
+            retry: [
+              "retryAfter",
+              "retry_after",
+              "retry-after",
+              "retryAfterSeconds",
+              "retryAfterMs",
+            ]
+              .map((key) => redactedFact(key))
+              .find((value): value is string => value !== null) ?? null,
+          };
+        })();
+  const safeFailureMessage =
+    failureDetail === null
+      ? null
+      : boundedDiagnosticLine(providerFailureDetailText(failureDetail));
   const diagnostic = ProviderDiagnosticRecordSchema.parse({
     providerId: admittedModel.providerID,
     modelId: admittedModel.id,
@@ -2632,11 +2784,14 @@ export const runOpenCodeTurn = async (
   await sleep(0);
   await onDiagnostics(diagnostic, server.diagnosticStderr.snapshot());
 
-  if (failure !== null) {
-    throw new TypeError(
-      safeFailureMessage === null || safeFailureMessage.length === 0
-        ? "OpenCode provider turn failed"
-        : safeFailureMessage,
+  if (failureDetail !== null) {
+    throw Object.assign(
+      new TypeError(
+        safeFailureMessage === null || safeFailureMessage.length === 0
+          ? "OpenCode provider turn failed"
+          : safeFailureMessage,
+      ),
+      { providerFailureDetail: failureDetail },
     );
   }
   if (events === null) {

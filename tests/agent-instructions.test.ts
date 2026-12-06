@@ -4,6 +4,9 @@ import { createHash } from "node:crypto";
 import {
   parseAgentInstructionsConfig,
   serializeAgentInstructionsConfig,
+  parseSkillLibrarySourceCatalog,
+  curatedSkillSourceIdentity,
+  validateSkillSourceRecords,
   findAssignment,
   findBoundInstructionMethod,
   resolveInstructionMethod,
@@ -12,12 +15,17 @@ import {
   renderInstructionMethod,
 } from "../src/core/agent-instructions.ts";
 import {
+  AgentInstructionsConfigSchema,
   InstructionBindingSchema,
   Sha256Schema,
   InstructionBindingReferenceSchema,
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
 } from "../src/core/contracts.ts";
+import {
+  readAgentSkillLibrary,
+  agentSkillLibrarySha256,
+} from "../src/shell/agent-instructions-config.ts";
 
 const resourcePath = new URL(
   "../resources/agent-instructions.json",
@@ -48,22 +56,24 @@ describe("shipped agent-instructions resource (D05.7)", () => {
     expect(raw.endsWith("\n")).toBe(true);
     expect(raw.includes("\r")).toBe(false);
     expect(raw.includes("\0")).toBe(false);
-    expect(config.version).toBe(1);
+    expect(config.version).toBe(2);
+    expect(AgentInstructionsConfigSchema.safeParse(JSON.parse(raw)).success).toBe(true);
     const design = readFileSync(designPath, "utf8");
-    const section = design.slice(
-      design.indexOf("#### D05.7 — Exact initial authored resource"),
-    );
-    const payload = section.match(/```json\n([\s\S]*?)\n```/);
-    expect(payload).not.toBeNull();
-    expect(raw).toBe(payload![1] + "\n");
+    expect(design).toContain("#### D05.7 — Governed library and initial defaults");
+    expect(design).toContain("13 prompt IDs and 22 assignment keys");
   });
 
   it("ships the exact fixed inventory", () => {
-    expect(config.skills).toHaveLength(12);
+    expect(config.skills).toHaveLength(22);
     expect(config.prompts).toHaveLength(13);
     expect(config.assignments).toHaveLength(22);
-    expect(new Set(config.skills.map((s) => s.id)).size).toBe(12);
+    expect(new Set(config.skills.map((s) => s.id)).size).toBe(22);
     expect(new Set(config.prompts.map((p) => p.id)).size).toBe(13);
+    const origins = config.skills.map(
+      (s) => (s as { origin?: { kind: string } }).origin?.kind,
+    );
+    expect(origins.filter((kind) => kind === "LOCAL")).toHaveLength(12);
+    expect(origins.filter((kind) => kind === "CURATED")).toHaveLength(10);
   });
 
   it("has unique assignment keys and nonempty method text", () => {
@@ -94,6 +104,135 @@ describe("shipped agent-instructions resource (D05.7)", () => {
         expect(c.concernId.length).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("U2-DEC06-LIBRARY-CONTRACT-CATALOG", () => {
+    const bytes = new Uint8Array(
+      readFileSync(
+        new URL("../resources/agent-skill-library.json", import.meta.url),
+      ),
+    );
+    const catalog = parseSkillLibrarySourceCatalog(bytes);
+    expect(catalog.records).toHaveLength(10);
+    expect(agentSkillLibrarySha256()).toBe(
+      Sha256Schema.parse(
+        "sha256:4200087a67d9b6709b843778829dbfc587eb3163674712379ac9ed7fb780fe29",
+      ),
+    );
+    // The browser-visible parsed catalog is the same immutable packaged catalog.
+    expect(readAgentSkillLibrary()).toEqual(catalog);
+    const byId = new Map(catalog.records.map((record) => [record.sourceId, record]));
+    const parsed = parseAgentInstructionsConfig(new TextEncoder().encode(raw));
+    let curatedCount = 0;
+    for (const skill of parsed.skills) {
+      if (!("origin" in skill) || skill.origin.kind !== "CURATED") continue;
+      curatedCount += 1;
+      const record = byId.get(skill.origin.sourceId);
+      expect(record).toBeDefined();
+      expect(skill.id).toBe(record!.sourceId);
+      expect(skill.name).toBe(record!.name);
+      expect(skill.markdown).toBe(record!.markdown);
+      expect(curatedSkillSourceIdentity(record!)).toBe(
+        curatedSkillSourceIdentity(byId.get(skill.origin.sourceId)!),
+      );
+      expect(record!.sha256).toBe(
+        Sha256Schema.parse(
+          `sha256:${createHash("sha256").update(record!.markdown).digest("hex")}`,
+        ),
+      );
+      expect(record!.license.length).toBeGreaterThan(0);
+      expect(record!.notices).toBeDefined();
+      expect(record!.repository.length).toBeGreaterThan(0);
+      expect(record!.commit).toMatch(/^[0-9a-f]{40}$/);
+    }
+    expect(curatedCount).toBe(10);
+  });
+
+  it("U2-DEC06-LIBRARY-CONTRACT-SEED", () => {
+    const parsed = parseAgentInstructionsConfig(new TextEncoder().encode(raw));
+    const sha256Text = (text: string) =>
+      Sha256Schema.parse(
+        `sha256:${createHash("sha256").update(text).digest("hex")}`,
+      );
+    const catalog = readAgentSkillLibrary();
+    const keys = parsed.assignments.map(
+      (a) => `${a.kind}/${a.stage}/${a.role}/${a.qa ? "QA" : "ORDINARY"}`,
+    );
+    expect(new Set(keys).size).toBe(22);
+    expect(parsed.prompts).toHaveLength(13);
+    expect(() => validateSkillSourceRecords(parsed, catalog, sha256Text)).not.toThrow();
+    type WithOrigin = { origin?: { kind: string; sourceId?: string } };
+    const curated = parsed.skills.find(
+      (skill) => (skill as WithOrigin).origin?.kind === "CURATED",
+    );
+    expect(curated).toBeDefined();
+    const curatedSourceId = (curated as WithOrigin | undefined)?.origin?.sourceId ?? "";
+    const withSkill = (origin: unknown, markdown: string) =>
+      ({ ...parsed, skills: [{ id: "research", name: "Research", markdown, origin }] }) as
+        Parameters<typeof validateSkillSourceRecords>[0];
+    expect(() =>
+      validateSkillSourceRecords(
+        withSkill({ kind: "CURATED", sourceId: "moka/unknown" }, "# tampered"),
+        catalog,
+        sha256Text,
+      ),
+    ).toThrow(/no reviewed source record/);
+    expect(() =>
+      validateSkillSourceRecords(
+        withSkill(
+          { kind: "CURATED", sourceId: curatedSourceId },
+          "# tampered",
+        ),
+        catalog,
+        sha256Text,
+      ),
+    ).toThrow(/does not match its immutable source record/);
+  });
+
+  it("U2-DEC06-LIBRARY-CONTRACT-COMPATIBILITY", () => {
+    const sha256Text = (text: string) =>
+      Sha256Schema.parse(
+        `sha256:${createHash("sha256").update(text).digest("hex")}`,
+      );
+    const v1 = {
+      version: 1,
+      skills: [{ id: "research", name: "Research", markdown: "# Research" }],
+      prompts: [{ id: "prompt", name: "Prompt", markdown: "# Prompt" }],
+      assignments: [{
+        kind: "CHANGE",
+        stage: "R1",
+        role: "STAGE",
+        qa: false,
+        promptId: "prompt",
+        required: ["research"],
+        conditional: [],
+      }],
+    };
+    expect(AgentInstructionsConfigSchema.safeParse(v1).success).toBe(true);
+    expect(() =>
+      validateSkillSourceRecords(
+        AgentInstructionsConfigSchema.parse(v1),
+        readAgentSkillLibrary(),
+        sha256Text,
+      ),
+    ).not.toThrow();
+    // Strict v2 origin admits only {kind:LOCAL} or {kind:CURATED,sourceId};
+    // extra fields, a missing sourceId and unknown top-level keys refuse.
+    expect(
+      AgentInstructionsConfigSchema.safeParse({
+        ...v1,
+        version: 2,
+        skills: [{ ...v1.skills[0]!, origin: { kind: "CURATED" } }],
+      }).success,
+    ).toBe(false);
+    expect(
+      AgentInstructionsConfigSchema.safeParse({
+        ...v1,
+        version: 2,
+        skills: [{ ...v1.skills[0]!, origin: { kind: "LOCAL", sourceId: "x" } }],
+      }).success,
+    ).toBe(false);
+    expect(AgentInstructionsConfigSchema.safeParse({ ...v1, extra: true }).success).toBe(false);
   });
 });
 
@@ -709,7 +848,7 @@ describe("effective instruction model selection (D06.1/D06.2)", () => {
   it("parses the shipped D05.7 bytes without modelSelection and keeps the byte-exact inventory", () => {
     const shipped = parseAgentInstructionsConfig(new TextEncoder().encode(raw));
     expect(Object.hasOwn(shipped, "modelSelection")).toBe(false);
-    expect(shipped.skills).toHaveLength(12);
+    expect(shipped.skills).toHaveLength(22);
     expect(shipped.prompts).toHaveLength(13);
     expect(shipped.assignments).toHaveLength(22);
     expect(

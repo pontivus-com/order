@@ -36,6 +36,7 @@ export const workbenchQueryKeys = {
   currentApprovalRoot: ["currentApproval"] as const,
   approvalsRoot: ["approvals"] as const,
   runEventsRoot: ["runEvents"] as const,
+  proposalEligibilityRoot: ["proposalEligibility"] as const,
 
   workItem: (workItemId: WorkItemId) =>
     ["workItem", workItemId] as const,
@@ -86,6 +87,11 @@ export const workbenchQueryKeys = {
     ["runEvents", runId] as const,
   proposalTarget: (proposalEventId: RunEventId | null) =>
     ["proposalTarget", proposalEventId] as const,
+  // Authoritative pending-adoption proof is independently keyed by the exact
+  // proposal and Run sequence. A raw target inspection is not this observation,
+  // and a stale sequence can never supply eligibility for a different read.
+  proposalEligibility: (proposalEventId: RunEventId | null, expectedRunEventSequence: number) =>
+    ["proposalEligibility", proposalEventId, expectedRunEventSequence] as const,
   artifactContent: (artifactId: ArtifactRefId | null) =>
     ["artifactContent", artifactId] as const,
   evidence: (runId: RunId | null, relativePath: EvidencePath | null) =>
@@ -103,6 +109,7 @@ export const workbenchMutationInvalidationKeys = (
   workbenchQueryKeys.settingsReadiness,
   workbenchQueryKeys.runs(workItemId),
   workbenchQueryKeys.runEventsRoot,
+  workbenchQueryKeys.proposalEligibilityRoot,
   workbenchQueryKeys.tasks(workItemId),
   workbenchQueryKeys.currentApproval(workItemId),
   workbenchQueryKeys.approvals(workItemId),

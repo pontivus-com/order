@@ -32,6 +32,9 @@ import {
   resolveContextArtifact,
   selectedContextArtifactId,
   runEventPlane,
+  runEventDisposition,
+  agentActivityCategoryLabel,
+  chronologyRunEvents,
   runEventPresentation,
   stageCompletionProductLabel,
   workflowMaterialIdentity,
@@ -1256,11 +1259,11 @@ describe("RunEvent presentation planes", () => {
       }),
     ];
 
-    expect(events.map(runEventPlane)).toEqual([
+    expect(events.map((item) => runEventPlane(item))).toEqual([
       "CONVERSATION",
       "CONVERSATION",
-      "ACTIVITY",
-      "WORKFLOW",
+      "CHRONOLOGY",
+      "CHRONOLOGY",
       "CONVERSATION",
     ]);
     expect(conversationRunEvents(events).map((item) => item.sequence)).toEqual([
@@ -1269,7 +1272,167 @@ describe("RunEvent presentation planes", () => {
     expect(agentActivityRunEvents(events).map((item) => item.sequence)).toEqual(
       [3],
     );
-    expect(workflowRunEvents(events).map((item) => item.sequence)).toEqual([4]);
+    expect(chronologyRunEvents(events).map((item) => item.sequence)).toEqual([
+      3, 4,
+    ]);
+    expect(workflowRunEvents(events).map((item) => item.sequence)).toEqual([
+      3, 4,
+    ]);
+  });
+
+  it("U2-DEC06-ACTIVITY-PROJECTION-ROLE", () => {
+    const final = event(1, {
+      tag: "AGENT_MESSAGE_FINAL",
+      text: "Done",
+      evidence: [],
+    });
+    expect(runEventDisposition(final, "STAGE")).toEqual({
+      plane: "CONVERSATION",
+      filters: [],
+      subject: "Agent update",
+    });
+    for (const role of ["BUILDER", "REMEDIATOR"] as const) {
+      expect(runEventDisposition(final, role)).toEqual({
+        plane: "CHRONOLOGY",
+        filters: ["ALL", "AGENT"],
+        subject: "Final summary",
+      });
+      // Execution-role final summaries are read-only: one chronology row, never chat.
+      expect(chronologyRunEvents([final], role)).toHaveLength(1);
+      expect(conversationRunEvents([final], role)).toHaveLength(0);
+    }
+    // REVIEWER output is inadmissible as chat or activity.
+    expect(runEventDisposition(final, "REVIEWER")).toEqual({
+      plane: "TECHNICAL",
+      filters: [],
+      subject: "Incompatible execution message",
+    });
+    expect(conversationRunEvents([final], "REVIEWER")).toHaveLength(0);
+    expect(agentActivityRunEvents([final], "REVIEWER")).toHaveLength(0);
+
+    const question = event(2, {
+      tag: "HUMAN_INPUT_REQUESTED",
+      category: "INFORMATION",
+      question: "Why?",
+    });
+    const answer = event(3, {
+      tag: "HUMAN_INPUT_RECEIVED",
+      requestEventId: question.id,
+      text: "Because",
+    });
+    expect(runEventDisposition(question, "STAGE").plane).toBe("CONVERSATION");
+    expect(runEventDisposition(answer, "STAGE").plane).toBe("CONVERSATION");
+    expect(runEventDisposition(question, "BUILDER").plane).toBe("TECHNICAL");
+    expect(runEventDisposition(answer, "REVIEWER").plane).toBe("TECHNICAL");
+
+    // All eight activity categories occupy one AGENT-filtered chronology plane;
+    // RETRYING alone also carries ISSUES and no category becomes a chat row.
+    const categories = [
+      "PREPARING_CONTEXT",
+      "READING",
+      "SEARCHING",
+      "EDITING",
+      "RUNNING_CHECKS",
+      "REVIEWING_RESULTS",
+      "RETRYING",
+      "WAITING_EXTERNAL",
+    ] as const;
+    for (const [index, category] of categories.entries()) {
+      const activity = event(index + 4, {
+        tag: "AGENT_ACTIVITY_RECORDED",
+        category,
+        summary: "activity",
+        resource: null,
+      });
+      const disposition = runEventDisposition(activity, "STAGE");
+      expect(disposition.plane).toBe("CHRONOLOGY");
+      expect(disposition.filters).toEqual(
+        category === "RETRYING" ? ["ALL", "AGENT", "ISSUES"] : ["ALL", "AGENT"],
+      );
+      expect(disposition.subject).toBe(agentActivityCategoryLabel(category));
+      expect(conversationRunEvents([activity], "STAGE")).toHaveLength(0);
+    }
+
+    const disposition = event(20, {
+      tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+      proposalEventId: event(19, {
+        tag: "AGENT_MESSAGE_FINAL",
+        text: "x",
+        evidence: [],
+      }).id,
+      disposition: "REJECTED",
+      adoptedArtifactRefId: null,
+    });
+    expect(runEventDisposition(disposition, "STAGE")).toEqual({
+      plane: "CHRONOLOGY",
+      filters: ["ALL", "WORKFLOW"],
+      subject: "Document change",
+    });
+  });
+
+  it("U2-DEC06-ACTIVITY-PROJECTION-ORDER", () => {
+    const proposal = event(1, {
+      tag: "ARTIFACT_PROPOSAL_CREATED",
+      targetPath: "docs/r1.md",
+      baseSha256: null,
+      role: "R1",
+      authorityLayer: "P1",
+      unifiedDiff:
+        "--- a/docs/r1.md\n+++ b/docs/r1.md\n@@ -1 +1 @@\n-old\n+new\n",
+      rationale: "Update research",
+    });
+    const activity = event(2, {
+      tag: "AGENT_ACTIVITY_RECORDED",
+      category: "RETRYING",
+      summary: "retry",
+      resource: null,
+    });
+    const check = event(3, {
+      tag: "VALIDATION_FAILED",
+      stage: "V1",
+      classification: "TEST_FAILURE",
+      summary: "failed",
+      evidence: [],
+    });
+    const observation = event(4, {
+      tag: "OBSERVATION_RECORDED",
+      title: "Observed",
+      detail: "detail",
+      evidence: [],
+    });
+    const disposed = event(5, {
+      tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+      proposalEventId: proposal.id,
+      disposition: "REJECTED",
+      adoptedArtifactRefId: null,
+    });
+    const chronology = [proposal, activity, check, observation, disposed];
+    expect(chronologyRunEvents(chronology).map((item) => item.sequence)).toEqual([
+      1, 2, 3, 4, 5,
+    ]);
+    // The shared chronology is the only ordinary-row owner.
+    expect(workflowRunEvents(chronology)).toEqual(
+      chronologyRunEvents(chronology),
+    );
+    expect(agentActivityRunEvents(chronology).map((item) => item.sequence)).toEqual([
+      2,
+    ]);
+    expect(new Set(chronologyRunEvents(chronology).map((item) => item.id)).size).toBe(5);
+
+    // Overlapping filters keep one row while belonging to both AGENT and ISSUES.
+    expect(runEventDisposition(activity, "STAGE").filters).toContain("AGENT");
+    expect(runEventDisposition(activity, "STAGE").filters).toContain("ISSUES");
+
+    // Equal timestamps do not collapse or duplicate rows; sequence stays canonical.
+    const equalStamp = chronology.map((item) => ({ ...item, occurredAt: stamp }));
+    expect(equalStamp.map((item) => item.sequence)).toEqual([1, 2, 3, 4, 5]);
+    expect(chronologyRunEvents(equalStamp).map((item) => item.sequence)).toEqual([
+      1, 2, 3, 4, 5,
+    ]);
+
+    // Proposal disposition is resolved from unfiltered history, not a second list.
+    expect(pendingProposalForEvents(chronology)).toBeNull();
+    expect(pendingProposalForEvents([proposal])).not.toBeNull();
   });
 });
 

@@ -3,6 +3,7 @@ import {
   InstructionBindingSchema,
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
+  type AgentActivityCategory,
   type Approval,
   type CandidateReviewEvent,
   type EvidenceRef,
@@ -181,6 +182,14 @@ export const activityDraftCanRebind = (
 export type ProposalSelection = Readonly<{
   runId: Run["id"];
   eventId: RunEventId;
+}>;
+
+// Shared typed join for exact event-text inspection from the one chronology
+// adapter to the existing Context/Evidence inspection owner. Pure identity,
+// not a parallel event store.
+export type RunEventDetailSelection = Readonly<{
+  runId: Run["id"];
+  eventId: RunEvent["id"];
 }>;
 
 export type EvidenceSelection =
@@ -1156,35 +1165,157 @@ export const pendingProposalForEvents = (
     : null;
 };
 
-export type RunEventPlane = "CONVERSATION" | "ACTIVITY" | "WORKFLOW";
+// One closed, role-aware classification owner. Conversation, ordinary
+// chronology and technical-only records are disjoint planes; Issues is an
+// overlapping filter predicate, not a second chronology. Filters and subject
+// labels are presentation facts derived from canonical payload tags and the
+// selected Run.role — never from prose, browser state or a persisted category.
+export type ActivityViewFilter = "ALL" | "WORKFLOW" | "AGENT" | "CHECKS" | "ISSUES";
 
-export const runEventPlane = (event: RunEvent): RunEventPlane => {
-  switch (event.event.tag) {
-    case "AGENT_MESSAGE_FINAL":
-    case "HUMAN_INPUT_REQUESTED":
-    case "HUMAN_INPUT_RECEIVED":
-      return "CONVERSATION";
-    case "AGENT_ACTIVITY_RECORDED":
-      return "ACTIVITY";
-    default:
-      return "WORKFLOW";
+export type RunEventDisposition = Readonly<{
+  plane: "CONVERSATION" | "CHRONOLOGY" | "TECHNICAL";
+  filters: readonly ActivityViewFilter[];
+  subject: string;
+}>;
+
+export const agentActivityCategoryLabel = (
+  category: AgentActivityCategory,
+): string => {
+  switch (category) {
+    case "PREPARING_CONTEXT": return "Preparing context";
+    case "READING": return "Reading";
+    case "SEARCHING": return "Searching";
+    case "EDITING": return "Preparing changes";
+    case "RUNNING_CHECKS": return "Running checks";
+    case "REVIEWING_RESULTS": return "Reviewing results";
+    case "RETRYING": return "Retrying/recovering";
+    case "WAITING_EXTERNAL": return "Waiting on external operation";
   }
+  const exhaustive: never = category;
+  return exhaustive;
 };
 
+const chronological = (
+  subject: string, ...filters: ActivityViewFilter[]
+): RunEventDisposition => ({
+  plane: "CHRONOLOGY", filters: ["ALL", ...filters], subject,
+});
+const conversation = (subject: string): RunEventDisposition =>
+  ({ plane: "CONVERSATION", filters: [], subject });
+const technicalOnly = (subject: string): RunEventDisposition =>
+  ({ plane: "TECHNICAL", filters: [], subject });
+
+export const runEventDisposition = (
+  event: RunEvent,
+  role: RunRole,
+): RunEventDisposition => {
+  const payload = event.event;
+  switch (payload.tag) {
+    case "AGENT_MESSAGE_FINAL":
+      // STAGE final messages are the causal conversation. Execution-role final
+      // messages are read-only summaries; REVIEWER output is inadmissible as
+      // chat and remains technical inspection only.
+      if (role === "STAGE") return conversation("Agent update");
+      if (role === "BUILDER" || role === "REMEDIATOR")
+        return chronological("Final summary", "AGENT");
+      return technicalOnly("Incompatible execution message");
+    case "HUMAN_INPUT_REQUESTED":
+    case "HUMAN_INPUT_RECEIVED":
+      return role === "STAGE"
+        ? conversation(payload.tag === "HUMAN_INPUT_REQUESTED" ? "Question" : "Your response")
+        : technicalOnly("Incompatible execution input");
+    case "AGENT_ACTIVITY_RECORDED":
+      return payload.category === "RETRYING"
+        ? chronological(agentActivityCategoryLabel(payload.category), "AGENT", "ISSUES")
+        : chronological(agentActivityCategoryLabel(payload.category), "AGENT");
+    case "PROVIDER_DIAGNOSTICS_RECORDED":
+      return technicalOnly("Provider diagnostics");
+    case "STAGE_STARTED":
+      return chronological("Workflow step started", "WORKFLOW");
+    case "STAGE_COMPLETED":
+      return chronological("Workflow step completed", "WORKFLOW");
+    case "STAGE_BLOCKED":
+      return chronological("Workflow step blocked", "WORKFLOW", "ISSUES");
+    case "ARTIFACT_PROPOSAL_CREATED":
+    case "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED":
+    case "ARTIFACT_PROPOSAL_DISPOSITIONED":
+      return chronological("Document change", "WORKFLOW");
+    case "TASK_ALREADY_SATISFIED":
+    case "CANDIDATE_STATE_RECORDED":
+    case "CANDIDATE_RECORDED":
+      return chronological("Execution outcome", "WORKFLOW");
+    case "CONFORMANCE_PASSED":
+    case "GATE_CHECKPOINT_REQUESTED":
+    case "GATE_PASSED":
+    case "REVIEW_PASSED":
+    case "VALIDATION_PASSED":
+      return chronological("Check passed", "CHECKS");
+    case "CONFORMANCE_FAILED":
+    case "GATE_FAILED":
+    case "REVIEW_FAILED":
+    case "VALIDATION_FAILED":
+      return chronological("Check failed", "CHECKS", "ISSUES");
+    case "AUTHORITY_CHANGED":
+    case "REPOSITORY_DRIFTED":
+    case "PRODUCTIVE_INVOCATION_FAILED":
+    case "PROVIDER_FAILED":
+    case "EXECUTION_CONTINUATION_FAILED":
+      return chronological("Failure or reconciliation", "WORKFLOW", "ISSUES");
+    case "OBSERVATION_RECORDED":
+      return chronological(payload.title, "WORKFLOW");
+  }
+  const exhaustive: never = payload;
+  return exhaustive;
+};
+
+// Retained role-defaulting adapters. Callers with a selected Run must supply
+// its canonical role; the default only serves inspection without a Run owner.
+export type RunEventPlane = RunEventDisposition["plane"];
+
+export const runEventPlane = (event: RunEvent, role: RunRole = "STAGE"): RunEventPlane =>
+  runEventDisposition(event, role).plane;
+
 export const conversationRunEvents = (
-  events: readonly RunEvent[],
+  events: readonly RunEvent[], role: RunRole = "STAGE",
 ): readonly RunEvent[] =>
-  events.filter((event) => runEventPlane(event) === "CONVERSATION");
+  events.filter((event) => runEventDisposition(event, role).plane === "CONVERSATION");
+
+// The complete ordinary-row collection for the single selected-Run chronology.
+// RunEventTimeline consumes this once; no feature keeps a second operational
+// list beside it.
+export const chronologyRunEvents = (
+  events: readonly RunEvent[], role: RunRole = "STAGE",
+): readonly RunEvent[] =>
+  events.filter((event) => runEventDisposition(event, role).plane === "CHRONOLOGY");
 
 export const agentActivityRunEvents = (
-  events: readonly RunEvent[],
+  events: readonly RunEvent[], role: RunRole = "STAGE",
 ): readonly RunEvent[] =>
-  events.filter((event) => runEventPlane(event) === "ACTIVITY");
+  events.filter((event) => {
+    const disposition = runEventDisposition(event, role);
+    return disposition.plane === "CHRONOLOGY" && disposition.filters.includes("AGENT");
+  });
 
+// Name retained for the shared timeline adapter; it now returns every ordinary
+// chronology row in canonical identity order, not a workflow-only subset.
 export const workflowRunEvents = (
-  events: readonly RunEvent[],
-): readonly RunEvent[] =>
-  events.filter((event) => runEventPlane(event) === "WORKFLOW");
+  events: readonly RunEvent[], role: RunRole = "STAGE",
+): readonly RunEvent[] => chronologyRunEvents(events, role);
+
+// Frozen presentation handoff identities (shared with the timeline owner).
+// These are pure derived descriptors, not persisted workflow state.
+export type SelectedRunObservation = Readonly<{
+  runId: Run["id"];
+  role: RunRole;
+  stage: WorkItem["stage"];
+  attempt: number;
+  identity: string;
+}>;
+
+export const selectedRunObservation = (run: Run): SelectedRunObservation => ({
+  runId: run.id, role: run.role, stage: run.stage, attempt: run.attempt,
+  identity: [run.id, run.role, run.stage, run.attempt].join(":"),
+});
 
 export type RunEventPresentation = Readonly<{
   label: string;
@@ -1193,7 +1324,7 @@ export type RunEventPresentation = Readonly<{
 }>;
 
 export const runEventPresentation = (
-  event: RunEvent,
+  event: RunEvent, role: RunRole = "STAGE",
 ): RunEventPresentation => {
   const payload = event.event;
   switch (payload.tag) {
@@ -1204,7 +1335,11 @@ export const runEventPresentation = (
         tone: "neutral",
       };
     case "AGENT_MESSAGE_FINAL":
-      return { label: "Agent update", detail: payload.text, tone: "neutral" };
+      return {
+        label: role === "STAGE" ? "Agent update" : "Final summary",
+        detail: payload.text,
+        tone: "neutral",
+      };
     case "HUMAN_INPUT_REQUESTED":
       return { label: "Your input is needed", detail: payload.question, tone: "warning" };
     case "HUMAN_INPUT_RECEIVED":

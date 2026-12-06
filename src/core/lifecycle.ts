@@ -1,6 +1,8 @@
 import {
   CandidateMembersSchema,
   CandidateReviewEventSchema,
+  artifactProposalMatchesAdmittedTuple,
+  type AdmittedArtifactProposalTuple,
   type Approval,
   type CandidateMembers,
   type CandidateReviewEvent,
@@ -667,6 +669,7 @@ export const stageProviderBatchRejectionCode = (
   payloads: readonly RunEventPayload[],
   permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission =
     () => false,
+  admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
 ): StageProviderBatchRejectionCode | null => {
   if (payloads.length === 0) return "EMPTY_BATCH";
 
@@ -699,6 +702,15 @@ export const stageProviderBatchRejectionCode = (
       permanentAuthorityProposalIsAdmitted(proposal);
     if (!lifecycleProposal && !permanentAuthorityProposal) {
       return "PROPOSAL_ROLE_MISMATCH";
+    }
+    // P6 §25: role/layer/path/base are one correlated identity computed from
+    // current authority by the owning stage. A valid-shaped proposal with a
+    // foreign tuple is an admission failure, never a format-repair opportunity.
+    if (
+      admittedProposalTuples !== undefined &&
+      !artifactProposalMatchesAdmittedTuple(proposal, admittedProposalTuples)
+    ) {
+      return "PROPOSAL_IDENTITY_MISMATCH";
     }
   }
 
@@ -744,6 +756,7 @@ const stageProviderBatchRejectionMessage = (
     case "PROPOSAL_WITH_CONTROL": return "lifecycle proposal cannot coexist with a controlling event";
     case "UNRESOLVED_LIFECYCLE_PROPOSAL": return "Run already has an unresolved lifecycle proposal";
     case "PROPOSAL_ROLE_MISMATCH": return "lifecycle proposal role must equal owning Run stage or be an admitted permanent authority target";
+    case "PROPOSAL_IDENTITY_MISMATCH": return "proposal role/layer/path/base must match an exact admitted correlated tuple";
     case "COMPLETION_STAGE_MISMATCH": return "STAGE_COMPLETED stage must equal owning Run stage";
     case "BLOCK_STAGE_MISMATCH": return "STAGE_BLOCKED owner must equal owning Run stage";
     case "OPEN_REQUIRES_AGENT_MESSAGE": return "OPEN STAGE provider turn requires exactly one non-blank agent message";
@@ -820,23 +833,24 @@ export const durableDecisionCompletionIsAdmitted = (
     run.id,
     linkedRunIds,
   );
-  const latestAnsweredDurable = currentAnswer ?? historicalAnswer;
-  if (latestAnsweredDurable === undefined) return false;
+  const answeredInput = currentAnswer ?? historicalAnswer;
+  if (answeredInput === undefined) return false;
 
-  const rationaleAfter = (startSequence: number): boolean => currentHistory.some((event) =>
-    event.sequence > startSequence &&
+  // P6 §§10/37.3: the rationale must be the final message of the controlling
+  // turn that carries the exact selected durable input, not an arbitrary later
+  // message. Bind it to the input's own Run or to the exact linked successor
+  // through STAGE_STARTED; no adoption chronology or duplicate feedback carrier.
+  const rationale = currentHistory.findLast((event) =>
     event.event.tag === "AGENT_MESSAGE_FINAL" &&
-    event.event.text.trim().length > 0,
-  );
-  if (latestAnsweredDurable.runId === run.id) {
-    return rationaleAfter(latestAnsweredDurable.sequence);
+    event.event.text.trim().length > 0);
+  if (rationale === undefined) return false;
+  if (answeredInput.runId === run.id) {
+    return rationale.runId === run.id && rationale.sequence > answeredInput.sequence;
   }
-
   const linkedStart = currentHistory.find((event) =>
     event.event.tag === "STAGE_STARTED" &&
-    event.event.continuedFromRunId === latestAnsweredDurable.runId,
-  );
-  return linkedStart !== undefined && rationaleAfter(linkedStart.sequence);
+    event.event.continuedFromRunId === answeredInput.runId);
+  return linkedStart !== undefined && rationale.sequence > linkedStart.sequence;
 };
 
 export const validateStageProviderTurn = (
@@ -846,6 +860,7 @@ export const validateStageProviderTurn = (
   permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission =
     () => false,
   historicalDecisionEvidence: readonly RunEvent[] = [],
+  admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
 ): void => {
   if (run.role !== "STAGE" || run.status !== "RUNNING") {
     throw new TypeError("provider turn requires RUNNING STAGE Run");
@@ -859,6 +874,7 @@ export const validateStageProviderTurn = (
     priorEvents,
     payloads,
     permanentAuthorityProposalIsAdmitted,
+    admittedProposalTuples,
   );
   if (rejection !== null) {
     throw new TypeError(stageProviderBatchRejectionMessage(rejection));

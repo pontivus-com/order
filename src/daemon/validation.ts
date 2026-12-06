@@ -30,7 +30,7 @@ import {
 } from "../shell/process.ts";
 import { withTransaction } from "../shell/sqlite.ts";
 import { rethrowUnprovedInfrastructureFailure, type CoordinatorRuntime } from "./runtime.ts";
-import { appendRunEvent, runAcceptsFinalization, writeRunEvidence } from "./run.ts";
+import { appendRunEvent, listRunEvents, runAcceptsFinalization, writeRunEvidence } from "./run.ts";
 import {
   canonicalTasksForApproval,
   currentMaterialFresh,
@@ -103,6 +103,10 @@ export const preflightExecutionRun = async (
       error instanceof Error ? error.message : String(error))];
   }
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
+  // A late or duplicate preflight invocation must not emit a second controlling
+  // pass for a stage that is already admitted in this Run.
+  if (listRunEvents(runtime, run.id).some((event) =>
+      event.event.tag === "VALIDATION_PASSED" && event.event.stage === "V0")) return null;
   events.push(appendValidationPassed(runtime, run.id, "V0"));
 
   try {
@@ -118,6 +122,8 @@ export const preflightExecutionRun = async (
       error instanceof Error ? error.message : String(error))];
   }
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
+  if (listRunEvents(runtime, run.id).some((event) =>
+      event.event.tag === "VALIDATION_PASSED" && event.event.stage === "V1")) return null;
   events.push(appendValidationPassed(runtime, run.id, "V1"));
   return [events, null];
 };
@@ -250,6 +256,15 @@ export const runCheckpointGate = async (
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
   const signed = await requireSignedGateTask(runtime, run, approval, task);
   if (!signed.gateIds.includes(gateId)) throw new TypeError("checkpoint is not a signed gate");
+  // The gate effect must correspond to an admitted, not-yet-settled checkpoint
+  // request on this exact Run. A stale or duplicate late result has no effect.
+  const gateHistory = listRunEvents(runtime, run.id);
+  const requests = gateHistory.filter((event) =>
+    event.event.tag === "GATE_CHECKPOINT_REQUESTED" && event.event.gateId === gateId).length;
+  const settled = gateHistory.filter((event) =>
+    (event.event.tag === "GATE_PASSED" || event.event.tag === "GATE_FAILED") &&
+    event.event.gateId === gateId).length;
+  if (requests <= settled) return null;
   const manifest = await signedGateManifest(runtime, approval);
   const refusal = await gateRefusal(runtime, run, approval, "V1", workspace);
   if (refusal === "RETIRED") return null;
@@ -293,6 +308,10 @@ export const runRequiredGates = async (
   if (run.workItemId !== approval.workItemId || run.baselineCommit !== approval.baselineCommit)
     throw new TypeError("required gates lack exact Run and Approval identity");
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return null;
+  // Validation stages are single-use per Run: an already admitted stage pass
+  // refuses a late replay instead of emitting a second controlling effect.
+  if (listRunEvents(runtime, run.id).some((event) =>
+      event.event.tag === "VALIDATION_PASSED" && event.event.stage === stage)) return null;
   const signed = await requireSignedGateTask(runtime, run, approval, task);
   const manifest = await signedGateManifest(runtime, approval);
   const gateIds = stage === "V5" ? resolveGovernanceGateIds(manifest) : signed.gateIds;

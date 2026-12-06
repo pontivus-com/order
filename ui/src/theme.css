@@ -486,7 +486,15 @@
   overflow: hidden;
 }
 .order-workbench-dialogue-has-activity { grid-template-columns: minmax(0, 1fr) var(--order-master-width); }
-.order-workbench-dialogue-conversation { min-height: 0; min-width: 0; display: flex; flex-direction: column; padding: var(--spacing-4) var(--spacing-6) 0; }
+.order-workbench-dialogue-conversation {
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--spacing-4) var(--spacing-6);
+  overflow: hidden;
+}
+.order-workbench-dialogue-chat { min-height: 0; min-width: 0; }
 .order-workbench-dialogue-message {
   width: min(100%, var(--order-prose-max-width));
   min-width: 0;
@@ -501,9 +509,16 @@
   align-self: flex-end;
   background: var(--color-accent-muted);
 }
-.order-workbench-dialogue-state { flex: 0 0 auto; min-width: 0; }
+.order-workbench-dialogue-footer {
+  min-width: 0;
+  display: grid;
+  gap: var(--spacing-3);
+  padding-block-start: var(--spacing-3);
+  border-top: 1px solid var(--color-border-emphasized);
+  background: var(--color-background-surface);
+}
+.order-workbench-dialogue-state { min-width: 0; }
 .order-workbench-dialogue-activity { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--spacing-4); border-inline-start: 1px solid var(--color-border-emphasized); background: var(--color-background-muted); }
-.order-workbench-dialogue-composer { display: grid; gap: var(--spacing-3); padding: var(--spacing-3) 0; border-top: 1px solid var(--color-border-emphasized); }
 
 .order-workbench-confirmation { box-sizing: border-box; min-width: 0; max-width: 100%; display: grid; gap: var(--spacing-3); padding: var(--spacing-4); background: var(--color-background-surface); color: var(--color-text-primary); }
 .order-workbench-confirmation h2,
@@ -710,6 +725,41 @@
   min-width: 0;
   max-width: 100%;
 }
+/* One chronology scrollport. The header is sticky inside it; rows never
+   place a content-sized action beside a narrow description. */
+.order-workbench-timeline {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.order-workbench-timeline-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--spacing-2);
+  padding-block: var(--spacing-2);
+  background: var(--color-background-surface);
+  border-bottom: 1px solid var(--color-border-emphasized);
+}
+.order-workbench-timeline-attempt,
+.order-workbench-timeline-controls {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+}
+.order-workbench-timeline-attempt > span { color: var(--color-text-secondary); }
+.order-workbench-timeline-group {
+  min-width: 0;
+  padding: var(--spacing-2) var(--spacing-3);
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
+  font-size: var(--order-font-size-technical-xs);
+  font-weight: 700;
+}
 .order-workbench-resource-list {
   border: 1px solid var(--color-border-emphasized);
   border-radius: var(--radius-container);
@@ -729,13 +779,11 @@
   min-width: 0;
   max-width: 100%;
 }
-.order-workbench-timeline-list > li:has(> span:last-child > button) > span:last-child,
 .order-workbench-resource-list > li:has(> span:last-child > button) > span:last-child {
   min-width: 0;
   max-width: 100%;
   flex: 0 0 auto;
 }
-.order-workbench-timeline-list > li:has(> span:last-child > button),
 .order-workbench-resource-list > li:has(> span:last-child > button) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
@@ -990,6 +1038,37 @@
   min-width: 0;
   max-width: 100%;
 }
+.order-workbench-timeline-meta {
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+  font-size: var(--order-font-size-technical-xs);
+  white-space: nowrap;
+}
+.order-workbench-timeline-body {
+  min-width: 0;
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.order-workbench-timeline-actions {
+  min-width: 0;
+  display: flex;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.order-workbench-timeline-empty {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+  padding: var(--spacing-4);
+  color: var(--color-text-secondary);
+}
 
 .order-state {
   display: grid;
@@ -1211,6 +1290,7 @@
 .order-activity-technical dd{min-width:0;margin:0;overflow-wrap:anywhere}
 .order-proposal-decisions{width:100%;min-width:0;max-width:100%;margin-inline-start:0;display:flex;align-items:center;justify-content:flex-end;gap:var(--spacing-2);flex-wrap:wrap}
 .order-workflow-event-history,.order-workflow-event-technical{min-width:0;display:grid;gap:var(--spacing-2)}
+.order-workflow-event-history { min-height: 0; grid-template-rows: minmax(0, 1fr); }
 .order-workflow-event-technical pre{max-width:100%;overflow:auto;font-family:var(--font-family-code);font-size:var(--order-font-size-technical-xs)}
 
 
@@ -1805,7 +1885,7 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(0, 30%);
   }
-  .order-workbench-dialogue-conversation { padding: var(--spacing-3) var(--spacing-4) 0; }
+  .order-workbench-dialogue-conversation { padding: var(--spacing-3) var(--spacing-4); }
   .order-workbench-dialogue-activity { border-inline-start: 0; border-top: 1px solid var(--color-border-emphasized); }
   /* The scrollport's optimal viewing region keeps native keyboard focus
      from stopping on a clipped stage. This changes neither cell geometry
@@ -1905,14 +1985,14 @@
   .order-implementation-detail { padding-block: var(--spacing-2); }
   .order-settings-conditional-row,
   .order-settings-reference-add { grid-template-columns: minmax(0, 1fr); }
-  .order-workbench-timeline-list > li:has(> span:last-child > button),
   .order-workbench-resource-list > li:has(> span:last-child > button) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .order-workbench-timeline-list > li:has(> span:last-child > button) > span:last-child,
   .order-workbench-resource-list > li:has(> span:last-child > button) > span:last-child {
     justify-self: start;
   }
+  .order-workbench-timeline-controls > * { max-width: 100%; }
+  .order-workbench-timeline-actions { justify-content: flex-start; }
   
   .order-evidence-composition { padding: var(--spacing-3); }
   .order-settings-screen { padding: var(--spacing-3); }

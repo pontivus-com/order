@@ -9,9 +9,10 @@ import * as api from "./http.ts";
 import { ActivityComposer } from "./ActivityComposer.tsx";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
 import {
-  activityDraftCanRebind, agentActivityRunEvents, conversationRunEvents, runEventPresentation,
-  runIsActive, runStatusLabel, workflowPresentation, workflowRunEvents,
+  activityDraftCanRebind, conversationRunEvents, runIsActive, runStatusLabel,
+  selectedRunObservation, workflowPresentation,
   type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection,
+  type RunEventDetailSelection,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import {
@@ -21,7 +22,6 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
-import { WorkbenchTimeline } from "./primitives/WorkbenchTimeline.tsx";
 
 export type PreSignoffStage = "R1" | "R2" | "DESIGN" | "PLAN" | "R3";
 
@@ -72,7 +72,7 @@ export const StageRunMaterial = ({
   currentInteraction, currentAttention, focusedRequiredInputEventId,
   stateNotice, stateAction, activityDraft, onActivityDraftChange,
   mutationsDisabled = false, onRequiredInputFocused, onSelectedRunChange,
-  onOpenEvidence, onOpenProposalReview, onMutationRefresh, onMutationError,
+  onOpenEvidence, onOpenProposalReview, onOpenEventDetail, onMutationRefresh, onMutationError,
 }: Readonly<{
   stage: PreSignoffStage; runs: readonly Run[]; runEvents: readonly RunEvent[];
   companion?: ReactNode; selectedRunId: Run["id"] | null; currentRunId: Run["id"] | null;
@@ -84,6 +84,7 @@ export const StageRunMaterial = ({
   onSelectedRunChange: (runId: Run["id"]) => void;
   onOpenEvidence: (selection: EvidenceSelection) => void;
   onOpenProposalReview?: (selection: ProposalSelection) => void;
+  onOpenEventDetail?: (selection: RunEventDetailSelection) => void;
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
   onMutationError?: (error: unknown) => void;
 }>) => {
@@ -106,23 +107,27 @@ export const StageRunMaterial = ({
     title={"No " + workflowPresentation(stage).label + " activity yet"}
     description="Start this workflow step to create its first attempt." />;
 
+  // Complete selected-Run collection, passed once to the one chronology
+  // adapter. Conversation remains a separate causal transcript; operational,
+  // workflow, check and failure rows are one interleaved sequence there.
   const events = runEvents.filter((event) => event.runId === selectedRun.id);
-  const newestFirst = (left: RunEvent, right: RunEvent): number =>
-    right.sequence - left.sequence || right.id.localeCompare(left.id);
+  const selectedObservation = selectedRunObservation(selectedRun);
   // Dialogue is a causal transcript: preserve the canonical event order so
-  // each reply follows the human turn that caused it. Operational activity
-  // and workflow logs remain newest-first for current-attention scanning.
-  const conversationEvents = [...conversationRunEvents(events)].sort((left, right) =>
+  // each reply follows the human turn that caused it. The chronology adapter
+  // owns its own sort/filter and inspection of the complete collection.
+  const conversationEvents = [...conversationRunEvents(events, selectedRun.role)].sort((left, right) =>
     left.sequence - right.sequence || left.id.localeCompare(right.id));
-  const activityEvents = [...agentActivityRunEvents(events)].sort(newestFirst);
-  const workflowEvents = [...workflowRunEvents(events)].sort(newestFirst);
   const selectedIsCurrent = selectedRun.id === currentRunId;
   const interaction = selectedIsCurrent ? currentInteraction : null;
   const pending = interaction?.tag === "REQUIRED_INPUT"
     ? events.find((event) => event.id === interaction.requestEventId) ?? null : null;
 
-  const runOwnsAttention = !["PROPOSAL_DECISION","PROPOSAL_ADOPTION","MUTATION_CONFLICT","CONVERGING"].includes(currentAttention);
-  const canCancel = selectedIsCurrent && runOwnsAttention && stageRunCancellationIsAdmitted(selectedRun, events);
+  // A background read in flight is not a semantic transition. Cancel and the
+  // composer keep their exact selected identity and slot; only genuine
+  // authority uncertainty (mutationsDisabled) disables them in place.
+  const runOwnsAttention = !["PROPOSAL_DECISION","PROPOSAL_ADOPTION","MUTATION_CONFLICT"].includes(currentAttention);
+  const cancelAdmitted = selectedIsCurrent && runOwnsAttention &&
+    stageRunCancellationIsAdmitted(selectedRun, events);
   const latestTurnTrigger = events.findLast((event) =>
     event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED");
   const hasAgentAnchor = latestTurnTrigger !== undefined && conversationEvents.some((event) =>
@@ -159,19 +164,14 @@ export const StageRunMaterial = ({
         return null;
       })}</WorkbenchDialogueMessages>;
 
-  const operational = activityEvents.length === 0
-    ? (runIsActive(selectedRun) ? <WorkbenchState kind="empty" title="OpenCode activity"
-        description="Waiting for bounded operational activity…" /> : undefined)
-    : <WorkbenchTimeline label="OpenCode activity" items={activityEvents.map((event) => {
-        const p=runEventPresentation(event);
-        return { id:event.id, heading:<strong>{p.detail}</strong>,
-          meta:<time>{new Date(event.occurredAt).toLocaleString()}</time>,
-          body:event.event.tag==="AGENT_ACTIVITY_RECORDED" && event.event.resource
-            ? <code>{event.event.resource}</code> : undefined };
-      })} />;
-  const workflow = workflowEvents.length === 0 ? undefined : <RunEventTimeline
-    run={selectedRun} events={workflowEvents} onOpenEvidence={onOpenEvidence}
-    onOpenProposalReview={onOpenProposalReview} />;
+  const chronology = <RunEventTimeline
+    key={selectedObservation.identity}
+    run={selectedRun}
+    events={events}
+    onOpenEvidence={onOpenEvidence}
+    onOpenProposalReview={onOpenProposalReview}
+    onOpenEventDetail={onOpenEventDetail}
+  />;
 
   const actionError=inputError ?? cancel.error;
   const interactionStatus = interactionLabel(selectedRun, interaction);
@@ -189,23 +189,22 @@ export const StageRunMaterial = ({
     <div className="order-activity-detail" data-testid="activity-detail">
       <WorkbenchDialogue
         transcript={<>{header}{transcript}</>}
-        activity={operational === undefined && workflow === undefined && companion === undefined ? undefined
+        activity={companion === undefined ? chronology
           : <div className="order-activity-support">
               <h2>Activity</h2>
-              {operational}
-              {workflow}
+              {chronology}
               {companion}
             </div>}
-        state={actionError === null && stateNotice === undefined && stateAction === undefined && !canCancel
+        state={actionError === null && stateNotice === undefined && stateAction === undefined && !cancelAdmitted
           ? undefined
           : <div className="order-activity-workflow-state">
               {actionError ? <WorkbenchNotice tone="danger" title={actionFailureTitle(actionError)}
                 description={actionFailureDescription(actionError)} /> : null}
               {stateNotice}
-              {stateAction === undefined && !canCancel ? null : (
+              {stateAction === undefined && !cancelAdmitted ? null : (
                 <div className="order-inline-actions">
                   {stateAction}
-                  {canCancel ? <WorkbenchAction label="Cancel current activity" tone="secondary"
+                  {cancelAdmitted ? <WorkbenchAction label="Cancel current activity" tone="secondary"
                     loading={cancel.isPending} disabled={mutationsDisabled || cancel.isPending}
                     onClick={() => cancel.mutate()} /> : null}
                 </div>

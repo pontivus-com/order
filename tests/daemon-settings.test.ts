@@ -932,8 +932,103 @@ describe("daemon control plane", () => {
     expect(output.executionTargetExists).toBe(false);
     expect(output.runTargetExists).toBe(false);
   });
-});
+  it("U2-DEC06-LIBRARY-SAVE-ADOPT", () => {
+    const state = tempDir("order-settings-library-adopt-");
+    const output = bunEval(
+      `
+      const cfg = await import("./src/shell/config.ts");
+      const store = await import("./src/shell/agent-instructions-config.ts");
+      const settings = await import("./src/daemon/settings.ts");
+      const stateRoot = ${JSON.stringify(state)};
+      cfg.writeOrderConfig(stateRoot, cfg.buildOrderConfig(null, [], []));
+      const before = store.readAgentInstructionsState(stateRoot);
+      const library = settings.agentSkillLibraryState();
+      const curated = before.configuration.skills.filter(
+        (skill) => "origin" in skill && skill.origin.kind === "CURATED");
+      const saved = store.writeAgentInstructionsExpected(
+        stateRoot, before.sha256, before.configuration);
+      const after = store.readAgentInstructionsState(stateRoot);
+      console.log(JSON.stringify({
+        records: library.catalog.records.length,
+        sha: library.sha256,
+        curated: curated.length,
+        saved: saved !== null && saved.sha256 === after.sha256,
+        preserved: JSON.stringify(after.configuration) === JSON.stringify(before.configuration),
+        catalogUnchanged: settings.agentSkillLibraryState().sha256 === library.sha256,
+      }));
+    `,
+    ) as {
+      records: number;
+      sha: string;
+      curated: number;
+      saved: boolean;
+      preserved: boolean;
+      catalogUnchanged: boolean;
+    };
+    expect(output.records).toBe(10);
+    expect(output.sha).toBe(
+      "sha256:4200087a67d9b6709b843778829dbfc587eb3163674712379ac9ed7fb780fe29",
+    );
+    expect(output.curated).toBe(10);
+    expect(output.saved).toBe(true);
+    expect(output.preserved).toBe(true);
+    expect(output.catalogUnchanged).toBe(true);
+  });
 
+  it("U2-DEC06-LIBRARY-SAVE-CONFLICT", () => {
+    const state = tempDir("order-settings-library-conflict-");
+    const output = bunEval(
+      `
+      const cfg = await import("./src/shell/config.ts");
+      const store = await import("./src/shell/agent-instructions-config.ts");
+      const core = await import("./src/core/agent-instructions.ts");
+      const crypto = await import("node:crypto");
+      const stateRoot = ${JSON.stringify(state)};
+      cfg.writeOrderConfig(stateRoot, cfg.buildOrderConfig(null, [], []));
+      const before = store.readAgentInstructionsState(stateRoot);
+      const outcome = (fn) => { try { fn(); return null; } catch (error) {
+        return error instanceof Error ? error.message : String(error); } };
+      const stale = store.writeAgentInstructionsExpected(
+        stateRoot, "sha256:" + "0".repeat(64), before.configuration);
+      const unqualified = outcome(() => store.assertInstructionCatalogIntegrity({
+        ...before.configuration,
+        skills: [...before.configuration.skills, {
+          id: "unreviewed-skill", name: "Unreviewed", markdown: "# unreviewed", origin: { kind: "LOCAL" },
+        }],
+      }));
+      const tampered = outcome(() => core.validateSkillSourceRecords(
+        {
+          ...before.configuration,
+          skills: before.configuration.skills.map((skill) =>
+            "origin" in skill && skill.origin.kind === "CURATED"
+              ? { ...skill, markdown: "# tampered" } : skill),
+        },
+        store.readAgentSkillLibrary(),
+        (text) => "sha256:" + crypto.createHash("sha256").update(text).digest("hex"),
+      ));
+      const after = store.readAgentInstructionsState(stateRoot);
+      console.log(JSON.stringify({
+        stale: stale === null,
+        unqualified,
+        tampered,
+        unchanged: after.sha256 === before.sha256,
+        skillCount: after.configuration.skills.length,
+      }));
+    `,
+    ) as {
+      stale: boolean;
+      unqualified: string | null;
+      tampered: string | null;
+      unchanged: boolean;
+      skillCount: number;
+    };
+    expect(output.stale).toBe(true);
+    expect(output.unqualified).toContain("unqualified skill");
+    expect(output.tampered).not.toBeNull();
+    expect(output.unchanged).toBe(true);
+    expect(output.skillCount).toBe(22);
+  });
+});
 describe("settings model-selection persistence (D06.1)", () => {
   it("saves a modelSelection edit with a fresh whole-config SHA and fails closed on a stale hash", () => {
     const state = tempDir("order-settings-model-selection-");
@@ -1033,6 +1128,7 @@ describe("settings model-selection persistence (D06.1)", () => {
     expect(output.changedSkillId).toContain("fixed");
     expect(output.changedAssignmentKey).toContain("fixed");
   });
+
 });
 
 describe("conditional selector lifecycle under model selection (D06.1/D06.4)", () => {

@@ -36,11 +36,13 @@ import {
   workflowMaterialLabel,
   lifecycleArtifactLabel,
   runEventPresentation,
+  eventEvidence,
   workflowPresentation,
   workflowSteps,
   type ActivityDraft,
   type EvidenceSelection,
   type ProposalSelection,
+  type RunEventDetailSelection,
   type WorkflowMaterial,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -156,6 +158,7 @@ export const WorkItemWorkspace = ({
   const [mutationRefreshPending, setMutationRefreshPending] = useState(false);
   const [terminalDrainPending, setTerminalDrainPending] = useState(false);
   const [activityDraft, setActivityDraft] = useState<ActivityDraft | null>(null);
+  const [unavailableEventDetail, setUnavailableEventDetail] = useState<RunEventDetailSelection | null>(null);
   const [focusedRequiredInputEventId, setFocusedRequiredInputEventId] =
     useState<RunEvent["id"] | null>(null);
   const priorActiveRunIds = useRef<readonly Run["id"][]>([]);
@@ -238,10 +241,12 @@ export const WorkItemWorkspace = ({
   });
   // A cached package is inspection evidence, not a fresh current-package observation.
   // Wait for the current identity before binding an unselected package or requesting its closure.
-  const packageHash = workItem.stage === "AWAITING_SIGNOFF" && signoffPackageQuery.isSuccess && !signoffPackageQuery.isFetching
+  // The last successful package remains the displayed inspection identity
+  // during a same-key refresh. Fetching alone is not a package change.
+  const packageHash = workItem.stage === "AWAITING_SIGNOFF" && signoffPackageQuery.isSuccess
     ? signoffPackageQuery.data.packageHash : null;
   useEffect(() => {
-    if (!signoffPackageQuery.isSuccess || signoffPackageQuery.isFetching || signoffPackageQuery.data === undefined) return;
+    if (!signoffPackageQuery.isSuccess || signoffPackageQuery.data === undefined) return;
     const observed = signoffPackageQuery.data;
     // Retain the canonical response by exact identity for read-only inspection
     // after the current package changes. This cache never authorizes sign-off.
@@ -430,8 +435,7 @@ export const WorkItemWorkspace = ({
           if (run === null) throw new TypeError("current task has no controlling Run");
           return api.observeExecutionTaskActionEligibility(workItem.id,task,action,run.id,sequence);
         },
-        enabled:run !== null && history?.isSuccess === true && !history.isFetching &&
-          tasksQuery.isSuccess && !tasksQuery.isFetching,
+        enabled:run !== null && history?.isSuccess === true && tasksQuery.isSuccess,
         retry:false,
       };
     }),
@@ -566,8 +570,8 @@ export const WorkItemWorkspace = ({
     ? authorityCurrentnessQuery.error.orderError : null;
   const observedStaleOwner = authorityError?.code === "STALE_AUTHORITY" ? authorityError.staleAuthorityOwner : null;
   const stageContinuationRequired = stageAuthorityRequired && authorityError?.code === "STAGE_CONTINUATION_REQUIRED";
-  const authorityReady = !authorityRequired || (authorityCurrentnessQuery.isSuccess && !authorityCurrentnessQuery.isFetching);
-  const authorityRecoveryReady = !authorityCurrentnessQuery.isFetching && (authorityReady || stageContinuationRequired || observedStaleOwner !== null);
+  const authorityReady = !authorityRequired || authorityCurrentnessQuery.isSuccess;
+  const authorityRecoveryReady = authorityReady || stageContinuationRequired || observedStaleOwner !== null;
   const changedAuthorityOwners =
     sourceAuthorityRequiresReconciliation
       ? (["R1"] as const)
@@ -621,9 +625,6 @@ export const WorkItemWorkspace = ({
               ? runEventQueries[index]?.error ?? null
               : null
           ), null));
-  const currentExecutionTasksFetching =
-    (workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || workItem.stage === "COMPLETE") &&
-    tasksQuery.isFetching;
   const selectedStageConformancePending =
     selectedStageArtifact !== null &&
     runs.some((run, index) =>
@@ -642,11 +643,9 @@ export const WorkItemWorkspace = ({
       historicalArtifactsRequired &&
       allArtifactsQuery.data === undefined
     ) ||
-    currentExecutionTasksFetching ||
     (currentApprovalRequired && currentApprovalQuery.isPending) ||
     executionEventsPending ||
     currentStageObservationPending ||
-    (stageAuthorityRequired && authorityCurrentnessQuery.isFetching) ||
     selectedStageConformancePending ||
     (
       workItem.stage === "AWAITING_SIGNOFF" &&
@@ -687,7 +686,7 @@ export const WorkItemWorkspace = ({
   });
   const acceptanceDiagnostic = api.isOrderHttpRequestFailure(qaProofQuery.error) ? qaProofQuery.error.orderError : null;
   let currentRounds: ReturnType<typeof reconstructCandidateRounds> = new Map();
-  let acceptanceCoherent = executionHistoryQuery?.isSuccess === true && !transportConverging && semanticCoherence === "COHERENT" && !mutationConflict && !qaProofQuery.isFetching;
+  let acceptanceCoherent = executionHistoryQuery?.isSuccess === true && !transportConverging && semanticCoherence === "COHERENT" && !mutationConflict;
   if (currentApproval != null && currentReviewHistory.length > 0) {
     try { currentRounds = reconstructCandidateRounds(currentApproval,coherenceTasks,runs,allRunEvents,currentReviewHistory); }
     catch { if (acceptanceDiagnostic === null) acceptanceCoherent = false; }
@@ -714,8 +713,7 @@ export const WorkItemWorkspace = ({
     executionOwner,
     automaticWorkActive: currentRunningTasks.some(task =>
       executionTaskRuns(task.id,runs).some(runIsActive) &&
-      runningActionObservations.get(task.id)?.isSuccess === true &&
-      runningActionObservations.get(task.id)?.isFetching === false),
+      runningActionObservations.get(task.id)?.isSuccess === true),
     ordinaryActionAvailable:
       workItem.status === "ACTIVE" &&
       !runs.some(runIsActive),
@@ -920,6 +918,12 @@ export const WorkItemWorkspace = ({
     headingRef.current?.focus();
     return () => { returnFocusCleanup.current?.(); };
   }, [workItem.id]);
+
+  // A scoped inspection notice is presentation-local and clears on a real
+  // selection change, never persisted as workflow state.
+  useEffect(() => {
+    setUnavailableEventDetail(null);
+  }, [workItem.id, selectedStep]);
 
   useEffect(() => {
     if (
@@ -1311,6 +1315,31 @@ export const WorkItemWorkspace = ({
       artifactId,
       label: "Lifecycle document exact bytes",
     });
+  };
+
+  // Exact event inspection routes only to existing owners: Evidence for the
+  // event's bounded original refs, Context for the exact selected attempt
+  // identity. No second primary surface and no raw event dump is introduced.
+  const openEventDetail = (selection: RunEventDetailSelection): void => {
+    const event = allRunEvents.find(value =>
+      value.id === selection.eventId && value.runId === selection.runId);
+    if (event === undefined) {
+      // Missing historical evidence is explicit, never a silent no-op.
+      setUnavailableEventDetail(selection);
+      return;
+    }
+    setUnavailableEventDetail(null);
+    const reference = eventEvidence(event)[0];
+    if (reference !== undefined) {
+      openEvidence({
+        kind: "EVIDENCE", runId: selection.runId, relativePath: reference.relativePath,
+      });
+      return;
+    }
+    const run = runs.find(candidate => candidate.id === selection.runId);
+    if (run === undefined) return;
+    onContextSelectionChange(run.stage, { kind: "STAGE_RUN", runId: run.id });
+    onContextOpenChange(true);
   };
 
   const openProposalReview = (selection: ProposalSelection): void => {
@@ -1748,6 +1777,7 @@ export const WorkItemWorkspace = ({
             onOpenArtifactEvidence={openArtifactEvidence}
             onOpenEvidence={openEvidence}
             onOpenProposalReview={openProposalReview}
+            onOpenEventDetail={openEventDetail}
             onOpenSupportingMaterial={openSupportingMaterial}
             onReturnFromTransient={returnFromTransient}
             onProposalDecisionSettled={followCurrentMaterial}
@@ -1784,6 +1814,7 @@ export const WorkItemWorkspace = ({
             onOpenArtifactEvidence={openArtifactEvidence}
             onOpenEvidence={openEvidence}
             onOpenProposalReview={openProposalReview}
+            onOpenEventDetail={openEventDetail}
             onReturnFromTransient={returnFromTransient}
             onContextDocumentChange={onContextDocumentChange}
             onMutationRefresh={refreshWorkbenchMutation}
@@ -1864,6 +1895,7 @@ export const WorkItemWorkspace = ({
                 material: nextMaterial,
               }, returnSelection?.step === "AWAITING_ACCEPTANCE" ? returnSelection : null)}
             onOpenEvidence={openEvidence}
+            onOpenEventDetail={openEventDetail}
             onReturnFromEvidence={returnFromTransient}
             onReturnToAcceptance={returnSelection?.step==="AWAITING_ACCEPTANCE"?returnFromTransient:undefined}
             reviewEvents={allReviewEvents}
@@ -2003,6 +2035,14 @@ export const WorkItemWorkspace = ({
           tone="danger"
           title="Work item update failed"
           description={archiveMutation.error instanceof Error ? archiveMutation.error.message : String(archiveMutation.error)}
+        />
+      ) : null}
+
+      {unavailableEventDetail !== null ? (
+        <WorkbenchNotice
+          tone="warning"
+          title="Event unavailable"
+          description={`The exact event ${unavailableEventDetail.eventId} in Run ${unavailableEventDetail.runId} is not present in the coherent observation. Reobserve that Run's history before inspecting it.`}
         />
       ) : null}
 

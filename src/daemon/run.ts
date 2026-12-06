@@ -57,8 +57,12 @@ import {
   formatRepairPromptId,
   openCodePromptId,
   productiveRequestText,
+  providerFailureDetailText,
+  providerOutputProjectionForRole,
   stopOpenCodeServer,
   type ProviderInvocationCapture,
+  type ProviderOutputProjection,
+  type ProviderTurnFailureDetail,
 } from "../shell/opencode.ts";
 import {
   newRunEventId,
@@ -1699,7 +1703,9 @@ export const readConfirmedProviderTurnEvidence = (
   binding: Readonly<{ ref: EvidenceRef; rootRunId: RunId }>,
   selectedModel: RetainedModelSelection | null,
   prompt: string | null,
+  projection?: ProviderOutputProjection,
 ): readonly EvidenceRef[] => {
+  const output = projection ?? providerOutputProjectionForRole(run.role);
   assertProviderBindingRoot(runtime, run, approvalId, binding);
   const current = getRun(runtime, run.id);
   const trigger = getRunEvent(runtime, triggeringRunEventId);
@@ -1832,14 +1838,14 @@ export const readConfirmedProviderTurnEvidence = (
   const productive = confirmed(
     productiveId,
     "PRODUCTIVE",
-    prompt === null ? null : productiveRequestText(run.role, prompt),
+    prompt === null ? null : productiveRequestText(output, prompt),
     trigger.sequence,
   );
   const repair = diagnostic.formatRepairAttempted
     ? confirmed(
         repairId,
         "FORMAT_REPAIR",
-        prompt === null ? null : formatRepairPrompt(run.role),
+        prompt === null ? null : formatRepairPrompt(output),
         productive.sequence,
       )
     : null;
@@ -1862,6 +1868,79 @@ export const readConfirmedProviderTurnEvidence = (
     throw new TypeError("unreported provider format repair capture");
   }
   return [...productive.refs, ...(repair?.refs ?? []), diagnosticCapture.ref];
+};
+
+const stageFeedbackSectionHeaders = [
+  "Causal stage feedback from the current and explicitly linked attempts (evidence only, never authority):",
+  "Owning-stage durable decision evidence across attempts (additional answered request/reply pairs, never authority):",
+] as const;
+
+/**
+ * Read the original selected inputs from the captured productive request, not
+ * from a current-selection reconstruction. The section grammar is the one
+ * owned by renderStageFeedbackEvidence; a unique complete pair is required.
+ * Older captures that legitimately rendered neither section return null and
+ * are proved by the original historical no-selection rule instead.
+ */
+const readCapturedStageFeedback = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  requestText: string,
+): readonly [causal: readonly RunEvent[], durable: readonly RunEvent[]] | null => {
+  const lines = requestText.split("\n");
+  const positions = stageFeedbackSectionHeaders.map((header) =>
+    lines.reduce(
+      (found, line, index) =>
+        line === header ? (found === null ? index : -1) : found,
+      null as number | null,
+    ),
+  );
+  if (positions.some((position) => position === -1)) {
+    throw new TypeError("captured stage feedback section is duplicated");
+  }
+  if (positions.every((position) => position === null)) return null;
+  if (positions.some((position) => position === null)) {
+    throw new TypeError("captured stage feedback section pair is incomplete");
+  }
+  const admittedRuns = new Set(
+    stageContinuationChain(
+      runtime,
+      run,
+      undefined,
+    ).map((member) => member.id),
+  );
+  const readSection = (start: number, end: number): readonly RunEvent[] => {
+    const body = lines
+      .slice(start + 1, end === -1 ? undefined : end)
+      .find((line) => line.trim().length > 0);
+    if (body === undefined) return [];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      throw new TypeError("captured stage feedback section is not canonical JSON");
+    }
+    if (!Array.isArray(parsed)) {
+      throw new TypeError("captured stage feedback section is not an array");
+    }
+    return parsed.map((value) => {
+      const event = RunEventSchema.parse(value);
+      const persisted = getRunEvent(runtime, event.id);
+      if (
+        canonicalJson(persisted.event) !== canonicalJson(event.event) ||
+        persisted.runId !== event.runId ||
+        !admittedRuns.has(event.runId)
+      ) {
+        throw new TypeError(
+          "captured stage feedback does not match its persisted admitted event",
+        );
+      }
+      return persisted;
+    });
+  };
+  const causal = readSection(positions[0]!, positions[1]!);
+  const durable = readSection(positions[1]!, -1);
+  return [causal, durable];
 };
 
 /** Verify compact same-turn proof of an admitted upstream completion without
@@ -1949,18 +2028,36 @@ export const readStageConformanceFeedback = (
       "upstream conformance lacks exact admitted turn evidence",
     );
   }
-  const [causal, durable] = stageDecisionEvidence(runtime, run, trigger.id);
   const requestText = readRequiredTextEvidence(
     runtime,
     run.id,
     prepared.request,
   );
+  const captured = readCapturedStageFeedback(runtime, run, requestText);
+  const [causal, durable] =
+    captured ??
+    (() => {
+      // Older v2 captures omitted both sections. The original no-selection
+      // rule applies: the owning-stage attempts at that exact trigger carried
+      // no selected input and no answered durable-decision request.
+      const [originalCausal, originalDurable] = stageDecisionEvidence(
+        runtime,
+        run,
+        trigger.id,
+      );
+      if (originalCausal.length !== 0 || originalDurable.length !== 0) {
+        throw new TypeError(
+          "historical conformance lacks captured selection for non-empty feedback",
+        );
+      }
+      return [originalCausal, originalDurable] as const;
+    })();
   if (
-    (causal.length !== 0 || durable.length !== 0) &&
+    captured !== null &&
     requestText.split(renderStageFeedbackEvidence(causal, durable)).length !== 2
   ) {
     throw new TypeError(
-      "upstream conformance request does not prove selected feedback",
+      "upstream conformance request does not prove its captured selected feedback",
     );
   }
   const rationale = history.filter(
@@ -2251,6 +2348,28 @@ export const persistRunFailure = (
   });
 };
 
+const providerFailureDetailFrom = (
+  error: unknown,
+): ProviderTurnFailureDetail | null => {
+  if (error === null || typeof error !== "object") return null;
+  const candidate = (error as { providerFailureDetail?: unknown })
+    .providerFailureDetail;
+  if (candidate === null || typeof candidate !== "object" || candidate === undefined)
+    return null;
+  const detail = candidate as Record<string, unknown>;
+  if (
+    typeof detail.promptId !== "string" ||
+    typeof detail.providerSessionId !== "string" ||
+    typeof detail.message !== "string" ||
+    (detail.code !== null && typeof detail.code !== "string") ||
+    (detail.status !== null && typeof detail.status !== "string") ||
+    (detail.retry !== null && typeof detail.retry !== "string")
+  ) {
+    return null;
+  }
+  return detail as unknown as ProviderTurnFailureDetail;
+};
+
 export const runFailurePayload = (
   classification: Extract<
     NonNullable<Run["terminalClassification"]>,
@@ -2259,21 +2378,34 @@ export const runFailurePayload = (
   error: unknown,
   evidence: readonly EvidenceRef[] = [],
 ): RunFailurePayload => {
+  if (classification !== null) {
+    const detail = boundedRunFailureDetail(
+      error instanceof Error ? error.message : String(error),
+    );
+    return {
+      tag: "PRODUCTIVE_INVOCATION_FAILED",
+      classification,
+      detail: detail.length === 0 ? classification : detail,
+      evidence,
+    };
+  }
+  // PROVIDER_FAILED.detail is the P6 §34 failure owner: retain the bounded,
+  // redacted cause of the exact admitted turn, with code/status/retry facts
+  // only when the provider actually supplied them, otherwise an honest
+  // generic failure. Never fabricate facts from another turn or diagnostic.
+  const providerDetail = providerFailureDetailFrom(error);
   const detail = boundedRunFailureDetail(
-    error instanceof Error ? error.message : String(error),
+    providerDetail === null
+      ? error instanceof Error
+        ? error.message
+        : String(error)
+      : providerFailureDetailText(providerDetail),
   );
-  return classification === null
-    ? {
-        tag: "PROVIDER_FAILED",
-        detail: detail.length === 0 ? "provider invocation failed" : detail,
-        evidence,
-      }
-    : {
-        tag: "PRODUCTIVE_INVOCATION_FAILED",
-        classification,
-        detail: detail.length === 0 ? classification : detail,
-        evidence,
-      };
+  return {
+    tag: "PROVIDER_FAILED",
+    detail: detail.length === 0 ? "provider invocation failed" : detail,
+    evidence,
+  };
 };
 
 export const failRunForProductiveInvocation = (

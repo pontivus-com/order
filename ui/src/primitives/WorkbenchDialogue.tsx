@@ -54,12 +54,16 @@ export const WorkbenchDialogue = ({
   return (
     <section className={className}>
       <div className="order-workbench-dialogue-conversation">
+        {/* ChatLayout owns the transcript scrollport and bottom-lock follow.
+            Its composer slot is in flow in self-scroll mode; the footer is an
+            opaque theme surface inside that public slot, never over messages. */}
         <ChatLayout
+          className="order-workbench-dialogue-chat"
           density="compact"
           composer={
             composer === undefined && state === undefined
               ? null
-              : <div className="order-workbench-dialogue-composer">
+              : <div className="order-workbench-dialogue-footer">
                   {state === undefined ? null : (
                     <div className="order-workbench-dialogue-state">{state}</div>
                   )}
@@ -71,7 +75,6 @@ export const WorkbenchDialogue = ({
         >
           {transcript}
         </ChatLayout>
-
       </div>
       {activity === undefined ? null : (
         <aside className="order-workbench-dialogue-activity" aria-label="Agent activity">

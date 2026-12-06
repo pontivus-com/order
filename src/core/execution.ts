@@ -1,7 +1,9 @@
 import {
   SignedTaskBlockSchema,
+  qaAssessmentsAreAdmitted,
   runEventPayloadJsonSchemaTextForTags,
   runEventPayloadSchemaForTags,
+  type RunEventPayloadJsonSchemaOptions,
   type CandidateReviewEventId,
   type ApprovalId,
   type ExecutionTask,
@@ -154,24 +156,38 @@ export const remediatorProviderTags = new Set(roleProviderTags.REMEDIATOR);
 
 export const reviewerProviderTags = new Set(roleProviderTags.REVIEWER);
 
-const providerEventSchemaOptionsForRole = (role: RunRole) => ({
+const providerEventSchemaOptionsForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+): RunEventPayloadJsonSchemaOptions => ({
   stageBlockedOwningStage: role === "STAGE" ? undefined : "EXECUTION" as const,
   requireReviewerMinimumChange: role === "REVIEWER",
+  admittedProposalTuples: role === "STAGE" ? context.admittedProposalTuples : undefined,
+  qaFindingIds: role === "REVIEWER" ? context.qaFindingIds : undefined,
 });
 
-/** The exact canonical JSON Schema item projection sent to a provider for a role. */
-export const providerEventJsonSchemaTextForRole = (role: RunRole): string =>
-  runEventPayloadJsonSchemaTextForTags(
-    providerTagsForRole(role),
-    providerEventSchemaOptionsForRole(role),
-  );
+/**
+ * The exact canonical JSON Schema item projection sent to a provider for a
+ * role. Contextual proposal tuples and submitted QA finding IDs are supplied by
+ * the stage/execution owners from canonical facts; the same options drive the
+ * FORMAT_REPAIR projection and the runtime admission below.
+ */
+export const providerEventJsonSchemaTextForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+): string => runEventPayloadJsonSchemaTextForTags(
+  providerTagsForRole(role),
+  providerEventSchemaOptionsForRole(role, context),
+);
 
 /** Runtime role projection used to reject valid-shaped but forbidden provider branches. */
-export const providerEventSchemaForRole = (role: RunRole) =>
-  runEventPayloadSchemaForTags(
-    providerTagsForRole(role),
-    providerEventSchemaOptionsForRole(role),
-  );
+export const providerEventSchemaForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+) => runEventPayloadSchemaForTags(
+  providerTagsForRole(role),
+  providerEventSchemaOptionsForRole(role, context),
+);
 
 export const providerEventIsAdmitted = (
   role: RunRole,
@@ -185,21 +201,7 @@ export const providerEventIsAdmitted = (
 export const qaReviewAssessmentsAreAdmitted = (
   payload: RunEventPayload,
   submitted: readonly CandidateReviewEventId[] | null,
-): boolean => {
-  if (payload.tag !== "REVIEW_PASSED" && payload.tag !== "REVIEW_FAILED") return false;
-  if (submitted === null) return payload.qaAssessments === undefined;
-  const assessments = payload.qaAssessments;
-  if (submitted.length === 0 || new Set(submitted).size !== submitted.length ||
-      assessments === undefined || assessments.length !== submitted.length ||
-      new Set(assessments.map(value => value.findingId)).size !== assessments.length ||
-      !assessments.every(value => submitted.includes(value.findingId))) return false;
-  const upstream = assessments.some(value => value.verdict === "UPSTREAM");
-  const repairable = assessments.some(value => value.verdict === "FAIL_REPAIRABLE");
-  if (payload.tag === "REVIEW_PASSED") return !upstream && !repairable;
-  if (upstream) return payload.classification === "BLOCKED_FOR_REANALYSIS";
-  if (repairable) return payload.classification === "REVIEW_FAILURE";
-  return true; // ordinary V4 can fail a separate signed obligation
-};
+): boolean => qaAssessmentsAreAdmitted(payload, submitted);
 
 type BuilderCheckpointRequest = Extract<
   RunEventPayload,
@@ -214,25 +216,26 @@ export const builderCheckpointRequestForTurn = (
     (payload): payload is BuilderCheckpointRequest =>
       payload.tag === "GATE_CHECKPOINT_REQUESTED",
   );
-  if (requests.length === 0) return null;
+  const blocks = payloads.filter((payload) => payload.tag === "STAGE_BLOCKED");
+  const noOps = payloads.filter((payload) => payload.tag === "TASK_ALREADY_SATISFIED");
+
+  // P6 §§10/25/38.3: mutually exclusive controlling terminal actions. This
+  // runs even when no checkpoint was requested, so duplicate or contradictory
+  // valid-shaped blocks/no-ops cannot reach event settlement or gate effects.
+  if (blocks.length > 1) throw new TypeError("turn may emit at most one STAGE_BLOCKED");
+  if (noOps.length > 1) throw new TypeError("turn may emit at most one TASK_ALREADY_SATISFIED");
+  if (requests.length > 1) throw new TypeError("turn may emit at most one execution checkpoint");
+  if (Number(blocks.length > 0) + Number(noOps.length > 0) + Number(requests.length > 0) > 1) {
+    throw new TypeError("turn emitted contradictory controlling terminal actions that cannot coexist");
+  }
   if (role !== "BUILDER") {
-    throw new TypeError("only BUILDER may request an execution checkpoint");
+    if (requests.length > 0) throw new TypeError("only BUILDER may request an execution checkpoint");
+    if (noOps.length > 0) throw new TypeError("only BUILDER may declare TASK_ALREADY_SATISFIED");
+    return null;
   }
-  if (requests.length !== 1) {
-    throw new TypeError("BUILDER turn may request at most one execution checkpoint");
-  }
+  if (requests.length === 0) return null;
   if (payloads.at(-1)?.tag !== "GATE_CHECKPOINT_REQUESTED") {
     throw new TypeError("BUILDER checkpoint request must be the terminal turn action");
-  }
-  if (
-    payloads.slice(0, -1).some((payload) =>
-      payload.tag === "STAGE_BLOCKED" ||
-      payload.tag === "TASK_ALREADY_SATISFIED"
-    )
-  ) {
-    throw new TypeError(
-      "BUILDER checkpoint request cannot coexist with another terminal execution action",
-    );
   }
   return requests[0]!;
 };
