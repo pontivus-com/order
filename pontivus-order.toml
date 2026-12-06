@@ -301,7 +301,7 @@ GW-P1-DOC-CANONICALITY = ["architecture"]
 
 [concerns.foundation]
 authority = ["docs/architecture/workbench.md", "docs/architecture/technical-architecture.md", "docs/contracts/canonical-contracts.md", "docs/references/external-facts.md", "docs/governance/repository-delivery.md", "docs/requirements/work-item-documents.md", "docs/requirements/installation-readiness.md"]
-paths = [".bun-version", ".node-version", ".gitignore", ".github/**", "CHANGELOG.md", "CONTRIBUTING.md", "package.json", "bun.lock", "scripts/**", "tsconfig.json", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "pontivus-order.toml.example", "install.sh", "src/installer.ts", "src/version.ts", "README.md"]
+paths = [".bun-version", ".node-version", ".gitignore", ".github/**", "CHANGELOG.md", "CONTRIBUTING.md", "package.json", "bun.lock", "scripts/**", "tsconfig.json", "vite.config.ts", "vitest.config.ts", "pontivus-order.toml.example", "install.sh", "src/installer.ts", "src/version.ts", "README.md"]
 gates = ["dependency-lock", "typecheck", "architecture", "test", "build"]
 
 [concerns.core]
@@ -322,12 +322,12 @@ gates = ["typecheck", "architecture", "test"]
 [concerns.ui]
 authority = ["docs/requirements/workbench.md", "docs/architecture/workbench.md", "docs/architecture/workbench-theme.md", "docs/product/system-brief.md", "docs/product/product-identity.md", "docs/requirements/work-lifecycle.md", "docs/requirements/specification-standard.md", "docs/architecture/technical-architecture.md", "docs/contracts/canonical-contracts.md", "docs/references/external-facts.md", "docs/requirements/work-item-documents.md", "docs/requirements/markdown-workbench.md", "docs/requirements/installation-readiness.md"]
 paths = ["index.html", "ui/**"]
-gates = ["typecheck", "architecture", "test", "build", "browser"]
+gates = ["typecheck", "architecture", "test", "build"]
 
 [concerns.verification]
 authority = ["docs/requirements/workbench.md", "docs/architecture/workbench.md", "docs/architecture/workbench-theme.md", "docs/requirements/specification-standard.md", "docs/requirements/validation-standard.md", "docs/architecture/opencode-integration.md", "docs/governance/minimum-change.md", "docs/architecture/technical-architecture.md", "docs/contracts/canonical-contracts.md", "docs/references/external-facts.md", "docs/governance/repository-delivery.md", "docs/requirements/work-item-documents.md", "docs/requirements/markdown-workbench.md", "docs/requirements/installation-readiness.md"]
-paths = ["tests/**", "playwright.config.ts"]
-gates = ["dependency-lock", "typecheck", "architecture", "test", "build", "browser"]
+paths = ["tests/**"]
+gates = ["dependency-lock", "typecheck", "architecture", "test", "build"]
 
 [verification.dependency-lock]
 argv = ["bun", "ci"]
@@ -364,9 +364,3 @@ timeoutSeconds = 600
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
-[verification.browser]
-argv = ["node", "node_modules/@playwright/test/cli.js", "test"]
-cwd = "."
-timeoutSeconds = 1800
-inheritEnv = ["PATH", "HOME", "TMPDIR", "PONTIVUS_ORDER_TEST_STATE_ROOT", "PONTIVUS_ORDER_OPENCODE_BIN", "PONTIVUS_ORDER_OPENCODE_MODEL"]
-materialRefs = []

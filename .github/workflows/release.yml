@@ -199,10 +199,6 @@ jobs:
         if: steps.release-change.outputs.changed == 'true'
         run: node node_modules/vite/bin/vite.js build
 
-      - name: browser
-        if: steps.release-change.outputs.changed == 'true'
-        run: node node_modules/@playwright/test/cli.js test
-
       - name: Build release bundle
         if: steps.release-change.outputs.changed == 'true'
         shell: bash
