@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Define exclusive parallel post-UAT coordinator lanes, shared-file handoffs and independently selectable focused test allocations; restrict execution to IC/VL-controlled exact cases. Documentation only; patch target `release/v0.6.0`.
+
 - Complete targeted December 6 post-UAT documentation corrections: correlated proposal identity, read-only adoption eligibility and nonmutating rejection, retained feedback proof, role-aware Activity, exact initial Skill references and competency-based qualification. Documentation only; patch target `release/v0.6.0`.
 
 - Close the December 6 post-UAT dispatch-readiness review: align exact affected-candidate handoff criteria, retained verification status, bounded Skill library source qualification and historical coordinator handoff with the focused implementation plan. Documentation only; patch target `release/v0.6.0`.
