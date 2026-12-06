@@ -121,11 +121,9 @@ T06	ui/src/primitives/WorkbenchDialogue.tsx
 T06	ui/src/primitives/WorkbenchMasterDetail.tsx
 T06	ui/src/primitives/WorkbenchTimeline.tsx
 T06	ui/src/theme.css
-T07	playwright.config.ts
 T07	tests/agent-instructions.test.ts
 T07	tests/architecture.test.ts
 T07	tests/browser-fixture.ts
-T07	tests/browser.spec.ts
 T07	tests/certification.test.ts
 T07	tests/console-protocol-fixture.ts
 T07	tests/core.test.ts

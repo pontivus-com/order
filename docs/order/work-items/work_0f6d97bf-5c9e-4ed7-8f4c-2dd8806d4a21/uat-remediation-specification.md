@@ -89,6 +89,7 @@ The exact partition is canonical in the block below. It is generated from the en
 ~~~uat-batch-ownership
 B-DOC	AGENTS.md
 B-DOC	CHANGELOG.md
+B-DOC	README.md
 B-DOC	docs/README.md
 B-DOC	docs/architecture/opencode-integration.md
 B-DOC	docs/architecture/technical-architecture.md
@@ -124,6 +125,7 @@ B-DOC	docs/requirements/workbench.md
 B-CI	.github/workflows/ci.yml
 B-CI	.github/workflows/release.yml
 B-CI	pontivus-order.toml
+B-CI	tsconfig.json
 B-AUTH	scripts/generate-authority-catalog.ts
 B-AUTH	scripts/package-release.ts
 B-AUTH	src/cli.ts
@@ -177,7 +179,6 @@ B-HARNESS	tests/run-required-gate.ts
 B-HARNESS	tests/run-required-verification.ts
 B-HARNESS	tests/run-stage-certification.ts
 B-TEST	tests/architecture.test.ts
-B-TEST	tests/browser.spec.ts
 B-TEST	tests/certification.test.ts
 B-TEST	tests/core.test.ts
 B-TEST	tests/daemon.test.ts
@@ -273,7 +274,6 @@ L2	tests/daemon-runtime-observability.test.ts
 L2	tests/daemon-settings.test.ts
 L2	tests/daemon-source.test.ts
 L2	tests/daemon-task-contract.test.ts
-L3	tests/browser.spec.ts
 L3	tests/installer.test.ts
 L3	tests/opencode.test.ts
 L4	tests/productive-certification.test.ts
@@ -472,6 +472,7 @@ The exact candidate path envelope below covers the admitted T00–T11 surfaces a
 .github/workflows/release.yml
 AGENTS.md
 CHANGELOG.md
+README.md
 docs/README.md
 docs/architecture/opencode-integration.md
 docs/architecture/technical-architecture.md
@@ -534,7 +535,6 @@ src/shell/setup.ts
 src/shell/sqlite.ts
 src/shell/work-item-source.ts
 tests/architecture.test.ts
-tests/browser.spec.ts
 tests/certification.test.ts
 tests/console-protocol-fixture.ts
 tests/core.test.ts
@@ -560,6 +560,7 @@ tests/run-stage-certification.ts
 tests/shell.test.ts
 tests/sqlite.test.ts
 tests/workbench-presentation.test.ts
+tsconfig.json
 ui/src/DocumentChangeView.tsx
 ui/src/DocumentWorkspace.tsx
 ui/src/ProposalReview.tsx
