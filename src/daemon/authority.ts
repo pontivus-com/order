@@ -73,6 +73,7 @@ import {
 import {
   admitSignedTaskBlockForSchema,
   aggregateTaskCompletion,
+  deterministicTaskBlockFailure,
   materializeExecutionTasks,
   parseSignedTaskBlockFromPlan,
   parseSignedPlan,
@@ -1832,38 +1833,48 @@ const validateSignedTaskDefinition = (
   manifest: ProjectManifest,
   closureArtifacts: readonly ArtifactRef[],
 ): void => {
-  const materialPaths = new Set(
-    closureArtifacts.filter(artifact=>artifact.orderSource===undefined).map(artifact=>artifact.repositoryPath),
-  );
-  for (const gateId of task.gateIds) {
-    if (manifest.verification[gateId] === undefined) {
-      throw new TypeError(`signed task references unresolved gate: ${gateId}`);
+  // Every failure here is a proved deterministic task-definition defect over
+  // already-decoded canonical values, never an operational resolution failure.
+  // Mark it with the canonical core owner so stage.ts can route to PLAN.
+  try {
+    const materialPaths = new Set(
+      closureArtifacts.filter(artifact=>artifact.orderSource===undefined).map(artifact=>artifact.repositoryPath),
+    );
+    for (const gateId of task.gateIds) {
+      if (manifest.verification[gateId] === undefined) {
+        throw new TypeError(`signed task references unresolved gate: ${gateId}`);
+      }
     }
-  }
-  for (const concernId of task.concernIds) {
-    if (manifest.concerns[concernId] === undefined) {
-      throw new TypeError(`signed task references unresolved concern: ${concernId}`);
+    for (const concernId of task.concernIds) {
+      if (manifest.concerns[concernId] === undefined) {
+        throw new TypeError(`signed task references unresolved concern: ${concernId}`);
+      }
     }
-  }
-  const signedGateIds = new Set(task.gateIds);
-  for (const gateId of resolveConcernGateIds(manifest, task.concernIds)) {
-    if (!signedGateIds.has(gateId)) {
-      throw new TypeError(`signed task omits concern-required gate: ${gateId}`);
+    const signedGateIds = new Set(task.gateIds);
+    for (const gateId of resolveConcernGateIds(manifest, task.concernIds)) {
+      if (!signedGateIds.has(gateId)) {
+        throw new TypeError(`signed task omits concern-required gate: ${gateId}`);
+      }
     }
-  }
-  for (const authorityRef of [...task.acceptanceRefs, ...task.authorityRefs]) {
-    signedAuthorityMember(manifest,closureArtifacts,authorityRef);
-  }
-  for (const path of task.changeSurface) {
-    if (!task.scope.some((pattern) => repositoryPatternMatches(pattern, path))) {
-      throw new TypeError(`changeSurface path is outside signed scope: ${path}`);
+    for (const authorityRef of [...task.acceptanceRefs, ...task.authorityRefs]) {
+      signedAuthorityMember(manifest,closureArtifacts,authorityRef);
     }
-    if (task.exclusions.some((pattern) => repositoryPatternMatches(pattern, path))) {
-      throw new TypeError(`changeSurface path is excluded: ${path}`);
+    for (const path of task.changeSurface) {
+      if (!task.scope.some((pattern) => repositoryPatternMatches(pattern, path))) {
+        throw new TypeError(`changeSurface path is outside signed scope: ${path}`);
+      }
+      if (task.exclusions.some((pattern) => repositoryPatternMatches(pattern, path))) {
+        throw new TypeError(`changeSurface path is excluded: ${path}`);
+      }
+      if (materialPaths.has(path)) {
+        throw new TypeError(`changeSurface mutates signed material authority: ${path}`);
+      }
     }
-    if (materialPaths.has(path)) {
-      throw new TypeError(`changeSurface mutates signed material authority: ${path}`);
+  } catch (error) {
+    if (error instanceof TypeError && !("deterministicTaskBlockFailure" in error)) {
+      throw deterministicTaskBlockFailure(error.message, error);
     }
+    throw error;
   }
 };
 

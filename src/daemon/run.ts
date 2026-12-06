@@ -58,7 +58,6 @@ import {
   openCodePromptId,
   productiveRequestText,
   providerFailureDetailText,
-  providerOutputProjectionForRole,
   stopOpenCodeServer,
   type ProviderInvocationCapture,
   type ProviderOutputProjection,
@@ -1705,7 +1704,17 @@ export const readConfirmedProviderTurnEvidence = (
   prompt: string | null,
   projection?: ProviderOutputProjection,
 ): readonly EvidenceRef[] => {
-  const output = projection ?? providerOutputProjectionForRole(run.role);
+  // A newly prepared turn must be confirmed against the exact contextual
+  // projection that produced its captured request. A role-only contract is
+  // never substituted. Historical evidence passes prompt = null and is proved
+  // from its original captured bytes, hashes, submission, turn, session and
+  // retained model, never by regenerating a request under current rules.
+  if (prompt !== null && projection === undefined) {
+    throw new TypeError(
+      "current provider turn confirmation requires its exact contextual projection",
+    );
+  }
+  const currentProjection = projection ?? null;
   assertProviderBindingRoot(runtime, run, approvalId, binding);
   const current = getRun(runtime, run.id);
   const trigger = getRunEvent(runtime, triggeringRunEventId);
@@ -1838,14 +1847,18 @@ export const readConfirmedProviderTurnEvidence = (
   const productive = confirmed(
     productiveId,
     "PRODUCTIVE",
-    prompt === null ? null : productiveRequestText(output, prompt),
+    prompt === null || currentProjection === null
+      ? null
+      : productiveRequestText(currentProjection, prompt),
     trigger.sequence,
   );
   const repair = diagnostic.formatRepairAttempted
     ? confirmed(
         repairId,
         "FORMAT_REPAIR",
-        prompt === null ? null : formatRepairPrompt(output),
+        prompt === null || currentProjection === null
+          ? null
+          : formatRepairPrompt(currentProjection),
         productive.sequence,
       )
     : null;
@@ -2357,17 +2370,28 @@ const providerFailureDetailFrom = (
   if (candidate === null || typeof candidate !== "object" || candidate === undefined)
     return null;
   const detail = candidate as Record<string, unknown>;
+  const { promptId, providerSessionId, message } = detail;
+  const { code, status, retry } = detail;
   if (
-    typeof detail.promptId !== "string" ||
-    typeof detail.providerSessionId !== "string" ||
-    typeof detail.message !== "string" ||
-    (detail.code !== null && typeof detail.code !== "string") ||
-    (detail.status !== null && typeof detail.status !== "string") ||
-    (detail.retry !== null && typeof detail.retry !== "string")
+    typeof promptId !== "string" ||
+    typeof providerSessionId !== "string" ||
+    typeof message !== "string" ||
+    (code !== null && typeof code !== "string") ||
+    (status !== null && typeof status !== "string") ||
+    (retry !== null && typeof retry !== "string")
   ) {
     return null;
   }
-  return detail as unknown as ProviderTurnFailureDetail;
+  // Typed construction: every field is narrowed before it is placed into the
+  // canonical failure-detail shape; no double assertion or escape hatch.
+  return {
+    promptId,
+    providerSessionId,
+    message,
+    code: typeof code === "string" ? code : null,
+    status: typeof status === "string" ? status : null,
+    retry: typeof retry === "string" ? retry : null,
+  };
 };
 
 export const runFailurePayload = (

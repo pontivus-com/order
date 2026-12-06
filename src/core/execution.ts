@@ -159,12 +159,23 @@ export const reviewerProviderTags = new Set(roleProviderTags.REVIEWER);
 const providerEventSchemaOptionsForRole = (
   role: RunRole,
   context: RunEventPayloadJsonSchemaOptions = {},
-): RunEventPayloadJsonSchemaOptions => ({
-  stageBlockedOwningStage: role === "STAGE" ? undefined : "EXECUTION" as const,
-  requireReviewerMinimumChange: role === "REVIEWER",
-  admittedProposalTuples: role === "STAGE" ? context.admittedProposalTuples : undefined,
-  qaFindingIds: role === "REVIEWER" ? context.qaFindingIds : undefined,
-});
+): RunEventPayloadJsonSchemaOptions => role === "STAGE" ? {
+  // The owning stage is admitted from current canonical material, never from
+  // the role tag. Dropping this constraint allowed a valid-shaped STAGE_BLOCKED
+  // or STAGE_COMPLETED for a foreign stage.
+  stageBlockedOwningStage: context.stageBlockedOwningStage,
+  stageCompletion: context.stageCompletion,
+  admittedProposalTuples: context.admittedProposalTuples,
+} : role === "REVIEWER" ? {
+  requireReviewerMinimumChange: true,
+  qaFindingIds: context.qaFindingIds,
+  forbidQaAssessments: context.qaFindingIds === undefined,
+} : {
+  // BUILDER/REMEDIATOR are execution roles: their only admitted block owner is
+  // EXECUTION and their only admitted checkpoint gates are signed task gateIds.
+  stageBlockedOwningStage: "EXECUTION" as const,
+  admittedGateIds: context.admittedGateIds,
+};
 
 /**
  * The exact canonical JSON Schema item projection sent to a provider for a
@@ -192,9 +203,8 @@ export const providerEventSchemaForRole = (
 export const providerEventIsAdmitted = (
   role: RunRole,
   payload: RunEventPayload,
-): boolean => {
-  return providerEventSchemaForRole(role).safeParse(payload).success;
-};
+  context: RunEventPayloadJsonSchemaOptions = {},
+): boolean => providerEventSchemaForRole(role, context).safeParse(payload).success;
 
 // QA assessment admission is deliberately separate from ordinary provider tags.
 // Exact submitted IDs, once each, and the ordinary V4 verdict must agree.
@@ -202,6 +212,29 @@ export const qaReviewAssessmentsAreAdmitted = (
   payload: RunEventPayload,
   submitted: readonly CandidateReviewEventId[] | null,
 ): boolean => qaAssessmentsAreAdmitted(payload, submitted);
+
+/**
+ * Whole-batch REVIEWER admission over canonical payloads. Exactly one verdict
+ * controls the turn; ordinary review carries no QA assessments, linked QA
+ * review requires the immutable submitted finding IDs once each. The verdict,
+ * assessment set and classification must agree under the same pure owner used
+ * by the provider schema projection. No verdict is inferred or repaired.
+ */
+export const reviewerProviderTurnIsAdmitted = (
+  payloads: readonly RunEventPayload[],
+  submitted: readonly CandidateReviewEventId[] | null,
+): boolean => {
+  const verdicts = payloads.filter(
+    (payload) => payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED");
+  if (verdicts.length !== 1) return false;
+  const verdict = verdicts[0]!;
+  if (payloads.some((payload) => payload !== verdict &&
+      (payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED"))) return false;
+  if (!qaAssessmentsAreAdmitted(verdict, submitted)) return false;
+  if (submitted === null && verdict.qaAssessments !== undefined) return false;
+  return payloads.every((payload) => payload.tag === "OBSERVATION_RECORDED" ||
+    payload.tag === verdict.tag);
+};
 
 type BuilderCheckpointRequest = Extract<
   RunEventPayload,
@@ -459,24 +492,56 @@ export const executionBlockerResolved = (input: Readonly<{
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
+// A deterministic, proveable PLAN task-block defect is distinct from an
+// operational resolution/currentness failure. Only these core owners mark a
+// failure; callers classify by the typed predicate, never by "any ZodError".
+const deterministicTaskBlockFailureCode = "DETERMINISTIC_PLAN_TASK_BLOCK";
+
+export type DeterministicTaskBlockFailure = TypeError & Readonly<{
+  readonly deterministicTaskBlockFailure: typeof deterministicTaskBlockFailureCode;
+}>;
+
+export const deterministicTaskBlockFailure = (
+  message: string,
+  cause?: unknown,
+): DeterministicTaskBlockFailure => {
+  const marker: Readonly<{
+    deterministicTaskBlockFailure: typeof deterministicTaskBlockFailureCode;
+  }> = { deterministicTaskBlockFailure: deterministicTaskBlockFailureCode };
+  return Object.assign(new TypeError(message, { cause }), marker);
+};
+
+export const isDeterministicTaskBlockFailure = (
+  error: unknown,
+): error is DeterministicTaskBlockFailure =>
+  error instanceof TypeError &&
+  "deterministicTaskBlockFailure" in error &&
+  error.deterministicTaskBlockFailure === deterministicTaskBlockFailureCode;
+
 export const parseSignedPlan = (planBytes: Uint8Array) => {
   const planText = utf8Decoder.decode(planBytes);
   const matches = [
     ...planText.matchAll(/^[ \t]*```order-tasks[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gm),
   ];
   if (matches.length !== 1 || matches[0]?.[1] === undefined) {
-    throw new TypeError("signed PLAN must contain exactly one order-tasks block");
+    throw deterministicTaskBlockFailure("signed PLAN must contain exactly one order-tasks block");
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(matches[0][1]);
   } catch (error) {
-    throw new TypeError("order-tasks block must contain valid JSON", { cause: error });
+    throw deterministicTaskBlockFailure("order-tasks block must contain valid JSON", error);
+  }
+  let taskBlock: SignedTaskBlock;
+  try {
+    taskBlock = SignedTaskBlockSchema.parse(parsed);
+  } catch (error) {
+    throw deterministicTaskBlockFailure("signed task block schema is not deterministically valid", error);
   }
   const match = matches[0]!;
   return {
-    taskBlock: SignedTaskBlockSchema.parse(parsed),
+    taskBlock,
     prose: planText.slice(0, match.index) + "\n" + planText.slice(match.index + match[0].length),
   };
 };
@@ -491,14 +556,14 @@ export const admitSignedTaskBlockForSchema = (
   if (schemaId !== "change-v2" && schemaId !== "defect-v2") return block;
 
   if (block.tasks.length === 0) {
-    throw new TypeError("current v2 Change/Defect PLAN requires at least one signed task");
+    throw deterministicTaskBlockFailure("current v2 Change/Defect PLAN requires at least one signed task");
   }
   for (const task of block.tasks) {
     if (task.id.length === 0 || task.id !== task.id.trim()) {
-      throw new TypeError("current v2 signed task id must be trimmed and non-empty");
+      throw deterministicTaskBlockFailure("current v2 signed task id must be trimmed and non-empty");
     }
     if (task.objective.length === 0 || task.objective !== task.objective.trim()) {
-      throw new TypeError("current v2 signed task objective must be trimmed and non-empty");
+      throw deterministicTaskBlockFailure("current v2 signed task objective must be trimmed and non-empty");
     }
     for (const [field, count] of [
       ["scope", task.scope.length],
@@ -509,7 +574,8 @@ export const admitSignedTaskBlockForSchema = (
       ["concernIds", task.concernIds.length],
     ] as const) {
       if (count === 0) {
-        throw new TypeError(`current v2 signed task ${task.id} requires non-empty ${field}`);
+        throw deterministicTaskBlockFailure(
+          `current v2 signed task ${task.id} requires non-empty ${field}`);
       }
     }
   }

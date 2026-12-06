@@ -1,6 +1,7 @@
 import {
   type ArtifactRefId,
   type ArtifactRef,
+  type AuthorityLayer,
   ArtifactRefSchema,
   type EvidenceRef,
   type InstructionMethod,
@@ -18,6 +19,7 @@ import {
   type StartWorkItemRun,
   RunSchema,
   type Sha256,
+  type StageCompletion,
   SignedTaskBlockJsonSchemaText,
   type WorkItem,
   type WorkItemId,
@@ -37,6 +39,10 @@ import {
   type ResolvedProjectAuthority,
   resolvedAuthoritySourcePaths,
 } from "../core/governance.ts";
+import {
+  isDeterministicTaskBlockFailure,
+  parseSignedTaskBlockFromPlan,
+} from "../core/execution.ts";
 import {
   artifactReturnOwner,
   deriveProposalDecision,
@@ -108,6 +114,7 @@ import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
   rethrowUnprovedInfrastructureFailure,
+  requireRepositoryMutationAvailable,
   withRepositoryMutation,
   overlappingDurableAdoption,
   withWorkItemOperatorMutation,
@@ -316,6 +323,25 @@ const r3ConcurrencyQuestionKeys = Object.freeze({
   returnNotRepair: "R3-RETURN-NOT-REPAIR",
 } as const);
 
+const stageCompletionOutcomes = (
+  stage: PreSignoffStage,
+  schemaId: WorkItem["schemaId"],
+): readonly StageCompletion["outcome"][] => {
+  switch (stage) {
+    case "R1": return allowedR1CompletionsForSchema(schemaId);
+    case "R2":
+    case "DESIGN":
+    case "PLAN": return ["ACCEPTED"];
+    case "R3": return [
+      "READY_FOR_SIGNOFF",
+      "RETURN_TO_RESEARCH",
+      "RETURN_TO_REQUIREMENTS",
+      "RETURN_TO_DESIGN",
+      "RETURN_TO_PLAN",
+    ];
+  }
+};
+
 const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
   R1: [
     "Are factual claims evidence-backed and are unresolved facts explicit?",
@@ -495,6 +521,16 @@ export const stagePrompt = async (
     : `${prompt}\n\n${renderInstructionMethod(method)}`;
 };
 
+// Deterministic task-definition failures are the only readiness failures that
+// may select an earlier owner. The canonical core owner marks them; no stage
+// message/ZodError heuristic is permitted for operational resolution failures.
+
+type ConformanceOwnerFailure = Readonly<{
+  owner: PreSignoffStage;
+  defectiveLayer: AuthorityLayer | null;
+  summary: string;
+}>;
+
 const persistStageCompletionBatch = async (
   runtime: CoordinatorRuntime,
   run: Run,
@@ -529,6 +565,7 @@ const persistStageCompletionBatch = async (
   );
   let outputConformanceFailure =
     outputEvaluation.tag === "FAIL" ? outputEvaluation.summary : null;
+  let conformanceOwnerFailure: ConformanceOwnerFailure | null = null;
   if (
     outputConformanceFailure === null &&
     (outputArtifacts.length !== 1 || !outputArtifacts.every((artifact) => {
@@ -605,6 +642,9 @@ const persistStageCompletionBatch = async (
       if (sha256(planBytes) !== producingOutput.sha256) {
         throw new TypeError("PLAN task-definition proof references stale PLAN bytes");
       }
+      // Existing canonical parser owner: one grammar/task-block meaning, shared
+      // with authority.ts; no stage-local parser or schema policy.
+      parseSignedTaskBlockFromPlan(planBytes);
       await validateTaskDefinitions(
         workItem,
         manifest,
@@ -612,7 +652,16 @@ const persistStageCompletionBatch = async (
         planBytes,
       );
     } catch (error) {
-      outputConformanceFailure = error instanceof Error ? error.message : String(error);
+      const summary = error instanceof Error ? error.message : String(error);
+      if (isDeterministicTaskBlockFailure(error)) {
+        conformanceOwnerFailure = Object.freeze({
+          owner: "PLAN",
+          defectiveLayer: "P7",
+          summary: `adopted PLAN has a proved deterministic task-definition defect: ${summary}`,
+        });
+      } else {
+        outputConformanceFailure = summary;
+      }
     }
   }
   const staleReturnTo = current.staleStage ??
@@ -642,6 +691,9 @@ const persistStageCompletionBatch = async (
           "R3 READY_FOR_SIGNOFF references stale PLAN bytes",
         );
       }
+      // Same authoritative parser as PLAN completion and authority.ts; R3 may
+      // only judge the exact adopted task block, never create a second one.
+      parseSignedTaskBlockFromPlan(planBytes);
       await validateTaskDefinitions(
         workItem,
         manifest,
@@ -649,7 +701,21 @@ const persistStageCompletionBatch = async (
         planBytes,
       );
     } catch (error) {
-      outputConformanceFailure = error instanceof Error ? error.message : String(error);
+      const summary = error instanceof Error ? error.message : String(error);
+      if (isDeterministicTaskBlockFailure(error)) {
+        // Positive proof of an adopted upstream defect. Return to its owner with
+        // the exact failed predicate; never repair the PLAN or invent an R3 verdict.
+        conformanceOwnerFailure = Object.freeze({
+          owner: "PLAN",
+          defectiveLayer: "P7",
+          summary: `adopted PLAN has a proved deterministic task-definition defect: ${summary}`,
+        });
+      } else {
+        // Missing/stale PLAN bytes or unresolved context are operational
+        // prerequisites, not evidence of an upstream defect or a defective R3
+        // output. Fail closed without a synthetic owner return.
+        throw productiveInvocationFailure("PRECONDITION_FAILED", error);
+      }
     }
   }
 
@@ -745,6 +811,28 @@ const persistStageCompletionBatch = async (
         evidence: [],
       });
       updateWorkItemLifecycle(runtime.database, run.workItemId, transition);
+      return {
+        persisted,
+        run: updateRun(runtime, run.id, {
+          status: "BLOCKED",
+          endedAt: nowIsoDateTime(),
+        }),
+      };
+    }
+
+    if (conformanceOwnerFailure !== null) {
+      const transition = transitionWorkItem(currentWorkItem, {
+        tag: "LIFECYCLE_ARTIFACT_CHANGED",
+        owner: conformanceOwnerFailure.owner,
+      });
+      appendRunEvent(runtime, run.id, {
+        tag: "CONFORMANCE_FAILED",
+        stage: run.stage,
+        defectiveLayer: conformanceOwnerFailure.defectiveLayer,
+        summary: conformanceOwnerFailure.summary,
+        evidence: completionEvidence,
+      });
+      updateWorkItemLifecycle(runtime.database, workItem.id, transition);
       return {
         persisted,
         run: updateRun(runtime, run.id, {
@@ -1114,10 +1202,19 @@ export const runStageTurn = async (
     const promptProject = await loadValidatedProjectManifest(workItem.repositoryRoot);
     const promptTuples = await admittedProposalTuples(
       workItem, runStage, context.authority, promptProject,
+      [...drafts, ...offeredArtifacts, ...context.artifacts],
     );
     const stageProjectionOptions: RunEventPayloadJsonSchemaOptions = {
       stageBlockedOwningStage: runStage,
       admittedProposalTuples: promptTuples,
+      stageCompletion: {
+        stage: runStage,
+        outcomes: stageCompletionOutcomes(runStage, workItem.schemaId),
+        offeredArtifactRefIds: offeredArtifacts.map((artifact) => artifact.id),
+      },
+      // A pre-signoff STAGE Run owns no signed ExecutionTask gates; no gate
+      // checkpoint branch is admitted in its productive/repair projection.
+      admittedGateIds: [],
     };
     // One projection for the prompt contract, the productive/repair parser and
     // the confirmed-byte reconstruction. Lane A owns the canonical projection;
@@ -1778,6 +1875,7 @@ export const admittedProposalTuples = async (
   stage: PreSignoffStage,
   authority: ResolvedProjectAuthority,
   project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
+  material: readonly ArtifactRef[] = [],
 ): Promise<readonly AdmittedProposalTuple[]> => {
   const tuples: AdmittedProposalTuple[] = [];
   const lifecyclePath = workItemDocumentPath(
@@ -1785,11 +1883,27 @@ export const admittedProposalTuples = async (
     workItem.id,
     stage,
   );
+  const lifecycleRole = artifactRoleForStage(stage);
+  const projectArtifactFor = (
+    path: RepositoryPath,
+    role: ArtifactRef["role"],
+    authorityLayer: ArtifactRef["authorityLayer"],
+  ): ArtifactRef | undefined => material.find((artifact) =>
+    artifact.repositoryPath === path &&
+    artifact.role === role &&
+    artifact.authorityLayer === authorityLayer &&
+    artifact.orderSource === undefined,
+  );
+  const boundLifecycle = projectArtifactFor(lifecyclePath, lifecycleRole, null);
   tuples.push(Object.freeze({
-    role: artifactRoleForStage(stage),
+    role: lifecycleRole,
     authorityLayer: null,
     targetPath: lifecyclePath,
-    baseSha256: exactBaseHash(workItem.repositoryRoot, lifecyclePath),
+    // When material is supplied, bind to the exact bytes rendered for the
+    // provider. Absence is established only when no material and no file exist.
+    baseSha256: boundLifecycle !== undefined
+      ? boundLifecycle.sha256
+      : exactBaseHash(workItem.repositoryRoot, lifecyclePath),
   }));
   for (const layer of authorityLayersForStage(stage)) {
     const authorityLayer = authorityLayerForManifestLayer(layer);
@@ -1800,14 +1914,18 @@ export const admittedProposalTuples = async (
       }) === false
     ) continue;
     for (const targetPath of resolvedAuthoritySourcePaths(authority, layer)) {
-      const bytes = readWorkingTreeFileIfPresent(workItem.repositoryRoot, targetPath);
-      // §37.2 admits only an existing current target whose exact bytes are the base.
-      if (bytes === null) continue;
+      const bound = projectArtifactFor(targetPath, "GOVERNANCE", authorityLayer);
+      // With captured material, only an exact project-origin admitted artifact
+      // proves a GOVERNANCE target; Order-source and unproved targets are excluded.
+      const baseSha256 = material.length === 0
+        ? exactBaseHash(workItem.repositoryRoot, targetPath)
+        : bound?.sha256 ?? null;
+      if (baseSha256 === null) continue;
       tuples.push(Object.freeze({
         role: "GOVERNANCE" as const,
         authorityLayer,
         targetPath,
-        baseSha256: sha256(bytes),
+        baseSha256,
       }));
     }
   }
@@ -1842,7 +1960,7 @@ const verifyStageProposalApplicability = async (
   project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
   proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
   tuples: readonly AdmittedProposalTuple[],
-): Promise<void> => {
+): Promise<ProposalPatchVerification> => {
   if (!proposalTupleIsAdmitted(tuples, proposal)) {
     throw new TypeError(
       "artifact proposal is not an admitted correlated role/layer/path/base tuple",
@@ -1882,7 +2000,7 @@ const verifyStageProposalApplicability = async (
   }
 
   try {
-    await verifyProposalPatchAdoption(
+    return await verifyProposalPatchAdoption(
       workItem.repositoryRoot,
       proposal.targetPath,
       proposal.baseSha256,
@@ -1923,16 +2041,75 @@ const requireCurrentProposalDecision = (
   ) {
     throw new TypeError("proposal is not the single current proposal decision");
   }
-  if (
-    proposal.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
-    lifecycleProposalRole(proposal.event.role) &&
-    (proposal.runId !== currentRun.id ||
-      proposal.event.role !== currentRun.stage ||
-      proposal.event.authorityLayer !== null)
-  ) {
-    throw new TypeError("lifecycle proposal identity must match the owning Run stage");
-  }
+  // Decision ownership only. Role/layer/path/base applicability, Git proof and
+  // publication availability belong to pending-adoption admission, never to
+  // Reject: a retained malformed proposal must remain rejectable (P6 §11).
   return decision;
+};
+
+type PendingAdmission = Readonly<{
+  workItem: WorkItem;
+  project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>;
+  authority: ResolvedProjectAuthority;
+  tuples: readonly AdmittedProposalTuple[];
+  verification: ProposalPatchVerification;
+}>;
+
+/**
+ * The single pending-adoption applicability meaning shared by the read-only
+ * eligibility observation and Adopt before durable intent: exact proposal /
+ * owning Run / current sequence / single PENDING decision, current resolved
+ * authority with correlated tuples, and the existing scratch Git proof.
+ * Publication availability is checked read-only only for the eligibility
+ * observer; Adopt already holds the repository custody guard.
+ */
+const admitPendingArtifactProposal = async (
+  runtime: CoordinatorRuntime,
+  proposal: RunEvent,
+  run: Run,
+  expectedRunEventSequence: number | null,
+  checkPublicationAvailability: boolean,
+): Promise<PendingAdmission> => {
+  const proposalPayload = proposal.event;
+  if (proposalPayload.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  }
+  if (!isPreSignoffStage(run.stage)) {
+    throw new TypeError("artifact proposals are pre-signoff only");
+  }
+  if (
+    expectedRunEventSequence !== null &&
+    (listRunEvents(runtime, run.id).at(-1)?.sequence ?? 0) !== expectedRunEventSequence
+  ) {
+    throw new TypeError("proposal Run sequence is stale");
+  }
+  const decision = requireCurrentProposalDecision(runtime, proposal, run);
+  if (
+    decision.tag !== "PENDING" ||
+    decision.proposalEventId !== proposal.id
+  ) {
+    throw new TypeError("proposal is not the single current PENDING decision");
+  }
+  const workItem = getWorkItem(runtime, run.workItemId);
+  const project = await loadValidatedProjectManifest(workItem.repositoryRoot);
+  // Read-only resolution: the same captured material that backs current
+  // admission, never a fresh current-tree substitution for admitted identity.
+  const state = await resolveStageContextState(
+    runtime, workItem, run.stage, false,
+  );
+  const authority = state.context.authority;
+  const tuples = await admittedProposalTuples(
+    workItem, run.stage, authority, project, state.context.artifacts,
+  );
+  const verification = await verifyStageProposalApplicability(
+    workItem, run.stage, authority, project, proposalPayload, tuples,
+  );
+  if (checkPublicationAvailability) {
+    requireRepositoryMutationAvailable(
+      runtime, workItem.repositoryRoot, [proposalPayload.targetPath], proposal.id,
+    );
+  }
+  return { workItem, project, authority, tuples, verification };
 };
 
 export const readArtifactProposalTarget = (
@@ -1965,28 +2142,10 @@ export const observeProposalAdoptionEligibility = async (
   if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
     throw new TypeError("proposalEventId does not identify an artifact proposal");
   }
+  const targetPath = proposal.event.targetPath;
   const run = getRun(runtime, proposal.runId);
-  if (!isPreSignoffStage(run.stage)) {
-    throw new TypeError("artifact proposals are pre-signoff only");
-  }
-  if ((listRunEvents(runtime, run.id).at(-1)?.sequence ?? 0) !== expectedRunEventSequence) {
-    throw new TypeError("proposal Run sequence is stale");
-  }
-  const decision = requireCurrentProposalDecision(runtime, proposal, run);
-  if (decision.tag !== "PENDING" || decision.proposalEventId !== proposal.id) {
-    throw new TypeError("proposal is not the single current PENDING decision");
-  }
-  const workItem = getWorkItem(runtime, run.workItemId);
-  const project = await loadValidatedProjectManifest(workItem.repositoryRoot);
-  const [, authority] = await resolveCurrentStageAuthority(workItem, run.stage);
-  const tuples = await admittedProposalTuples(
-    workItem, run.stage, authority, project,
-  );
-  if (!proposalTupleIsAdmitted(tuples, proposal.event)) {
-    throw new TypeError("proposal identity is not admitted by current authority");
-  }
-  await verifyStageProposalApplicability(
-    workItem, run.stage, authority, project, proposal.event, tuples,
+  const admission = await admitPendingArtifactProposal(
+    runtime, proposal, run, expectedRunEventSequence, true,
   );
   const currentRun = getRun(runtime, run.id);
   if (
@@ -2003,6 +2162,11 @@ export const observeProposalAdoptionEligibility = async (
   ) {
     throw new TypeError("proposal decision changed during eligibility proof");
   }
+  // Recheck read-only publication availability after every await; the observer
+  // still never acquires custody, persists intent or changes durable state.
+  requireRepositoryMutationAvailable(
+    runtime, admission.workItem.repositoryRoot, [targetPath], proposal.id,
+  );
   return proposal;
 };
 
@@ -2038,80 +2202,15 @@ const adoptArtifactProposalUnlocked = async (
     throw new TypeError("artifact proposal cannot mutate authority after sign-off");
   }
 
-  const project = await loadValidatedProjectManifest(workItem.repositoryRoot);
-  if (proposal.event.role === "GOVERNANCE") {
-    if (proposal.event.baseSha256 === null) {
-      throw new TypeError(
-        "permanent authority proposal requires the current target baseSha256",
-      );
-    }
-    const [, currentAuthority] = await resolveCurrentStageAuthority(
-      workItem,
-      run.stage,
-    );
-    if (
-      !permanentAuthorityProposalIsAdmitted(
-        run.stage,
-        proposal.event,
-        currentAuthority,
-      )
-    ) {
-      throw new TypeError(
-        "permanent authority proposal target is not admitted by current resolved authority",
-      );
-    }
-    if (
-      !adoptionRequested &&
-      sha256(
-        readWorkingTreeFile(
-          workItem.repositoryRoot,
-          proposal.event.targetPath,
-        ),
-      ) !== proposal.event.baseSha256
-    ) {
-      throw new TypeError("permanent authority proposal baseSha256 is stale");
-    }
-  }
-  if (lifecycleProposalRole(proposal.event.role)) {
-    if (proposal.event.authorityLayer !== null) {
-      throw new TypeError("lifecycle artifact proposal must not carry an authority layer");
-    }
-    const expectedPath = workItemDocumentPath(
-      project.workItems.root,
-      workItem.id,
-      proposal.event.role,
-    );
-    if (proposal.event.targetPath !== expectedPath) {
-      throw new TypeError(
-        `lifecycle artifact proposal must target deterministic path ${expectedPath}`,
-      );
-    }
-  }
-
   let verification: ProposalPatchVerification | undefined;
   if (!adoptionRequested) {
-    // New adoption repeats the exact correlated identity proved at production.
-    // Durable intent reconciliation does not: its authority is the intent, not
-    // the current base (P6 §11).
-    const [, adoptionAuthority] = await resolveCurrentStageAuthority(
-      workItem,
-      run.stage,
-    );
-    const admittedTuples = await admittedProposalTuples(
-      workItem, run.stage, adoptionAuthority, project,
-    );
-    if (!proposalTupleIsAdmitted(admittedTuples, proposal.event)) {
-      throw new TypeError(
-        "proposal is not an admitted correlated role/layer/path/base tuple before adoption",
-      );
-    }
-    verification = await verifyProposalPatchAdoption(
-      workItem.repositoryRoot,
-      proposal.event.targetPath,
-      proposal.event.baseSha256,
-      proposal.event.unifiedDiff,
-    );
-    const admitted = verification;
+    // One pending-adoption applicability meaning, shared with the read-only
+    // eligibility observer. Durable intent reconciliation does not repeat it:
+    // its authority is the intent, and the original base need not be readable.
+    const admitted = (await admitPendingArtifactProposal(
+      runtime, proposal, run, null, false,
+    )).verification;
+    verification = admitted;
     const intentId = newRunEventId();
     requireProposalIntentStagingAbsent(workItem.repositoryRoot, proposal.event.targetPath, intentId);
     adoptionRequest = withTransaction(runtime.database, () => {

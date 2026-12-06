@@ -45,7 +45,7 @@ import {
   executionTaskIsEligible,
   isPostSignoffRole,
   providerEventIsAdmitted,
-  qaReviewAssessmentsAreAdmitted,
+  reviewerProviderTurnIsAdmitted,
   semanticRepairIsAllowed,
 } from "../core/execution.ts";
 import {
@@ -386,9 +386,10 @@ const admitMutatingControl = (
   role: Exclude<RunRole, "STAGE">,
   payloads: readonly RunEventPayload[],
   task: ExecutionTask,
+  context: ProviderOutputProjection["context"],
 ): MutatingControlOutcome => {
   for (const payload of payloads) {
-    if (!providerEventIsAdmitted(role, payload)) {
+    if (!providerEventIsAdmitted(role, payload, context)) {
       return { tag: "REFUSE", detail: `provider output ${payload.tag} is not admitted for ${role}` };
     }
   }
@@ -427,29 +428,26 @@ type ReviewerControlOutcome = Readonly<
 /**
  * Whole-batch admission for an independent or QA-linked REVIEWER turn: exactly
  * one verdict, the canonical QA assessment membership, and no foreign branch.
- * The shared core QA predicate remains the sole assessment authority; this
- * gate only makes its refusal precede persistence and validation effects.
+ * The shared core whole-batch owner remains the sole verdict/assessment
+ * authority; this gate only makes its refusal precede persistence and
+ * validation effects.
  */
 const admitReviewerControl = (
   payloads: readonly RunEventPayload[],
   submitted: readonly CandidateReviewEventId[] | null,
+  context: ProviderOutputProjection["context"],
 ): ReviewerControlOutcome => {
   for (const payload of payloads) {
-    if (!providerEventIsAdmitted("REVIEWER", payload)) {
+    if (!providerEventIsAdmitted("REVIEWER", payload, context)) {
       return { tag: "REFUSE", detail: `provider output ${payload.tag} is not admitted for REVIEWER` };
     }
   }
-  const results = payloads.filter(
-    (payload): payload is Extract<RunEventPayload, { tag: "REVIEW_PASSED" | "REVIEW_FAILED" }> =>
-      payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED",
-  );
-  if (results.length !== 1) {
-    return { tag: "REFUSE", detail: "REVIEWER turn requires exactly one verdict" };
+  if (!reviewerProviderTurnIsAdmitted(payloads, submitted)) {
+    return { tag: "REFUSE", detail: "REVIEWER batch is not an admitted verdict set" };
   }
-  if (!qaReviewAssessmentsAreAdmitted(results[0]!, submitted)) {
-    return { tag: "REFUSE", detail: "REVIEWER result lacks the exact admitted QA assessment set" };
-  }
-  return results[0]!.tag === "REVIEW_FAILED" ? { tag: "FAIL" } : { tag: "PASS" };
+  const verdict = payloads.find(
+    (payload) => payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED");
+  return verdict?.tag === "REVIEW_FAILED" ? { tag: "FAIL" } : { tag: "PASS" };
 };
 
 export const markTaskState = (
@@ -873,15 +871,27 @@ export const executeMutatingRun = async (
     const selectedModel = retainedModelForExecutionTurn(runtime, run, workItem, approval.id, context);
     if (binding === null || selectedModel === null) throw productiveInvocationFailure(
       "PRECONDITION_FAILED", new TypeError("execution turn requires exact retained binding and model"));
+    // Exact admitted signed post-signoff task/gate context, derived from the
+    // same task whose gateIds bound the whole-batch checkpoint admission and
+    // the checkpoint gate verification. Held constant across the initial turn,
+    // every result-triggered checkpoint continuation and repair (REMEDIATOR)
+    // turns, so transport and confirmation cannot drift to a role-only
+    // contract between turns. The exact signed task.gateIds constrain the
+    // GATE_CHECKPOINT_REQUESTED branch in the provider schema/parser as well
+    // as in admitMutatingControl and runCheckpointGate before any gate effect.
+    const mutatingContext = {
+      stageBlockedOwningStage: "EXECUTION" as const,
+      admittedGateIds: task.gateIds,
+    };
+    const projection: ProviderOutputProjection = providerOutputProjectionForRole(run.role, mutatingContext);
 
     while (true) {
       if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
       providerPhase = true;
       const triggerId = triggeringEvent.id;
       const turnPrompt = prompt;
-      // One role/context projection drives both the transport contract and the
-      // same-turn confirmation proof; no legacy role-only adapter fallback.
-      const projection: ProviderOutputProjection = providerOutputProjectionForRole(run.role);
+      // The same exact admitted context drives transport and same-turn
+      // confirmation on every turn of this Run; no role-only fallback.
       const confirmTurn = () => readConfirmedProviderTurnEvidence(
         runtime, run, approval.id, triggerId, binding, selectedModel, turnPrompt, projection);
       const payloads = await runOpenCodeTurn(
@@ -915,7 +925,7 @@ export const executeMutatingRun = async (
       assertExecutionTransportOwner(runtime, run, approval.id, active);
       // Admit the whole batch as one mutually exclusive controlling outcome
       // before any provider event persistence, gate launch or terminal effect.
-      const outcome = admitMutatingControl(run.role, payloads, task);
+      const outcome = admitMutatingControl(run.role, payloads, task, projection.context);
       providerPhase = false;
       if (outcome.tag === "REFUSE") {
         await settleExecutionRunFailure(runtime, run, approval, task, "PRECONDITION_FAILED",
@@ -1287,7 +1297,7 @@ export const executeReviewerRun = async (
     confirmReviewTurn();
     assertExecutionTransportOwner(runtime, run, approval.id, active);
     // Admit the whole verdict batch before any validation/event effect.
-    const outcome = admitReviewerControl(payloads, submitted);
+    const outcome = admitReviewerControl(payloads, submitted, projection.context);
     if (outcome.tag === "REFUSE") {
       await stopActiveProvider(runtime, run.id);
       await settleExecutionRunFailure(runtime, run, approval, task, "PRECONDITION_FAILED",

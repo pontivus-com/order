@@ -54,7 +54,6 @@ try {
     .filter((path) => path !== "")
     .filter((path) => !path.startsWith(".github/"))
     .filter((path) => !path.startsWith("tests/"))
-    .filter((path) => path !== "playwright.config.ts")
     .filter((path) => path !== "vitest.config.ts");
 
   for (const path of tracked) {

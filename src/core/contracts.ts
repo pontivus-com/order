@@ -1021,6 +1021,55 @@ export const EvidenceRefSchema = z.strictObject({
 
 export type EvidenceRef = Readonly<z.infer<typeof EvidenceRefSchema>>;
 
+// C05-A / P6 §38.3: one browser-safe pure evidence rule owner. These functions
+// only classify canonical typed values; they never read bytes, touch the DOM,
+// perform I/O or decide workflow authority. Daemon read/hash proof and lineage
+// authority stay at their existing owners.
+export const canonicalEvidenceMediaTypeIsRenderable = (mediaType: string): boolean =>
+  mediaType.startsWith("text/") || mediaType === "application/json";
+
+/** All required refs are canonical, text-renderable and unambiguous by path. */
+export const canonicalEvidenceRefsAreRenderable = (
+  refs: readonly EvidenceRef[],
+): boolean => refs.length > 0 && refs.every((ref) =>
+  EvidenceRefSchema.safeParse(ref).success && canonicalEvidenceMediaTypeIsRenderable(ref.mediaType)) &&
+  new Set(refs.map((ref) => ref.relativePath)).size ===
+    new Set(refs.map((ref) => ref.relativePath + "\0" + ref.sha256)).size;
+
+export type CanonicalEvidenceSelectionInput = Readonly<{
+  run: Pick<Run, "id">;
+  event: Pick<RunEvent, "id" | "runId">;
+  refs: readonly EvidenceRef[];
+  allowedRunIds: ReadonlySet<Run["id"]>;
+}>;
+
+/** Exact event/Run/path/hash refinement: no foreign Run or ambiguous path. */
+export const canonicalEvidenceSelectionIsExact = (
+  input: CanonicalEvidenceSelectionInput,
+): boolean => input.event.runId === input.run.id &&
+  input.allowedRunIds.has(input.run.id) &&
+  canonicalEvidenceRefsAreRenderable(input.refs);
+
+/** Strict UTF-8 decode: malformed bytes fail closed without replacement. */
+export const decodeCanonicalEvidenceUtf8 = (bytes: Uint8Array): string | null => {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+};
+
+/** Exact media/UTF-8/hash proof of one selected reference's bytes. */
+export const canonicalEvidenceBytesAreExact = (input: Readonly<{
+  ref: EvidenceRef;
+  bytes: Uint8Array;
+  sha256Text: (text: string) => Sha256;
+}>): boolean => {
+  const text = decodeCanonicalEvidenceUtf8(input.bytes);
+  return text !== null && canonicalEvidenceMediaTypeIsRenderable(input.ref.mediaType) &&
+    input.sha256Text(text) === input.ref.sha256;
+};
+
 // P6 §38: one canonical append-only human/coordinator review stream.
 const qaText = z.string().refine(value => value.trim().length > 0 && !value.includes("\0"), "nonblank QA text without NUL required");
 const qaActor = z.string().trim().min(1).refine(value => !value.includes("\0"), "actor must not contain NUL");
@@ -1493,10 +1542,32 @@ export type RunEventPayloadJsonSchemaOptions = Readonly<{
   requireReviewerMinimumChange?: boolean;
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[];
   qaFindingIds?: readonly CandidateReviewEventId[];
+  /** Ordinary REVIEWER turns must not carry QA assessments at all. */
+  forbidQaAssessments?: boolean;
+  /** Exact current completion binding: owning stage, schema-permitted outcomes
+   * and the captured offered ArtifactRef set (including R3 return documents). */
+  stageCompletion?: Readonly<{
+    stage: WorkStage;
+    outcomes: readonly StageCompletion["outcome"][];
+    offeredArtifactRefIds: readonly ArtifactRefId[];
+  }>;
+  /** Exact admitted ExecutionTask.gateIds for a mutating Run. */
+  admittedGateIds?: readonly GateId[];
 }>;
 
 const isJsonSchemaObject = (value: unknown): value is z.core.JSONSchema.JSONSchema =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Keep only object-valued schema properties; scalar keywords are set explicitly. */
+const narrowJsonProperties = (
+  schema: z.core.JSONSchema.JSONSchema,
+): Record<string, z.core.JSONSchema.JSONSchema> => {
+  const result: Record<string, z.core.JSONSchema.JSONSchema> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (isJsonSchemaObject(value)) result[key] = value;
+  }
+  return result;
+};
 
 const jsonSchemaTag = (branch: z.core.JSONSchema.JSONSchema): string | null => {
   const tag = branch.properties?.tag;
@@ -1519,6 +1590,22 @@ const projectRunEventPayloadJsonSchema = (
       throw new TypeError("canonical proposal JSON Schema must expose " + field);
     }
     return { ...existing, enum: undefined, const: value };
+  };
+  const enumField = (existing: unknown, values: readonly string[], field: string) => {
+    if (!isJsonSchemaObject(existing)) {
+      throw new TypeError("canonical provider JSON Schema must expose " + field);
+    }
+    return values.length === 1
+      ? { ...existing, enum: undefined, const: values[0] }
+      : { ...existing, const: undefined, enum: [...values] };
+  };
+  const constOf = (value: unknown): string | null => {
+    if (!isJsonSchemaObject(value)) return null;
+    if (typeof value.const === "string") return value.const;
+    if (Array.isArray(value.enum) && value.enum.length === 1 && typeof value.enum[0] === "string") {
+      return value.enum[0];
+    }
+    return null;
   };
   const projected = branches.flatMap((branch) => {
     const tag = jsonSchemaTag(branch);
@@ -1549,6 +1636,83 @@ const projectRunEventPayloadJsonSchema = (
         properties.owningStage, options.stageBlockedOwningStage, "owningStage");
     }
 
+    // SD06 M04: the completion branch is bound to the exact owning stage, the
+    // WorkItem-schema-permitted outcomes and one offered ArtifactRef identity.
+    // The offered set includes lawful R3 return documents; no offered output
+    // means no completion branch at all, never an unconstrained provider choice.
+    if (tag === "STAGE_COMPLETED" && options.stageCompletion !== undefined) {
+      const binding = options.stageCompletion;
+      if (binding.offeredArtifactRefIds.length === 0 || binding.outcomes.length === 0) return [];
+      const completionSchema = properties.completion;
+      if (!isJsonSchemaObject(completionSchema)) {
+        throw new TypeError("STAGE_COMPLETED JSON Schema must expose completion branches");
+      }
+      const completionAlternatives = completionSchema.anyOf ?? completionSchema.oneOf;
+      if (!Array.isArray(completionAlternatives)) {
+        throw new TypeError("STAGE_COMPLETED JSON Schema must expose completion branches");
+      }
+      const outcomes = new Set<string>(binding.outcomes);
+      const completionBranches = completionAlternatives.flatMap((candidate) => {
+        if (!isJsonSchemaObject(candidate)) return [];
+        if (constOf(candidate.properties?.stage) !== binding.stage) return [];
+        const outcomeSchema = candidate.properties?.outcome;
+        if (!isJsonSchemaObject(outcomeSchema)) return [];
+        const values = constOf(outcomeSchema) !== null
+          ? [constOf(outcomeSchema)!]
+          : Array.isArray(outcomeSchema.enum)
+            ? outcomeSchema.enum.filter((value): value is string => typeof value === "string")
+            : [];
+        const kept = values.filter((value) => outcomes.has(value));
+        if (kept.length === 0) return [];
+        return [{
+          ...candidate,
+          properties: {
+            ...candidate.properties,
+            outcome: enumField(outcomeSchema, kept, "completion.outcome"),
+          },
+        }] as z.core.JSONSchema.JSONSchema[];
+      });
+      if (completionBranches.length === 0) return [];
+      const refSchema = properties.artifactRefIds;
+      if (!isJsonSchemaObject(refSchema) || !isJsonSchemaObject(refSchema.items)) {
+        throw new TypeError("STAGE_COMPLETED JSON Schema must expose artifactRefIds");
+      }
+      return [{
+        ...branch,
+        properties: {
+          ...projectedProperties,
+          completion: { ...completionSchema, anyOf: undefined, oneOf: undefined,
+            [Array.isArray(completionSchema.oneOf) ? "oneOf" : "anyOf"]: completionBranches },
+          artifactRefIds: {
+            ...refSchema,
+            minItems: 1,
+            maxItems: 1,
+            uniqueItems: true,
+            items: {
+              ...refSchema.items,
+              const: undefined,
+              enum: [...binding.offeredArtifactRefIds],
+            },
+          },
+        },
+      }];
+    }
+
+    // SD07 M06/§37.6: only exact signed task gate IDs may be requested.
+    if (tag === "GATE_CHECKPOINT_REQUESTED" && options.admittedGateIds !== undefined) {
+      if (options.admittedGateIds.length === 0) return [];
+      projectedProperties.gateId = enumField(
+        properties.gateId, options.admittedGateIds, "gateId");
+    }
+
+    // An ordinary REVIEWER turn carries no QA assessments at all.
+    if (
+      (tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") &&
+      options.forbidQaAssessments === true
+    ) {
+      return [{ ...branch, properties: projectedProperties, not: { required: ["qaAssessments"] } }];
+    }
+
     const required = new Set(branch.required ?? []);
     if (
       (tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") &&
@@ -1559,17 +1723,21 @@ const projectRunEventPayloadJsonSchema = (
         throw new TypeError("review JSON Schema must expose qaAssessments");
       }
       const items = isJsonSchemaObject(existing.items) ? existing.items : {};
-      const itemProperties = isJsonSchemaObject(items.properties) ? items.properties : {};
-      const constrainedItems = {
-        ...items,
+      const itemProperties = isJsonSchemaObject(items.properties)
+        ? narrowJsonProperties(items.properties) : {};
+      const constrainedItems: z.core.JSONSchema.JSONSchema = {
+        ...narrowJsonProperties(items),
+        type: "object",
         properties: {
           ...itemProperties,
           findingId: { type: "string", enum: [...options.qaFindingIds] },
         },
         required: ["findingId", "verdict", "rationale", "evidence"],
-      } as unknown as z.core.JSONSchema.JSONSchema;
+        additionalProperties: false,
+      };
       projectedProperties.qaAssessments = {
-        ...existing,
+        ...narrowJsonProperties(existing),
+        type: "array",
         minItems: options.qaFindingIds.length,
         maxItems: options.qaFindingIds.length,
         items: constrainedItems,
@@ -1577,11 +1745,30 @@ const projectRunEventPayloadJsonSchema = (
       required.add("qaAssessments");
     }
 
+    // Representable per-verdict field conditions; the full class/verdict/
+    // assessment consistency is enforced by qaAssessmentsAreAdmitted below.
+    const branchExtras: z.core.JSONSchema.JSONSchema = tag === "REVIEW_FAILED" &&
+      options.qaFindingIds !== undefined
+      ? {
+        allOf: [
+          {
+            if: { properties: { qaAssessments: { contains: { properties: { verdict: { const: "UPSTREAM" } } } } } },
+            then: { properties: { classification: { const: "BLOCKED_FOR_REANALYSIS" } } },
+          },
+          {
+            if: { properties: { qaAssessments: { contains: { properties: { verdict: { const: "FAIL_REPAIRABLE" } } } } } },
+            then: { properties: { classification: { const: "REVIEW_FAILURE" } } },
+          },
+        ],
+      }
+      : {};
+
     if (tag === "REVIEW_PASSED" && options.requireReviewerMinimumChange === true) {
       required.add("minimumChange");
       required.add("minimumChangeSummary");
       return [{
         ...branch,
+        ...branchExtras,
         properties: projectedProperties,
         required: [...required],
         oneOf: [
@@ -1600,7 +1787,7 @@ const projectRunEventPayloadJsonSchema = (
         ],
       }];
     }
-    return [{ ...branch, properties: projectedProperties, required: [...required] }];
+    return [{ ...branch, ...branchExtras, properties: projectedProperties, required: [...required] }];
   });
   return { ...full, anyOf: projected };
 };
@@ -1646,6 +1833,39 @@ export const runEventPayloadSchemaForTags = (
     !qaAssessmentsAreAdmitted(value, options.qaFindingIds)
   ) {
     ctx.addIssue({ code: "custom", message: "QA result is not an admitted finding assessment projection" });
+  }
+  if (
+    (value.tag === "REVIEW_PASSED" || value.tag === "REVIEW_FAILED") &&
+    options.forbidQaAssessments === true &&
+    value.qaAssessments !== undefined
+  ) {
+    ctx.addIssue({ code: "custom", message: "ordinary review cannot carry QA assessments" });
+  }
+  if (
+    value.tag === "STAGE_COMPLETED" && options.stageCompletion !== undefined
+  ) {
+    const binding = options.stageCompletion;
+    if (
+      binding.stage !== value.completion.stage ||
+      !binding.outcomes.includes(value.completion.outcome)
+    ) {
+      ctx.addIssue({ code: "custom", message: "completion is not the admitted owning stage/outcome" });
+    }
+    if (
+      binding.offeredArtifactRefIds.length === 0 ||
+      value.artifactRefIds.length !== 1 ||
+      new Set(value.artifactRefIds).size !== 1 ||
+      !binding.offeredArtifactRefIds.includes(value.artifactRefIds[0]!)
+    ) {
+      ctx.addIssue({ code: "custom", message: "completion requires exactly one offered ArtifactRef identity" });
+    }
+  }
+  if (
+    value.tag === "GATE_CHECKPOINT_REQUESTED" &&
+    options.admittedGateIds !== undefined &&
+    !options.admittedGateIds.includes(value.gateId)
+  ) {
+    ctx.addIssue({ code: "custom", message: "checkpoint gateId is not an admitted signed gate" });
   }
 });
 
