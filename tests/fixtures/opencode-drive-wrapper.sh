@@ -162,6 +162,10 @@ if [[ "${1:-}" == "serve" ]]; then
       simulation.models = { "order-sim-model-alt": alternate };
       process.stdout.write(JSON.stringify({ ...base, providers: { ...(base.providers ?? {}), simulation } }));
     ')"
+    # This fault must reach real provider readiness and catalogue admission,
+    # not start a Drive scenario that has no manifest or model exchange.
+    unset OPENCODE_DRIVE DRIVE_REGISTRY_DIR
+    exec "${real}" "$@"
   fi
   export OPENCODE_DRIVE=certification
   export DRIVE_REGISTRY_DIR="${root}"
