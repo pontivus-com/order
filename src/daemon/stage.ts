@@ -1,13 +1,21 @@
 import {
+  type ArtifactRefId,
   type ArtifactRef,
   ArtifactRefSchema,
   type EvidenceRef,
+  type InstructionMethod,
   type Run,
   type RunEvent,
   type RunEventId,
   type RunEventPayload,
   type RunId,
   type RunMode,
+  type AdmittedArtifactProposalTuple,
+  artifactProposalMatchesAdmittedTuple,
+  type ReconcileWorkItemAuthority,
+  type RepositoryPath,
+  type RunEventPayloadJsonSchemaOptions,
+  type StartWorkItemRun,
   RunSchema,
   type Sha256,
   SignedTaskBlockJsonSchemaText,
@@ -18,16 +26,17 @@ import {
   canonicalJson,
 } from "../core/canonical.ts";
 import {
+  authorityLayerForManifestLayer,
   artifactRoleForStage,
+  authorityLayersForStage,
   evaluateStageConformance,
   isPreSignoffStage,
   permanentAuthorityProposalIsAdmitted,
+  permanentAuthorityProposalLayerIsAdmitted,
   type PreSignoffStage,
+  type ResolvedProjectAuthority,
+  resolvedAuthoritySourcePaths,
 } from "../core/governance.ts";
-import {
-  admitSignedTaskBlockForSchema,
-  parseSignedTaskBlockFromPlan,
-} from "../core/execution.ts";
 import {
   artifactReturnOwner,
   deriveProposalDecision,
@@ -35,6 +44,7 @@ import {
   stageProviderBatchRejectionCode,
   stageRunInteraction,
   transitionWorkItem,
+  durableDecisionCompletionIsAdmitted,
   validateStageProviderTurn,
 } from "../core/lifecycle.ts";
 import {
@@ -43,7 +53,14 @@ import {
   stageTemplateForSchema,
   validateStageDocumentStructure,
   workItemDocumentPath,
+  workItemKindForSchema,
 } from "../core/work-item-source.ts";
+import {
+  renderInstructionMethod,
+  resolveEffectiveInstructionModel,
+  resolveInstructionMethod,
+} from "../core/agent-instructions.ts";
+import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import {
   loadValidatedProjectManifest,
   repositoryPatternMatches,
@@ -53,23 +70,32 @@ import {
   captureCandidate,
   materializeStageInspectionWorkspace,
   readWorkingTreeFile,
+  readWorkingTreeFileIfPresent,
+  readProposalBase,
+  requireProposalIntentStagingAbsent,
+  requireProposalIntentPostimage,
   verifyProposalPatchAdoption,
+  type ProposalPatchVerification,
   resolveHeadCommit,
 } from "../shell/repository.ts";
 import {
   admitProductiveOpenCode,
   productiveInvocationFailure,
   productiveInvocationFailureClassification,
+  providerOutputProjectionForRole,
+  type ProviderOutputProjection,
+  readAdmittedSessionModel,
   runOpenCodeTurn,
   stopOpenCodeServer,
 } from "../shell/opencode.ts";
 import {
   newArtifactRefId,
+  newRunEventId,
   newRunId,
   nowIsoDateTime,
   sha256,
   sha256Text,
-  workspacePathForRun,
+  freshStageWorkspacePath,
 } from "../shell/runtime.ts";
 import {
   loadWorkItems,
@@ -80,6 +106,10 @@ import {
 } from "../shell/sqlite.ts";
 import {
   type CoordinatorRuntime,
+  latchRuntimeInfrastructureFault,
+  rethrowUnprovedInfrastructureFailure,
+  withRepositoryMutation,
+  overlappingDurableAdoption,
   withWorkItemOperatorMutation,
   withWorkItemOperatorMutationSync,
 } from "./runtime.ts";
@@ -87,17 +117,28 @@ import {
   activeRunStatuses,
   appendRunEvent,
   createAgentActivityRecorder,
+  createInvocationEvidenceSink,
+  evidenceRefsInPayload,
   failRunForProductiveInvocation,
   failRunForProvider,
   getRun,
   getRunEvent,
+  hasInstructionBinding,
   insertRun,
+  instructionBindingEvidenceForRun,
   listRunEvents,
   listRuns,
   nextAttempt,
   persistProviderEvents,
+  recordInstructionBinding,
+  readInstructionBindingRoot,
   recordProviderDiagnostics,
   recordStageProviderBatchAdmissionDiagnostic,
+  resolveBoundInstructionMethod,
+  resolveRetainedModelForRun,
+  stageDecisionEvidence,
+  renderStageFeedbackEvidence,
+  readConfirmedProviderTurnEvidence,
   validatePayloadEvidence,
   renderArtifacts,
   stopActiveProvider,
@@ -108,8 +149,10 @@ import {
   currentStageDraftArtifacts,
   getArtifact,
   getWorkItem,
+  linkedR3OutputArtifact,
   resolveCurrentStageAuthority,
   resolveStageContextState,
+  staleAuthorityFailure,
   validateTaskDefinitions,
   type ResolvedContext,
 } from "./authority.ts";
@@ -122,6 +165,83 @@ const stageMaterialIdentity = (
   currentProjectDeltaSha256,
   contextHash: run.contextHash,
 }));
+
+const stageContinuationFailure = (detail: string): TypeError =>
+  Object.assign(new TypeError(detail), {orderCode:"STAGE_CONTINUATION_REQUIRED" as const});
+
+const stageSessionMaterialIsCurrent = async (
+  runtime: CoordinatorRuntime, workItem: WorkItem, run: Run, context: ResolvedContext,
+): Promise<boolean> => {
+  const active = runtime.activeProviders.get(run.id);
+  if (active === undefined || run.providerSessionId !== active.sessionId ||
+      context.contextHash !== run.contextHash || runtime.activeProviderDrains.has(run.id)) return false;
+  const head = await resolveHeadCommit(workItem.repositoryRoot);
+  const delta = await captureCandidate(workItem.repositoryRoot);
+  return head === run.baselineCommit && runtime.activeProviders.get(run.id) === active &&
+    active.stageMaterialIdentity === stageMaterialIdentity(run,delta.patchSha256);
+};
+
+const stageAuthorityIdentity = (
+  runtime: CoordinatorRuntime, workItemId: WorkItemId, stage: PreSignoffStage, expectedRunId: RunId | null,
+) => {
+  const workItem = getWorkItem(runtime,workItemId);
+  if (workItem.stage !== stage || (workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED"))
+    throw new TypeError("stage authority owner changed");
+  const run = listRuns(runtime,workItemId).filter(candidate => candidate.role === "STAGE" && candidate.stage === stage)
+    .sort((left,right)=>right.attempt-left.attempt).at(0) ?? null;
+  if ((run?.id ?? null) !== expectedRunId) throw new TypeError("stage authority Run predecessor changed");
+  return {workItem,run,events:run === null ? [] : listRunEvents(runtime,run.id)};
+};
+
+export const observeStageAuthorityCurrentness = async (
+  runtime: CoordinatorRuntime, workItemId: WorkItemId, stage: PreSignoffStage, expectedRunId: RunId | null,
+): Promise<WorkItem> => {
+  const before = stageAuthorityIdentity(runtime,workItemId,stage,expectedRunId);
+  const resolution = await resolveStageContextState(runtime,before.workItem,stage,false);
+  const interaction = before.run === null ? null : stageRunInteraction(before.run,before.events);
+  const settled = before.run !== null && (interaction?.tag === "OPEN" || interaction?.tag === "REQUIRED_INPUT") &&
+    deriveProposalDecision(before.events).tag === "NONE" && !runtime.stageTurnTasks.has(before.run.id);
+  const sessionCurrent = resolution.staleStage !== null || !settled || before.run === null ||
+    await stageSessionMaterialIsCurrent(runtime,before.workItem,before.run,resolution.context);
+  if (canonicalJson(stageAuthorityIdentity(runtime,workItemId,stage,expectedRunId)) !== canonicalJson(before))
+    throw new TypeError("stage authority observation changed during proof");
+  if (resolution.staleStage !== null)
+    throw staleAuthorityFailure(resolution.staleStage,"current upstream stage authority is stale");
+  if (!sessionCurrent) throw stageContinuationFailure("current stage requires a linked continuation with fresh material/session");
+  return before.workItem;
+};
+
+export const reconcileStageAuthority = (
+  runtime: CoordinatorRuntime, workItemId: WorkItemId,
+  command: Extract<ReconcileWorkItemAuthority,{expectedStage:PreSignoffStage}>,
+): Promise<WorkItem> => withWorkItemOperatorMutation(runtime,workItemId,async()=>{
+  const {expectedStage,expectedRunId,expectedOwner} = command;
+  const before = stageAuthorityIdentity(runtime,workItemId,expectedStage,expectedRunId);
+  const assertSettled = (): void => {
+    const now = stageAuthorityIdentity(runtime,workItemId,expectedStage,expectedRunId);
+    if (canonicalJson(now) !== canonicalJson(before) || deriveProposalDecision(now.events).tag !== "NONE" ||
+        listRuns(runtime,workItemId).some(run => activeRunStatuses.has(run.status) && run.id !== now.run?.id) ||
+        (now.run !== null && (runtime.stageTurnTasks.has(now.run.id) || runtime.activeProviderDrains.has(now.run.id) ||
+          (activeRunStatuses.has(now.run.status) &&
+            !["OPEN","REQUIRED_INPUT"].includes(stageRunInteraction(now.run,now.events).tag)))))
+      throw new TypeError("stage authority return has competing or unresolved work");
+  };
+  assertSettled();
+  for (let i=0;i<2;i++) {
+    const state = await resolveStageContextState(runtime,before.workItem,expectedStage,false);
+    if (state.staleStage !== expectedOwner) throw new TypeError("earlier stale authority owner changed");
+    assertSettled();
+  }
+  const result = withTransaction(runtime.database,()=>{
+    assertSettled();
+    if (before.run !== null && activeRunStatuses.has(before.run.status))
+      updateRun(runtime,before.run.id,{status:"CANCELLED",terminalClassification:null,providerSessionId:null,endedAt:nowIsoDateTime()});
+    updateWorkItemLifecycle(runtime.database,workItemId,transitionWorkItem(before.workItem,{tag:"RECONCILE_AUTHORITY",owner:expectedOwner}));
+    return getWorkItem(runtime,workItemId);
+  });
+  if (before.run !== null) await stopActiveProvider(runtime,before.run.id);
+  return result;
+});
 
 const cancelledStageRun = (
   runtime: CoordinatorRuntime,
@@ -175,6 +295,27 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
   R3: "Independently evaluate readiness, including canonical authority ownership, shadow-specification risk and complete P1-P7 traceability. Do not rewrite requirements, design, or plan.",
 };
 
+// Generated, code-owned conformance questions. These are emitted by the
+// coordinator into every PLAN/R3 prompt independently of the optional
+// editable planning/QC instruction method text appended by stagePrompt.
+const generatedConformanceQuestion = (key: string, text: string): string =>
+  `[${key}] ${text}`;
+
+const planConcurrencyQuestionKeys = Object.freeze({
+  independentBaselineExecution: "PLAN-TASK-INDEPENDENT-EXECUTION",
+  taskLocalAuthorityScope: "PLAN-TASK-LOCAL-AUTHORITY-SCOPE",
+  orderingOnlyDependencies: "PLAN-TASK-ORDERING-ONLY-DEPENDENCIES",
+  physicalForecastOwnerBoundary: "PLAN-TASK-PHYSICAL-FORECAST-OWNER-BOUNDARY",
+  independentValidationOverlap: "PLAN-TASK-INDEPENDENT-VALIDATION-OVERLAP",
+} as const);
+
+const r3ConcurrencyQuestionKeys = Object.freeze({
+  concurrentPairIsolation: "R3-CONCURRENT-PAIR-ISOLATION",
+  dependencyPrerequisiteNoByteTransfer: "R3-DEPENDENCY-PREREQUISITE-NO-BYTE-TRANSFER",
+  cohesiveNotFragmented: "R3-COHESIVE-NOT-FRAGMENTED",
+  returnNotRepair: "R3-RETURN-NOT-REPAIR",
+} as const);
+
 const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
   R1: [
     "Are factual claims evidence-backed and are unresolved facts explicit?",
@@ -197,12 +338,48 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     "Does every task close its objective/dependencies, module ownership/decomposition constraints, required architecture-feedback checkpoints, expected production and test/validation surface, required deletions/replacements, and completion evidence?",
     "Does the PLAN contain the complete minimum-change forecast and logical verification contract required by S9-S10?",
     "Does no task delegate a material P1-P6 decision to implementation?",
+    generatedConformanceQuestion(
+      planConcurrencyQuestionKeys.independentBaselineExecution,
+      "For every proposed planTaskId, answer from the immutable Approval.baselineCommit alone whether that task is independently executable, with no reliance on a sibling task's candidate bytes or a joint correctness claim, and cite the supporting PLAN evidence.",
+    ),
+    generatedConformanceQuestion(
+      planConcurrencyQuestionKeys.taskLocalAuthorityScope,
+      "For every proposed planTaskId, give its task-local requirement/design/acceptance refs (acceptanceRefs and authorityRefs), its concernIds and concern scope, and show they close the task without delegating a material P1-P6 decision to implementation.",
+    ),
+    generatedConformanceQuestion(
+      planConcurrencyQuestionKeys.orderingOnlyDependencies,
+      "For every proposed planTaskId, list only necessary ordering-only dependsOn edges with a rationale for each, and show that no edge merely serializes independent work or transfers candidate bytes between tasks.",
+    ),
+    generatedConformanceQuestion(
+      planConcurrencyQuestionKeys.physicalForecastOwnerBoundary,
+      "For every proposed planTaskId, state the physical changeSurface forecast within scope/exclusions and its semantic owner and effect boundary, and show that no sibling task shares that mutation, contract or effect boundary.",
+    ),
+    generatedConformanceQuestion(
+      planConcurrencyQuestionKeys.independentValidationOverlap,
+      "For every proposed planTaskId, identify the required gateIds/validation that can be proven independently of sibling tasks and show how overlap with siblings is safe rather than duplicative or verification-coupled.",
+    ),
   ],
   R3: [
     "Is there exactly one canonical owner for every material governed concern and no shadow specification?",
     "Is P1-P7 traceability complete in both directions?",
     "Is the lifecycle document package complete/current and are blocking questions/conflicts zero?",
     "Is READY_FOR_SIGNOFF supported by current evidence rather than earlier completion claims?",
+    generatedConformanceQuestion(
+      r3ConcurrencyQuestionKeys.concurrentPairIsolation,
+      "For every pair of planTaskIds proposed for concurrent execution, independently prove there is no shared mutation, contract, effect boundary or verification coupling; any unproven overlap defeats that concurrency.",
+    ),
+    generatedConformanceQuestion(
+      r3ConcurrencyQuestionKeys.dependencyPrerequisiteNoByteTransfer,
+      "For every dependsOn edge in the current signed PLAN task block, prove a real prerequisite exists, that no candidate-byte transfer is assumed, and that the edge is not unused or merely serializing independent work.",
+    ),
+    generatedConformanceQuestion(
+      r3ConcurrencyQuestionKeys.cohesiveNotFragmented,
+      "Prove that no task is unsafe or artificially fragmented to simulate concurrency, that change requiring another task's code or joint proof remains one task with ordered internal steps, and that repeated context/verification is not substituted for cohesive ownership.",
+    ),
+    generatedConformanceQuestion(
+      r3ConcurrencyQuestionKeys.returnNotRepair,
+      "On any concurrency defect, return to PLAN for decomposition/reasoning defects or DESIGN for unresolved semantic ownership/effect-boundary defects, with the exact defective layer; R3 must never repair the PLAN or DESIGN artifact in place.",
+    ),
   ],
 };
 
@@ -212,8 +389,13 @@ export const stagePrompt = async (
   context: ResolvedContext,
   currentStageDrafts: readonly ArtifactRef[],
   referenceRoots: readonly string[],
-  userInput?: string,
+  causalFeedback: readonly RunEvent[] = [],
   completionArtifacts: readonly ArtifactRef[] = currentStageDrafts,
+  decisionEvidence: readonly RunEvent[] = [],
+  adoptedDecisionArtifacts: readonly ArtifactRef[] = [],
+  stateRoot?: string,
+  method: InstructionMethod | null = null,
+  admittedProposals: readonly AdmittedProposalTuple[] = [],
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const expectedOutputPath = workItemDocumentPath(
@@ -221,21 +403,29 @@ export const stagePrompt = async (
     workItem.id,
     stage,
   );
+  // Current output material can be unchanged from an earlier adoption.
+  // Render exact bound bytes as well as changed drafts; IDs alone cannot
+  // support the owning-stage decision-coverage question.
+  const reviewArtifacts = [...new Map(
+    [...currentStageDrafts, ...completionArtifacts].map((artifact) => [artifact.id, artifact] as const),
+  ).values()];
   const completionBindings = completionArtifacts.map((artifact) => ({
     id: artifact.id,
     repositoryPath: artifact.repositoryPath,
     role: artifact.role,
     sha256: artifact.sha256,
   }));
-  return [
+  const prompt = [
     `Order lifecycle stage: ${stage}`,
     stageDecisionText[stage],
     `Canonical output path for this stage: ${expectedOutputPath}. Any ARTIFACT_PROPOSAL_CREATED for role ${stage} must target exactly this path.`,
-    stage === "R2"
-      ? "Permanent authority proposal boundary: role GOVERNANCE may target only an existing current resolved P2/P3 authority path, must declare its exact layer and current baseSha256, and is re-resolved before adoption."
-      : stage === "DESIGN"
-        ? "Permanent authority proposal boundary: role GOVERNANCE may target only an existing current resolved P4/P5/P6 authority path, must declare its exact layer and current baseSha256, and is re-resolved before adoption."
-        : "",
+    admittedProposals.length === 0
+      ? "Admitted artifact proposal tuples: none are currently resolvable; do not emit ARTIFACT_PROPOSAL_CREATED."
+      : [
+          "Admitted artifact proposal tuples (exact role, layer, target and current base hash or absence; a null layer is distinct from an empty-file hash):",
+          ...admittedProposals.map((tuple) => "- " + canonicalJson(tuple)),
+          "An ARTIFACT_PROPOSAL_CREATED must match one tuple exactly in every field. A valid-shaped but different role, layer, target or base is inadmissible and is not a format-repair opportunity. Every tuple is re-resolved immediately before adoption; late drift refuses.",
+        ].join("\n"),
     `WorkItem: ${canonicalJson(workItem)}`,
     [
       "Resolved project authority projection:",
@@ -253,19 +443,43 @@ export const stagePrompt = async (
     [
       "Stage conformance questions:",
       ...stageConformanceQuestions[stage].map((question) => "- " + question),
+      "- For every selected input, identify the exact input/request identity and explain its disposition in the final-message rationale accompanying completion. Distinguish nonmaterial explanatory feedback, material intent already represented in the exact current canonical source or adopted authority (cite current path/hash), and explicit supersession using current durable authority. A new attempt, unrelated adoption or prior chat answer alone is not coverage. Do not complete while material coverage is absent; seek governed correction or clarification.",
+      ...(workItem.schemaId.endsWith("-v2") ? [
+        "- Does the exact pinned first-line authority declaration include every materially governing ref, encoded canonically, plus all required refs? Structured R2/PLAN references are also governing inputs. Never rely on prose mentions.",
+        "- If a newly declared governing input was absent from the producing Run's context, do not claim conformance until a fresh productive turn resolves that input.",
+      ] : []),
     ].join("\n"),
-    currentStageDrafts.length === 0
+    reviewArtifacts.length === 0
       ? [
           "Completion is not yet admissible: no current stage output ArtifactRef exists.",
           "Create/propose and have the canonical stage artifact adopted before emitting STAGE_COMPLETED.",
         ].join("\n")
       : [
           "Current stage draft for review (own-stage output, not higher authority):",
-          await renderArtifacts(workItem, currentStageDrafts),
+          await renderArtifacts(workItem, reviewArtifacts, stateRoot),
           "Coordinator-owned completion bindings: " + canonicalJson(completionBindings),
-          "If and only if the stage is conformant, STAGE_COMPLETED.artifactRefIds must contain exactly one id from the binding above for the canonical output path.",
+          completionBindings.length === 0
+            ? "Completion is not yet admissible: no exact current completion binding exists."
+            : "If and only if the stage is conformant, STAGE_COMPLETED.artifactRefIds must contain exactly one id from the binding above for the canonical output path.",
         ].join("\n"),
-    userInput === undefined ? "" : `Human input: ${userInput}`,
+    causalFeedback.length === 0 && decisionEvidence.length === 0 ? "" : [
+      renderStageFeedbackEvidence(causalFeedback, decisionEvidence),
+      "Historical adoption identities do not prove current bytes or semantic coverage.",
+      "Exact historical adopted ArtifactRefs:",
+      canonicalJson(adoptedDecisionArtifacts),
+      "Current canonical material identities for coverage:",
+      canonicalJson([...context.artifacts, ...reviewArtifacts]),
+      stage === "R1" || stage === "R2" ? "" :
+        "Current canonical WorkItem source for decision coverage (evidence only, not additional stage authority):\n" + context.source.markdown,
+      "Use the current source and artifact bytes below/above to evaluate coverage, including explicit canonical Save followed by a fresh Run. INFORMATION/EVIDENCE replies are not durable decisions.",
+    ].join("\n"),
+    stage === "R3" && context.upstreamConformance !== undefined
+      ? [
+          "Compact admitted upstream conformance/input projection (review evidence, not new authority):",
+          canonicalJson(context.upstreamConformance),
+          "Review/adopt only the current R3 output. A material upstream deficiency returns to its owning stage; do not rewrite upstream output here.",
+        ].join("\n")
+      : "",
     referenceRoots.length === 0
       ? ""
       : [
@@ -274,8 +488,11 @@ export const stagePrompt = async (
           "These locations may be inspected only as evidence. They are not project authority unless adopted through the governed artifact/authority flow.",
         ].join("\n"),
     "Resolved canonical sources:",
-    await renderArtifacts(workItem, context.artifacts),
+    await renderArtifacts(workItem, context.promptArtifacts ?? context.artifacts, stateRoot),
   ].filter((value) => value.length > 0).join("\n\n");
+  return method === null
+    ? prompt
+    : `${prompt}\n\n${renderInstructionMethod(method)}`;
 };
 
 const persistStageCompletionBatch = async (
@@ -283,6 +500,10 @@ const persistStageCompletionBatch = async (
   run: Run,
   payloads: readonly RunEventPayload[],
   completionPayload: Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }>,
+  offeredArtifacts: readonly ArtifactRef[],
+  assertOwner: () => void,
+  confirmTurn: () => readonly EvidenceRef[],
+  historicalDecisionEvidence: readonly RunEvent[] = [],
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
   const completion = completionPayload.completion;
   if (!isPreSignoffStage(run.stage) || completion.stage !== run.stage) {
@@ -290,13 +511,6 @@ const persistStageCompletionBatch = async (
   }
 
   const workItem = getWorkItem(runtime, run.workItemId);
-  const current = await resolveStageContextState(runtime, workItem, run.stage);
-  const staleReturnTo =
-    current.staleStage !== null ||
-    current.context.contextHash !== run.contextHash
-      ? current.staleStage ?? run.stage
-      : null;
-
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const expectedOutputPath = workItemDocumentPath(
     manifest.workItems.root,
@@ -306,6 +520,7 @@ const persistStageCompletionBatch = async (
   const outputArtifacts = completionPayload.artifactRefIds.map((id) =>
     getArtifact(runtime, id)
   );
+  const offeredById = new Map(offeredArtifacts.map((artifact) => [artifact.id, artifact]));
   const outputEvaluation = evaluateStageConformance(
     run.stage,
     workItem.id,
@@ -314,6 +529,17 @@ const persistStageCompletionBatch = async (
   );
   let outputConformanceFailure =
     outputEvaluation.tag === "FAIL" ? outputEvaluation.summary : null;
+  if (
+    outputConformanceFailure === null &&
+    (outputArtifacts.length !== 1 || !outputArtifacts.every((artifact) => {
+      const offered = offeredById.get(artifact.id);
+      return offered !== undefined && canonicalJson(offered) === canonicalJson(artifact);
+    }))
+  ) {
+    outputConformanceFailure =
+      "stage completion must bind exactly one current offered output identity";
+  }
+  let producingOutput: ArtifactRef | null = null;
   if (outputEvaluation.tag === "PASS") {
     const bytes = readWorkingTreeFile(
       workItem.repositoryRoot,
@@ -350,46 +576,80 @@ const persistStageCompletionBatch = async (
             );
           }
         }
-        if (run.stage === "PLAN") {
-          admitSignedTaskBlockForSchema(
-            workItem.schemaId,
-            parseSignedTaskBlockFromPlan(bytes),
-          );
-        }
-        if (
-          run.stage === "R3" &&
-          completion.outcome === "READY_FOR_SIGNOFF"
-        ) {
-          const plans = current.context.artifacts.filter(
-            (artifact) =>
-              artifact.workItemId === workItem.id &&
-              artifact.role === "PLAN",
-          );
-          if (plans.length !== 1 || plans[0] === undefined) {
-            throw new TypeError(
-              "R3 READY_FOR_SIGNOFF requires exactly one current PLAN artifact",
-            );
-          }
-          const planBytes = readWorkingTreeFile(
-            workItem.repositoryRoot,
-            plans[0].repositoryPath,
-          );
-          if (sha256(planBytes) !== plans[0].sha256) {
-            throw new TypeError(
-              "R3 READY_FOR_SIGNOFF references stale PLAN bytes",
-            );
-          }
-          await validateTaskDefinitions(
-            workItem,
-            manifest,
-            [...current.context.artifacts, ...outputArtifacts],
-            planBytes,
-          );
-        }
+        producingOutput = outputEvaluation.output;
       } catch (error) {
         outputConformanceFailure =
           error instanceof Error ? error.message : String(error);
       }
+    }
+  }
+
+  let current: Awaited<ReturnType<typeof resolveStageContextState>>;
+  try {
+    current = await resolveStageContextState(runtime, workItem, run.stage, true, producingOutput);
+  } catch (error) {
+    if (!workItem.schemaId.endsWith("-v2") || producingOutput === null) throw error;
+    outputConformanceFailure = error instanceof Error ? error.message : String(error);
+    current = await resolveStageContextState(runtime, workItem, run.stage, true, null);
+  }
+  // Earliest feasible PLAN proof: prove task-block grammar plus mechanically
+  // resolvable signed refs, gates, concerns, changeSurface and dependencies
+  // against the exact adopted PLAN and the currently available material. A
+  // future R3 artifact is not required here; R3 still re-proves the full closure.
+  if (outputConformanceFailure === null && run.stage === "PLAN" && producingOutput !== null) {
+    try {
+      const planBytes = readWorkingTreeFile(
+        workItem.repositoryRoot,
+        producingOutput.repositoryPath,
+      );
+      if (sha256(planBytes) !== producingOutput.sha256) {
+        throw new TypeError("PLAN task-definition proof references stale PLAN bytes");
+      }
+      await validateTaskDefinitions(
+        workItem,
+        manifest,
+        [...current.context.artifacts, ...outputArtifacts],
+        planBytes,
+      );
+    } catch (error) {
+      outputConformanceFailure = error instanceof Error ? error.message : String(error);
+    }
+  }
+  const staleReturnTo = current.staleStage ??
+    (current.context.contextHash !== run.contextHash &&
+      (!workItem.schemaId.endsWith("-v2") || outputConformanceFailure === null)
+      ? run.stage : null);
+
+  if (outputConformanceFailure === null && run.stage === "R3" &&
+      completion.outcome === "READY_FOR_SIGNOFF") {
+    try {
+      const plans = current.context.artifacts.filter(
+        (artifact) =>
+          artifact.workItemId === workItem.id &&
+          artifact.role === "PLAN",
+      );
+      if (plans.length !== 1 || plans[0] === undefined) {
+        throw new TypeError(
+          "R3 READY_FOR_SIGNOFF requires exactly one current PLAN artifact",
+        );
+      }
+      const planBytes = readWorkingTreeFile(
+        workItem.repositoryRoot,
+        plans[0].repositoryPath,
+      );
+      if (sha256(planBytes) !== plans[0].sha256) {
+        throw new TypeError(
+          "R3 READY_FOR_SIGNOFF references stale PLAN bytes",
+        );
+      }
+      await validateTaskDefinitions(
+        workItem,
+        manifest,
+        [...current.context.artifacts, ...outputArtifacts],
+        planBytes,
+      );
+    } catch (error) {
+      outputConformanceFailure = error instanceof Error ? error.message : String(error);
     }
   }
 
@@ -404,6 +664,20 @@ const persistStageCompletionBatch = async (
       !allowedR1Completions.includes(completion.outcome)
     );
 
+  const currentBeforeSettlement = getRun(runtime, run.id);
+  if (currentBeforeSettlement.status === "CANCELLED") return {run:currentBeforeSettlement,persisted:[]};
+  assertOwner();
+  const currentMaterial = await stageSessionMaterialIsCurrent(runtime, workItem, currentBeforeSettlement, current.context);
+  if (!currentMaterial && staleReturnTo === null && outputConformanceFailure === null) {
+    throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("stage material changed before conformance settlement"));
+  }
+  const sourceCurrentBeforeSettlementBytes = readWorkingTreeFileIfPresent(
+    workItem.repositoryRoot,
+    workItem.sourcePath,
+  );
+  const sourceCurrentBeforeSettlement = sha256(sourceCurrentBeforeSettlementBytes ?? new Uint8Array()) ===
+    workItem.sourceSha256;
+  const sourceReturnTo = sourceCurrentBeforeSettlement ? null : "R1";
   return withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
     if (currentRun.status === "CANCELLED") {
@@ -414,14 +688,51 @@ const persistStageCompletionBatch = async (
         `STAGE Run cannot accept provider result from status ${currentRun.status}`,
       );
     }
+    assertOwner();
 
-    const persisted = persistProviderEvents(runtime, currentRun, payloads);
     const currentWorkItem = getWorkItem(runtime, run.workItemId);
+    if (currentWorkItem.stage !== workItem.stage || currentWorkItem.status !== "ACTIVE" ||
+        currentRun.contextHash !== run.contextHash) {
+      throw new TypeError("stage completion owner changed during the productive turn");
+    }
+    const sourceCurrentAtSettlementBytes = readWorkingTreeFileIfPresent(
+      currentWorkItem.repositoryRoot,
+      currentWorkItem.sourcePath,
+    );
+    const sourceCurrentAtSettlement = sha256(sourceCurrentAtSettlementBytes ?? new Uint8Array()) ===
+      currentWorkItem.sourceSha256;
+    const settlementReturnTo = sourceCurrentAtSettlement
+      ? (sourceReturnTo ?? staleReturnTo)
+      : "R1";
+    if (outputConformanceFailure === null && producingOutput !== null) {
+      const currentBindings = currentStageCompletionArtifacts(runtime, currentWorkItem, completion.stage);
+      const currentBinding = currentBindings.find((artifact) => artifact.id === producingOutput!.id);
+      if (currentBinding === undefined ||
+          canonicalJson(currentBinding) !== canonicalJson(producingOutput) ||
+          sha256(readWorkingTreeFile(currentWorkItem.repositoryRoot, producingOutput.repositoryPath)) !== producingOutput.sha256) {
+        outputConformanceFailure = "stage completion binding changed after the productive prompt";
+      }
+    }
+    const completionEvidence = [...new Map(
+      [...confirmTurn(), ...payloads.flatMap(evidenceRefsInPayload)]
+        .map(ref => [ref.relativePath + "\0" + ref.sha256, ref] as const),
+    ).values()];
+    assertOwner();
+    const persisted = persistProviderEvents(runtime, currentRun, payloads);
+    if (!durableDecisionCompletionIsAdmitted(
+      currentRun,
+      listRunEvents(runtime, currentRun.id),
+      historicalDecisionEvidence,
+    )) {
+      throw new TypeError(
+        "STAGE completion lacks rationale for the exact selected decision input",
+      );
+    }
 
-    if (staleReturnTo !== null) {
+    if (settlementReturnTo !== null) {
       const transition = transitionWorkItem(currentWorkItem, {
         tag: "LIFECYCLE_ARTIFACT_CHANGED",
-        owner: staleReturnTo,
+        owner: settlementReturnTo,
       });
       appendRunEvent(runtime, run.id, {
         tag: "CONFORMANCE_FAILED",
@@ -508,7 +819,7 @@ const persistStageCompletionBatch = async (
       stage: run.stage,
       outputArtifactRefIds: outputArtifacts.map((artifact) => artifact.id),
       contextHash: current.context.contextHash,
-      evidence: [],
+      evidence: completionEvidence,
     });
     updateWorkItemLifecycle(runtime.database, workItem.id, transition);
     return {
@@ -525,6 +836,10 @@ const persistAndReactStageBatch = async (
   runtime: CoordinatorRuntime,
   run: Run,
   payloads: readonly RunEventPayload[],
+  offeredArtifacts: readonly ArtifactRef[],
+  assertOwner: () => void,
+  confirmTurn: () => readonly EvidenceRef[],
+  historicalDecisionEvidence: readonly RunEvent[] = [],
 ): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
   const currentRun = getRun(runtime, run.id);
   if (currentRun.status === "CANCELLED") {
@@ -539,6 +854,12 @@ const persistAndReactStageBatch = async (
     currentWorkItem,
     currentStage,
   );
+  const project = await loadValidatedProjectManifest(
+    currentWorkItem.repositoryRoot,
+  );
+  const tuples = await admittedProposalTuples(
+    currentWorkItem, currentStage, currentAuthority, project,
+  );
   validateStageProviderTurn(
     currentRun,
     listRunEvents(runtime, currentRun.id),
@@ -549,35 +870,27 @@ const persistAndReactStageBatch = async (
         proposal,
         currentAuthority,
       ),
+    historicalDecisionEvidence,
+    tuples,
   );
-  for (const payload of payloads) {
-    if (
-      payload.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
-      payload.role !== "GOVERNANCE"
-    ) {
-      continue;
-    }
-    if (
-      !permanentAuthorityProposalIsAdmitted(
+  const proposals = payloads.filter(
+    (
+      payload,
+    ): payload is Extract<
+      RunEventPayload,
+      { tag: "ARTIFACT_PROPOSAL_CREATED" }
+    > => payload.tag === "ARTIFACT_PROPOSAL_CREATED",
+  );
+  if (proposals.length > 0) {
+    for (const proposal of proposals) {
+      await verifyStageProposalApplicability(
+        currentWorkItem,
         currentStage,
-        payload,
         currentAuthority,
-      )
-    ) {
-      throw new TypeError(
-        "permanent authority proposal target is not admitted by current resolved authority",
+        project,
+        proposal,
+        tuples,
       );
-    }
-    if (payload.baseSha256 === null) {
-      throw new TypeError(
-        "permanent authority proposal requires the current target baseSha256",
-      );
-    }
-    const currentSha256 = sha256(
-      readWorkingTreeFile(currentWorkItem.repositoryRoot, payload.targetPath),
-    );
-    if (currentSha256 !== payload.baseSha256) {
-      throw new TypeError("permanent authority proposal baseSha256 is stale");
     }
   }
   for (const payload of payloads) {
@@ -596,6 +909,10 @@ const persistAndReactStageBatch = async (
       currentRun,
       payloads,
       completion,
+      offeredArtifacts,
+      assertOwner,
+      confirmTurn,
+      historicalDecisionEvidence,
     );
   }
 
@@ -610,6 +927,7 @@ const persistAndReactStageBatch = async (
       );
     }
 
+    assertOwner();
     const persisted = persistProviderEvents(runtime, recheckedRun, payloads);
     const requested = persisted.findLast(
       (event) => event.event.tag === "HUMAN_INPUT_REQUESTED",
@@ -649,12 +967,35 @@ const persistAndReactStageBatch = async (
   });
 };
 
+/** Recover an unbound historical stage only through its exact still-live session or durable evidence. */
+const retainedStageModel = async (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  key: Readonly<{kind: ReturnType<typeof workItemKindForSchema>; stage: PreSignoffStage; role: "STAGE"; qa: false}>,
+) => {
+  if (!hasInstructionBinding(runtime, run)) return null;
+  const method = resolveBoundInstructionMethod(runtime, run, null, key);
+  const active = runtime.activeProviders.get(run.id);
+  if (method.model !== undefined || active === undefined) {
+    return resolveRetainedModelForRun(runtime, run, null, key);
+  }
+  const current = getRun(runtime, run.id);
+  if (current.providerSessionId !== active.sessionId || runtime.activeProviderDrains.has(run.id)) {
+    throw new TypeError("legacy stage session no longer belongs to the Run");
+  }
+  const observed = await readAdmittedSessionModel(active.server, active.sessionId, active.cancellation.signal);
+  if (runtime.activeProviders.get(run.id) !== active || runtime.activeProviderDrains.has(run.id) ||
+      getRun(runtime, run.id).providerSessionId !== active.sessionId) {
+    throw new TypeError("legacy stage session retired during readback");
+  }
+  return resolveRetainedModelForRun(runtime, run, null, key, observed);
+};
+
 export const runStageTurn = async (
   runtime: CoordinatorRuntime,
   run: Run,
   triggeringEventId: RunEventId,
   context: ResolvedContext,
-  userInput?: string,
 ): Promise<Run> => {
   if (!isPreSignoffStage(run.stage)) {
     throw new TypeError("STAGE Run must use a pre-signoff lifecycle stage");
@@ -667,17 +1008,19 @@ export const runStageTurn = async (
   try {
     const workItem = getWorkItem(runtime, run.workItemId);
     let active = runtime.activeProviders.get(run.id);
+    const key = {kind:workItemKindForSchema(workItem.schemaId),stage:runStage,role:"STAGE" as const,qa:false as const};
+    let retainedModel: Awaited<ReturnType<typeof retainedStageModel>>;
+    try { retainedModel = await retainedStageModel(runtime, run, key); }
+    catch (error) { throw productiveInvocationFailure("PRECONDITION_FAILED", error); }
+    if (retainedModel === null) {
+      throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("a proved retained model is required for productive stage work"));
+    }
     if (active === undefined) {
-      const configuredModel = runtime.config.model;
-      if (configuredModel === null) {
-        throw productiveInvocationFailure(
-          "ENVIRONMENT_BLOCKED",
-          new TypeError("a configured OpenCode model is required for productive stage work"),
-        );
-      }
-      const workspace = workspacePathForRun(runtime.stateRoot, run.id);
+      const configuredModel = retainedModel.model;
+      let workspace: string;
       let currentProjectDeltaSha256: Sha256;
       try {
+        workspace = freshStageWorkspacePath(runtime.stateRoot,run.id);
         currentProjectDeltaSha256 = await materializeStageInspectionWorkspace(
           workItem.repositoryRoot,
           workspace,
@@ -697,22 +1040,37 @@ export const runStageTurn = async (
         null,
         context.artifacts,
         runtime.config.referenceRoots,
+        [],
+        retainedModel,
       );
-      const afterAdmissionCancellation = cancelledStageRun(runtime, run.id);
-      if (afterAdmissionCancellation !== null) {
-        await stopOpenCodeServer(admission.server);
-        return afterAdmissionCancellation;
+      const current = getRun(runtime, run.id);
+      const owner = getWorkItem(runtime, workItem.id);
+      if (runtime.schedulerStopped || current.status !== "RUNNING" || owner.stage !== runStage ||
+          owner.status !== "ACTIVE" || runtime.activeProviders.has(run.id) ||
+          runtime.activeProviderDrains.has(run.id)) {
+        try { await stopOpenCodeServer(admission.server); }
+        catch (error) { throw latchRuntimeInfrastructureFault(runtime, error); }
+        if (current.status === "CANCELLED") return current;
+        throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("stage admission retired before session publication"));
       }
-      updateRun(runtime, run.id, { providerSessionId: admission.sessionId });
       active = {
         server: admission.server,
         sessionId: admission.sessionId,
         trustedAccountId: admission.trustedAccountId,
         stageMaterialIdentity: stageMaterialIdentity(run, currentProjectDeltaSha256),
+        cancellation: new AbortController(),
       };
       runtime.activeProviders.set(run.id, active);
+      updateRun(runtime, run.id, { providerSessionId: admission.sessionId });
     } else {
-      const sourceHead = await resolveHeadCommit(workItem.repositoryRoot);
+      let sourceHead: Run["baselineCommit"];
+      let currentProjectDeltaSha256: Sha256;
+      try {
+        sourceHead=await resolveHeadCommit(workItem.repositoryRoot);
+        currentProjectDeltaSha256=(await captureCandidate(workItem.repositoryRoot)).patchSha256;
+      } catch(error) {
+        throw productiveInvocationFailure("PRECONDITION_FAILED",error);
+      }
       if (sourceHead !== run.baselineCommit) {
         await stopActiveProvider(runtime, run.id);
         return failRunForProductiveInvocation(
@@ -724,7 +1082,6 @@ export const runStageTurn = async (
           ),
         );
       }
-      const currentProjectDeltaSha256 = (await captureCandidate(workItem.repositoryRoot)).patchSha256;
       const currentIdentity = stageMaterialIdentity(run, currentProjectDeltaSha256);
       if (active.stageMaterialIdentity !== currentIdentity) {
         await stopActiveProvider(runtime, run.id);
@@ -739,6 +1096,64 @@ export const runStageTurn = async (
       }
     }
 
+    const latestContext=await resolveStageContextState(runtime,workItem,runStage,false);
+    if(latestContext.staleStage!==null||latestContext.context.contextHash!==run.contextHash||
+        canonicalJson(latestContext.context.upstreamConformance ?? []) !== canonicalJson(context.upstreamConformance ?? [])){
+      await stopActiveProvider(runtime,run.id);
+      return failRunForProductiveInvocation(runtime,run.id,"PRECONDITION_FAILED",
+        new TypeError("STAGE context changed before the productive prompt; retry after re-resolution"));
+    }
+    const [causalFeedback, decisionEvidence] = stageDecisionEvidence(runtime, run, triggeringEventId);
+    const adoptedDecisionArtifacts = causalFeedback.flatMap((event) => {
+      const payload = event.event;
+      return payload.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && payload.adoptedArtifactRefId !== null
+        ? [getArtifact(runtime, payload.adoptedArtifactRefId)] : [];
+    });
+    const drafts = await currentStageDraftArtifacts(runtime, workItem, run.stage);
+    const offeredArtifacts = currentStageCompletionArtifacts(runtime, workItem, run.stage);
+    const promptProject = await loadValidatedProjectManifest(workItem.repositoryRoot);
+    const promptTuples = await admittedProposalTuples(
+      workItem, runStage, context.authority, promptProject,
+    );
+    const stageProjectionOptions: RunEventPayloadJsonSchemaOptions = {
+      stageBlockedOwningStage: runStage,
+      admittedProposalTuples: promptTuples,
+    };
+    // One projection for the prompt contract, the productive/repair parser and
+    // the confirmed-byte reconstruction. Lane A owns the canonical projection;
+    // the daemon supplies the exact admitted tuples and stage owner.
+    const projection: ProviderOutputProjection = providerOutputProjectionForRole(
+      "STAGE", stageProjectionOptions,
+    );
+    const prompt = await stagePrompt(
+      workItem, run.stage, context, drafts, runtime.config.referenceRoots,
+      causalFeedback, offeredArtifacts, decisionEvidence, adoptedDecisionArtifacts, runtime.stateRoot,
+      resolveBoundInstructionMethod(runtime, run, null, key), promptTuples,
+    );
+    const binding = instructionBindingEvidenceForRun(runtime, run);
+    if (binding === null) throw new TypeError("productive stage requires exact instruction binding");
+    const activeOwner = active;
+    const assertOwner = (): void => {
+      const current = getRun(runtime, run.id);
+      const owner = getWorkItem(runtime, workItem.id);
+      if (runtime.schedulerStopped || current.status !== "RUNNING" ||
+          owner.stage !== runStage || owner.status !== "ACTIVE" ||
+          current.providerSessionId !== activeOwner.sessionId ||
+          runtime.activeProviders.get(run.id) !== activeOwner || runtime.activeProviderDrains.has(run.id)) {
+        throw new TypeError("stage transport owner retired");
+      }
+    };
+    const confirmTurn = (): readonly EvidenceRef[] => {
+      assertOwner();
+      if (canonicalJson(stageDecisionEvidence(runtime, run, triggeringEventId)) !==
+          canonicalJson([causalFeedback, decisionEvidence])) {
+        throw new TypeError("stage feedback changed after productive prompt assembly");
+      }
+      return readConfirmedProviderTurnEvidence(
+        runtime, run, null, triggeringEventId, binding, retainedModel, prompt,
+        projection,
+      );
+    };
     const events = await runOpenCodeTurn(
       active.server,
       active.sessionId,
@@ -747,15 +1162,8 @@ export const runStageTurn = async (
       "STAGE",
       null,
       runtime.config.referenceRoots,
-      await stagePrompt(
-        workItem,
-        run.stage,
-        context,
-        await currentStageDraftArtifacts(runtime, workItem, run.stage),
-        runtime.config.referenceRoots,
-        userInput,
-        currentStageCompletionArtifacts(runtime, workItem, run.stage),
-      ),
+      prompt,
+      retainedModel,
       (record, stderr) => {
         diagnosticEvidence = recordProviderDiagnostics(
           runtime,
@@ -765,6 +1173,26 @@ export const runStageTurn = async (
         );
       },
       createAgentActivityRecorder(runtime, run.id),
+      createInvocationEvidenceSink(runtime, run, null, triggeringEventId, binding, retainedModel),
+      assertOwner,
+      active.cancellation.signal,
+      projection,
+    );
+    const cancelled = cancelledStageRun(runtime, run.id);
+    if (cancelled !== null) return cancelled;
+    assertOwner();
+    const [, currentAuthority] = await resolveCurrentStageAuthority(
+      workItem,
+      runStage,
+    );
+    const cancelledAfterAuthority = cancelledStageRun(runtime, run.id);
+    if (cancelledAfterAuthority !== null) return cancelledAfterAuthority;
+    assertOwner();
+    const admittedProject = await loadValidatedProjectManifest(
+      workItem.repositoryRoot,
+    );
+    const admittedTuples = await admittedProposalTuples(
+      workItem, runStage, currentAuthority, admittedProject,
     );
     const rejection = stageProviderBatchRejectionCode(
       getRun(runtime, run.id),
@@ -772,10 +1200,9 @@ export const runStageTurn = async (
       events,
       (proposal) =>
         permanentAuthorityProposalIsAdmitted(
-          runStage,
-          proposal,
-          context.authority,
+          runStage, proposal, currentAuthority,
         ),
+      admittedTuples,
     );
     if (rejection !== null) {
       const admissionEvidence = recordStageProviderBatchAdmissionDiagnostic(
@@ -797,6 +1224,10 @@ export const runStageTurn = async (
       runtime,
       run,
       events,
+      offeredArtifacts,
+      assertOwner,
+      confirmTurn,
+      [...causalFeedback, ...decisionEvidence].filter((event) => event.runId !== run.id),
     );
     const reacted = reaction.run;
     if (!activeRunStatuses.has(reacted.status)) {
@@ -805,6 +1236,7 @@ export const runStageTurn = async (
     return reacted;
   } catch (error) {
     await stopActiveProvider(runtime, run.id);
+    rethrowUnprovedInfrastructureFailure(runtime, error);
     const classification = productiveInvocationFailureClassification(error);
     return classification === null
       ? failRunForProvider(runtime, run.id, error, diagnosticEvidence)
@@ -823,65 +1255,216 @@ const scheduleStageTurn = (
   run: Run,
   triggeringEventId: RunEventId,
   context: ResolvedContext,
-  userInput?: string,
 ): void => {
-  const task = runStageTurn(
-    runtime,
-    run,
-    triggeringEventId,
-    context,
-    userInput,
-  );
+  const task = runStageTurn(runtime, run, triggeringEventId, context);
   runtime.stageTurnTasks.set(run.id, task);
   void task.then(
     () => {
       runtime.stageTurnTasks.delete(run.id);
     },
     (error: unknown) => {
-      runtime.stageTurnTasks.delete(run.id);
       try {
+        rethrowUnprovedInfrastructureFailure(runtime, error);
+        if (runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id))
+          throw latchRuntimeInfrastructureFault(runtime, error);
         const current = getRun(runtime, run.id);
         if (activeRunStatuses.has(current.status)) {
           failRunForProvider(runtime, run.id, error);
         }
+        runtime.stageTurnTasks.delete(run.id);
       } catch (cleanupError) {
+        latchRuntimeInfrastructureFault(runtime, cleanupError);
         console.error("Order could not finalize an unhandled stage turn failure", cleanupError);
       }
     },
   );
 };
 
-const startStageRunUnlocked = async (
+type StageStartPredecessorContext = Readonly<{
+  runtime: CoordinatorRuntime;
+  workItemId: WorkItemId;
+  targetStage: PreSignoffStage;
+  linked: boolean;
+  expectedAdoptedArtifactRefId: ArtifactRefId | null;
+}>;
+
+const assertLatestStagePredecessor = (
+  context: StageStartPredecessorContext,
+  candidate: Run,
+): void => {
+  const latestStageRun = listRuns(context.runtime, context.workItemId)
+    .filter((run) => run.role === "STAGE" && run.stage === context.targetStage)
+    .sort((left, right) => left.attempt - right.attempt || left.id.localeCompare(right.id))
+    .at(-1);
+  if (
+    candidate.workItemId !== context.workItemId ||
+    candidate.role !== "STAGE" ||
+    candidate.stage !== context.targetStage ||
+    latestStageRun?.id !== candidate.id
+  ) {
+    throw new TypeError("stage Start predecessor is not the latest exact Run");
+  }
+};
+
+const assertPredecessorIsSettled = (
+  context: StageStartPredecessorContext,
+  candidate: Run,
+): void => {
+  if (
+    context.runtime.stageTurnTasks.has(candidate.id) ||
+    (context.runtime.activeProviders.has(candidate.id) &&
+      !(context.linked && activeRunStatuses.has(candidate.status))) ||
+    context.runtime.activeProviderDrains.has(candidate.id)
+  ) {
+    throw new TypeError("stage Start predecessor still owns active or draining work");
+  }
+};
+
+const assertPredecessorInteraction = (
+  context: StageStartPredecessorContext,
+  candidate: Run,
+  events: readonly RunEvent[],
+): void => {
+  const interaction = stageRunInteraction(candidate, events);
+  if (context.linked) {
+    if (interaction.tag === "CLOSED" && (candidate.status === "FAILED" || candidate.status === "BLOCKED")) return;
+    if (interaction.tag !== "OPEN" && interaction.tag !== "REQUIRED_INPUT") {
+      throw new TypeError("stage Continue requires a settled OPEN or REQUIRED_INPUT predecessor");
+    }
+    if (candidate.status !== "RUNNING" && candidate.status !== "WAITING_FOR_INPUT") {
+      throw new TypeError("stage Continue predecessor interaction is not current");
+    }
+    return;
+  }
+  if (
+    interaction.tag !== "CLOSED" ||
+    !["FAILED", "BLOCKED", "CANCELLED"].includes(candidate.status)
+  ) {
+    throw new TypeError("terminal stage Start requires a settled terminal predecessor");
+  }
+};
+
+const assertPredecessorHasNoProposalAttention = (events: readonly RunEvent[]): void => {
+  if (deriveProposalDecision(events).tag !== "NONE") {
+    throw new TypeError("stage Start predecessor retains unresolved proposal attention");
+  }
+};
+
+const assertExpectedAdoptedArtifact = (
+  context: StageStartPredecessorContext,
+  events: readonly RunEvent[],
+): void => {
+  const adopted = [...events].reverse().find((event) =>
+    event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+    event.event.disposition === "ADOPTED"
+  );
+  const adoptedArtifactRefId = adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+    ? adopted.event.adoptedArtifactRefId
+    : null;
+  if (adoptedArtifactRefId !== context.expectedAdoptedArtifactRefId) {
+    throw new TypeError("stage Continue adopted artifact predecessor is stale");
+  }
+  if (adoptedArtifactRefId === null || adopted === undefined) return;
+  if (adopted.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED") {
+    throw new TypeError("stage Continue adopted artifact disposition is malformed");
+  }
+  const artifact = getArtifact(context.runtime, adoptedArtifactRefId);
+  if (artifact.workItemId !== context.workItemId || artifact.role !== context.targetStage ||
+      artifact.authorityLayer !== null) {
+    throw new TypeError("stage Continue adopted artifact has foreign or partial identity");
+  }
+  const { proposalEventId } = adopted.event;
+  const proposal = events.find((event) => event.id === proposalEventId);
+  if (proposal === undefined || proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+      proposal.runId !== adopted.runId || proposal.event.role !== context.targetStage ||
+      proposal.event.authorityLayer !== null || proposal.event.targetPath !== artifact.repositoryPath) {
+    throw new TypeError("stage Continue adopted artifact does not bind its exact proposal");
+  }
+};
+
+const assertPredecessor = (
+  context: StageStartPredecessorContext,
+  candidate: Run,
+): void => {
+  assertLatestStagePredecessor(context, candidate);
+  assertPredecessorIsSettled(context, candidate);
+  const events = listRunEvents(context.runtime, candidate.id);
+  assertPredecessorInteraction(context, candidate, events);
+  assertPredecessorHasNoProposalAttention(events);
+  if (context.linked) assertExpectedAdoptedArtifact(context, events);
+};
+
+const assertNoConflictingActiveRun = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
-  mode: RunMode,
-): Promise<Run> => {
-  const storedWorkItem = getWorkItem(runtime, workItemId);
-  const targetStage = storedWorkItem.stage === "IDEA" ? "R1" : storedWorkItem.stage;
-  const workItem = storedWorkItem.stage === "IDEA"
-    ? { ...storedWorkItem, stage: "R1" as const }
-    : storedWorkItem;
-  if (!isPreSignoffStage(targetStage) || workItem.status !== "ACTIVE") {
-    throw new TypeError("WorkItem cannot start a lifecycle Run in its current state");
+  predecessorId: RunId | null,
+): void => {
+  const competing = listRuns(runtime, workItemId).some(run =>
+    activeRunStatuses.has(run.status) && run.id !== predecessorId);
+  if (competing) {
+    throw new TypeError("WorkItem already has a conflicting active Run");
   }
-  const active = listRuns(runtime, workItem.id).find((run) => activeRunStatuses.has(run.status));
-  if (active !== undefined) throw new TypeError("WorkItem already has an active Run");
+};
 
-  const contextState = await resolveStageContextState(runtime, workItem, targetStage);
-  if (contextState.staleStage !== null) {
-    throw new TypeError(
-      `current upstream conformance is missing or stale: ${contextState.staleStage}`,
-    );
-  }
-  const context = contextState.context;
-  const currentWorkItem = getWorkItem(runtime, workItem.id);
-  const baselineCommit = await resolveHeadCommit(currentWorkItem.repositoryRoot);
-  const run = withTransaction(runtime.database, () => {
+const assertPlainStageStart = (runtime: CoordinatorRuntime, workItemId: WorkItemId, stage: PreSignoffStage): void => {
+  const latest = listRuns(runtime, workItemId).filter(run => run.role === "STAGE" && run.stage === stage)
+    .sort((left,right) => right.attempt-left.attempt)[0];
+  if (latest !== undefined && ["FAILED","BLOCKED","CANCELLED"].includes(latest.status))
+    throw new TypeError("terminal stage recovery requires an explicit predecessor");
+};
+
+type CreateStageRunInput = Readonly<{
+  runtime: CoordinatorRuntime;
+  storedWorkItem: WorkItem;
+  workItem: WorkItem;
+  targetStage: PreSignoffStage;
+  mode: RunMode;
+  context: ResolvedContext;
+  baselineCommit: Sha256;
+  configurationSha256: Sha256;
+  boundMethod: InstructionMethod;
+  predecessor: Run | null;
+  linked: boolean;
+  expectedAdoptedArtifactRefId: ArtifactRefId | null;
+}>;
+
+const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunEvent } => {
+  const {
+    runtime,
+    storedWorkItem,
+    workItem,
+    targetStage,
+    mode,
+    context,
+    baselineCommit,
+    configurationSha256,
+    boundMethod,
+    predecessor,
+    linked,
+    expectedAdoptedArtifactRefId,
+  } = input;
+  const predecessorContext: StageStartPredecessorContext = {
+    runtime,
+    workItemId: workItem.id,
+    targetStage,
+    linked,
+    expectedAdoptedArtifactRefId,
+  };
+  return withTransaction(runtime.database, () => {
     const recheckedWorkItem = getWorkItem(runtime, workItem.id);
-    const activeRun = listRuns(runtime, workItem.id)
-      .find((candidate) => activeRunStatuses.has(candidate.status));
-    if (activeRun !== undefined) {
-      throw new TypeError("WorkItem already has an active Run");
+    assertNoConflictingActiveRun(runtime, workItem.id, predecessor?.id ?? null);
+    if (predecessor !== null) {
+      const currentPredecessor = getRun(runtime, predecessor.id);
+      if (canonicalJson(currentPredecessor) !== canonicalJson(predecessor)) throw new TypeError("stage Start predecessor changed");
+      assertPredecessor(predecessorContext, currentPredecessor);
+      if (linked && activeRunStatuses.has(currentPredecessor.status)) {
+        updateRun(runtime, currentPredecessor.id, {
+          status: "CANCELLED", terminalClassification: null,
+          endedAt: nowIsoDateTime(), providerSessionId: null,
+        });
+      }
+    } else {
+      assertPlainStageStart(runtime, workItem.id, targetStage);
     }
     if (storedWorkItem.stage === "IDEA") {
       const transition = transitionWorkItem(recheckedWorkItem, {
@@ -916,10 +1499,127 @@ const startStageRunUnlocked = async (
       stage: workItem.stage,
       mode,
       contextHash: context.contextHash,
+      ...(linked && predecessor !== null ? { continuedFromRunId: predecessor.id } : {}),
+    });
+    recordInstructionBinding(runtime, value, {
+      workItemId: workItem.id,
+      approvalId: null,
+      executionTaskId: null,
+      baselineCommit,
+      configurationSha256,
+      origin: "NEW_STAGE",
+      legacyPredecessorRunId: linked ? predecessor?.id ?? null : null,
+      legacyTriggerEventId: null,
+      methods: [boundMethod],
     });
     return { value, started };
   });
+};
 
+const startStageRunUnlocked = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  command: RunMode | StartWorkItemRun,
+): Promise<Run> => {
+  const start = typeof command === "string" ? { mode: command } : command;
+  const mode: RunMode = start.mode;
+  const storedWorkItem = getWorkItem(runtime, workItemId);
+  const targetStage = storedWorkItem.stage === "IDEA" ? "R1" : storedWorkItem.stage;
+  const workItem = storedWorkItem.stage === "IDEA"
+    ? { ...storedWorkItem, stage: "R1" as const }
+    : storedWorkItem;
+  if (!isPreSignoffStage(targetStage) || workItem.status !== "ACTIVE") {
+    throw new TypeError("WorkItem cannot start a lifecycle Run in its current state");
+  }
+  if (overlappingDurableAdoption(runtime, workItem.repositoryRoot, ["."], null)) {
+    throw new TypeError("repository has an unresolved artifact adoption intent");
+  }
+  const predecessorId = "continueFromRunId" in start
+    ? start.continueFromRunId
+    : "expectedTerminalRunId" in start
+      ? start.expectedTerminalRunId
+      : null;
+  const linked = "continueFromRunId" in start;
+  const predecessor = predecessorId === null ? null : getRun(runtime, predecessorId);
+  const predecessorContext: StageStartPredecessorContext = {
+    runtime,
+    workItemId: workItem.id,
+    targetStage,
+    linked,
+    expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
+  };
+  assertNoConflictingActiveRun(runtime, workItem.id, predecessorId);
+  if (predecessor !== null) assertPredecessor(predecessorContext, predecessor);
+  else assertPlainStageStart(runtime, workItem.id, targetStage);
+  const retainedBinding = linked && predecessor !== null
+    ? readInstructionBindingRoot(runtime, predecessor, null)
+    : null;
+
+  const producingOutput = targetStage === "R3"
+    ? linked && predecessor !== null ? linkedR3OutputArtifact(runtime, workItem, predecessor) : null
+    : undefined;
+  const observation = await resolveStageContextState(runtime,workItem,targetStage,false,producingOutput);
+  if (observation.staleStage !== null)
+    throw staleAuthorityFailure(observation.staleStage,"current upstream conformance is missing or stale");
+  if (linked && predecessor !== null && activeRunStatuses.has(predecessor.status) &&
+      await stageSessionMaterialIsCurrent(runtime,workItem,predecessor,observation.context))
+    throw new TypeError("linked Continue requires invalid or unavailable session/material");
+  const contextState = await resolveStageContextState(runtime,workItem,targetStage,true,producingOutput);
+  if (contextState.staleStage !== null || contextState.context.contextHash !== observation.context.contextHash)
+    throw new TypeError("stage authority changed during Start preparation");
+  const context = contextState.context;
+  const currentWorkItem = getWorkItem(runtime, workItem.id);
+  const baselineCommit = await resolveHeadCommit(currentWorkItem.repositoryRoot);
+  const stageKey = {
+    kind: workItemKindForSchema(workItem.schemaId),
+    stage: targetStage,
+    role: "STAGE" as const,
+    qa: false as const,
+  };
+  // D06.2: resolve the effective model exactly once at the D05.3 binding
+  // point and retain it with the method evidence. resolveEffectiveInstructionModel
+  // fails closed on missing/ambiguous selection before any Run is created.
+  const binding = retainedBinding !== null && predecessor !== null
+    ? await (async () => {
+        const method = resolveBoundInstructionMethod(runtime, predecessor, null, stageKey);
+        const model = await retainedStageModel(runtime, predecessor, stageKey);
+        if (model === null) throw new TypeError("linked stage predecessor has no proved retained model");
+        if (model.origin === "LEGACY_DEFAULT") throw new TypeError("linked STAGE cannot inherit a new legacy default");
+        return {configurationSha256:retainedBinding.configurationSha256,
+          boundMethod:{...method, model:model.model, modelOrigin:model.origin}};
+      })()
+    : (() => {
+        const instructions = readAgentInstructionsState(runtime.stateRoot);
+        const selected = resolveEffectiveInstructionModel(instructions.configuration,stageKey,runtime.config.model);
+        return {configurationSha256:instructions.sha256, boundMethod:{
+          ...resolveInstructionMethod({
+            config:instructions.configuration, ...stageKey, projectId:workItem.projectId,
+            concernIds:workItem.concernIds, sha256Text, configuredDefault:runtime.config.model,
+          }),
+          model:selected.model, modelOrigin:selected.origin,
+        }};
+      })();
+  const run = createStageRun({
+    runtime,
+    storedWorkItem,
+    workItem,
+    targetStage,
+    mode,
+    context,
+    baselineCommit,
+    ...binding,
+    predecessor,
+    linked,
+    expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
+  });
+
+  if (linked && predecessor !== null) {
+    try { await stopActiveProvider(runtime,predecessor.id); }
+    catch (error) {
+      rethrowUnprovedInfrastructureFailure(runtime, error);
+      return failRunForProductiveInvocation(runtime,run.value.id,"PRECONDITION_FAILED",error);
+    }
+  }
   scheduleStageTurn(runtime, run.value, run.started.id, context);
   return run.value;
 };
@@ -927,12 +1627,12 @@ const startStageRunUnlocked = async (
 export const startStageRun = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
-  mode: RunMode,
+  command: RunMode | StartWorkItemRun,
 ): Promise<Run> =>
   withWorkItemOperatorMutation(
     runtime,
     workItemId,
-    () => startStageRunUnlocked(runtime, workItemId, mode),
+    () => startStageRunUnlocked(runtime, workItemId, command),
   );
 
 const submitRunInputUnlocked = async (
@@ -961,18 +1661,15 @@ const submitRunInputUnlocked = async (
   }
 
   const workItem = getWorkItem(runtime, run.workItemId);
-  const contextState = await resolveStageContextState(runtime, workItem, run.stage);
-  if (contextState.staleStage !== null) {
-    await stopActiveProvider(runtime, run.id);
-    throw new TypeError(
-      `current upstream conformance is missing or stale: ${contextState.staleStage}`,
-    );
-  }
+  if (workItem.stage !== run.stage || workItem.status !== "ACTIVE" || runtime.stageTurnTasks.has(run.id))
+    throw new TypeError("stage input owner is not settled");
+  await observeStageAuthorityCurrentness(runtime,workItem.id,run.stage,run.id);
+  const contextState = await resolveStageContextState(runtime,workItem,run.stage);
+  if (contextState.staleStage !== null)
+    throw staleAuthorityFailure(contextState.staleStage,"current upstream authority is stale");
   const context = contextState.context;
-  const contextChanged = context.contextHash !== run.contextHash;
-  if (contextChanged) {
-    await stopActiveProvider(runtime, run.id);
-  }
+  if (!await stageSessionMaterialIsCurrent(runtime,workItem,run,context))
+    throw stageContinuationFailure("stage input requires a linked continuation");
 
   const received = withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
@@ -1002,12 +1699,6 @@ const submitRunInputUnlocked = async (
     if (currentRun.status === "WAITING_FOR_INPUT") {
       updateRun(runtime, currentRun.id, { status: "RUNNING" });
     }
-    if (contextChanged) {
-      updateRun(runtime, currentRun.id, {
-        contextHash: context.contextHash,
-        providerSessionId: null,
-      });
-    }
     return appendRunEvent(runtime, currentRun.id, {
       tag: "HUMAN_INPUT_RECEIVED",
       requestEventId,
@@ -1020,7 +1711,6 @@ const submitRunInputUnlocked = async (
     getRun(runtime, run.id),
     received.id,
     context,
-    text,
   );
   return received;
 };
@@ -1068,12 +1758,153 @@ const lifecycleProposalRole = (
   role === "PLAN" ||
   role === "R3";
 
+// One immutable correlated identity per admitted proposal: exact role, exact
+// layer (null for lifecycle), canonical target and exact current base hash or
+// established absence. The same tuples feed the prompt, the productive/format
+// repair admission boundary and the read-only eligibility observation; no
+// Cartesian product or current-tree substitution is admitted.
+export type AdmittedProposalTuple = AdmittedArtifactProposalTuple;
+
+const exactBaseHash = (
+  repositoryRoot: string,
+  path: RepositoryPath,
+): Sha256 | null => {
+  const bytes = readWorkingTreeFileIfPresent(repositoryRoot, path);
+  return bytes === null ? null : sha256(bytes);
+};
+
+export const admittedProposalTuples = async (
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  authority: ResolvedProjectAuthority,
+  project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
+): Promise<readonly AdmittedProposalTuple[]> => {
+  const tuples: AdmittedProposalTuple[] = [];
+  const lifecyclePath = workItemDocumentPath(
+    project.workItems.root,
+    workItem.id,
+    stage,
+  );
+  tuples.push(Object.freeze({
+    role: artifactRoleForStage(stage),
+    authorityLayer: null,
+    targetPath: lifecyclePath,
+    baseSha256: exactBaseHash(workItem.repositoryRoot, lifecyclePath),
+  }));
+  for (const layer of authorityLayersForStage(stage)) {
+    const authorityLayer = authorityLayerForManifestLayer(layer);
+    if (
+      permanentAuthorityProposalLayerIsAdmitted(stage, {
+        role: "GOVERNANCE",
+        authorityLayer,
+      }) === false
+    ) continue;
+    for (const targetPath of resolvedAuthoritySourcePaths(authority, layer)) {
+      const bytes = readWorkingTreeFileIfPresent(workItem.repositoryRoot, targetPath);
+      // §37.2 admits only an existing current target whose exact bytes are the base.
+      if (bytes === null) continue;
+      tuples.push(Object.freeze({
+        role: "GOVERNANCE" as const,
+        authorityLayer,
+        targetPath,
+        baseSha256: sha256(bytes),
+      }));
+    }
+  }
+  const seen = new Set<string>();
+  return Object.freeze(tuples.filter((tuple) => {
+    const key = canonicalJson(tuple);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }));
+};
+
+export const proposalTupleIsAdmitted = (
+  tuples: readonly AdmittedProposalTuple[],
+  proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
+): boolean => artifactProposalMatchesAdmittedTuple(proposal, tuples);
+
+const proposalCurrentDrift = (error: unknown): boolean =>
+  error instanceof Error && (
+    error.message === "artifact proposal baseSha256 is stale" ||
+    error.message === "new proposal target already exists" ||
+    error.message.startsWith("repository path component does not exist:") ||
+    error.message === "repository target may not traverse a symlink" ||
+    error.message === "repository target must be a regular file" ||
+    error.message === "repository target parent must be a directory"
+  );
+
+const verifyStageProposalApplicability = async (
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  authority: Awaited<ReturnType<typeof resolveCurrentStageAuthority>>[1],
+  project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
+  proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
+  tuples: readonly AdmittedProposalTuple[],
+): Promise<void> => {
+  if (!proposalTupleIsAdmitted(tuples, proposal)) {
+    throw new TypeError(
+      "artifact proposal is not an admitted correlated role/layer/path/base tuple",
+    );
+  }
+  if (lifecycleProposalRole(proposal.role)) {
+    if (proposal.authorityLayer !== null) {
+      throw new TypeError("lifecycle artifact proposal must not carry an authority layer");
+    }
+    if (proposal.role !== artifactRoleForStage(stage)) {
+      throw new TypeError("lifecycle proposal role must equal owning Run stage");
+    }
+    const expectedPath = workItemDocumentPath(
+      project.workItems.root,
+      workItem.id,
+      stage,
+    );
+    if (proposal.targetPath !== expectedPath) {
+      throw new TypeError(
+        `lifecycle artifact proposal must target deterministic path ${expectedPath}`,
+      );
+    }
+  } else {
+    if (
+      proposal.role !== "GOVERNANCE" ||
+      !permanentAuthorityProposalIsAdmitted(stage, proposal, authority)
+    ) {
+      throw new TypeError(
+        "permanent authority proposal target is not admitted by current resolved authority",
+      );
+    }
+    if (proposal.baseSha256 === null) {
+      throw new TypeError(
+        "permanent authority proposal requires the current target baseSha256",
+      );
+    }
+  }
+
+  try {
+    await verifyProposalPatchAdoption(
+      workItem.repositoryRoot,
+      proposal.targetPath,
+      proposal.baseSha256,
+      proposal.unifiedDiff,
+    );
+  } catch (error) {
+    if (proposalCurrentDrift(error)) {
+      throw productiveInvocationFailure("PRECONDITION_FAILED", error);
+    }
+    throw error;
+  }
+};
+
 const requireCurrentProposalDecision = (
   runtime: CoordinatorRuntime,
   proposal: RunEvent,
   run: Run,
 ): ReturnType<typeof deriveProposalDecision> => {
   const currentRun = getRun(runtime, run.id);
+  if (proposal.runId !== currentRun.id || proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposal does not belong to the current STAGE Run");
+  }
   const workItem = getWorkItem(runtime, currentRun.workItemId);
   if (
     workItem.stage !== currentRun.stage ||
@@ -1095,16 +1926,90 @@ const requireCurrentProposalDecision = (
   if (
     proposal.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
     lifecycleProposalRole(proposal.event.role) &&
-    proposal.event.role !== currentRun.stage
+    (proposal.runId !== currentRun.id ||
+      proposal.event.role !== currentRun.stage ||
+      proposal.event.authorityLayer !== null)
   ) {
-    throw new TypeError("lifecycle proposal role must equal owning Run stage");
+    throw new TypeError("lifecycle proposal identity must match the owning Run stage");
   }
   return decision;
+};
+
+export const readArtifactProposalTarget = (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+): Uint8Array => {
+  const proposal = getRunEvent(runtime, proposalEventId);
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  }
+  const run = getRun(runtime, proposal.runId);
+  const workItem = getWorkItem(runtime, run.workItemId);
+  return readProposalBase(workItem.repositoryRoot, proposal.event.targetPath,
+    proposal.event.baseSha256) ?? new Uint8Array();
+};
+
+/**
+ * Read-only authoritative applicability of a retained PENDING proposal. It
+ * reuses the pending-admission path (including independent scratch Git proof)
+ * without acquiring repository write custody, creating durable intent, calling
+ * a provider, mutating state or changing the proposal. Success returns the
+ * unchanged persisted CREATED event.
+ */
+export const observeProposalAdoptionEligibility = async (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+  expectedRunEventSequence: number,
+): Promise<RunEvent> => {
+  const proposal = getRunEvent(runtime, proposalEventId);
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  }
+  const run = getRun(runtime, proposal.runId);
+  if (!isPreSignoffStage(run.stage)) {
+    throw new TypeError("artifact proposals are pre-signoff only");
+  }
+  if ((listRunEvents(runtime, run.id).at(-1)?.sequence ?? 0) !== expectedRunEventSequence) {
+    throw new TypeError("proposal Run sequence is stale");
+  }
+  const decision = requireCurrentProposalDecision(runtime, proposal, run);
+  if (decision.tag !== "PENDING" || decision.proposalEventId !== proposal.id) {
+    throw new TypeError("proposal is not the single current PENDING decision");
+  }
+  const workItem = getWorkItem(runtime, run.workItemId);
+  const project = await loadValidatedProjectManifest(workItem.repositoryRoot);
+  const [, authority] = await resolveCurrentStageAuthority(workItem, run.stage);
+  const tuples = await admittedProposalTuples(
+    workItem, run.stage, authority, project,
+  );
+  if (!proposalTupleIsAdmitted(tuples, proposal.event)) {
+    throw new TypeError("proposal identity is not admitted by current authority");
+  }
+  await verifyStageProposalApplicability(
+    workItem, run.stage, authority, project, proposal.event, tuples,
+  );
+  const currentRun = getRun(runtime, run.id);
+  if (
+    (listRunEvents(runtime, currentRun.id).at(-1)?.sequence ?? 0) !== expectedRunEventSequence ||
+    proposalAdoptionRequest(runtime, proposal) !== null ||
+    proposalDisposition(runtime, proposal) !== null
+  ) {
+    throw new TypeError("proposal decision changed during eligibility proof");
+  }
+  const currentDecision = requireCurrentProposalDecision(runtime, proposal, currentRun);
+  if (
+    currentDecision.tag !== "PENDING" ||
+    currentDecision.proposalEventId !== proposal.id
+  ) {
+    throw new TypeError("proposal decision changed during eligibility proof");
+  }
+  return proposal;
 };
 
 const adoptArtifactProposalUnlocked = async (
   runtime: CoordinatorRuntime,
   proposalEventId: RunEventId,
+  recovering: boolean,
 ): Promise<ArtifactRef> => {
   const proposal = getRunEvent(runtime, proposalEventId);
   if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
@@ -1119,6 +2024,13 @@ const adoptArtifactProposalUnlocked = async (
     throw new TypeError("artifact proposals are pre-signoff only");
   }
   const initialDecision = requireCurrentProposalDecision(runtime, proposal, run);
+  let adoptionRequest = proposalAdoptionRequest(runtime, proposal);
+  const adoptionRequested = adoptionRequest !== null;
+  if (
+    adoptionRequested !== (initialDecision.tag === "ADOPTION_IN_PROGRESS")
+  ) {
+    throw new TypeError("proposal adoption intent does not match current proposal decision");
+  }
   if (
     workItem.stage === "EXECUTION" ||
     workItem.stage === "COMPLETE"
@@ -1149,6 +2061,7 @@ const adoptArtifactProposalUnlocked = async (
       );
     }
     if (
+      !adoptionRequested &&
       sha256(
         readWorkingTreeFile(
           workItem.repositoryRoot,
@@ -1160,6 +2073,9 @@ const adoptArtifactProposalUnlocked = async (
     }
   }
   if (lifecycleProposalRole(proposal.event.role)) {
+    if (proposal.event.authorityLayer !== null) {
+      throw new TypeError("lifecycle artifact proposal must not carry an authority layer");
+    }
     const expectedPath = workItemDocumentPath(
       project.workItems.root,
       workItem.id,
@@ -1172,20 +2088,33 @@ const adoptArtifactProposalUnlocked = async (
     }
   }
 
-  let adoptionRequested = proposalAdoptionRequest(runtime, proposal) !== null;
-  if (
-    adoptionRequested !== (initialDecision.tag === "ADOPTION_IN_PROGRESS")
-  ) {
-    throw new TypeError("proposal adoption intent does not match current proposal decision");
-  }
+  let verification: ProposalPatchVerification | undefined;
   if (!adoptionRequested) {
-    await verifyProposalPatchAdoption(
+    // New adoption repeats the exact correlated identity proved at production.
+    // Durable intent reconciliation does not: its authority is the intent, not
+    // the current base (P6 §11).
+    const [, adoptionAuthority] = await resolveCurrentStageAuthority(
+      workItem,
+      run.stage,
+    );
+    const admittedTuples = await admittedProposalTuples(
+      workItem, run.stage, adoptionAuthority, project,
+    );
+    if (!proposalTupleIsAdmitted(admittedTuples, proposal.event)) {
+      throw new TypeError(
+        "proposal is not an admitted correlated role/layer/path/base tuple before adoption",
+      );
+    }
+    verification = await verifyProposalPatchAdoption(
       workItem.repositoryRoot,
       proposal.event.targetPath,
       proposal.event.baseSha256,
       proposal.event.unifiedDiff,
     );
-    withTransaction(runtime.database, () => {
+    const admitted = verification;
+    const intentId = newRunEventId();
+    requireProposalIntentStagingAbsent(workItem.repositoryRoot, proposal.event.targetPath, intentId);
+    adoptionRequest = withTransaction(runtime.database, () => {
       const currentRun = getRun(runtime, run.id);
       const currentDecision = requireCurrentProposalDecision(
         runtime,
@@ -1204,20 +2133,24 @@ const adoptArtifactProposalUnlocked = async (
       if (proposalAdoptionRequest(runtime, proposal) !== null) {
         throw new TypeError("artifact proposal adoption intent was already recorded");
       }
-      appendRunEvent(runtime, currentRun.id, {
+      return appendRunEvent(runtime, currentRun.id, {
         tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
         proposalEventId: proposal.id,
-      });
+        baseGitMode: admitted.baseGitMode,
+        postimageSha256: admitted.postimageSha256,
+      }, intentId);
     });
-    adoptionRequested = true;
   }
 
+  if (adoptionRequest === null) throw new TypeError("proposal adoption lacks durable intent");
+  const admittedIntent = adoptionRequest;
   const resultingHash = await adoptProposalPatch(
     workItem.repositoryRoot,
     proposal.event.targetPath,
     proposal.event.baseSha256,
     proposal.event.unifiedDiff,
-    adoptionRequested,
+    admittedIntent,
+    verification,
   );
   if (proposal.event.role === "GOVERNANCE") {
     const [, currentAuthority] = await resolveCurrentStageAuthority(
@@ -1233,18 +2166,6 @@ const adoptArtifactProposalUnlocked = async (
     ) {
       throw new TypeError(
         "permanent authority proposal target stopped being admitted before disposition",
-      );
-    }
-    if (
-      sha256(
-        readWorkingTreeFile(
-          workItem.repositoryRoot,
-          proposal.event.targetPath,
-        ),
-      ) !== resultingHash
-    ) {
-      throw new TypeError(
-        "permanent authority proposal target changed before disposition",
       );
     }
   }
@@ -1275,6 +2196,7 @@ const adoptArtifactProposalUnlocked = async (
     ) {
       throw new TypeError("proposal adoption is no longer the current decision");
     }
+    requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
     const currentWorkItem = getWorkItem(runtime, workItem.id);
     const transition = transitionWorkItem(currentWorkItem, {
       tag: "LIFECYCLE_ARTIFACT_CHANGED",
@@ -1288,37 +2210,91 @@ const adoptArtifactProposalUnlocked = async (
       adoptedArtifactRefId: artifact.id,
     });
     updateWorkItemLifecycle(runtime.database, workItem.id, transition);
+    if (recovering) settleInterruptedStageRun(runtime, run.id);
   });
   return artifact;
+};
+
+const settleArtifactProposal = (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+  recovering: boolean,
+): Promise<ArtifactRef> => {
+  const proposal = getRunEvent(runtime, proposalEventId);
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  const run = getRun(runtime, proposal.runId);
+  const workItem = getWorkItem(runtime, run.workItemId);
+  const target = proposal.event.targetPath;
+  return withWorkItemOperatorMutation(
+    runtime,
+    run.workItemId,
+    () => withRepositoryMutation(runtime, workItem.repositoryRoot, [target],
+      () => adoptArtifactProposalUnlocked(runtime, proposalEventId, recovering), proposal.id),
+  );
 };
 
 export const adoptArtifactProposal = (
   runtime: CoordinatorRuntime,
   proposalEventId: RunEventId,
-): Promise<ArtifactRef> => {
-  const proposal = getRunEvent(runtime, proposalEventId);
-  const run = getRun(runtime, proposal.runId);
-  return withWorkItemOperatorMutation(
-    runtime,
-    run.workItemId,
-    () => adoptArtifactProposalUnlocked(runtime, proposalEventId),
-  );
-};
+): Promise<ArtifactRef> => settleArtifactProposal(runtime, proposalEventId, false);
 
 export const reconcilePendingArtifactProposals = async (
   runtime: CoordinatorRuntime,
+  repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
 ): Promise<void> => {
   for (const workItem of loadWorkItems(runtime.database)) {
+    if (!repositoryRoots.includes(workItem.repositoryRoot) || runtime.repositorySourceEffects.has(workItem.repositoryRoot) ||
+        runtime.repositorySourceAttention.has(workItem.repositoryRoot)) continue;
     if (workItem.stage === "EXECUTION" || workItem.stage === "COMPLETE") continue;
     for (const run of listRuns(runtime, workItem.id)) {
       for (const event of listRunEvents(runtime, run.id)) {
         if (event.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED") continue;
         const proposal = getRunEvent(runtime, event.event.proposalEventId);
         if (proposalDisposition(runtime, proposal) !== null) continue;
-        await adoptArtifactProposal(runtime, proposal.id);
+        try {
+          await settleArtifactProposal(runtime, proposal.id, true);
+        } catch (error) {
+          // Shared transaction or physical-settlement uncertainty is not a
+          // task-local proposal conflict and must stop productive admission.
+          rethrowUnprovedInfrastructureFailure(runtime, error);
+          if (runtime.infrastructureFault !== null) throw runtime.infrastructureFault;
+          // An unresolved local intent is retained as an actionable conflict.
+          // Cold recovery must not retire its owning Run or fabricate a result.
+        }
       }
     }
   }
+};
+
+export const hasUnresolvedArtifactProposal = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+): boolean => listRunEvents(runtime, runId).some((event) =>
+  event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+  (() => {
+    const proposal = getRunEvent(runtime, event.event.proposalEventId);
+    return proposalDisposition(runtime, proposal) === null;
+  })()
+);
+
+// Called within the owning transaction, either cold-start retirement or
+// exact recovered-intent settlement. Never retire an invocation-owned turn.
+export const settleInterruptedStageRun = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+): void => {
+  const run = getRun(runtime, runId);
+  if (run.role !== "STAGE" || run.status !== "RUNNING" ||
+      hasUnresolvedArtifactProposal(runtime, run.id) ||
+      runtime.stageTurnTasks.has(run.id) || runtime.activeProviders.has(run.id) ||
+      runtime.activeProviderDrains.has(run.id)) return;
+  updateRun(runtime, run.id, {
+    status: "FAILED",
+    terminalClassification: "COORDINATOR_INTERRUPTED",
+    endedAt: nowIsoDateTime(),
+    providerSessionId: null,
+  });
 };
 
 const rejectArtifactProposalUnlocked = (
@@ -1374,6 +2350,14 @@ export const rejectArtifactProposal = (
   return withWorkItemOperatorMutationSync(
     runtime,
     run.workItemId,
-    () => rejectArtifactProposalUnlocked(runtime, proposalEventId),
+    () => {
+      if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
+        throw new TypeError("proposalEventId does not identify an artifact proposal");
+      // Reject is a decision only: publication identity, Git proof and target
+      // availability are deliberately not prerequisites (P6 §11). The shared
+      // state-mutation guard and the transaction recheck below still refuse a
+      // competing intent, competing state or unsound infrastructure.
+      return rejectArtifactProposalUnlocked(runtime, proposalEventId);
+    },
   );
 };

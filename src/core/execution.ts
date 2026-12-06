@@ -1,11 +1,19 @@
 import {
   SignedTaskBlockSchema,
+  qaAssessmentsAreAdmitted,
+  runEventPayloadJsonSchemaTextForTags,
+  runEventPayloadSchemaForTags,
+  type RunEventPayloadJsonSchemaOptions,
+  type CandidateReviewEventId,
   type ApprovalId,
   type ExecutionTask,
   type ExecutionTaskId,
   type ExecutionTaskState,
   type Run,
+  type RunEvent,
+  type RunEventId,
   type RunEventPayload,
+  type RunEventPayloadTag,
   type RunRole,
   type SignedTaskBlock,
   type ValidationClassification,
@@ -17,6 +25,18 @@ export const successfulTaskStates = new Set<ExecutionTaskState>([
   "CANDIDATE_DONE",
   "ALREADY_SATISFIED",
 ]);
+
+// A signed post-signoff Approval may execute several independent tasks, but
+// admission is bounded. Persisted RUNNING tasks and transient unsettled drives
+// share one capacity pool; a task is counted once even when it is in both.
+export const maxConcurrentExecutionTasks = 4;
+
+export const executionCapacityAvailable = (
+  runningTaskIds: readonly ExecutionTaskId[],
+  unsettledDriveTaskIds: readonly ExecutionTaskId[],
+): boolean =>
+  new Set<ExecutionTaskId>([...runningTaskIds, ...unsettledDriveTaskIds]).size <
+  maxConcurrentExecutionTasks;
 
 export const isPostSignoffRole = (
   role: RunRole,
@@ -95,74 +115,93 @@ export const aggregateTaskCompletion = (
   };
 };
 
-export const stageProviderTags = new Set([
-  "AGENT_MESSAGE_FINAL",
-  "HUMAN_INPUT_REQUESTED",
-  "ARTIFACT_PROPOSAL_CREATED",
-  "STAGE_COMPLETED",
-  "STAGE_BLOCKED",
-  "OBSERVATION_RECORDED",
-]);
+const roleProviderTags: Readonly<Record<RunRole, readonly RunEventPayloadTag[]>> = {
+  STAGE: [
+    "AGENT_MESSAGE_FINAL",
+    "HUMAN_INPUT_REQUESTED",
+    "ARTIFACT_PROPOSAL_CREATED",
+    "STAGE_COMPLETED",
+    "STAGE_BLOCKED",
+    "OBSERVATION_RECORDED",
+  ],
+  BUILDER: [
+    "AGENT_MESSAGE_FINAL",
+    "TASK_ALREADY_SATISFIED",
+    "GATE_CHECKPOINT_REQUESTED",
+    "STAGE_BLOCKED",
+    "OBSERVATION_RECORDED",
+  ],
+  REVIEWER: [
+    "REVIEW_PASSED",
+    "REVIEW_FAILED",
+    "OBSERVATION_RECORDED",
+  ],
+  REMEDIATOR: [
+    "AGENT_MESSAGE_FINAL",
+    "STAGE_BLOCKED",
+    "OBSERVATION_RECORDED",
+  ],
+};
 
-const mutatingProviderTags = [
-  "AGENT_MESSAGE_FINAL",
-  "STAGE_BLOCKED",
-  "OBSERVATION_RECORDED",
-] as const;
+/** The single role-to-provider-tag policy used by admission and prompt projection. */
+export const providerTagsForRole = (
+  role: RunRole,
+): readonly RunEventPayloadTag[] => roleProviderTags[role];
 
-export const builderProviderTags = new Set([
-  ...mutatingProviderTags,
-  "TASK_ALREADY_SATISFIED",
-  "GATE_CHECKPOINT_REQUESTED",
-]);
+export const stageProviderTags = new Set(roleProviderTags.STAGE);
 
-export const remediatorProviderTags = new Set<string>(mutatingProviderTags);
+export const builderProviderTags = new Set(roleProviderTags.BUILDER);
 
-export const reviewerProviderTags = new Set([
-  "REVIEW_PASSED",
-  "REVIEW_FAILED",
-  "OBSERVATION_RECORDED",
-]);
+export const remediatorProviderTags = new Set(roleProviderTags.REMEDIATOR);
+
+export const reviewerProviderTags = new Set(roleProviderTags.REVIEWER);
+
+const providerEventSchemaOptionsForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+): RunEventPayloadJsonSchemaOptions => ({
+  stageBlockedOwningStage: role === "STAGE" ? undefined : "EXECUTION" as const,
+  requireReviewerMinimumChange: role === "REVIEWER",
+  admittedProposalTuples: role === "STAGE" ? context.admittedProposalTuples : undefined,
+  qaFindingIds: role === "REVIEWER" ? context.qaFindingIds : undefined,
+});
+
+/**
+ * The exact canonical JSON Schema item projection sent to a provider for a
+ * role. Contextual proposal tuples and submitted QA finding IDs are supplied by
+ * the stage/execution owners from canonical facts; the same options drive the
+ * FORMAT_REPAIR projection and the runtime admission below.
+ */
+export const providerEventJsonSchemaTextForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+): string => runEventPayloadJsonSchemaTextForTags(
+  providerTagsForRole(role),
+  providerEventSchemaOptionsForRole(role, context),
+);
+
+/** Runtime role projection used to reject valid-shaped but forbidden provider branches. */
+export const providerEventSchemaForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+) => runEventPayloadSchemaForTags(
+  providerTagsForRole(role),
+  providerEventSchemaOptionsForRole(role, context),
+);
 
 export const providerEventIsAdmitted = (
   role: RunRole,
   payload: RunEventPayload,
 ): boolean => {
-  const allowed =
-    role === "STAGE"
-      ? stageProviderTags.has(payload.tag)
-      : role === "REVIEWER"
-        ? reviewerProviderTags.has(payload.tag)
-        : role === "BUILDER"
-          ? builderProviderTags.has(payload.tag)
-          : remediatorProviderTags.has(payload.tag);
-
-  if (!allowed) return false;
-
-  if (
-    role === "REVIEWER" &&
-    payload.tag === "REVIEW_PASSED" &&
-    payload.minimumChange === undefined
-  ) {
-    return false;
-  }
-
-  if (
-    (role === "BUILDER" || role === "REMEDIATOR") &&
-    payload.tag === "STAGE_BLOCKED"
-  ) {
-    return payload.owningStage === "EXECUTION";
-  }
-
-  if (
-    payload.tag === "TASK_ALREADY_SATISFIED" ||
-    payload.tag === "GATE_CHECKPOINT_REQUESTED"
-  ) {
-    return role === "BUILDER";
-  }
-
-  return true;
+  return providerEventSchemaForRole(role).safeParse(payload).success;
 };
+
+// QA assessment admission is deliberately separate from ordinary provider tags.
+// Exact submitted IDs, once each, and the ordinary V4 verdict must agree.
+export const qaReviewAssessmentsAreAdmitted = (
+  payload: RunEventPayload,
+  submitted: readonly CandidateReviewEventId[] | null,
+): boolean => qaAssessmentsAreAdmitted(payload, submitted);
 
 type BuilderCheckpointRequest = Extract<
   RunEventPayload,
@@ -177,25 +216,26 @@ export const builderCheckpointRequestForTurn = (
     (payload): payload is BuilderCheckpointRequest =>
       payload.tag === "GATE_CHECKPOINT_REQUESTED",
   );
-  if (requests.length === 0) return null;
+  const blocks = payloads.filter((payload) => payload.tag === "STAGE_BLOCKED");
+  const noOps = payloads.filter((payload) => payload.tag === "TASK_ALREADY_SATISFIED");
+
+  // P6 §§10/25/38.3: mutually exclusive controlling terminal actions. This
+  // runs even when no checkpoint was requested, so duplicate or contradictory
+  // valid-shaped blocks/no-ops cannot reach event settlement or gate effects.
+  if (blocks.length > 1) throw new TypeError("turn may emit at most one STAGE_BLOCKED");
+  if (noOps.length > 1) throw new TypeError("turn may emit at most one TASK_ALREADY_SATISFIED");
+  if (requests.length > 1) throw new TypeError("turn may emit at most one execution checkpoint");
+  if (Number(blocks.length > 0) + Number(noOps.length > 0) + Number(requests.length > 0) > 1) {
+    throw new TypeError("turn emitted contradictory controlling terminal actions that cannot coexist");
+  }
   if (role !== "BUILDER") {
-    throw new TypeError("only BUILDER may request an execution checkpoint");
+    if (requests.length > 0) throw new TypeError("only BUILDER may request an execution checkpoint");
+    if (noOps.length > 0) throw new TypeError("only BUILDER may declare TASK_ALREADY_SATISFIED");
+    return null;
   }
-  if (requests.length !== 1) {
-    throw new TypeError("BUILDER turn may request at most one execution checkpoint");
-  }
+  if (requests.length === 0) return null;
   if (payloads.at(-1)?.tag !== "GATE_CHECKPOINT_REQUESTED") {
     throw new TypeError("BUILDER checkpoint request must be the terminal turn action");
-  }
-  if (
-    payloads.slice(0, -1).some((payload) =>
-      payload.tag === "STAGE_BLOCKED" ||
-      payload.tag === "TASK_ALREADY_SATISFIED"
-    )
-  ) {
-    throw new TypeError(
-      "BUILDER checkpoint request cannot coexist with another terminal execution action",
-    );
   }
   return requests[0]!;
 };
@@ -241,20 +281,185 @@ export const decideOperationalRecovery = (
   return losses === 1 ? "REPLACE" : "BLOCK";
 };
 
+// The daemon owns context resolution, evidence publication and the guarded
+// transaction.  This pure selector owns only the next-role entitlement over
+// the already-read canonical facts.  It returns the existing action-key shape
+// so callers cannot persist a second continuation/status representation.
+export const entitledExecutionContinuation = (input: Readonly<{
+  task: Pick<ExecutionTask, "id" | "state">;
+  latestRun: Run;
+  runHistory: readonly Run[];
+  runEvents: readonly RunEvent[];
+  priorRepairClassifications?: readonly string[];
+}>): OperationalActionKey | null => {
+  const { task, latestRun } = input;
+  if (
+    task.state !== "RUNNING" ||
+    latestRun.executionTaskId !== task.id ||
+    !isPostSignoffRole(latestRun.role) ||
+    (latestRun.status !== "FAILED" && latestRun.status !== "COMPLETED")
+  ) return null;
+
+  const taskRuns = input.runHistory.filter(
+    (run) => run.executionTaskId === task.id && isPostSignoffRole(run.role),
+  );
+  const latestAttempt = Math.max(...taskRuns.map((run) => run.attempt), 0);
+  const latestTaskRuns = taskRuns.filter((run) => run.attempt === latestAttempt);
+  if (latestTaskRuns.length !== 1 || latestTaskRuns[0]?.id !== latestRun.id) return null;
+
+  const events = input.runEvents.filter((event) => event.runId === latestRun.id);
+  const eventIds = new Set<RunEventId>();
+  let priorSequence = 0;
+  for (const event of events) {
+    if (eventIds.has(event.id) || event.sequence <= priorSequence) {
+      throw new TypeError("execution continuation events must be unique and ordered");
+    }
+    eventIds.add(event.id);
+    priorSequence = event.sequence;
+  }
+
+  if (
+    latestRun.terminalClassification === "PROVIDER_FAILURE" ||
+    latestRun.terminalClassification === "COORDINATOR_INTERRUPTED"
+  ) {
+    if (latestRun.status !== "FAILED") return null;
+    const decision = decideOperationalRecovery(input.runHistory, {
+      executionTaskId: task.id,
+      role: latestRun.role,
+      triggerEventId: latestRun.triggerEventId,
+    });
+    return decision === "REPLACE"
+      ? {
+          executionTaskId: task.id,
+          role: latestRun.role,
+          triggerEventId: latestRun.triggerEventId,
+        }
+      : null;
+  }
+
+  const candidate = events.findLast(
+    (event) => event.event.tag === "CANDIDATE_STATE_RECORDED",
+  );
+  if (candidate !== undefined) {
+    if (latestRun.status !== "COMPLETED" || latestRun.terminalClassification !== null ||
+        (latestRun.role !== "BUILDER" && latestRun.role !== "REMEDIATOR") ||
+        events.filter(event => event.event.tag === "CANDIDATE_STATE_RECORDED").length !== 1) return null;
+    return {
+      executionTaskId: task.id,
+      role: "REVIEWER",
+      triggerEventId: candidate.id,
+    };
+  }
+
+  const failure = events.findLast(
+    (event) => event.event.tag === "VALIDATION_FAILED",
+  );
+  if (
+    latestRun.status === "FAILED" &&
+    failure?.event.tag === "VALIDATION_FAILED" &&
+    latestRun.terminalClassification === failure.event.classification &&
+    (failure.event.classification === "TEST_FAILURE" ||
+      failure.event.classification === "REVIEW_FAILURE" ||
+      failure.event.classification === "CHANGE_BLOAT") &&
+    semanticRepairIsAllowed(
+      failure.event.classification,
+      input.priorRepairClassifications ?? [],
+    )
+  ) {
+    return {
+      executionTaskId: task.id,
+      role: "REMEDIATOR",
+      triggerEventId: failure.id,
+    };
+  }
+
+  return null;
+};
+
+export const executionRecoveryBudgetIsExhausted = (
+  latestRun: Run,
+  history: readonly Run[],
+  events: readonly RunEvent[],
+  priorRepairClassifications: readonly string[],
+): boolean => {
+  if (latestRun.executionTaskId === null || !isPostSignoffRole(latestRun.role) ||
+      (latestRun.status !== "FAILED" && latestRun.status !== "BLOCKED")) return false;
+  const taskRuns = history.filter(
+    (run) => run.executionTaskId === latestRun.executionTaskId && isPostSignoffRole(run.role),
+  );
+  const latestAttempt = Math.max(...taskRuns.map((run) => run.attempt), 0);
+  const latestTaskRuns = taskRuns.filter((run) => run.attempt === latestAttempt);
+  if (latestTaskRuns.length !== 1 || latestTaskRuns[0]?.id !== latestRun.id) return false;
+  if (latestRun.terminalClassification === "PROVIDER_FAILURE" ||
+      latestRun.terminalClassification === "COORDINATOR_INTERRUPTED")
+    return decideOperationalRecovery(history,{
+      executionTaskId:latestRun.executionTaskId,role:latestRun.role,triggerEventId:latestRun.triggerEventId,
+    }) === "BLOCK";
+  const failure = events.filter(event=>event.runId===latestRun.id).findLast(event=>event.event.tag==="VALIDATION_FAILED");
+  if (failure?.event.tag !== "VALIDATION_FAILED") return false;
+  const classification = failure.event.classification;
+  return (classification === "TEST_FAILURE" || classification === "REVIEW_FAILURE" || classification === "CHANGE_BLOAT") &&
+    latestRun.terminalClassification === classification && !semanticRepairIsAllowed(classification,priorRepairClassifications);
+};
+
 export const executionResumeIsAllowed = (input: Readonly<{
   workItemStatus: WorkItem["status"];
   taskState: ExecutionTaskState;
   approvalCurrent: boolean;
   blockerResolved: boolean;
 }>): boolean =>
-  input.workItemStatus === "BLOCKED" &&
+  (input.workItemStatus === "BLOCKED" || input.workItemStatus === "ACTIVE") &&
   input.taskState === "BLOCKED" &&
   input.approvalCurrent &&
   input.blockerResolved;
 
+// Pure aggregate owner policy. An execution owner is BLOCKED only when a task
+// is actually blocked and no independent work can still progress. A RUNNING
+// sibling (including a between-role continuation) and an eligible TODO whose
+// dependencies are satisfied both keep the owner ACTIVE. Waiting for capacity
+// is not a blocker, and a TODO behind a blocked prerequisite is not eligible.
+// Every caller derives these facts from one current Approval's tasks.
+export const executionAggregateIsBlocked = (
+  tasks: readonly ExecutionTask[],
+): boolean => {
+  if (!tasks.some((task) => task.state === "BLOCKED")) return false;
+  if (tasks.some((task) => task.state === "RUNNING")) return false;
+  const satisfied = new Set(
+    tasks.filter((task) => dependencyIsSatisfied(task.state)).map((task) => task.id),
+  );
+  return !tasks.some((task) =>
+    task.state === "TODO" && task.dependsOn.every((id) => satisfied.has(id)));
+};
+
+// Resolve the blocker class of the selected task from its own controlling Run
+// history, never from a literal or a sibling. Exhausted semantic/operational
+// budgets require a new signed Approval, not a Resume of the old one; an
+// operator cancellation or an environmental/precondition block may be resumed
+// only while the signed material is still fresh. Unknown or absent controlling
+// facts fail closed.
+export const executionBlockerResolved = (input: Readonly<{
+  taskId: ExecutionTaskId;
+  history: readonly Run[];
+  materialFresh: boolean;
+}>): boolean => {
+  if (!input.materialFresh) return false;
+  const runs = input.history
+    .filter((run) => run.executionTaskId === input.taskId)
+    .sort((left, right) => right.attempt - left.attempt);
+  const last = runs[0];
+  if (last !== undefined && runs[1] !== undefined && runs[1].attempt === last.attempt) {
+    return false;
+  }
+  if (last === undefined) return false;
+  if (last.status === "CANCELLED") return true;
+  if (last.status !== "FAILED" && last.status !== "BLOCKED") return false;
+  return last.terminalClassification === "PRECONDITION_FAILED" ||
+    last.terminalClassification === "ENVIRONMENT_BLOCKED";
+};
+
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
-export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) => {
+export const parseSignedPlan = (planBytes: Uint8Array) => {
   const planText = utf8Decoder.decode(planBytes);
   const matches = [
     ...planText.matchAll(/^[ \t]*```order-tasks[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gm),
@@ -269,8 +474,15 @@ export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) => {
   } catch (error) {
     throw new TypeError("order-tasks block must contain valid JSON", { cause: error });
   }
-  return SignedTaskBlockSchema.parse(parsed);
+  const match = matches[0]!;
+  return {
+    taskBlock: SignedTaskBlockSchema.parse(parsed),
+    prose: planText.slice(0, match.index) + "\n" + planText.slice(match.index + match[0].length),
+  };
 };
+
+export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) =>
+  parseSignedPlan(planBytes).taskBlock;
 
 export const admitSignedTaskBlockForSchema = (
   schemaId: WorkItem["schemaId"],

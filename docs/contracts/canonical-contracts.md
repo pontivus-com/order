@@ -2,7 +2,7 @@
 
 **Status:** Binding P6 contract standard
 **Canonical concern ID:** `GW-DOC-CANONICAL-CONTRACTS`  
-**Versioned concern ID:** `GW-DOC-CANONICAL-CONTRACTS-V2`  
+**Versioned concern ID:** `GW-DOC-CANONICAL-CONTRACTS-V3`  
 
 ## 1. Purpose
 
@@ -27,7 +27,7 @@ The productive runtime does not retain Gateweft aliases or fallback readers. Gat
 
 Stable `GW-*` authority identifiers, semantic schema meaning, WorkItem/lifecycle state, task semantics, authority-map meaning and database semantic schema are unchanged by the namespace transition.
 
-This document does not redefine lifecycle meaning, validation semantics or authority precedence. Those remain owned by [GW-DOC-WORK-LIFECYCLE-V1](../requirements/work-lifecycle.md), [GW-DOC-VALIDATION-STANDARD-V1](../requirements/validation-standard.md), [GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1](../governance/systems-governance.md) and [GW-DOC-LIFECYCLE-CONTEXT](../requirements/lifecycle-context.md).
+This document does not redefine lifecycle meaning, validation semantics or authority precedence. Those remain owned by [GW-DOC-WORK-LIFECYCLE](../requirements/work-lifecycle.md), [GW-DOC-VALIDATION-STANDARD-V1](../requirements/validation-standard.md), [GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1](../governance/systems-governance.md) and [GW-DOC-LIFECYCLE-CONTEXT](../requirements/lifecycle-context.md).
 
 There are no DTO/domain/persistence copies. One canonical schema owns each semantic type.
 
@@ -58,6 +58,7 @@ Order-generated ids use a fixed prefix plus UUIDv4:
 - Execution task: `task_<uuid>`;
 - Run: `run_<uuid>`;
 - Run event: `event_<uuid>`;
+- Candidate review event: `review_<uuid>` (distinct canonical CandidateReviewEventId; §38);
 
 Other scalar contracts:
 
@@ -119,6 +120,7 @@ type WorkStage =
   | "R3"
   | "AWAITING_SIGNOFF"
   | "EXECUTION"
+  | "AWAITING_ACCEPTANCE"
   | "COMPLETE";
 
 type WorkStatus = "ACTIVE" | "BLOCKED" | "COMPLETE";
@@ -152,7 +154,7 @@ type WorkItem = Readonly<{
 
 Invariants:
 
-- `EXECUTION` and `COMPLETE` are WorkItem aggregate storage phases, not additional decision-making lifecycle stages; post-signoff task execution remains owned by `ExecutionTask` and [GW-DOC-VALIDATION-STANDARD-V1](../requirements/validation-standard.md);
+- `EXECUTION`, `AWAITING_ACCEPTANCE` and `COMPLETE` are WorkItem aggregate phases; Acceptance is the distinct human decision boundary; post-signoff task execution remains owned by `ExecutionTask` and [GW-DOC-VALIDATION-STANDARD-V1](../requirements/validation-standard.md);
 - `status === "COMPLETE"` iff `stage === "COMPLETE"`;
 - `outcome !== null` only when complete;
 - `AWAITING_SIGNOFF` has no current Approval;
@@ -169,6 +171,7 @@ Invariants:
 
 ## 5. ArtifactRef
 
+Current source-purpose binding concern: `GW-SPEC-ORDER-SOURCE-BINDING` (§5 and §14).
 ```ts
 type AuthorityLayer =
   | "P0" | "P1" | "P2" | "P3" | "P4"
@@ -192,6 +195,7 @@ type ArtifactRef = Readonly<{
   authorityLayer: AuthorityLayer | null;
   sha256: Sha256;
   gitCommit: GitCommit | null;
+  orderSource?: Readonly<{ ref: AuthorityRef; ownerVersion: AuthorityRef; ranges: readonly (readonly [number, number])[] }>;
 }>;
 ```
 
@@ -201,10 +205,11 @@ ArtifactRef rows are immutable. A changed file produces a new ArtifactRef. Order
 
 For an adopted or inspected uncommitted pre-signoff file, `gitCommit` is null. Such an ArtifactRef may participate in pre-signoff context/conformance but cannot be used by Approval.
 
-Before sign-off, every material artifact is re-resolved from the selected Git baseline into an ArtifactRef with non-null `gitCommit` and matching bytes.
+Absence of `orderSource` preserves the exact seven-field project ArtifactRef representation; null or explicit undefined is not an alternate encoding. Presence requires GOVERNANCE, a non-null admitted P1/P3/P4/P6 layer and non-null exact Order source commit. `repositoryPath` identifies the exact Order source file, `sha256` hashes its complete bytes, and ranges are sorted, nonempty, coalesced half-open UTF-8 byte ranges on code-point boundaries. `ref` is the exact selected logical reference and `ownerVersion` its versioned canonical document owner. Each selected ref has one material identity; duplicate semantic identities with contradictory material are invalid. Source admission proves the catalog, owner mapping, exact bytes and ranges. Order material retains its admitted independent source commit and exact bytes.
 
 ## 6. Approval
 
+Current signed execution concern: `GW-SPEC-ORDER-SIGNED-EXECUTION` (§6–7, §13–14, §36.4 and §37.4–37.8).
 ```ts
 type Approval = Readonly<{
   id: ApprovalId;
@@ -234,13 +239,19 @@ type SignoffPackage = Readonly<{
 
 `SignoffPackage` is derived from the same current R3 closure and canonical package hash used by the sign-off command. It exists only to let the operator inspect the exact baseline/hash/task records that will be submitted back as `expectedPackageHash`.
 
+For post-sign-off document inspection, the exact Approval is the sole owner of signed membership. The signed member set comprises the PLAN and R3 roots plus their complete signed transitive material closure, with no duplicate IDs; criterion membership is restricted to the exact signed task/reference member. At every pre-sign-off position, including AWAITING_SIGNOFF after an upstream return, there is no current Approval. In EXECUTION and AWAITING_ACCEPTANCE the canonical latest Approval is the current execution/review owner; absence of that required Approval is an inconsistent canonical state, not an unsigned fallback. In COMPLETE Approval selection is strictly final provenance, never execution authorization: new candidate completion requires exact valid ACCEPT; historical completion retains original provenance. An admitted terminal R1 completion (the actual completed STAGE Run with matching STAGE_COMPLETED and CONFORMANCE_PASSED evidence) has no current Approval, independently of any retained Approval/task history. For an execution-origin COMPLETE, the exact latest Approval's complete task set must match its signed PLAN and the existing §7 aggregate completion must be successful with the exact stored WorkOutcome. This includes all-task ALREADY_SATISFIED as well as CANDIDATE_DONE. ALREADY_SATISFIED alone cannot distinguish R1 terminal completion from execution-origin completion. Missing, incomplete or contradictory canonical completion evidence fails through the existing typed observation/error boundary; do not infer provenance from task count, historical reach or outcome alone. Historical membership retains every persisted Approval independently of currentness or task count. Explicit historical selection uses an exact ApprovalId belonging to the same WorkItem. Historical task presence, currentness, stage and role never substitute for membership. The originating WorkItem source remains separately bound by `sourceSha256`.
+
+Approval query realization: A read-only current Approval query returns the existing `Approval | null`; a read-only Approval history query returns the existing `Approval[]` in canonical approvedAt/id order; a read-only exact Approval artifact query returns the existing `ArtifactRef[]` consisting of its PLAN and R3 roots plus their complete signed transitive material closure, with no duplicate IDs. Its criterion-filtered observation under §§18/38.1 returns the same canonical ArtifactRef array restricted to the exact signed task/reference member. These are existing canonical carriers, not a new aggregate, DTO or persisted membership index.
+
 The signed package reuses the existing conformance dependency graph instead of copying authority into Approval fields. The originating WorkItem source is bound separately by exact source SHA-256 because it is not a repository ArtifactRef. New v2 approvals require non-null `sourceSha256`; preserved v1 approvals remain null-bound historical provenance and cannot authorize v2 execution.
+
+Before sign-off rematerialize only project material against the target Git baseline; independent Order material retains its admitted source commit and exact bytes.
 
 At sign-off Order requires:
 
 - `planArtifactRefId` is the one signed `PLAN` ArtifactRef for the WorkItem at `baselineCommit`;
 - `r3ArtifactRefId` is the `R3` ArtifactRef whose conformance dependency closure includes that PLAN and every material authority, project-manifest and verification-material ArtifactRef used to establish readiness;
-- every ArtifactRef in that transitive closure has non-null `gitCommit === baselineCommit` and bytes matching that commit;
+- every project ArtifactRef in that transitive closure has non-null `gitCommit === baselineCommit` and matching bytes; every Order ArtifactRef instead has its verified independent Order source commit and retained exact bytes;
 - the current validated WorkItem source SHA-256 equals `SignoffPackage.sourceSha256`;
 - the PLAN contains exactly one valid canonical `order-tasks` block.
 
@@ -264,17 +275,12 @@ At sign-off Order requires:
     sha256: r3.sha256,
   },
   materialArtifacts: transitiveDependenciesExcludingPlanAndR3
-    .map(({ repositoryPath, role, authorityLayer, sha256 }) => ({
-      repositoryPath,
-      role,
-      authorityLayer,
-      sha256,
-    }))
-    .sort(byRepositoryPathThenRoleThenAuthorityLayer),
+    .sort(bySourceSemanticIdentity)
+    .map(signedArtifactIdentity),
 }
 ```
 
-The PLAN and R3 roots are represented only by the dedicated `plan`/`r3` entries above; `materialArtifacts` contains their transitive material dependencies and excludes those two roots. Generated ArtifactRef ids, WorkItem foreign keys and dependency-edge row identities are deliberately excluded from package identity: they are persistence identities, not project authority. Sign-off requires the complete root-plus-dependency set to contain no duplicate semantic source identity `(repositoryPath, role, authorityLayer)`.
+The PLAN and R3 roots are represented only by the dedicated `plan`/`r3` entries above; `materialArtifacts` contains their transitive material dependencies and excludes those two roots. Generated ArtifactRef ids, WorkItem foreign keys and dependency-edge row identities are deliberately excluded from package identity: they are persistence identities, not project authority. Sign-off requires no duplicate semantic source identity. Project identity is the existing `(repositoryPath, role, authorityLayer)` with exactly its existing four-field projection `{repositoryPath,role,authorityLayer,sha256}`; Order identity is `("ORDER", ref, role, authorityLayer)` and its signed projection adds `orderSource` and `gitCommit` to those four fields. Sort project material in the unchanged lexical path/role/layer order, then Order material by ref/role/layer. PLAN/R3, manifest and verification material are project-only. All-project historical packages retain byte-identical canonical JSON. Dependency membership must distinguish source and complete material identity.
 
 No separate task-block hash, project-manifest pointer, validation copy, minimum-change copy or material-artifact list is persisted on Approval.
 
@@ -294,7 +300,7 @@ The function never constructs a newly sorted object and then relies on ordinary 
 
 Approval freshness is computed, not stored; no mutable `isStale` field exists.
 
-At V0/V1 Order re-resolves the current material source set using the current project manifest, authority/precedence rules, concern applicability and the signed task's verification bindings. It then compares that current set with the signed PLAN/R3 dependency closure by semantic source identity `(repositoryPath, role, authorityLayer)` and content SHA-256.
+At V0/V1 Order re-resolves the current source-aware material set using exact selection purpose, project manifest, authority/precedence, concern applicability, the admitted Order catalog and signed verification bindings. It compares the current set to the signed PLAN/R3 closure by the semantic identity above and complete current material projection. Current Order projection omits only `gitCommit`; changes to ref, ownerVersion, path, hash or ranges are material. Full-file hash intentionally detects changes outside selected ranges. Origin changes are material even if bytes match. Do not recompute old Approval or context hashes.
 
 Freshness fails with `APPROVAL_STALE` when any signed material source changes bytes, disappears, changes semantic role/layer, when current resolution adds/removes a material authority, project-manifest or verification-material source, or when the current validated WorkItem source cannot be proven equal to the non-null source hash bound into the v2 approval. PLAN and R3 root paths/bytes are included in this comparison. A null-bound historical v1 approval is always non-executable under v2.
 
@@ -333,12 +339,12 @@ Task content other than `state` is immutable after materialization.
 
 `scope` plus `exclusions` is the signed task's hard repository-reach boundary. `changeSurface` contains the exact literal `RepositoryPath` values forecast by PLAN as the expected physical implementation surface; it is immutable signed review material, but it is **not** an exhaustive physical-path whitelist.
 
-Every `changeSurface` value must be admitted by at least one `scope` pattern, admitted by no `exclusions` pattern, be unique, be disjoint from the material authority/project-manifest/verification sources in the Approval closure, and have a final path segment other than `AGENTS.md`. The instruction-path prohibition is existence-independent: a signed task cannot authorize creation of a new `AGENTS.md` merely because the path did not exist when the Approval was materialized. A worker never mutates the authority that authorizes its own execution.
+Every `changeSurface` value must be admitted by at least one `scope` pattern, admitted by no `exclusions` pattern, be unique, be disjoint from the project-origin material authority/project-manifest/verification sources in the Approval closure, and have a final path segment other than `AGENTS.md`. The instruction-path prohibition is existence-independent: a signed task cannot authorize creation of a new `AGENTS.md` merely because the path did not exist when the Approval was materialized. A worker never mutates the authority that authorizes its own execution.
 
 A candidate path absent from `changeSurface` is not automatically a `SCOPE_BREACH`. It remains admissible only when all of the following hold:
 
 - the path is admitted by signed `scope` and by no signed exclusion;
-- it is not signed authority, project-manifest, verification-authority or repository-instruction material;
+- it is not project-origin signed authority, project-manifest, verification-authority or repository-instruction material;
 - the implementation/reviewer evidence proves the path is the **minimum same-layer physical decomposition required solely to preserve an already-approved responsibility/effect boundary**;
 - canonical semantic ownership, public contracts, state meaning, dependency direction and authorized behavior are unchanged;
 - V5 architecture/governance gates cover the resulting production module and pass;
@@ -357,9 +363,9 @@ The owning WorkItem is derived through `approvalId`; ExecutionTask does not dupl
 Aggregate completion rules:
 
 - a dependency is satisfied only when its task state is `CANDIDATE_DONE` or `ALREADY_SATISFIED`;
-- when every task under the current Approval is in one of those successful terminal states, the WorkItem becomes `COMPLETE`;
+- when every task under current Approval succeeds, all-no-op completes; otherwise enter AWAITING_ACCEPTANCE/ACTIVE/null with atomic OPENED or REVIEW_COMPLETED;
 - if every task is `ALREADY_SATISFIED`, WorkItem outcome is `ALREADY_SATISFIED`;
-- otherwise WorkItem outcome is `CANDIDATE_DONE`;
+- otherwise outcome remains null until exact admitted human ACCEPT atomically sets COMPLETE/COMPLETE/CANDIDATE_DONE;
 - a `BLOCKED` task never counts as completion.
 
 ## 8. Run
@@ -418,12 +424,12 @@ Rules:
 
 - pre-signoff interactive Runs use `role = STAGE`, have no ExecutionTask, `triggerEventId = null`, and operate at their owning lifecycle stage;
 - post-signoff Runs use `stage = EXECUTION`, reference an ExecutionTask and have role `BUILDER`, `REVIEWER` or `REMEDIATOR`;
-- `BUILDER.triggerEventId = null`; `REVIEWER.triggerEventId` identifies the exact `CANDIDATE_STATE_RECORDED` event it replays; `REMEDIATOR.triggerEventId` identifies the exact repairable `VALIDATION_FAILED`/`REVIEW_FAILED` event it is authorized to correct;
+- `BUILDER.triggerEventId = null`; `REVIEWER.triggerEventId` identifies exact CANDIDATE_STATE_RECORDED or prior CANDIDATE_RECORDED for admitted QA submission linked by REVIEW_STARTED; `REMEDIATOR.triggerEventId` identifies the exact repairable `VALIDATION_FAILED`/`REVIEW_FAILED` event it is authorized to correct;
 - the candidate parent of a REMEDIATOR is derived through the triggering failure Run's reviewer trigger; it is not copied into another field;
 - `WAITING_FOR_INPUT` is valid only for `INTERACTIVE/STAGE`;
 - `providerSessionId` is the currently active OpenCode session pointer, never workflow authority;
 - every post-signoff Run has its own derived workspace `<order-state>/workspaces/<runId>/` and fresh checkout at the Approval baseline; candidate state crosses Runs only through evidence replay;
-- `contextHash` changes only through controlled re-resolution and requires provider-session replacement before the next productive prompt;
+- `contextHash` changes only through controlled re-resolution and requires provider-session replacement before the next productive prompt; QA-linked post-signoff Runs bind the exact immutable submission/report/retest input under §38.3 before admission, and must reconstruct that same input from admitted lineage before invoking the provider;
 - terminal statuses require `endedAt`.
 
 `attempt` is a durable Run ordinal, not a retry budget: post-signoff it is one plus the maximum prior Run attempt for the ExecutionTask; pre-signoff it is one plus the maximum prior attempt for the WorkItem/stage. Retry entitlement is computed from Run history under §21 rather than persisted as another counter.
@@ -503,7 +509,7 @@ type AgentActivityCategory =
   | "WAITING_EXTERNAL";
 
 type RunEventPayload =
-  | { tag: "STAGE_STARTED"; stage: WorkStage; mode: RunMode; contextHash: Sha256 }
+  | { tag: "STAGE_STARTED"; stage: WorkStage; mode: RunMode; contextHash: Sha256; continuedFromRunId?: RunId }
   | { tag: "AGENT_MESSAGE_FINAL"; text: string; evidence: readonly EvidenceRef[] }
   | { tag: "HUMAN_INPUT_REQUESTED"; category: HumanInputCategory; question: string }
   | { tag: "HUMAN_INPUT_RECEIVED"; requestEventId: RunEventId | null; text: string }
@@ -525,6 +531,12 @@ type RunEventPayload =
   | {
       tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED";
       proposalEventId: RunEventId;
+    } // retained historical shape only
+  | {
+      tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED";
+      proposalEventId: RunEventId;
+      baseGitMode: "100644" | "100755" | null;
+      postimageSha256: Sha256;
     }
   | {
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED";
@@ -555,6 +567,15 @@ type RunEventPayload =
       detail: string;
       evidence: readonly EvidenceRef[];
     }
+  | {
+      tag: "EXECUTION_CONTINUATION_FAILED";
+      nextRole: "BUILDER" | "REVIEWER" | "REMEDIATOR";
+      triggerEventId: RunEventId | null;
+      classification: "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED" | "SPEC_INVALID" | "APPROVAL_STALE";
+      returnTo: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" | null;
+      summary: string;
+      evidence: readonly EvidenceRef[];
+    }
   | { tag: "PROVIDER_FAILED"; detail: string; evidence: readonly EvidenceRef[] }
   | { tag: "GATE_PASSED"; gateId: GateId; evidence: readonly EvidenceRef[] }
   | { tag: "GATE_FAILED"; gateId: GateId; classification: ValidationClassification; evidence: readonly EvidenceRef[] }
@@ -563,15 +584,17 @@ type RunEventPayload =
       minimumChange: "MINIMUM_SUFFICIENT" | "CHANGE_BLOAT";
       minimumChangeSummary: string | null;
       evidence: readonly EvidenceRef[];
+      qaAssessments?: readonly QaFindingAssessment[]; // required exactly for QA-linked reviewer, forbidden otherwise (§38)
     }
   | { tag: "TASK_ALREADY_SATISFIED"; summary: string }
-  | { tag: "REVIEW_FAILED"; classification: "REVIEW_FAILURE"; summary: string; evidence: readonly EvidenceRef[] }
+  | { tag: "REVIEW_FAILED"; classification: "REVIEW_FAILURE"; summary: string; evidence: readonly EvidenceRef[]; qaAssessments?: readonly QaFindingAssessment[] }
   | {
       tag: "REVIEW_FAILED";
       classification: "BLOCKED_FOR_REANALYSIS";
       returnTo: "R1" | "R2" | "DESIGN" | "PLAN";
       summary: string;
       evidence: readonly EvidenceRef[];
+      qaAssessments?: readonly QaFindingAssessment[];
     }
   | { tag: "VALIDATION_PASSED"; stage: ValidationStage; evidence: readonly EvidenceRef[] }
   | {
@@ -607,18 +630,19 @@ RunEvent invariants:
 - within one STAGE provider-result array, `HUMAN_INPUT_REQUESTED`, `STAGE_BLOCKED` and `STAGE_COMPLETED` are mutually exclusive controlling outcomes and each may occur at most once; `STAGE_COMPLETED.completion.stage` must equal the owning Run stage;
 - a STAGE provider-result array contains at most one `AGENT_MESSAGE_FINAL`;
 - a STAGE provider-result array with no controlling event contains exactly one `AGENT_MESSAGE_FINAL` whose `text.trim()` is non-empty; this applies to both ordinary OPEN turns and proposal-producing OPEN turns;
-- a `HUMAN_INPUT_REQUESTED` question is itself the conversational anchor for REQUIRED_INPUT, so that controlling turn does not require `AGENT_MESSAGE_FINAL`; `STAGE_BLOCKED` and `STAGE_COMPLETED` likewise do not require a final message because they do not create a reply surface;
+- a `HUMAN_INPUT_REQUESTED` question is itself the conversational anchor for REQUIRED_INPUT, so that controlling turn does not require `AGENT_MESSAGE_FINAL`; `STAGE_BLOCKED` and `STAGE_COMPLETED` likewise do not require a final message for a reply surface; a completion with selected operator input requires the existing final-message evidence under §37.3, not an OPEN successor;
 - `OBSERVATION_RECORDED`, `AGENT_ACTIVITY_RECORDED` and diagnostic/coordinator events never satisfy the conversational-anchor rule;
 - a STAGE turn may create at most one lifecycle `ARTIFACT_PROPOSAL_CREATED`, only when that turn otherwise ends OPEN for continuation. Lifecycle proposal creation cannot coexist in that turn with required input, stage block or stage completion, and a Run may have at most one unresolved lifecycle proposal;
-- for lifecycle proposal roles `R1|R2|DESIGN|PLAN|R3`, proposal role must equal the owning STAGE Run stage; role/path admission is rechecked again at disposition time;
+- for lifecycle proposal roles `R1|R2|DESIGN|PLAN|R3`, proposal role must equal the owning STAGE Run stage and authorityLayer must be null; the permitted identity and applicability follow §§11/25/37.2. Disposition and publication have separate admission under §11;
 - `ARTIFACT_PROPOSAL_CREATED.unifiedDiff` is complete Git unified-diff text and its decoded string must end with LF (`\\n`). A proposal missing that terminal LF is invalid provider output and may use only the existing single formatting-repair turn. Order never appends, trims, normalizes, or otherwise changes proposal patch bytes after provider validation;
-- `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED` is coordinator/human-owned and is persisted before the repository patch effect; once present, rejection is no longer valid and a later adopt call may reconcile only that exact persisted proposal;
-- for the P4 proposal-decision projection, an unresolved proposal with no adoption-request event is `PENDING(P)`; the exact proposal with `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED(P)` and no disposition is `ADOPTION_IN_PROGRESS(P)`; a disposition removes it from current proposal-decision state. No proposal-state column/DTO is added;
+- `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED` is coordinator/human-owned; its durable admission and exact publication/reconciliation follow §11;
+- the P4 proposal-decision projection consumes §11's derived decision phase, without a separate persisted state;
 - `ARTIFACT_PROPOSAL_DISPOSITIONED` with `ADOPTED` requires non-null `adoptedArtifactRefId`; `REJECTED` requires null;
 - V4 reviewer `FAIL_REPAIRABLE` maps to `REVIEW_FAILED / REVIEW_FAILURE`; `BLOCKED_SPEC_OR_DESIGN` maps to `REVIEW_FAILED / BLOCKED_FOR_REANALYSIS` with an exact `returnTo` owning stage. A current productive `REVIEW_PASSED` also carries the reviewer's structured minimum-change proposition: `MINIMUM_SUFFICIENT` with null summary, or `CHANGE_BLOAT` with a non-empty removable-surface summary. This proposition is evidence only; scope, governance and change-bloat classifications remain coordinator-owned V2/V5/V6 results;
 - `VALIDATION_FAILED / PRECONDITION_FAILED` is the durable owner of the blocking fact: it uses the applicable V0/V1 stage, a non-empty `summary`, and supporting EvidenceRefs where available before the Run/task block reaction;
+- `EXECUTION_CONTINUATION_FAILED` is a strict coordinator-only annotation of an exact terminal post-signoff predecessor Run, solely for failure preparing its uniquely entitled successor before that successor's Run admission (§§17,21). No field is optional; BUILDER requires null trigger, REVIEWER/REMEDIATOR the exact non-null trigger permitted by §8, including retained QA lineage. PRECONDITION_FAILED/ENVIRONMENT_BLOCKED require null returnTo, SPEC_INVALID requires PLAN, APPROVAL_STALE requires the independently proved earliest changed material owner (R1/R2/DESIGN/PLAN/R3). Summary is trimmed nonblank human-actionable text without NUL; evidence is the existing immutable EvidenceRef array, empty when no additional artifact is needed. Evidence belongs to the predecessor Run, at unused paths read-back/hash-verified before event admission. Store the new tag through the existing RunEvent JSON carrier; existing event encodings and readers of old tags remain unchanged. The new tag is excluded from the role-specific provider schema projection governed by §25; it does not introduce a database schema version. RunEvent.runId identifies that predecessor, not the failed unadmitted successor. Neither a provider, STAGE Run, historical Approval, initial TODO admission, unproved owner, duplicate failure for the same predecessor nor a post-admission failure may produce this event. No predecessor status, terminal classification, endedAt, existing event bytes or evidence identity changes. See §21 for recovery and budget semantics.
 - `CANDIDATE_STATE_RECORDED` is coordinator-only and may be emitted only after its patch EvidenceRef has been durably written/read-back/hash-verified; `changedPaths` is unique and canonically sorted;
-- `CANDIDATE_RECORDED` is coordinator-only and may be emitted only in the final `REVIEWER` Run; `candidateStateEventId` must equal that Run's `triggerEventId`; `validationEventIds` must reference exactly one `VALIDATION_PASSED` event for each V0-V7 stage in V0→V7 order, and all eight pass events must have been emitted in that same final REVIEWER Run after its candidate replay was verified. No validation pass from an earlier candidate or Run is reusable;
+- `CANDIDATE_RECORDED` is coordinator-only and may be emitted only in the final `REVIEWER` Run; `candidateStateEventId` equals ordinary Run trigger or exact prior CANDIDATE_RECORDED's candidateStateEventId for direct QA replay; `validationEventIds` must reference exactly one `VALIDATION_PASSED` event for each V0-V7 stage in V0→V7 order, and all eight pass events must have been emitted in that same final REVIEWER Run after its candidate replay was verified. No validation pass from an earlier candidate or Run is reusable;
 - `VALIDATION_PASSED / V4` additionally requires a preceding `REVIEW_PASSED` event in that same REVIEWER Run; `VALIDATION_FAILED / V4` is derived from that Run's `REVIEW_FAILED` result rather than invented independently. After V5 passes, the coordinator maps that same `REVIEW_PASSED.minimumChange`: `MINIMUM_SUFFICIENT` permits `VALIDATION_PASSED / V6`, while `CHANGE_BLOAT` requires `VALIDATION_FAILED / V6 / CHANGE_BLOAT` carrying the review evidence and removable-surface summary;
 - `TASK_ALREADY_SATISFIED` is provider-emittable only by a BUILDER. The coordinator accepts it as the V1 semantic no-op result only when the BUILDER workspace has zero changed paths. A zero-diff BUILDER Run without this explicit event is invalid provider output and must not become `ALREADY_SATISFIED`;
 - provider output authorization is additionally constrained by Run role in §25; a valid-shaped but role-forbidden event is invalid provider output;
@@ -645,11 +669,11 @@ DISPOSITIONED -> no current proposal-decision owner
 
 There is no independent proposal state field. `ADOPTION_IN_PROGRESS` survives daemon restart because the durable adoption-request event is its exact authority.
 
-Adoption loads the exact persisted proposal event, proves the persisted base hash/path and exact patch applicability without mutating the repository, and only then persists exactly one `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED` event for it. Order may then apply only that exact persisted patch. For a lifecycle proposal, disposition additionally proves that the Run is the current WorkItem stage, the Run is canonically OPEN, the proposal is the Run's single unresolved lifecycle proposal, proposal role equals Run stage, and the deterministic target path is the path for that same stage. After the effect, Order hashes/read-backs the target, records the new ArtifactRef and `ADOPTED` disposition, invalidates dependent conformance, and leaves the WorkItem at that same owning stage / ACTIVE. Adoption does not promote or jump the lifecycle. The adoption request carries no replacement patch or base hash. Non-lifecycle proposals remain governed by their existing authority and cannot use a lifecycle-role return as a shortcut.
+Before admitting a new proposal for ordinary actionable review, prove the exact permitted target, base hash/path or absence, regular-file Git mode and verified postimage by independent scratch Git application. An existing-file proposal must produce different bytes and a different postimage hash from its base; creation from absence is distinct. Reject an identity-preserving existing-file proposal before PENDING, and reject any previously admitted such proposal before a new adoption intent. Adoption repeats this proof against the exact persisted proposal without changing the target, and only then persists exactly one `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED` event containing the admitted baseGitMode (null only for absent base) and postimageSha256. New intents require both fields; decode the closed earlier event without either field for historical compatibility, never a partial pair. The resulting mode is the admitted base mode or 100644 for a new file. Order publishes only the exact verified postimage through the guarded crash-atomic file publication owner; independent Git application in scratch remains required proof. For adoption, prove exact current STAGE Run and ACTIVE owning WorkItem stage, OPEN interaction and single pending proposal identity; verify lifecycle role/layer/path or §37.2 governance target/layer/base, as applicable, and all publication custody. The §18 eligibility observation uses the same pending-adoption admission and applicability checks without acquiring write custody or creating intent; adoption independently repeats checks under its guard. After the effect, Order hashes/read-backs the target, records the new ArtifactRef and `ADOPTED` disposition, invalidates dependent conformance, and leaves the WorkItem at that same owning stage / ACTIVE. Adoption does not promote or jump the lifecycle. The adoption request carries no replacement patch or duplicate base hash. Non-lifecycle proposals remain governed by their existing authority and cannot use a lifecycle-role return as a shortcut.
 
-If the repository effect succeeded but the final SQLite persistence failed, the next coordinator pass reconciles only because the durable adoption-request event proves human intent for that exact proposal. Reconciliation does not apply the patch again: Order proves the current target is the already-applied exact patch by an exact reverse-apply check and then persists the missing ArtifactRef/disposition. If interruption occurred after intent persistence but before the effect, the same coordinator reconciliation may apply the still-applicable exact patch. Without that durable adoption request, base-hash mismatch remains a hard failure.
+Reconciliation uses the same durable intent, never current observed mode as the admitted expectation. With exact target identity and authority, the admitted distinct base/absence permits publication once; the exact admitted postimage hash and mode permit disposition only after reverse/forward applicability and read-back proof; other bytes, type or mode retain intent as conflict without mutation. The filesystem owner must settle invocation-owned staging and durability before disposition. An unresolved historical intent without the new identity fields is reconciled only if its original mode and postimage are independently proved from retained exact material, never guessed from the observed target. If an already-durable intent is independently proved to have identical existing base and postimage bytes/hash and admitted mode, only the postimage disposition branch is lawful: verify reverse/forward applicability, staging custody, durability and current readback; never publish again or claim that a prior write occurred. Record the normal exact ArtifactRef/disposition and downstream conformance invalidation; disposition alone is not proof of material decision coverage. If any identity or custody proof is unavailable, retain the conflict. Without durable adoption intent, drift is a hard refusal. No restoration command, independent state field or new event stream.
 
-A different patch is a new proposal event after the old proposal is rejected. Rejection never mutates the repository and is invalid once adoption has been requested.
+A different patch is a new proposal event after the old proposal is rejected. Reject requires exact current ACTIVE WorkItem, owning STAGE Run, OPEN interaction and single PENDING proposal, sound shared infrastructure and existing per-WorkItem state-mutation exclusion (including scheduler/source-convergence constraints); recheck ownership, phase and absence of disposition or own intent in the transaction. Append only REJECTED with null adoptedArtifactRefId, never mutate repository or authority. Neither publication identity/applicability, target/root availability for publication, Git proof, nor another proposal's overlapping claim or durable intent is a Reject prerequisite. Preserve common state/infrastructure guards and all actual publication/reconciliation custody; preserve the other intent and bytes. Own durable intent permits only exact reconciliation.
 
 STAGE cancellation is also proposal-aware. `POST /api/runs/:runId/cancel` is admitted only when the current STAGE Run interaction is PROCESSING, OPEN or REQUIRED_INPUT **and** the derived proposal decision is `NONE`. `PENDING` and `ADOPTION_IN_PROGRESS` both reject cancellation without terminalizing the Run or changing proposal state. To abandon a pending proposal and then abandon the Run, the operator must first Reject that proposal. Once adoption intent is durable, only exact adoption/reconciliation may finish that proposal.
 
@@ -662,7 +686,7 @@ For a promotable stage output:
 1. Order resolves the exact material ArtifactRefs used by the stage context, including applicable authority plus project-manifest and verification-material refs when they materially constrain that stage;
 2. deterministic/mechanical checks and any stage-required semantic review run; for PLAN this includes parsing exactly one canonical `order-tasks` block from the exact current PLAN bytes with `parseSignedTaskBlockFromPlan(...)` before conformance can pass;
 3. on pass, for each output ArtifactRef Order inserts `artifactDependencies(output, dependency)` for every such material ArtifactRef from the resolved context;
-4. the coordinator emits `CONFORMANCE_PASSED` with the output ids, context hash and evidence, or `CONFORMANCE_FAILED`;
+4. the coordinator emits `CONFORMANCE_PASSED` with the output ids, context hash and evidence, or `CONFORMANCE_FAILED`. For current authoring conformance with selected operator input (§37.3), its existing evidence array references the exact same-turn PRODUCTIVE prepared request, request bytes and confirmed submission, plus the exact FORMAT_REPAIR prepared/request/confirmation if that response supplied the admitted batch. Prove the same Run, triggering event, prompt, session, binding and admitted model, actual offered output/material and verified captured bytes; no inference from neighboring diagnostics or unconfirmed submission. The accepted completion and its accompanying final-message rationale remain in the same RunEvent chronology. R3 receives the compact exact upstream admitted conformance results and references to their evidence under GW-DOC-LIFECYCLE-CONTEXT; for each earlier admitted completion with selected operator input, render its exact selected input and rationale alongside current material, not the entire prior prepared prompt. A proved material coverage deficiency returns its actual owning layer; operational inability to verify required evidence blocks current review with the exact diagnostic, never fabricates an upstream defect. Historical admitted results use original hash-verified prepared/request/confirmed evidence and exact originating input identities under the selection/serialization semantics admitted on that turn. Do not recompute historical selection using changed current policy; verify captured selection and exact canonical event/lineage/trigger identities. Retained admitted conformance attests original selection admission, not current semantic correctness. Preserve only proved historical no-capture legacy cases; missing, corrupt, ambiguous or mismatched required evidence is not legacy proof. New turns on retained Runs use current contract;
 5. promotion may occur only after the conformance event and dependency inserts commit in the same SQLite transaction as the WorkItem transition.
 
 A later material authority change walks `artifactDependencies` transitively to identify stale downstream artifacts.
@@ -695,7 +719,7 @@ Task ids are unique, dependencies are acyclic and local to the block, arrays con
 
 Task validation does not infer future decomposition paths. R3 instead proves that the signed scope/decomposition constraints are narrow enough to bound execution while still permitting the S8/S9 architecture-preserving variance rule above. A fixed forecast list must never be used to force a second responsibility into an existing module.
 
-Every `acceptanceRefs` and `authorityRefs` value must resolve through the same manifest's `refs` map described in §14. An unresolved reference is `SPEC_INVALID`; runtime never scans arbitrary prose or invents an alias/source mapping.
+Every `acceptanceRefs` and `authorityRefs` value must resolve by the exact explicit-reference law in §14 and be a member of the complete admitted material closure. An unresolved reference is `SPEC_INVALID`; runtime never scans arbitrary prose or invents an alias/source mapping.
 
 After Approval, Order maps block ids deterministically to generated ExecutionTask ids.
 
@@ -769,8 +793,11 @@ Exact schema:
 - optional `refs`: a map from `AuthorityRef` keys to literal `RepositoryPath` values; absent is equivalent to an empty map;
 - each `refs.<AuthorityRef>` source path must resolve through at least one `authority.p1`–`authority.p6` source set;
 - `refs` is an identity-to-source index only: semantic requirement/ADR/spec content remains owned by the referenced source file and is never copied into the manifest;
+- optional `stageAuthorityRefs`: a strict map whose only keys are `R1`, `R2`, `DESIGN`, `PLAN`, `R3`, each value a unique array of exactly resolvable `AuthorityRef` keys. This is an additive project declaration of further mandatory material for the named current-v2 stage, not a second ref registry or source selector. Absent map or stage entry is canonically equivalent to an empty additional set; it does not suppress the pinned template's required refs, existing stage policy, source, effective P1 rules, concern authority, admitted upstream explicit refs or dependencies. The project owns the completeness of its additional mandatory declarations; a missing or unresolved required ref/dependency from any applicable source remains an incomplete-context failure before provider invocation. An explicit empty list provides no stronger evidence of semantic completeness than the canonical empty default. Never infer additional mandatory refs by scanning prose or by including every reachable layer. Retained v1 schema admission keeps the exact historical pin/policy and does not consume this current-v2 addition. The existing manifest v1 grammar remains loadable; no blanket current-v2 migration or automatic project-authority rewrite is required.
+- optional `refDependencies`: a map from exactly resolvable `AuthorityRef` keys to unique arrays of exactly resolvable `AuthorityRef` keys (default empty). It owns explicit project-declared dependency edges, not a second registry or semantic precedence. Both ends must resolve by the explicit-reference law below. A visited-set transitive closure includes each reachable dependency once; cycles alone do not define precedence.
 - canonical documentation concern references follow `GW-P1-DOC-CANONICALITY`: stable/versioned `GW-DOC-*` identifiers resolve through `refs`, while the referenced document remains the sole semantic owner;
-- task `acceptanceRefs` and `authorityRefs` resolve by exact key lookup in `refs`; no filename search, full-text scan, nearest-match rule, or P7-local alias inference is permitted;
+- explicit stage/task refs resolve by exact valid project binding when declared, otherwise by exact applicable admitted Order catalog ref. Mandatory kernel, inherited defaults, pinned authoring and current runtime refs always use the Order catalog, not target aliases. R2 canonical owners, concern sources, precedence, overrides and extensions are project-only. Invalid project mappings never fall back; unresolved or ambiguous refs fail. No filename search, prose scan, nearest match or local alias inference. Preserve purpose through resolution before deduplicating by source identity;
+- current-v2 lifecycle Markdown uses its existing first-line `<!-- Order template: ...; authority: ... -->` declaration as the explicit reference carrier. The template identity is exactly the pinned schema/stage template; the comma-separated authority list contains every pinned required reference plus additional governing references used by that artifact. Ref tokens use canonical `encodeURIComponent` encoding (existing alphanumeric/hyphen/underscore keys remain unchanged), decoded once before exact lookup. Reject malformed, duplicate, missing pinned or unresolved declarations; no inference from narrative mentions or historical provenance. R2 REFERENCE/DELTA canonical-owner fields and PLAN signed-task acceptance/authority arrays are additionally extracted through their existing canonical parsers. These structured sources are united before lookup, not filtered against known refs first. The existing semantic conformance owner verifies that all material governing references are declared; structural admission does not determine semantic relevance. Missing declarations on a current-v2 artifact return to its owning stage for correction. Retained v1 artifacts keep the published v1 template/authoring semantics; do not rewrite their historical bytes.
 - a referenced source becomes material context/approval input when the task/stage uses that ref, so its exact ArtifactRef participates in conformance dependency/freshness handling;
 - optional `precedence.p1` through `precedence.p6`: arrays of literal RepositoryPath values, highest authority first, declaring same-layer precedence only among the listed sources;
 - every precedence path must resolve from the matching `authority.<layer>` set;
@@ -875,11 +902,11 @@ No ORM is used.
 
 Order uses SQLite `PRAGMA user_version` as the productive schema marker:
 
-- `0`: create the current v3 schema directly for a fresh database and set `user_version = 3`;
-- `3`: use the database;
+- `0`: create current v5 schema and set `user_version = 5`;
+- `5`: use the database;
 - any other value: ordinary runtime startup fails before mutation.
 
-The productive installer is the sole bounded version-transition owner. It may migrate the immediately preceding schema v2 only under §32.10 while the old daemon is stopped. Ordinary daemon/CLI opening never interprets v2 source-path semantics and never chooses between v2/v3 at runtime.
+The productive installer is the sole bounded version-transition owner. It migrates stopped v4 to v5 under §39; supported earlier versions follow existing bounded predecessor migration through v3 and v4 under §38.4, then v5. Ordinary runtime opens only v5.
 
 ## 16. SQLite schema
 
@@ -907,7 +934,8 @@ CREATE TABLE artifactRefs (
   role TEXT NOT NULL,
   authorityLayer TEXT,
   sha256 TEXT NOT NULL,
-  gitCommit TEXT
+  gitCommit TEXT,
+  orderSourceJson TEXT CHECK (orderSourceJson IS NULL OR (json_valid(orderSourceJson) AND role='GOVERNANCE' AND authorityLayer IS NOT NULL AND gitCommit IS NOT NULL))
 ) STRICT;
 
 CREATE INDEX artifactRefs_workItemId ON artifactRefs(workItemId);
@@ -982,7 +1010,7 @@ CREATE TABLE runEvents (
 ) STRICT;
 ```
 
-Rows representing complete canonical types are parsed through their canonical schemas before entering the core.
+The complete current schema also includes the candidateReviewEvents table defined in §38.4 and the source-aware custody law in §39. Rows representing complete canonical types are parsed through their canonical schemas before entering the core.
 
 An `executionTasks` row deliberately stores only mutable task identity/state. To produce a canonical `ExecutionTask`, the shell reads `Approval.planArtifactRefId`, verifies that ArtifactRef is in the signed package closure at `baselineCommit`, parses its canonical task block, selects `planTaskId`, resolves its dependency task ids from the same Approval, combines that immutable definition with the row's `id`/`approvalId`/`state`, and validates the resulting `ExecutionTask` through its canonical schema.
 
@@ -997,19 +1025,21 @@ The daemon additionally owns one process-local per-WorkItem operator-mutation gu
 These are one SQLite transaction:
 
 - register/reconcile a WorkItem projection after the canonical Markdown source already exists and has been read/hash/parse verified;
-- source reconciliation projection updates whose source state is unambiguous;
+- source reconciliation projection updates whose source state is unambiguous, or explicit Acceptance source-authority invalidation under §38.3 without adopting an invalid source;
 - lifecycle state transition;
 - successful stage conformance: append `CONFORMANCE_PASSED`, insert its artifact dependency edges, and perform the resulting promotion;
 - append RunEvent plus Run-state update when one reaction requires both;
 - successful STAGE provider-turn finalization: after the complete provider-result array, evidence and current context have been validated outside the transaction, reload the Run/WorkItem, prove the turn is still current/not cancelled, append the entire provider-result batch plus any coordinator-owned conformance/reaction events, and update Run/WorkItem state in one transaction; no partial provider-result batch is externally visible;
-- accepted STAGE human input: reload Run/events, prove OPEN free-form or exact REQUIRED_INPUT admission, append one `HUMAN_INPUT_RECEIVED`, and perform any `WAITING_FOR_INPUT -> RUNNING` update in one transaction before the next provider turn is scheduled asynchronously;
-- post-signoff task start: prove no other task is `RUNNING`, select one eligible `TODO`, set it to `RUNNING`, and create its `BUILDER` Run;
-- post-signoff continuation Run start: while exactly one ExecutionTask remains `RUNNING` and no Run for it is active, load the last durable controlling event, validate the unique required continuation role/trigger/lineage/semantic-or-operational budget, and create exactly one `REVIEWER`, `REMEDIATOR`, or permitted replacement Run; no second task may start;
+- accepted STAGE human input: recheck §18 exact input admission under the current-owner guard, append one `HUMAN_INPUT_RECEIVED`, and perform any `WAITING_FOR_INPUT -> RUNNING` update in one transaction before scheduling the next provider turn;
+- ordinary post-signoff task start: prove exact current Approval, selected eligible `TODO`, signed dependencies, material/readiness, no competing task effect and bounded admission capacity under §23; atomically set that task `RUNNING` and create its `BUILDER` Run. Independent active tasks do not exclude admission;
+- queued Acceptance correction start: under §23 and §38.3 recheck exact current Approval, queued SUBMIT, member, sequence, authority/proof and bounded admission under §23; atomically change the exact candidate-producing task from `CANDIDATE_DONE` to `RUNNING`, create its direct `REVIEWER` Run, append REVIEW_STARTED and return the WorkItem to EXECUTION / ACTIVE. No intermediate TODO or BUILDER;
+- post-signoff continuation Run admission or failed preparation: for the exact RUNNING task under its current Approval, require no active or competing undrained Run effect for that task (the owning continuation drive itself is not a competing effect). Prove the unique lawful successor role/trigger, retained QA lineage and budget from the actual terminal latest predecessor and signed task identity before preparing the successor context, including retained method/model. If that entitlement itself is unproved, the event is not admitted; a separately proved invalid specification or stale authority follows its existing exact return law, and unproved canonical identity follows fail-closed infrastructure handling. Respect admitted bounded task concurrency and dependencies. Prepare exact context/evidence before committing. Reload WorkItem/Approval/task/latest Run and relevant event/QA sequence and entitlement in the transaction. On success create exactly one lawful successor Run under §8 (and exact linked REVIEW_STARTED when required by §38.3). On proved local preparation failure before Run creation, append the sole `EXECUTION_CONTINUATION_FAILED` on that predecessor and atomically block the task and apply the §21 aggregate reaction. On actual SPEC_INVALID/APPROVAL_STALE append the same classified event and atomically perform the exact existing upstream return, retire active old-Approval sibling Runs and block remaining nonterminal old tasks without changing successful historical members; drain retired effects before releasing capacity. No fictional successor Run, predecessor rewrite, duplicate event or extra budget consumption. If ownership/transaction integrity itself is unproved, fail closed without inventing a controlling event or settlement.
+- initial ordinary TODO or queued QA preparation: a local preparation refusal creates no Run, event, task/submission change or budget effect. Report actual refusal and skip that exact task for this §23 refill pass. If the scheduler independently proves actual SPEC_INVALID from verified signed specification bytes (not missing/unreadable bytes, ordinary conflict, stale authority or candidate-proof unavailability), recheck exact current Approval, task/queued SUBMIT and proof under the mutation guard and transaction; apply EXECUTION_RETURN(PLAN) with the §21 Approval retirement law without fabricating a Run or predecessor annotation. For queued QA, this is the narrow genuine upstream-specification exception under §38.3; preserve all review history. Read-only observation and manual rejected Start do not perform this return. §21 owns subsequent recovery.
 - create Approval plus all materialized ExecutionTasks;
-- persist `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED` before the corresponding repository patch effect; for lifecycle proposals the post-effect ArtifactRef/disposition/conformance invalidation keeps the WorkItem at the same current owning stage and is a later SQLite transaction reconciled from repository facts if persistence fails;
+- persist the exact §11 adoption intent before publication; commit ArtifactRef/disposition/conformance invalidation together after the verified effect, using §11 reconciliation on interruption;
 - mutating Run candidate publication: append `CANDIDATE_STATE_RECORDED` and mark the producing Run `COMPLETED` after patch evidence has already been safely persisted/read-back/hashed;
 - post-signoff terminal/no-op reaction: append the controlling validation/provider evidence where applicable, terminalize the Run, and update ExecutionTask/WorkItem according to the reaction matrix, including the atomic `ALREADY_SATISFIED`, `SPEC_INVALID` and `PRECONDITION_FAILED` branches;
-- final candidate success: after the final REVIEWER Run has replay-verified its trigger candidate and produced its own current V0-V7 pass set (including REVIEW_PASSED-backed V4), append `CANDIDATE_RECORDED`, terminalize that REVIEWER Run as `COMPLETED / CANDIDATE_DONE`, set the ExecutionTask `CANDIDATE_DONE`, and perform aggregate WorkItem completion when applicable.
+- final candidate success: after the final REVIEWER Run has replay-verified its trigger candidate and produced its own current V0-V7 pass set (including REVIEW_PASSED-backed V4), append `CANDIDATE_RECORDED`, terminalize that REVIEWER Run as `COMPLETED / CANDIDATE_DONE`, set the ExecutionTask `CANDIDATE_DONE`, and apply the §38 aggregate transition to Acceptance with atomic OPENED/REVIEW_COMPLETED when applicable; no direct candidate-producing terminal completion.
 
 Filesystem/Git effects cannot be part of a SQLite transaction. For those: verify precondition -> perform one safe effect -> hash/read back -> persist result. If persistence fails, the next coordinator pass reconciles from repository facts instead of blindly repeating mutation.
 
@@ -1047,15 +1077,33 @@ GET /api/work-item-sources/diagnostics           -> WorkItemSourceDiagnostic[]
 GET /api/work-items/:workItemId/source           -> WorkItemSourceSnapshot
 GET /api/work-items/:workItemId/lifecycle-artifacts -> ArtifactRef[]
 GET /api/work-items/:workItemId/artifacts       -> ArtifactRef[]
-GET /api/work-items/:workItemId/tasks           -> ExecutionTask[]
+GET /api/work-items/:workItemId/tasks           -> ExecutionTask[] (current/final Approval only)
+GET /api/work-items/:workItemId/tasks?approvalId=<ApprovalId> -> ExecutionTask[] (exact selected Approval)
 GET /api/work-items/:workItemId/signoff-package -> SignoffPackage
+GET /api/work-items/:workItemId/signoff-package/artifacts?expectedPackageHash=<Sha256> -> ArtifactRef[]
+GET /api/work-items/:workItemId/current-approval -> Approval | null
+GET /api/work-items/:workItemId/approvals        -> Approval[]
+GET /api/work-items/:workItemId/approvals/:approvalId/artifacts -> ArtifactRef[]
 GET /api/work-items/:workItemId/runs            -> Run[]
 GET /api/runs/:runId/events?afterSequence=<n>   -> RunEvent[]
 GET /api/runs/:runId/evidence?path=<EvidencePath> -> raw evidence bytes
+GET /api/run-events/:proposalEventId/proposal-target -> raw exact base bytes (empty for established absence)
+GET /api/run-events/:proposalEventId/proposal-target?view=adoption-eligibility&expectedRunEventSequence=<n> -> ARTIFACT_PROPOSAL_CREATED RunEvent
 GET /api/artifacts/:artifactRefId/content       -> raw file bytes
 ```
 
 All GET/query operations are observational: they may read/validate repository/runtime facts and report currentness/diagnostics, but they do not update WorkItem lifecycle/status/outcome, store a new ArtifactRef, apply source reconciliation, create Approval/tasks, or mutate repository bytes. Canonicalization/reconciliation of changed repository material occurs only through explicit mutation paths.
+
+The tasks GET without query parameters resolves only the current/final Approval under §6; return an empty array only if that observation lawfully returns null. The selected-Approval list read accepts exactly one canonical `approvalId` and no other query parameter, including historical inspection. Prove exact same-WorkItem membership and reconstruct only the selected Approval's persisted task rows against its verified signed PLAN at the Approval baseline; never reconstruct another Approval to answer this request. Validate signed PLAN identity/hash, task definition identities and complete materialized membership. An explicitly selected historical Approval with no task rows may return an empty array under §6, but only where historical identity and absence of rows are proved, never because signed bytes are unavailable; current/final missing or partial membership fails. No partial, inferred or placeholder task definitions. Unavailable bytes retain their actual operational error; inconsistent canonical identity retains its integrity/conflict boundary. Missing or foreign WorkItem/Approval uses the existing not-found boundary; mixed/duplicate/malformed/unknown keys refuse as INVALID_REQUEST. Recheck current/final owner for the unqualified read and exact selected membership after awaited proof before returning the coherent canonical array. These reads never authorize mutation; historical selection does not require current source freshness. The distinct current action observation variant is:
+
+```text
+GET /api/work-items/:workItemId/tasks?view=action-eligibility&action=<CONTINUE|RESUME|START|CANCEL|RETURN_EXHAUSTED>&expectedApprovalId=<ApprovalId>&executionTaskId=<ExecutionTaskId>&expectedRunId=<RunId|none>&expectedRunEventSequence=<n>
+  -> ExecutionTask
+```
+
+Require exactly one of every named query parameter and no others; parse canonical identifiers, action and canonical nonnegative integer sequence (malformed, repeated or unknown: HTTP 400/INVALID_REQUEST). `none` with sequence 0 means no Run; an existing latest Run requires its exact id and latest event sequence (0 if no events). Recheck exact current WorkItem EXECUTION, applicable status, Approval/task membership, latest Run/event sequence, source/authority and relevant task/QA facts after awaited read-only proof. Reuse the existing coordinator/execution policy: CONTINUE requires RUNNING without active Run, uniquely entitled next Run or deterministic exhaustion reaction, and §23 capacity unless already owned by its exact drive, not an unresolved continuation failure. CANCEL requires the exact current active Run, its current owned drive and the same read-only-provable settlement prerequisites as Cancel below, not productive readiness. For a persisted active Run without a drive awaiting §21 recovery, return the actual recovery prerequisite or current-state conflict pending settlement, never positive CANCEL or CONTINUE eligibility. Recheck drive identity with the canonical identities; RESUME requires exact current blocked task and admissible controlling failure with read-only-provable prerequisites; START requires eligible TODO, dependencies/capacity/material/readiness and the same read-only initial context prerequisites as §17; RETURN_EXHAUSTED requires exact exhausted budget, aggregate BLOCKED and no active/undrained Approval effects. CONTINUE may observe its own drive's preparation, never starts a drive. Return the exact canonical task, not authority to bypass final command checks or explicit human resolution. Unknown identity NOT_FOUND; changed/foreign/current-state/eligibility conflict CURRENT_STATE_CONFLICT; actual stale authority STALE_AUTHORITY with exact earlier owner; actual source conflict existing diagnostic; operational inability retains existing error classification. Never infer eligibility from unproved facts. No DTO, persisted eligibility, provider invocation, checkout, gate, reconciliation or mutation. Workbench binds action/identities/sequence and discards superseded responses; commands independently repeat admission under the mutation/transaction guard.
+
+For the proposal-target eligibility variant require exactly one `view=adoption-eligibility` and one canonical nonnegative integer `expectedRunEventSequence`, no other keys; malformed/unknown/repeated keys are 400/INVALID_REQUEST. Resolve exact proposal and Run, require current sequence and §11 PENDING adoption prerequisites, and recheck sequence, owner/phase, authority/material and publication availability after awaited scratch applicability proof. Success returns the unchanged persisted CREATED RunEvent only, not an eligibility model or authority grant. NOT_FOUND for missing identity; inadmissible identity/patch/postimage, wrong base/owner/phase, competing publication or changed observation returns CURRENT_STATE_CONFLICT with precise reason; established stale authority and source conflict retain existing typed diagnostics; operational inability retains existing error classification. No inferred invalidity/staleness from transport failure. No write claim, durable intent, repository mutation, event, provider call, reconciliation or lifecycle transition; invocation-owned scratch proof and cleanup only. Unqualified target read remains independent exact base inspection including historical selection. Browser binds query to exact proposal/Run sequence, discards superseded responses and requires matching success before Adopt. Reject and intent-specific recovery consume their own admission, never pending-adoption proof. Adoption independently rechecks under mutation guard.
 
 `GET /api/work-items/:workItemId/lifecycle-artifacts` returns the current already-persisted lifecycle-role `ArtifactRef` snapshots whose repository bytes still match their persisted hashes. It may return a repository lifecycle draft materialized previously by explicit source reconciliation/direct Save/adoption even when no STAGE Run exists for that role. The query does not create that ArtifactRef on demand. If repository bytes have changed and no matching persisted snapshot exists, the changed bytes become current projection only through an explicit mutation/reconciliation path.
 
@@ -1074,7 +1122,7 @@ body {}
 
 `POST /api/tick` is the global scheduler/operational command. It is admitted only through daemon/CLI Bearer authentication; the Workbench browser does not use it as a task-local action.
 
-`NO_WORK` requires both ids null. `STARTED` requires both ids non-null. One tick starts at most one eligible task; subsequent eligible tasks are started by later ticks.
+`NO_WORK` requires both ids null and means no new Run was admitted. `STARTED` requires both ids non-null and acknowledges the first newly admitted exact Run/task pair in the deterministic §23 pass; it is not completion or a batch count. Observing an owned drive or reattaching only its existing process-local ownership is not new admission; an abandoned Run is never relaunched.
 
 If any coordinator tick is already active, the command returns HTTP 409 with error code `TICK_ALREADY_ACTIVE`. It does not queue another tick.
 
@@ -1086,21 +1134,21 @@ This is the browser/manual **Start current task** command. At the final command 
 
 - the WorkItem is `EXECUTION / ACTIVE`;
 - the submitted task belongs to the WorkItem's current Approval;
-- the submitted task is exactly the task identified by the current derived `ExecutionOwner.CURRENT_TASK`;
+- the submitted task is the exact selected current Approval task; aggregate attention does not grant or limit task-local admission;
 - the task is `TODO` and all dependencies are already successful;
 - Approval/material currentness remains valid;
-- no ExecutionTask is already globally `RUNNING`;
-- no coordinator tick is active;
+- bounded §23 admission capacity is available and no competing active or undrained effect owns the submitted task;
+- no competing short coordinator admission decision is active;
 - no competing per-WorkItem operator mutation owns the WorkItem.
 
-After any asynchronous approval/context inspection the daemon reloads/rechecks all DB-decidable conditions before persistence. It transactionally marks exactly that task `RUNNING` and creates exactly its first `BUILDER` Run using the existing execution contract. Before returning the Run, it starts the existing coordinator loop against that already-running task asynchronously; the coordinator's process-local tick exclusion remains held for that execution pass. A race or stale task id must not cause another eligible WorkItem/task to start.
+After any asynchronous approval/context inspection the daemon reloads/rechecks all DB-decidable conditions before persistence. It transactionally marks exactly that task `RUNNING` and creates exactly its first `BUILDER` Run using the existing execution contract. Before releasing the short admission exclusion, register the exact task drive and dispatch it asynchronously; do not hold tick exclusion for a Run or task lifetime. A race or stale task id must not cause another eligible WorkItem/task to start.
 
 Failure classification is exact:
 
 - missing WorkItem/task -> HTTP 404 / `NOT_FOUND`;
 - stale Approval/material authority -> HTTP 409 / `STALE_AUTHORITY` with the canonical upstream owner;
 - active coordinator tick -> HTTP 409 / `TICK_ALREADY_ACTIVE`;
-- submitted task not the exact current execution owner, task/dependency state changed, another ExecutionTask became RUNNING, WorkItem is no longer EXECUTION/ACTIVE, or another same-WorkItem mutation owns admission -> HTTP 409 / `CURRENT_STATE_CONFLICT`.
+- foreign/stale task or Approval, changed task/dependency state, lost capacity, duplicate task effect, WorkItem no longer EXECUTION/ACTIVE, or competing same-WorkItem mutation -> HTTP 409 / `CURRENT_STATE_CONFLICT`. Actual initial SPEC_INVALID returns a conflict diagnostic without manual mutation and requests the normal scheduler recheck under §17; unrelated active tasks alone are not conflict.
 
 The browser uses the stable code/message response and does not parse exception text for task ownership.
 
@@ -1111,7 +1159,7 @@ body { projectId, schemaId, title, concernIds, derivedFromWorkItemId? }
 -> WorkItem
 
 POST /api/work-item-sources/reconcile
-body {}
+body {} (ordinary reconciliation), { repositoryRoot, expectedManifestSha256 } (exact coherent-root recovery, §35.7), or { workItemId, expectedApprovalId, expectedReviewSequence } (exact current Acceptance source return, §38.3)
 -> WorkItemSourceReconciliation
 
 Reconciliation is an explicit authority mutation. Before applying any changed projection/lifecycle plan, the daemon proves no affected WorkItem has an active Run and no affected WorkItem operator-mutation guard is held. If that cannot be proven, the reconciliation command is rejected without applying a partial changed-source lifecycle transition; it is not allowed to move authority underneath an active Run.
@@ -1129,34 +1177,34 @@ The old create body `{repositoryRoot,title,origin,concernIds}` is removed; there
 
 ```text
 POST /api/work-items/:workItemId/runs
-body { mode: "INTERACTIVE" | "UNATTENDED" }
+body { mode: "INTERACTIVE" | "UNATTENDED" } | { mode: "INTERACTIVE", continueFromRunId: RunId, expectedAdoptedArtifactRefId: ArtifactRefId | null } | { mode: "INTERACTIVE", expectedTerminalRunId: RunId }
 -> Run
 
-This command is valid only when the WorkItem is at IDEA, R1, R2, DESIGN, PLAN or R3 and has no other active Run.
-
-When the WorkItem is at IDEA, the command transactionally performs the valid IDEA -> R1 transition and creates an R1 Run. At R1/R2/DESIGN/PLAN/R3 it creates a Run for that exact current stage. It is rejected at AWAITING_SIGNOFF, EXECUTION and COMPLETE and cannot skip a lifecycle stage.
+All Start branches require the exact current owner/readiness law, current upstream authority and no conflicting unresolved adoption intent. Ordinary independent Start admits IDEA/R1/R2/DESIGN/PLAN/R3 only with no competing active Run and no current terminal FAILED/BLOCKED/CANCELLED STAGE recovery owner; IDEA transactionally transitions to R1. The closed linked branch is same-stage only: Continue binds the latest settled OPEN or REQUIRED_INPUT STAGE Run whose material/session is invalid or unproved, with no pending proposal/intent or in-flight turn; Retry binds the latest FAILED/BLOCKED STAGE Run after applicable blocker resolution. Require the exact latest adopted ArtifactRef when adoption caused the handoff and null otherwise. Re-resolve fresh material and prove retained predecessor method/model; linked admission never selects current configuration or silently falls back. The explicit independent terminal-attempt branch requires the exact latest same-WorkItem/same-stage FAILED/BLOCKED/CANCELLED STAGE Run and no active Run, unresolved proposal/intent or unresolved WorkItem blocker. That deliberate command abandons the terminal attempt without modifying its Run/events; it is lawful independently of whether the linked Retry could succeed, and is never an automatic response to Retry refusal. Preserve outstanding durable-decision obligations, exclude abandoned ordinary dialogue and prior question binding. Both independent branches select current configuration and have no lineage link. Earlier stale authority requires its existing upstream return; a blocked WorkItem requires actual blocker resolution under Resume first. Reject mixed/unknown command keys, changed/foreign/older identities, linked CANCELLED abandonment, or competing ownership. Recheck exact identities and prerequisites under the owner guard at commit. Atomically commit new Run and STAGE_STARTED with continuedFromRunId only on linked admission, plus retirement of an active predecessor as CANCELLED; preserve terminal predecessors. Link same WorkItem/stage/role, decreasing attempt order and no cycle. Drain predecessor effects before new transport under §21. No branch skips a stage or admits AWAITING_SIGNOFF, EXECUTION, AWAITING_ACCEPTANCE or COMPLETE.
 
 POST /api/runs/:runId/input
 body { text, requestEventId: "event_<uuid>" | null }
 -> HUMAN_INPUT_RECEIVED RunEvent
 
-The daemon derives STAGE interaction from the canonical Run + ordered RunEvents. Input is rejected while PROCESSING or CLOSED. OPEN accepts only `requestEventId: null`. REQUIRED_INPUT accepts only the exact unresolved request id and accepts it at most once. The command commits the `HUMAN_INPUT_RECEIVED` event first, schedules the next provider turn asynchronously, and returns immediately; it does not hold the HTTP mutation open for provider completion.
+The daemon derives STAGE interaction from the canonical Run + ordered RunEvents. Require the exact current Run and stage, proposal decision NONE, no competing turn, and proved current full material/session under GW-DOC-LIFECYCLE-CONTEXT and the retained method/model law. Input is rejected while PROCESSING or CLOSED; apply §10's exact OPEN/null or REQUIRED_INPUT/request identity. Invalid or unproved material/session requires the applicable linked or upstream recovery above, not accepted input on stale material. Recheck before committing the input; schedule the next turn asynchronously only after commit. Return immediately, without holding HTTP open for provider completion.
 
 POST /api/run-events/:proposalEventId/adopt
 body {}
 -> ArtifactRef
 
-The daemon loads the persisted `ARTIFACT_PROPOSAL_CREATED` event identified by `proposalEventId` and applies only its stored `baseSha256`/`unifiedDiff`; the request cannot replace proposal content.
+The daemon resolves the persisted proposal by `proposalEventId` and executes only §11's exact intent/publication or reconciliation path. The request cannot replace proposal content.
 
 POST /api/run-events/:proposalEventId/reject
 body {}
 -> ARTIFACT_PROPOSAL_DISPOSITIONED RunEvent
 
 POST /api/work-items/:workItemId/resume
-body {}
+body {} (pre-signoff) or { executionTaskId, expectedApprovalId, expectedRunId } (EXECUTION)
 -> WorkItem
 
-Resume is valid only for a currently blocked WorkItem whose blocker has been resolved. For pre-signoff work it changes only `status: BLOCKED -> ACTIVE` and leaves the owning lifecycle stage unchanged. For `EXECUTION / BLOCKED`, it additionally changes the unique blocked task under the still-current Approval from `BLOCKED -> TODO`; it does not create a Run, reuse a workspace or reset prior operational-loss history. A later exact manual Start current task command or an automatic coordinator tick creates the fresh baseline BUILDER Run. No optimistic-concurrency version token is persisted.
+Pre-signoff Resume requires the current blocked owner, resolved blocker and no active Run; it changes only BLOCKED to ACTIVE at the same stage. Post-signoff Resume requires EXECUTION/ACTIVE or BLOCKED, the exact current Approval, selected BLOCKED task and latest controlling terminal Run, no competing active/undrained task effect, resolved prerequisite, fresh signed authority, dependency and applicable capacity proof. Recheck all identities, entitlement and budgets in the transaction. Ordinary Run-terminal block returns only that task to TODO without reserving capacity; later exact start admits a fresh baseline BUILDER under existing law. Linked QA readmits only its exact entitled REVIEWER/REMEDIATOR continuation under §38, with fresh workspace/session and no budget reset. Recompute aggregate under §21; unrelated siblings remain eligible. Unknown or exhausted entitlement refuses; actual stale authority follows the explicit applicable return. No historical workspace reuse or persisted optimistic token.
+
+For an unresolved `EXECUTION_CONTINUATION_FAILED` under §21, apply the same execution Resume body and common admission checks above, with expectedRunId identifying the exact terminal predecessor. Require the unique unresolved event and still-entitled successor; recheck event, retained method/model and entitlement in the transaction. Create that successor with fresh context/workspace/session and required QA linkage, task RUNNING and aggregate ACTIVE atomically. No ordinary TODO fallback, extra event/budget on failed recheck or predecessor mutation; §21 owns lineage and exhaustion.
 
 POST /api/work-items/:workItemId/signoff
 body { expectedPackageHash, approvedBy }
@@ -1164,11 +1212,18 @@ body { expectedPackageHash, approvedBy }
 
 `GET /api/work-items/:workItemId/signoff-package` is valid only for an ACTIVE WorkItem at `AWAITING_SIGNOFF`. It inspects current R3 conformance, the complete current resolved material set, exact working-tree/baseline byte identity, signed task validity and the canonical package hash without applying reconciliation or lifecycle mutation. It returns the baseline/hash/task block only when currentness is proven; stale/precondition failure is reported through the stable typed HTTP error contract and leaves WorkItem state unchanged. It does not create execution authority.
 
+`GET /api/work-items/:workItemId/signoff-package/artifacts?expectedPackageHash=<Sha256>` is an observational prospective-package inspection read, not signed Approval membership. Require exactly one query value parsed by the existing Sha256 schema (missing, repeated or malformed: HTTP 400). Admit only the same ACTIVE/AWAITING_SIGNOFF preconditions and exact recomputation as the signoff-package read. Return the existing persisted conformed R3 root and complete transitive ArtifactRef dependency closure (including the exact conformed PLAN), de-duplicated by id and ordered by id. The recomputed package must prove the same material identities (WorkItem, path, role, authority layer and content hash) and baseline bytes as those persisted snapshots. Never expose ephemeral rematerialized ids or create snapshots during the GET. If recomputation succeeds with a different hash, return HTTP 409/CURRENT_STATE_CONFLICT; propagate actual stale-authority owner and other typed errors unchanged. No partial success, authority reconciliation, lifecycle transition, Approval, task, persistence or change to the canonical package hash. Use existing exact-id artifact-content reads: bytes that no longer match the ArtifactRef are unavailable, never substituted. Browser queries are bound to WorkItemId and expected package hash; discard superseded results and require a successful matching package/closure before enabling Sign off, whose command still recomputes authority independently. WorkItem source remains separately bound by sourceSha256. No change to existing current/final/historical Approval queries or the SignoffPackage carrier.
+
+
+`GET /api/work-items/:workItemId/current-approval` returns the current execution Approval for the exact WorkItem or null according to §6 and the canonical lifecycle/completion evidence, not a task-count approximation or the latest historical row at a pre-sign-off position. `GET /api/work-items/:workItemId/approvals` returns the persisted Approval history for that exact WorkItem in canonical approvedAt/id order, including historical approvals without task rows; it does not manufacture an Approval from reached stage or a prospective signoff package. `GET /api/work-items/:workItemId/approvals/:approvalId/artifacts` validates both IDs and same-WorkItem ownership and returns the exact immutable signed root-plus-dependency ArtifactRefs through the existing approval closure and baseline-byte verification owner. Missing/foreign Approval, missing closure or inconsistent baseline/hash fails via the existing typed HTTP error boundary; do not return partial membership or a prospective signoff package. All three queries are observational, valid for current/historical inspection including EXECUTION/AWAITING_ACCEPTANCE/COMPLETE, and perform no reconciliation, writes, lifecycle transition or authorization. The UI parses responses with existing ApprovalSchema/ArtifactRefSchema compositions, queries by exact WorkItem/Approval identity, and treats loading/error as unresolved rather than claiming signed or unsigned membership. Current and historical selections remain independent; signed membership is independent of currentness/editability.
+
+The existing exact Approval artifacts GET also admits a closed criterion-filtered query: exactly one `taskId` (canonical ExecutionTaskId) and exactly one `acceptanceRef` (canonical AuthorityRef), both required together, with no other query key. With no query parameters retain the full closure read above unchanged. Reject duplicate, missing-half, unknown or malformed query input as HTTP 400 / INVALID_REQUEST. Resolve WorkItem and selected Approval ownership and the exact persisted task against that Approval's signed PLAN using the existing canonical task/closure owner. Missing or foreign WorkItem/Approval/task returns the existing not-found boundary; an otherwise valid reference not in that task's signed acceptanceRefs is a current-state conflict, not permission to inspect another task's authority. Use the same exact signed manifest and authority ArtifactRef verification as §38.1. Success is the existing `ArtifactRef[]` carrier with exactly one element: the matching signed ArtifactRef from the verified closure, with original id/path/hash/baseline, never a synthesized artifact or a path/string projection. Absent/ambiguous/corrupt signed resolution rejects through the existing observational error boundary; never return an empty or unrelated success. Operational failures retain their existing classification. The filtered read is valid for exact historical Approval/task as well as current inspection; it requires neither current sequence nor current source/authority freshness and cannot grant current proof or mutation. It creates no material, Run, approval or state. The browser binds it to exact WorkItemId/ApprovalId/ExecutionTaskId/AuthorityRef query identity, parses the existing canonical array and requires exactly one matching returned member before navigating by ArtifactRefId through existing signed document inspection; loading/error/mismatch is unresolved. No manifest parser, new route, aggregate response, DTO or persisted association. The sequence-bound current QA observation and command admission independently enforce §38.3 and retain its semantic proof diagnostics.
+
 POST /api/work-items/:workItemId/reconcile-authority
-body { expectedOwner }
+body { expectedOwner } (AWAITING_SIGNOFF), { expectedOwner, expectedApprovalId, expectedReviewSequence } (AWAITING_ACCEPTANCE), { expectedOwner, expectedStage, expectedRunId } (pre-signoff), { expectedOwner, expectedApprovalId } (idle EXECUTION), or { reason: "RECOVERY_BUDGET_EXHAUSTED", expectedApprovalId, executionTaskId, expectedRunId } (aggregate-blocked EXECUTION)
 -> WorkItem
 
-`expectedOwner` is the exact `UpstreamReturnStage` previously observed from a `STALE_AUTHORITY` package failure. The command is valid only for `AWAITING_SIGNOFF / ACTIVE`. Under the per-WorkItem mutation guard it re-inspects package currentness, rejects if authority is now current or if the stale owner differs from `expectedOwner`, then applies the canonical `RECONCILE_AUTHORITY(expectedOwner)` lifecycle transition. It changes no repository bytes and creates no ArtifactRef/conformance. Source-boundary conflicts remain owned by the existing source reconciliation command and are not accepted by this endpoint.
+`expectedOwner` binds the previously observed exact STALE_AUTHORITY owner. Under the per-WorkItem mutation guard re-prove current identity and actual earlier stale authority; reject restored/different owner, foreign or stale identity and unresolved proposal/adoption, processing or competing effects. AWAITING_SIGNOFF/ACTIVE uses its existing body; AWAITING_ACCEPTANCE/ACTIVE binds exact Approval and review sequence; pre-signoff R1/R2/DESIGN/PLAN/R3 ACTIVE or BLOCKED binds exact expectedStage and latest RunId or null and retires a settled active predecessor as CANCELLED only on committed return; idle EXECUTION binds exact current Approval with no active or undrained effects and uses EXECUTION_RETURN under §21. Active execution uses its classified automatic return. Same-owner handoff is not an earlier stale-owner return. Exhausted recovery is the separate strict reason branch: require aggregate BLOCKED, exact current blocked task/latest controlling Run/Approval, independently established exhausted entitlement and no active or undrained Approval effects; recheck in the transaction and return PLAN under §21. No stale owner claim or budget reset. PLAN consumes exact retained failure evidence and must address cause, prerequisites and execution strategy; independent R3 refuses a nominal reset and fresh sign-off alone grants authority. No repository bytes or artifact/conformance writes. Source conflicts remain owned by source reconciliation. Strict §34.5 body/stage correspondence; rejected commands and reads perform no return.
 
 `approvedBy` is a non-empty human-readable local operator identity confirmed by the user. The UI submits the exact currently displayed `SignoffPackage.packageHash`; the hash is not an editable browser-owned field. If the package changes between display and mutation, sign-off fails and the UI must refetch/review the new package.
 
@@ -1176,7 +1231,7 @@ POST /api/runs/:runId/cancel
 body {}
 -> Run
 
-Cancelling a pre-signoff STAGE Run terminalizes that Run without changing the owning lifecycle stage **only when its current proposal decision is NONE**. A pending lifecycle proposal or adoption already in progress returns current-state conflict and leaves both Run and proposal unchanged. Cancelling a post-signoff Run interrupts the provider/active process group, marks the Run `CANCELLED`, abandons/retains its workspace as evidence, and atomically sets its ExecutionTask and WorkItem to `BLOCKED`. Human cancellation never triggers automatic retry; explicit resume is required.
+Cancelling a pre-signoff STAGE Run terminalizes that Run without changing the owning lifecycle stage **only when its current proposal decision is NONE**. A pending lifecycle proposal or adoption already in progress returns current-state conflict and leaves both Run and proposal unchanged. Post-signoff Cancel first proves exact current Approval/task/latest Run and owned drive with admissible settlement; an unowned active Run awaiting §21 recovery refuses. Win the settlement before interruption: atomically mark that Run CANCELLED, block only its task, and recompute aggregate under §21. Only after commit interrupt/drain its exact provider/gate effects and abandon/retain workspace as evidence; a refused Cancel never interrupts the winner, and capacity is retained until drain. Human cancellation never triggers automatic retry; explicit resume is required.
 ```
 
 All operator mutations enforce current state/preconditions under the per-WorkItem mutation guard. Any command that performs asynchronous inspection before its commit boundary reloads canonical DB state inside the final transaction and re-runs every DB-decidable admission check before persistence. A stale concurrent command is rejected rather than overwriting the winning transition. The guard is released in `finally` on success or failure and is never used as crash-recovery authority. The thin CLI uses only the health/tick/auth commands explicitly exposed by its v1 command surface; lifecycle mutations remain UI calls to these same HTTP endpoints.
@@ -1265,28 +1320,27 @@ For post-signoff operational recovery Order derives the action key:
 (executionTaskId, role, triggerEventId)
 ```
 
-`PROVIDER_FAILURE` and `COORDINATOR_INTERRUPTED` consume the same operational-loss budget for that exact key. The first loss permits exactly one automatic replacement Run while the ExecutionTask stays `RUNNING`; the second loss permits no automatic replacement and atomically sets the ExecutionTask and WorkItem to `BLOCKED`. A permitted replacement always has a new Run id, fresh P5-D1 baseline checkout, fresh OpenCode session, and the same role/trigger identity, and is created through the §17 continuation transaction. Automatic operational recovery never changes the task to `TODO`. Operational loss does not consume semantic remediation budget.
+`PROVIDER_FAILURE` and `COORDINATOR_INTERRUPTED` consume the same operational-loss budget for that exact key. The first loss permits exactly one automatic replacement Run while the ExecutionTask stays `RUNNING`; the second loss permits no automatic replacement and atomically blocks the ExecutionTask with the aggregate reaction below. A permitted replacement always has a new Run id, fresh P5-D1 baseline checkout, fresh OpenCode session, and the same role/trigger identity, and is created through the §17 continuation transaction. Automatic operational recovery never changes the task to `TODO`. Operational loss does not consume semantic remediation budget.
 
-At daemon startup:
+At daemon startup, establish physical settlement of the preceding daemon's effects under `GW-DOC-TECHNICAL-ARCHITECTURE` §21 before source reconciliation, candidate reconciliation, Run retirement or admission. A prior terminal Run alone is not physical drainage; if proof fails, refuse productive startup with the exact operational prerequisite. Then:
 
-- every post-signoff Run left `RUNNING` becomes `FAILED / COORDINATOR_INTERRUPTED`;
-- its workspace is abandoned and never reused;
-- the coordinator evaluates the action-key history; on the first operational loss the ExecutionTask remains `RUNNING` and the same-role/same-trigger replacement is created through the continuation boundary, while a second loss blocks;
-- startup's immediate coordinator tick performs the permitted continuation before another eligible task is considered;
-- a mutating Run that had already atomically persisted `CANDIDATE_STATE_RECORDED` and terminal Run completion is not treated as interrupted; recovery proceeds from the durable candidate event;
-- if a mutating Run durably wrote/read-back/hash-verified its fixed `candidate/patch.diff` evidence but interruption occurred before the candidate publication transaction, startup may reconcile that orphan evidence only when the retained Run workspace regenerates byte-identical candidate patch bytes and the same canonical changed-path set; it then persists the missing `CANDIDATE_STATE_RECORDED` and Run completion instead of charging an operational loss or re-invoking the provider.
+- establish shared DB integrity and exact durable WorkItem/Approval/task/Run/event ownership before independent recovery; uncertain shared ownership or transaction settlement refuses productive admission. Resolve owner/root identity before signed material; unavailable local material is not shared corruption;
+- for each exact current post-signoff Run left `RUNNING` without a live drive, prove physical settlement, signed task membership and the lawful reaction before changing durable state. A mutating Run with atomically persisted candidate publication and terminal completion is already settled. For orphan `candidate/patch.diff`, reconcile only from verified retained evidence and byte-identical regenerated patch/changed-path set; commit the missing publication and completion instead of charging a loss. Proved absence of orphan publication evidence or proved interruption without a candidate publication obligation admits `FAILED / COORDINATOR_INTERRUPTED`; never infer absence from missing proof, unreadable evidence or a regeneration mismatch. Abandon the interrupted workspace, never reuse it for productive work;
+- evaluate the action-key history and apply the interruption result, exact task state and required aggregate reaction atomically: first loss retains `RUNNING` and permits the same-role/same-trigger successor under §17; second loss blocks. Pre-Run failure follows the continuation-failure law below. Recheck exact current identities and event sequence before committing; a committed terminal is never retired or charged again;
+- if locally unavailable signed material, orphan evidence or other required proof prevents the exact reaction or aggregate decision at cold recovery or live drive termination, preserve available evidence, retain the last committed Run/task/WorkItem facts, and defer only after exact physical settlement. Do not infer a loss, block, success, candidate loss or entitlement. Expose the actual operational prerequisite through existing owner diagnostics, refuse competing mutation or launch that would bypass settlement, for that owner. A later readiness/refill pass retries the same exact proof at the recovery owner, not the cold-start procedure or a same-Run provider launch. A proved current invalid specification or stale authority follows the exact existing upstream return and Approval retirement law; where no successor entitlement is proved, do not append a continuation-failure event. Return requires independent positive proof of the controlling cause and exact persisted Approval membership, never unavailable bytes;
+- apply §23 capacity and refill to deferred recovery and continuation; durable state is retained until a controlling reaction is proved.
 
-For pre-signoff interactive Runs, `WAITING_FOR_INPUT` survives restart unchanged. A pre-signoff Run left `RUNNING` becomes `FAILED / COORDINATOR_INTERRUPTED`; the WorkItem remains at its owning stage and may start a fresh STAGE Run.
+For pre-signoff interactive Runs, reconcile exact unresolved adoption intent under §11 before generic retirement; retain conflicts without competing effects. `WAITING_FOR_INPUT` survives restart unchanged as historical question/current recovery input, not proof of a live provider session. Other pre-signoff Runs left `RUNNING` become `FAILED / COORDINATOR_INTERRUPTED`; the WorkItem remains at its owning stage and uses §18's linked recovery or independent Start as applicable.
 
-Explicit human resume from an execution block does not erase historical losses and does not create an unlimited automatic retry loop.
+An `EXECUTION_CONTINUATION_FAILED` (§10) represents failure before an entitled successor exists, not an admitted Run failure or second terminal result of the predecessor. `PRODUCTIVE_INVOCATION_FAILED` and `VALIDATION_FAILED` retain their admitted-Run meanings; `OBSERVATION_RECORDED` is noncontrolling. Preserve prior action-key losses and repair attempts. Failed preparation adds no Run, loss or repair and cannot create new entitlement. Only actual invalid specification or stale authority permits the corresponding §17 return; local prerequisite/readiness failure blocks that task with aggregate reaction. Derive current unresolved failure from the unique event on the exact latest terminal predecessor under current Approval with BLOCKED task and no successor, separately from the predecessor's own terminal failure. No independent status/counter, duplicate annotation, automatic retry at tick/restart, foreign reuse or interrupted-Run charge. Explicit §18 Resume rechecks actual blocker resolution, then admits precisely the retained entitled role/trigger/submission and budget once; successor admission resolves the event by lineage, not a disposition field. Failed preparation/recheck retains the original block without new Run/event/budget. Actual later stale authority follows explicit current reconciliation; historical annotation remains inspectable. An admitted successor's subsequent failure follows its own Run history. Explicit human resume does not erase historical losses or create unlimited retry.
 
 The bounded automatic replacement/remediation entitlement below remains execution policy, not a Workbench recovery state. The Workbench observes an admitted automatic continuation only through the canonical task/Run/RunEvent facts it produces. P4 `RecoveryDisposition` covers operator-facing Retry/Resume/Reconcile only; no retry counter, recovery-state column or browser-owned entitlement is added.
 
 Post-signoff validation routing is deterministic:
 
-- `ALREADY_SATISFIED` at V1 is accepted only when the BUILDER explicitly emits `TASK_ALREADY_SATISFIED` after inspecting the fresh baseline and the coordinator independently proves the workspace changed-path set is empty. That result atomically terminalizes the current BUILDER Run as `COMPLETED / ALREADY_SATISFIED`, sets the ExecutionTask `ALREADY_SATISFIED`, and performs aggregate WorkItem completion if all tasks are now successful terminals. Zero diff without the explicit semantic result is provider-output failure, not successful no-op;
+- `ALREADY_SATISFIED` at V1 is accepted only when the BUILDER explicitly emits `TASK_ALREADY_SATISFIED` after inspecting the fresh baseline and the coordinator independently proves the workspace changed-path set is empty. That result atomically terminalizes the current BUILDER Run as `COMPLETED / ALREADY_SATISFIED`, sets the ExecutionTask `ALREADY_SATISFIED`, and, if all tasks are now successful terminals, applies §38.1: all-no-op enters COMPLETE/ALREADY_SATISFIED; a mixed set with any CANDIDATE_DONE enters AWAITING_ACCEPTANCE/ACTIVE with null outcome and atomic OPENED, including when the last task finishes as no-op. Zero diff without the explicit semantic result is provider-output failure, not successful no-op;
 - `SPEC_INVALID` is not worker-repairable: it invalidates current execution authority and returns the WorkItem to `PLAN / ACTIVE` with remaining tasks under the old Approval blocked historical;
-- `PRECONDITION_FAILED` blocks the current ExecutionTask and WorkItem without automatic retry; explicit resume is allowed only after the external/precondition blocker is resolved under the existing Approval;
+- `PRECONDITION_FAILED` blocks the current ExecutionTask without automatic retry; explicit Resume under §18 requires actual resolution of the prerequisite under the existing Approval;
 - one repairable `TEST_FAILURE`, `REVIEW_FAILURE` or `CHANGE_BLOAT` may create one REMEDIATOR Run for that failure class; recurrence after that repair blocks;
 - `ENVIRONMENT_BLOCKED` blocks without consuming semantic repair budget;
 - `SCOPE_BREACH` invalidates current execution authority and returns the WorkItem to `PLAN / ACTIVE`;
@@ -1294,7 +1348,7 @@ Post-signoff validation routing is deterministic:
 - `BLOCKED_FOR_REANALYSIS` returns to the REVIEW_FAILED `returnTo` stage (`R1 | R2 | DESIGN | PLAN`);
 - `APPROVAL_STALE` returns to the earliest owner of changed material: R1 artifact -> R1; R2 or P2/P3 material -> R2; P1 product/requirements material -> R2; DESIGN or P4-P6 material -> DESIGN; PLAN/P7 or verification material -> PLAN; R3 artifact -> R3; project manifest -> R1. Multiple changed sources choose the earliest lifecycle owner.
 
-On any upstream return, remaining tasks under the old Approval become `BLOCKED` historical records and that Approval is never reused. Fresh execution authority requires normal lifecycle progression, fresh R3 and a new explicit sign-off.
+For every task-local block, cancellation or exhausted budget, apply GW-DOC-WORK-LIFECYCLE §2.2 atomically from post-update current Approval task facts. All-success uses §38. On an upstream return retire active old-Approval Runs as CANCELLED/null classification, block remaining nonterminal old tasks, preserve successful historical members and all causal evidence; drain exact old effects before releasing capacity. That Approval is never reused. Fresh execution authority requires normal lifecycle progression, fresh R3 and explicit new sign-off.
 
 For P4 execution presentation, the current `ExecutionOwner` and `ValidationBoundary` are derived only from the current Approval's tasks plus their canonical Runs/RunEvents. Historical task selection is not an input. A validation pass/failure from an earlier candidate/Run is not reusable as the current boundary unless the P6 candidate-chain rules above make it part of the exact current candidate. No execution-owner or validation-progress field is persisted.
 
@@ -1356,13 +1410,14 @@ v1 has one fixed schedule:
 - after that tick settles, arm one `setTimeout` for exactly 3600 seconds;
 - after every timer-originated tick settles, arm the next 3600-second `setTimeout`;
 - at most one coordinator tick and one future timer are active at a time;
-- each coordinator pass reconciles an existing `RUNNING` ExecutionTask first: if its durable state requires a continuation Run and no Run is active, create that continuation under §17 before selecting any `TODO` task;
+- each decision pass leaves owned task drives alone. For an unowned current RUNNING task, first establish exact durable identity and physical settlement under §21; an unowned persisted active Run requires the exact interruption/candidate recovery before any successor, never same-Run relaunch. Local unavailable proof defers only that owner; a terminal predecessor admits only the unique §17/21 continuation, classified preparation failure or exhaustion reaction. An unresolved continuation failure leaves the task BLOCKED and is not eligible for automatic continuation. Cold-start custody/integrity recovery runs once; live readiness rearm requests the same ordinary bounded decision pass, which may retry an exact deferred owner under §21;
 - a timer callback never queues a second timer-originated tick while a coordinator tick is active; the next timer is armed only after the active tick settles;
 - manual daemon/CLI `POST /api/tick` is rejected with a stable conflict response while a tick is already active; the Workbench browser never uses this global command as its task-local Start action;
 - the browser task-scoped Start current task command creates only the exact canonical current task/BUILDER Run, then enters the same coordinator execution loop asynchronously; it does not alter global eligible-task ordering for automatic ticks;
-- timer firing itself never creates an OpenCode Run; only an eligible task atomically moved from `TODO` to `RUNNING` may do so.
+- use the one existing scan of current Approvals for admitted roots, with a fixed four-task limit shared by ordinary and QA work: count distinct task IDs owned by existing execution drives (including between-role gaps, preparation and invalidated effects not yet drained) and the exact in-progress admission under the existing short decision exclusion, once per task. RUNNING is durable lifecycle state, not by itself a slot reservation. After §21 custody and durable ownership proof, a physically settled unowned task awaiting recovery/continuation does not reserve a slot; it must reacquire capacity under the same exclusion before any task effect or successor Run admission, including after material restoration. A drive may release ownership only after exact effect drain and durable settlement or the proved §21 local deferral; uncertain ownership/commit is fail-closed, never an unreserved live effect. Register the drive before releasing admission exclusion, including linked Resume and startup continuation; if registration fails retain admission exclusion/ownership or fail closed. No separate reservation subsystem, persisted claim or counter. First traverse existing eligible recovery/continuation in approvedAt/Approval id and planTaskId/task id order with the same one-per-WorkItem first traversal; then ordinary/queued eligibility, preferring WorkItems without admitted tasks; repeat traversals within capacity. EXECUTION/ACTIVE TODO and the sole current queued SUBMIT at Acceptance are alternative branches, not separate queues. Skip historical, unavailable and ineligible work; retain exact refused task IDs for the whole pass so local refusal cannot hide eligible siblings or abort unrelated Approvals. Actual stale/source/proof loss for queued QA retains §38.3 recovery; actual SPEC_INVALID follows §17. Never infer semantic failure from operational inability. Recheck exact admission and canonical identities in the transaction; no substitution in the rejected attempt. Internal sign-off, ordinary Resume, QA SUBMIT, drained slot release and readiness restoration request one coalesced readiness-aware pass, deferred until any current decision pass releases; no busy loop or second timer;
+- timer firing itself never creates an OpenCode Run. Only the admitted ordinary TODO-to-RUNNING BUILDER, admitted queued CANDIDATE_DONE-to-RUNNING REVIEWER under §38.3, or exact RUNNING-task continuation under §17 may do so. No eligible work produces NO_WORK.
 
-Scheduler state is not another durable domain concept. Durable execution/task/Run state remains sufficient to recover after daemon restart.
+Scheduler state is not another durable domain concept. After §21 establishes prior physical effect settlement, recover workflow from durable execution/task/Run state.
 
 The productive user-level systemd unit defined by P4 supervises the daemon process only. It does not own or duplicate this scheduler. Order makes no guarantee of periodic execution while the supervised `orderd` process is not running.
 
@@ -1399,22 +1454,22 @@ This response is an authentication command result, not a domain semantic type.
 
 ## 25. Provider semantic output
 
-The productive OpenCode prompt requires the completed assistant message to contain only a JSON array of canonical provider-emittable `RunEventPayload` values. Order parses JSON, validates the canonical Zod union, then applies pure role/event admission policy before any event is persisted.
+The productive OpenCode prompt requires the completed assistant message to contain only a JSON array of canonical provider-emittable `RunEventPayload` values. Its schema projects the single canonical payload union using the exact admitted Run role below and context-specific constraints already determined by owning stage, WorkItem schema, permitted proposal target/base, offered material, signed task/gate and linked QA finding identities under §§10–11/37/38. Proposal identity is a correlated tuple: lifecycle role equals stage, layer null, deterministic target and exact captured hash or established absence (distinct from empty-file hash); GOVERNANCE admits only exact existing resolved project target/layer/hash tuples under §37.2. No Cartesian product of independent allowed fields or Order-source targets. Captured identity is shared by prompt, productive/repair schema and pure admission; current authority and patch/postimage proof remain §11 effect checks. Include only applicable canonical variants and constrain their fields to the exact admitted values; express representable field constraints in the schema and enforce the full field and array/batch grammar in shared pure admission. Derive productive and FORMAT_REPAIR projections and final admission from that same policy and captured inputs, without duplicating payload definitions, tag lists, domain models or authority. Coordinator/human-only branches are absent. Order parses JSON, validates the canonical union, then applies shared contextual role/event/batch admission before controlling persistence or effect; genuine later material change, independently verified scope/gates and semantic review remain separate final safeguards. Persisted/historical decoding and exact retained request evidence are unchanged.
 
 Provider-emittable tags by Run role are:
 
 | Run role | Allowed provider tags |
 |---|---|
 | `STAGE` | `AGENT_MESSAGE_FINAL`, `HUMAN_INPUT_REQUESTED`, `ARTIFACT_PROPOSAL_CREATED`, `STAGE_COMPLETED`, `STAGE_BLOCKED`, `OBSERVATION_RECORDED` |
-| `BUILDER` | `AGENT_MESSAGE_FINAL`, `TASK_ALREADY_SATISFIED`, `STAGE_BLOCKED` with `owningStage = EXECUTION`, `OBSERVATION_RECORDED` |
+| `BUILDER` | `AGENT_MESSAGE_FINAL`, `TASK_ALREADY_SATISFIED`, `GATE_CHECKPOINT_REQUESTED` (§37.6), `STAGE_BLOCKED` with `owningStage = EXECUTION`, `OBSERVATION_RECORDED` |
 | `REMEDIATOR` | `AGENT_MESSAGE_FINAL`, `STAGE_BLOCKED` with `owningStage = EXECUTION`, `OBSERVATION_RECORDED` |
 | `REVIEWER` | `REVIEW_PASSED`, `REVIEW_FAILED`, `OBSERVATION_RECORDED` |
 
-All other RunEvent tags are coordinator/human-owned, including `STAGE_STARTED`, `HUMAN_INPUT_RECEIVED`, `AGENT_ACTIVITY_RECORDED`, proposal disposition, conformance, `PRODUCTIVE_INVOCATION_FAILED`, provider failure, gates, authority/repository drift, `VALIDATION_*` and `CANDIDATE_*`. A valid-shaped but role-forbidden provider event is invalid provider output.
+All other RunEvent tags are coordinator/human-owned, including `STAGE_STARTED`, `HUMAN_INPUT_RECEIVED`, `AGENT_ACTIVITY_RECORDED`, proposal disposition, conformance, `PRODUCTIVE_INVOCATION_FAILED`, `EXECUTION_CONTINUATION_FAILED`, provider failure, gates, authority/repository drift, `VALIDATION_*` and `CANDIDATE_*`. A valid-shaped but role-forbidden provider event is invalid provider output.
 
 For STAGE specifically, the productive producer contract and the consumer validator bind the same complete-array grammar in §10. In particular, a non-controlling turn that would leave the Run OPEN is invalid unless it contains exactly one non-blank `AGENT_MESSAGE_FINAL`.
 
-One deny-all/tool-disabled format-repair turn may re-encode only an event that would have been allowed for the original Run role. A second invalid result is `PROVIDER_FAILED / OUTPUT`.
+One deny-all/tool-disabled format-repair turn may re-encode malformed canonical encoding only under the same exact admitted contextual contract. A valid-shaped but inadmissible role, field, identity or contradictory batch is an admission failure, not a format-repair opportunity. A second invalid result is `PROVIDER_FAILED / OUTPUT`; retain actual failure classification and bounded recovery, never synthesize or normalize a controlling result.
 
 Order does not depend on legacy structured-output APIs.
 
@@ -1484,7 +1539,7 @@ Reusable Order-local primitives live in `ui/src/primitives/` only when they own 
 
 ## 29. External integration certification
 
-Before `orderd` becomes ready it validates the deterministic local portion of this certification against [GW-DOC-EXTERNAL-FACTS](../references/external-facts.md): the exact Bun pin from `GW-DOC-EXTERNAL-FACTS`, SQLite §15 capabilities and actual engine version, Git binary/version/required commands, exact OpenCode server/client version/readiness through authenticated server info, and configured provider/model availability.
+Before `orderd` admits productive effects it validates the applicable deterministic local portion of this certification against [GW-DOC-EXTERNAL-FACTS](../references/external-facts.md): exact Bun pin, §21 physical custody and lock capability, SQLite §15 capabilities and actual engine version, Git binary/version/required commands, and exact OpenCode server/client version/readiness through authenticated server info and configured provider/model availability as applicable. Preserve configuration-capable startup under GW-DOC-TECHNICAL-ARCHITECTURE §34.13; an unavailable model/account/root blocks affected productive work, not authenticated Settings.
 
 CI/integration tests additionally prove:
 
@@ -1513,7 +1568,7 @@ An external upgrade invalidating any certification item is P4/P6 material.
 
 ## 30. Implementation contract
 
-A P7 implementation plan may decompose these contracts into repository changes, but it may not alter the semantic field names/types/invariants, HTTP mutation/query semantics, current SQLite schema-v3 contract, source/approval binding, code-layout dependency direction, local-only host boundary, no-OOP/no-DTO rule or technology families and external integration contracts locked in [GW-DOC-TECHNICAL-ARCHITECTURE](../architecture/technical-architecture.md).
+A P7 implementation plan may decompose these contracts into repository changes, but it may not alter the semantic field names/types/invariants, HTTP mutation/query semantics, current SQLite schema-v5 contract, source/approval binding, code-layout dependency direction, local-only host boundary, no-OOP/no-DTO rule or technology families and external integration contracts locked in [GW-DOC-TECHNICAL-ARCHITECTURE](../architecture/technical-architecture.md).
 
 Any required change to those items returns to DESIGN/P6.
 
@@ -1765,7 +1820,7 @@ The v2 delivery templates add only the authority-hygiene semantics owned by the 
 For `change-v2` and `defect-v2`, `validateStageDocumentStructure(...)` is the single P6 structural owner for lifecycle-stage Markdown admission. In R2 it validates both the ordered v2 template sections and the disposition-table row grammar above; `stage.ts` then resolves every `REFERENCE`/`DELTA` canonical-owner ID from that same parsed ledger against the already-loaded current project `[refs]` map before conformance may pass. The repository architecture sensor separately verifies v2 WorkItem hygiene (no canonical-owner metadata and no retired `WF-FR-*` shadow namespace). These checks are structural/admission rules only; R3 remains the independent semantic judge of whether a claimed `REFERENCE`, `DELTA` or `LOCAL` classification is substantively correct.
 
 
-Artifact prerequisites are **not** copied into a second schema DAG. The schema selects the permitted stage/template set; prerequisite order and stage ownership remain resolved from `GW-DOC-WORK-LIFECYCLE-V1` / `GW-DOC-LIFECYCLE-CONTEXT`. This is the local DRY consequence that must also be reflected when amending `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`.
+Artifact prerequisites are **not** copied into a second schema DAG. The schema selects the permitted stage/template set; prerequisite order and stage ownership remain resolved from `GW-DOC-WORK-LIFECYCLE` / `GW-DOC-LIFECYCLE-CONTEXT`. This is the local DRY consequence that must also be reflected when amending `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`.
 
 #### Source diagnostics/reconciliation contracts (P6)
 
@@ -1818,7 +1873,7 @@ The `registered`, `updated`, `moved` and `unchanged` sets are pairwise disjoint.
 
 A duplicate id detected by startup/explicit full reconciliation prevents either duplicate source from updating/materializing that WorkItem until resolved and remains a visible blocking queue diagnostic. Productive-boundary inspection is deliberately different: conforming to `GW-FR-013-PORTABLE-QUEUE-RECONCILIATION` and `GW-DOC-TECHNICAL-ARCHITECTURE`, it reads only the WorkItem's recorded source path and does not rescan the queue to discover another path, a moved source or a newly introduced duplicate. Invalid, missing, unresolved or valid-but-changed state of that recorded source is a source-boundary precondition/reconciliation-required condition for the attempted productive command: Order preserves the WorkItem's existing stage/status/outcome and rejects that command. A missing/moved/changed source becomes a lifecycle transition only through explicit reconciliation/save. No `SOURCE_INVALID`/`SOURCE_MISSING` WorkStatus variant is introduced.
 
-For a known non-terminal WorkItem, explicit source reconciliation applies valid external source changes to title/body/concern ids. If the WorkItem is still an unprogressed IDEA, reconciliation keeps it IDEA / ACTIVE; once it has progressed beyond IDEA, a material source change invokes the canonical return to R1 / ACTIVE. Changes to `schemaId` or `projectId` are accepted only for an unprogressed IDEA with no STAGE Run. Any change to `derivedFromWorkItemId` after creation, or any later schema/project reclassification, emits `SOURCE_RECLASSIFICATION_BLOCKED` and leaves the prior projection/lifecycle state unchanged. A read or productive precondition inspection may detect these conditions but does not apply the reconciliation implicitly. For `COMPLETE`, [GW-DOC-TECHNICAL-ARCHITECTURE §29 source-freshness rules](../architecture/technical-architecture.md) terminal-integrity rules apply.
+For a known non-terminal WorkItem, explicit source reconciliation applies valid external source changes to title/body/concern ids. If the WorkItem is still an unprogressed IDEA, reconciliation keeps it IDEA / ACTIVE; once it has progressed beyond IDEA, a material source change invokes the canonical return to R1 / ACTIVE. Changes to `schemaId` or `projectId` are accepted only for an unprogressed IDEA with no STAGE Run. Any change to `derivedFromWorkItemId` after creation, or any later schema/project reclassification, emits `SOURCE_RECLASSIFICATION_BLOCKED` and leaves the prior source projection/lifecycle state unchanged during ordinary reconciliation. The exact signed Acceptance source-authority invalidation in §38.3 is the sole explicit exception to leaving lifecycle unchanged: it returns R1 while retaining the rejected source projection, identity, classification and exact diagnostic; it never admits the rejected reclassification. Ordinary/startup reconciliation follows §38.3 for an Acceptance item. A read or productive precondition inspection may detect these conditions but does not apply the reconciliation implicitly. For `COMPLETE`, [GW-DOC-TECHNICAL-ARCHITECTURE §29 source-freshness rules](../architecture/technical-architecture.md) terminal-integrity rules apply.
 
 #### Source create/update mutation
 
@@ -1850,7 +1905,7 @@ For `/api/work-items/:id/source`, the daemon:
 
 1. inspects the current source bytes/projection without applying reconciliation;
 2. requires current source hash == `expectedSha256`;
-3. rejects direct UI source mutation when the WorkItem is `EXECUTION` or `COMPLETE`;
+3. rejects direct UI source mutation when the WorkItem is `EXECUTION`, `AWAITING_ACCEPTANCE` or `COMPLETE`;
 4. rejects direct source mutation while any Run for the WorkItem is active;
 5. parses the proposed Markdown before writing and requires the stable id to remain the same;
 6. permits `schemaId` and `projectId` changes only while the WorkItem is an unprogressed IDEA with no STAGE Run; `derivedFromWorkItemId` and stable id are immutable after creation; `concernIds` and title/body changes may occur pre-signoff;
@@ -1892,7 +1947,7 @@ For `/api/artifacts/:artifactId/content`, PUT is accepted only for the editable 
 The daemon:
 
 1. loads the canonical ArtifactRef and owning WorkItem;
-2. rejects direct editing while the owning WorkItem is `EXECUTION` or `COMPLETE`;
+2. rejects direct editing while the owning WorkItem is `EXECUTION`, `AWAITING_ACCEPTANCE` or `COMPLETE`;
 3. rejects direct editing while any Run for the WorkItem is active;
 4. proves the role is directly editable, the artifact owner is the current stage or an already-reached upstream stage, and path ends in `.md`;
 5. proves current repository bytes hash to `expectedSha256` and the selected ArtifactRef hash;
@@ -2099,7 +2154,7 @@ body: { projectId, schemaId, title, concernIds, derivedFromWorkItemId? }
 -> WorkItem
 
 POST /api/work-item-sources/reconcile
-body: {}
+body: {}, { repositoryRoot, expectedManifestSha256 } (see §35.7), or { workItemId, expectedApprovalId, expectedReviewSequence } (see §38.3)
 -> WorkItemSourceReconciliation
 
 GET /api/work-item-sources/diagnostics
@@ -2233,17 +2288,36 @@ Pre-v3 lifecycle ArtifactRefs retain their recorded paths as immutable history. 
 
 ### 32.3 WorkItem source diagnostics
 
-`WorkItemSourceDiagnostic` adds required project identity because the same repository-relative path may occur in multiple configured projects:
+The current v3 diagnostic schemas supersede the retained §31 diagnostic schemas. Project identity is required because the same repository-relative path may occur in multiple configured projects:
 
 ```ts
+const WorkItemSourceDiagnosticCodeSchema = z.enum([
+  "INVALID_SOURCE",
+  "DUPLICATE_WORK_ITEM_ID",
+  "UNSUPPORTED_SCHEMA",
+  "UNRESOLVED_PROJECT",
+  "UNRESOLVED_CONCERN",
+  "SOURCE_RECLASSIFICATION_BLOCKED",
+  "MISSING_SOURCE",
+  "COMPLETED_SOURCE_CHANGED",
+  "COMPLETED_SOURCE_MISSING",
+  "SOURCE_SETTLEMENT_REQUIRED",
+]);
+
 const WorkItemSourceDiagnosticSchema = z.strictObject({
   projectId: ProjectIdSchema,
   path: WorkItemSourcePathSchema.nullable(),
   workItemId: WorkItemIdSchema.nullable(),
   code: WorkItemSourceDiagnosticCodeSchema,
   detail: z.string().min(1),
-});
+}).refine(
+  (value) => value.code !== "SOURCE_SETTLEMENT_REQUIRED" ||
+    (value.path !== null && value.workItemId !== null),
+  "source settlement requires exact path and WorkItem identity",
+);
 ```
+
+`SOURCE_SETTLEMENT_REQUIRED` is reserved for direct source/document/marker mutation failures under §34.5; its path is always the WorkItem's deterministic SOURCE path, including when the mutated target is a lifecycle document or marker. The daemon proves that identity against the admitted project/root. It is neither a scan/reconciliation-result diagnostic nor a durable state. All other variants retain their existing meanings and nullability.
 
 Productive reconciliation scans only:
 
@@ -2254,22 +2328,27 @@ Productive reconciliation scans only:
 A directory/source id mismatch is `INVALID_SOURCE`. A known expected path that is absent is `MISSING_SOURCE`. v3 does not emit/adopt a productive `MOVED` source disposition.
 
 
-The current v3 reconciliation result is:
+The current v3 reconciliation and read-only diagnostic scan share the same exact diagnostic collection schema:
 
 ```ts
+const WorkItemSourceDiagnosticsSchema = z.array(WorkItemSourceDiagnosticSchema).readonly().refine(
+  (values) => values.every((value) => value.code !== "SOURCE_SETTLEMENT_REQUIRED"),
+  "source settlement is a command-only diagnostic",
+);
+
 const WorkItemSourceReconciliationSchema = z.strictObject({
   registered: z.array(WorkItemIdSchema).readonly(),
   updated: z.array(WorkItemIdSchema).readonly(),
   unchanged: z.array(WorkItemIdSchema).readonly(),
-  diagnostics: z.array(WorkItemSourceDiagnosticSchema).readonly(),
+  diagnostics: WorkItemSourceDiagnosticsSchema,
 });
 ```
 
-There is no productive `moved` outcome in v3. A source outside the computed deterministic path is invalid/misplaced and never adopted as the current source location.
+The same collection schema governs `GET /api/work-item-sources/diagnostics` at both server and browser boundaries. Ordinary diagnostics apply to a selected WorkItem only within its exact project, with matching WorkItem id or deterministic SOURCE path. `DUPLICATE_WORK_ITEM_ID` also applies across projects for the exact colliding WorkItem id; a matching repository-relative path alone never transfers a foreign-project diagnostic. There is no productive `moved` outcome in v3. A source outside the computed deterministic path is invalid/misplaced and never adopted as the current source location.
 
 After a valid source is established, Order inspects only the five deterministic lifecycle-document paths for that WorkItem. A present regular file is hashed and materialized/reused as an ArtifactRef for the corresponding role. `gitCommit` is current `HEAD` only when the working-tree bytes equal that exact `HEAD` blob; otherwise it is `null`. Discovery records no conformance/dependency edges and emits no stage-completion event. On a fresh runtime projection the WorkItem remains IDEA until the normal lifecycle revalidates those drafts.
 
-Browser/source creation writes exactly the computed `SOURCE` path; it never accepts a caller-supplied source path.
+Browser/source creation writes exactly the computed `SOURCE` path, never a caller-supplied path. After resolving the project, generate one identity and recheck the current configured repository, manifest/root, concerns and any linked-parent admission under the shared root/target mutation exclusion before creating anything. Publish the complete regular file exclusively (no overwrite), synchronize and verify exact bytes and identity before registering IDEA/ACTIVE. If publication is proved but projection settlement fails, retry only the exact existing registration/settlement under that guard, accepting an already committed identical projection; never delete the source or regenerate its id. If the effect or settlement cannot be proved, use §34.5 `SOURCE_SETTLEMENT_REQUIRED`; ordinary explicit/startup reconciliation under the current root law registers the same durable source, without replaying Create. A proved pre-publication refusal has no source/projection effect. Shared durable-integrity uncertainty follows §21. No new request-replay contract is implied.
 
 
 ### 32.4 OrderConfig v3
@@ -2291,7 +2370,7 @@ At the v3 cutover, ordinary productive runtime accepted only config v3 and v2 wa
 
 ### 32.5 SQLite schema v3
 
-`PRAGMA user_version = 3` is the productive schema marker.
+`PRAGMA user_version = 3` is the historical predecessor marker; productive v4 is owned by §38.
 
 The physical `workItemSources` columns remain:
 
@@ -2309,7 +2388,7 @@ The semantic change is that `sourcePath` is repository-relative and validated ag
 
 The unique constraint on source path alone is removed because two distinct target repositories may legitimately contain the same relative WorkItem path; WorkItem ids remain globally unique and reconciliation rejects duplicate ids across configured repositories.
 
-Fresh initialization creates schema v3 directly.
+Historical fresh initialization created v3 directly; productive initialization is v4.
 
 Installer migration from schema v2:
 
@@ -2523,7 +2602,7 @@ Permanent integration tests must prove:
 - a failing commit hook produces no commit and cleanup does not disturb pre-existing unrelated index entries;
 - stale expected HEAD/document hashes reject without Git mutation;
 - ignored/unmerged/missing governed documents reject;
-- active Run, Implementation/Complete, detached HEAD and active merge/rebase/cherry-pick/revert/bisect/sequencer states reject without mutation;
+- active Run, Implementation/Acceptance/Complete, detached HEAD and active merge/rebase/cherry-pick/revert/bisect/sequencer states reject without mutation;
 - missing repository-local Git identity rejects before mutation and successful commits use the exact local identity for author/committer;
 - Git save never pushes or changes branches;
 - migration refuses active execution, materializes current lifecycle drafts at deterministic paths, and never rebinds a v2 Approval;
@@ -2665,7 +2744,7 @@ After mutation it refreshes and proves the exact new label.
 
 ### 33.5a Remove account
 
-The pinned OpenCode 2.2.6 credential contract supports credential removal by credential id. Order exposes that capability only through the already-safe OAuth account projection.
+The pinned OpenCode 2.4.4 credential contract supports credential removal by credential id. Order exposes that capability only through the already-safe OAuth account projection.
 
 ```ts
 const RemoveOpenCodeAccountSchema = z.strictObject({
@@ -2855,7 +2934,7 @@ body { expectedSourceSha256, title }
 The daemon:
 
 1. inspects the deterministic Work request without applying reconciliation;
-2. rejects `EXECUTION`/`COMPLETE`;
+2. rejects `EXECUTION`/`AWAITING_ACCEPTANCE`/`COMPLETE`;
 3. rejects title mutation while any Run for the WorkItem is active;
 4. requires current source hash equal `expectedSourceSha256`;
 5. calls the canonical pure source-title rewrite;
@@ -2886,9 +2965,9 @@ Admission requires:
 - current canonical `WorkItem.archived === expectedArchived`;
 - `archived !== expectedArchived`;
 - no Run for that WorkItem has status `RUNNING` or `WAITING_FOR_INPUT`;
-- WorkItem stage is not `EXECUTION`.
+- WorkItem stage is neither `EXECUTION` nor `AWAITING_ACCEPTANCE`.
 
-For archive, the shell exclusively creates the exact marker and read-back verifies it. For restore, it removes only that exact validated regular marker. The daemon then refreshes the projection and returns the same WorkItem id/stage/status/outcome with only `archived` changed.
+Under the shared root/target and WorkItem mutation exclusion, recheck persisted identity, stage, Run exclusion, unchanged admitted source and exact marker/expected flag immediately before effect. For archive, exclusively publish the complete marker; for restore, remove only the exact validated marker. Synchronize the containing directory and prove marker presence/bytes or absence respectively before settling the archive projection. Return the same WorkItem with only `archived` changed after exact settlement. On post-effect failure retry only that marker projection settlement against the proved marker and current persisted identity, accepting an already committed identical projection. Do not repeat or reverse the marker effect. Unproved publication/settlement uses §34.5 `SOURCE_SETTLEMENT_REQUIRED`; explicit/startup reconciliation derives the flag from the valid marker independently of source revision. Independent source drift remains subject to ordinary source law, not an archive-induced lifecycle change.
 
 No lifecycle transition or source/artifact mutation occurs.
 
@@ -2932,9 +3011,27 @@ const UpstreamReturnStageSchema = z.enum([
   "R3",
 ]);
 
-const ReconcileWorkItemAuthoritySchema = z.strictObject({
-  expectedOwner: UpstreamReturnStageSchema,
-});
+const ReconcileWorkItemAuthoritySchema = z.union([
+  z.strictObject({ expectedOwner: UpstreamReturnStageSchema }),
+  z.strictObject({
+    expectedOwner: UpstreamReturnStageSchema,
+    expectedApprovalId: ApprovalIdSchema,
+    expectedReviewSequence: z.number().int().nonnegative(),
+  }),
+  z.strictObject({ expectedOwner: UpstreamReturnStageSchema, expectedStage: UpstreamReturnStageSchema, expectedRunId: RunIdSchema.nullable() }),
+  z.strictObject({ expectedOwner: UpstreamReturnStageSchema, expectedApprovalId: ApprovalIdSchema }),
+  z.strictObject({ reason: z.literal("RECOVERY_BUDGET_EXHAUSTED"), expectedApprovalId: ApprovalIdSchema, executionTaskId: ExecutionTaskIdSchema, expectedRunId: RunIdSchema }),
+]);
+
+const ReconcileWorkItemSourcesCommandSchema = z.union([
+  z.strictObject({}),
+  z.strictObject({ repositoryRoot: AbsoluteDirectoryPathSchema, expectedManifestSha256: Sha256Schema }),
+  z.strictObject({
+    workItemId: WorkItemIdSchema,
+    expectedApprovalId: ApprovalIdSchema,
+    expectedReviewSequence: z.number().int().nonnegative(),
+  }),
+]);
 
 const StableHttpErrorCodeSchema = z.string()
   .regex(/^[A-Z][A-Z0-9_]*$/);
@@ -2944,7 +3041,11 @@ const OrderHttpErrorSchema = z.strictObject({
   message: z.string().min(1),
   sourceDiagnostic: WorkItemSourceDiagnosticSchema.nullable(),
   staleAuthorityOwner: UpstreamReturnStageSchema.nullable(),
-});
+}).refine(
+  (value) => value.sourceDiagnostic?.code !== "SOURCE_SETTLEMENT_REQUIRED" ||
+    (value.code === "WORK_ITEM_SOURCE_CONFLICT" && value.staleAuthorityOwner === null),
+  "source settlement requires the source-conflict error boundary",
+);
 ```
 
 Every JSON API failure uses this one shape.
@@ -2957,11 +3058,11 @@ Status classification is:
 - **409** — optimistic concurrency, source-boundary, lifecycle/current-state or other known operation conflict;
 - **500** — unexpected daemon defect.
 
-A source-boundary 409 sets `sourceDiagnostic` to the exact diagnostic and `staleAuthorityOwner = null`.
+A source-boundary 409 uses `WORK_ITEM_SOURCE_CONFLICT`, sets `sourceDiagnostic` to the exact diagnostic and `staleAuthorityOwner = null`. For Create, source/body/title Save, lifecycle-artifact Save or archive/restore (§§31–32/34.2–3), return §32.3 `SOURCE_SETTLEMENT_REQUIRED` if publication/removal or its required canonical settlement cannot be proved after the guarded attempt and available same-invocation settlement. A proved pre-effect refusal retains its ordinary failure; only after the persisted-owner admission checks have passed does observed expected-hash mismatch before effect retain `STALE`. A forbidden signed-stage or terminal Save never applies source reconciliation. The diagnostic identifies SOURCE even for artifact or marker mutations; detail reports actual safe failure and proved effect facts, never a fabricated success/refusal. Use the original command's exact target/identity for feedback. For a proved effect retry only its required projection/snapshot and lifecycle settlement under the same guard, accepting an already committed identical settlement; never republish, reverse, or repeat a lifecycle transition. After the invocation, use existing explicit scoped source reconciliation for actual source/marker projection and missing current draft snapshots; for an earlier stale lifecycle owner use the exact §18 authority observation and return, and for a same-owner blocked state use the existing resolved-blocker Resume law. Matching bytes or a discovered ArtifactRef alone do not prove a lost command's authorized lifecycle settlement; no inferred owner return from arbitrary files and no new durable replay/intent contract for direct Save. Ordinary diagnostics and shared integrity failures (§21) retain their own classification. Consumers distinguish this diagnostic by code, never message parsing, retain the submitted target/draft and require actual coherent readback or explicit recovery/discard before any new deliberate mutation.
 
 A known approval/material-currentness conflict uses `code = "STALE_AUTHORITY"`, `sourceDiagnostic = null`, and sets `staleAuthorityOwner` to the exact earliest canonical upstream owner in `R1 | R2 | DESIGN | PLAN | R3`. `STALE_AUTHORITY` requires a non-null owner; every other error code requires `staleAuthorityOwner = null`. Consumers use this field to derive `MaterialCurrentness.STALE(owner)`; parsing `message` for workflow semantics is forbidden.
 
-All other errors set both optional semantic detail fields to null.
+For the exact current Acceptance observation and its rechecked recovery/mutation boundaries (§38.3), `SOURCE_AUTHORITY_STALE` is a known HTTP 409 for a valid recorded source whose bytes differ from the signed source. An actual source-boundary diagnostic retains `WORK_ITEM_SOURCE_CONFLICT` and its exact `sourceDiagnostic`; both source-stale branches identify R1 through the existing source owner, not by parsing the message. `CANDIDATE_PROOF_UNAVAILABLE` is a known HTTP 409 only after current signed source/material authority is proven and exact required candidate/member/criterion evidence is absent or corrupt. Both new stable codes retain the existing error shape with null semantic detail fields. The pure Acceptance recovery decision uses the source-specific classification, not the upstream owner alone: source drift and material drift may both return R1 but invoke different commands. Transport failures, operational filesystem inability, inconsistent review-stream identity, and query/sequence conflicts do not assert candidate-proof loss or a stale source. All other errors set both optional semantic detail fields to null.
 
 The outer server API catch must classify rather than converting every exception to 400. Unexpected 500 responses use a stable generic public message and do not expose stack traces/secrets; full safe diagnostic detail may be retained in daemon/provider evidence where governed.
 
@@ -3107,7 +3208,7 @@ const ConnectedRepositoryStateSchema = z.strictObject({
 });
 ```
 
-`repositoryRoot` is exact canonical Git top-level identity and remains available even when the manifest has drifted invalid. When `status === "READY"`, `projectId`, `workItemsRoot` and `manifestSha256` are non-null and describe the current validated manifest/effective document root. In `ATTENTION`, fields that cannot be proven are null and `attention` identifies the configuration defect. The projection does not copy the full project manifest into a new settings-owned shape.
+`repositoryRoot` is exact canonical Git top-level identity and remains available even when the manifest has drifted invalid. When `status === "READY"`, `projectId`, `workItemsRoot` and `manifestSha256` are non-null and describe the current validated manifest/effective document root. In `ATTENTION`, fields that cannot be proven are null and `attention` identifies the configuration defect. The projection does not copy the full project manifest into a new settings-owned shape. A document-root migration whose selected tree/manifest/current persisted source-path agreement or required post-commit source convergence cannot be proved reports ATTENTION with WORKITEM_ROOT_INVALID and the applicable source or operational diagnostic; retain proved fields, null only unproved fields. A proved root with only scheduler rearm failure is not an invalid root. Admission and isolation are governed by §35.7; this is derived observation, not a persisted quarantine state.
 
 The existing project catalog remains authoritative for project concerns/authority/verification. Settings uses this projection only for installation-level connection/document-location management.
 
@@ -3133,7 +3234,7 @@ const InstallationReadinessSchema = z.strictObject({
 `ready === true` iff `blockers.length === 0`.
 
 
-The daemon is the single readiness-policy owner. The browser does not reconstruct readiness from separate repository/account/model queries.
+The daemon is the single readiness-policy owner. The browser and installer do not reconstruct readiness from separate repository/account/model queries. The existing `GET /api/settings/readiness` returns the same canonical `InstallationReadiness` to an authenticated browser session or a valid daemon Bearer header for the installed local process/installer read. Missing or invalid authentication is rejected; no other Settings endpoint gains Bearer admission. Public `/api/health` remains liveness/version only. The installer uses the already-proven loopback bind, existing owner-only daemon token and no redirects; it parses the canonical schema and requires `ready === true` and zero blockers. Inconsistent/malformed bytes, unavailable response or any blocker fail fresh installation. This read performs no lifecycle, configuration, account or repository mutation and exposes no credential values.
 
 ### 35.4 Focused Settings commands
 
@@ -3200,7 +3301,7 @@ Disconnecting a repository removes it from the current productive configuration 
 
 Ordinary active-work queries project only WorkItems whose exact `repositoryRoot` remains in current `OrderConfig.repositoryRoots`. Historical records are retained in SQLite and become visible again when the same repository is validly reconnected/reconciled.
 
-Disconnect is rejected while any active Run belongs to a WorkItem in that repository.
+Disconnect is rejected while any active Run belongs to a WorkItem in that repository or a WorkItem in that repository is in EXECUTION or AWAITING_ACCEPTANCE, even with no active Run or queued review. Recheck the exact removed repository roots and their WorkItems at the existing serialized configuration-activation admission boundary (§35.5) before preflight, scheduler/configuration/runtime mutation; retain the broader existing active-Run/account guards. The denial does not change configuration, repository bytes, WorkItem/Approval/history, or scheduler state. Other repositories and completed historical work do not independently trigger this signed-work restriction.
 
 ### 35.7 Repository document-root migration contract
 
@@ -3219,22 +3320,25 @@ Migration admission requires:
 - matching `expectedManifestSha256`;
 - target path is repository-contained, non-Git and valid under the existing project-manifest contract;
 - no active Run for any WorkItem in the repository;
-- no WorkItem in the repository is in `EXECUTION`;
+- no WorkItem in the repository is in `EXECUTION` or `AWAITING_ACCEPTANCE`, including queued review or retest without an active Run; recheck within the existing serialized migration admission boundary before filesystem, manifest, database or scheduler mutation;
 - destination contains no conflicting governed WorkItem bytes;
 - no Git operation or filesystem condition makes the move untrustworthy.
 
-The shell project/document owner then performs one bounded operation:
+Under the existing serialized Settings and repository effect exclusion, the shell project/document owner and daemon current-source projection owner perform one bounded migration. Hold target-repository exclusion through migration commit or compensation and required post-commit source convergence or established isolation; prevent overlapping path-dependent reads from presenting mixed projections as current and reject overlapping mutations/launches. Other repositories' admitted work is not stopped. No ordinary reconciliation or new draft materialization before the migration commit boundary.
 
-1. stage/copy every governed WorkItem directory to the target root without changing file bytes;
-2. verify file identities/hashes;
-3. produce project-manifest bytes whose only semantic change is the effective `workItems.root`;
-4. atomically activate the new document tree and manifest;
-5. transactionally update the persisted current WorkItem source-path projections for every affected WorkItem from the old deterministic root to the new deterministic root, without changing WorkItem id/source hash/lifecycle history;
-6. remove the former productive tree only after the manifest/tree/database path projections all agree;
-7. re-read/parse/hash the manifest and governed sources;
-8. reconcile the daemon projection and materialize current lifecycle files at their new deterministic paths as new draft ArtifactRefs where needed.
+1. Capture the exact original manifest, current governed tree (directory/file existence, regular-file/directory identity, modes and hashes) and affected persisted current source-path membership. Stage/copy every governed WorkItem directory to the target without changing bytes. A preexisting destination is admissible only on exact equality; never delete a preexisting or externally changed tree.
+2. Verify the staged destination against the original snapshot, including an empty/absent tree. If copying fails before activation, the old selected root remains authoritative; clean only invocation-created partial bytes whose ownership and unchanged identity are proved.
+3. Produce manifest bytes whose only semantic change is effective `workItems.root`; recheck expected original manifest and both trees before atomic manifest replacement selecting the verified target. Physical copies are not productive roots.
+4. Transactionally update every affected current WorkItem deterministic source-path projection to the selected target, preserving IDs, source hashes and lifecycle history. Verify exact membership and manifest/tree/database agreement before former-tree cleanup. Zero affected known WorkItems means an empty projection update, not permission to skip tree verification.
+5. Remove only the proved former tree after agreement; re-read/parse/hash selected manifest, governed tree and exact persisted path membership against the invocation snapshot. Successful readback of the selected complete target, exact manifest and paths, and completed former-tree removal is the invocation's migration commit boundary. No ordinary source reconciliation, source registration/update, lifecycle transition or draft ArtifactRef write occurs before that boundary. After commit, run ordinary reconciliation and required draft materialization only for the selected repository under the existing source owner. Global duplicate-ID inspection may be read-only; do not apply missing-source plans or mutations to unrelated roots. Report command success only after required target convergence and readback; successful root commit alone is not successful command completion.
 
-On failure, either the old root remains the sole productive root or the operation rolls back before returning failure. Two productive roots are never accepted as success.
+Pre-commit failure handling (before any ordinary source effects): if the old root was not changed and remains proved current, return failure with old root sole productive. Otherwise attempt compensation while preserving a verified complete copy: restore missing former-tree entries from the verified destination/original snapshot only after proving every surviving entry matches the original; refuse foreign/conflicting bytes. Verify complete old tree before restoring original manifest and current source-path projections; independently attempt safe compensation steps, but delete only an invocation-created unchanged target after old tree/manifest/database agreement is proved. Never remove the last complete copy, overwrite unproved external bytes or claim successful rollback without proof.
+
+If pre-commit compensation cannot prove the old root restored, return failure with actual primary and compensation diagnostics, without claiming migration success; isolate only the affected repository from productive admission and ordinary projection/draft mutation until the existing source/manifest owner freshly proves current selected-root consistency and required identities. If the manifest still selects a coherent complete target, preserve that selection after fresh proof; do not repeat failed cleanup or treat retained residual bytes as a productive root. No root is admitted as productive during unproved consistency. Preserve every surviving complete copy; expose §35.2 attention and applicable typed source conflict. An operator may explicitly restore the manifest/tree/source-path agreement and recheck through existing readiness/source admission. Never select an alternative root or guess which copy is authoritative. No second root authority or persisted migration status.
+
+Post-commit failure handling: the proved selected root remains authoritative. A reconciliation transaction, subsequent draft materialization or final readback failure reports that the root change committed but source reconciliation is incomplete, with the last proved committed root and actual diagnostic; report the current selected root only if freshly proved. Never restore the former manifest or paths, delete the selected tree, undo ordinary source/lifecycle effects or rewrite historical ArtifactRefs. Keep that repository nonproductive and withhold affected current projections until the ordinary source owner proves current root agreement and completes/rechecks target-local reconciliation and applicable draft snapshots. Retain completed ordinary effects; retry through the existing ordinary reconciliation ingress, not the migration command. Re-inspect current sources, apply only still-needed changes under existing source/lifecycle law and reuse exact existing ArtifactRefs; no duplicate registration, transition, invalidation or snapshot. A legitimate ordinary missing/conflicting source follows its existing diagnostic law, not inferred migration corruption. A scheduler/readiness rearm failure after proved convergence reports an operational failure, not grounds for rollback or false root invalidity. Recheck actual readiness before further launch.
+
+Before startup/ordinary reconciliation and all affected current-path proof/effect boundaries, compare actual validated selected manifest with every persisted deterministic current source path and required selected-tree/source identity. Refuse mixed/unproved membership before interpreting it as missing-source reconciliation. Under verified filesystem operations and atomic SQLite path updates, interruption before manifest activation leaves old complete; after activation/before path commit both complete copies are retained and mixed known paths refuse; after path commit the selected target is complete even if former cleanup is partial; rollback selects old only after proving complete old tree and preserves target until agreement. With zero known WorkItems, prove the selected tree independently of membership. On restart never infer historical migration success or repeat cleanup/compensation without the invocation snapshot. For each coherent selected root independently run existing ordinary source reconciliation, including any missing current snapshots, before productive admission; failed/unproved root or source convergence isolates that root without preventing unrelated coherent roots from starting. The existing explicit ordinary reconcile ingress accepts the strict §34.5 { repositoryRoot, expectedManifestSha256 } branch for exact configured canonical repository and current selected manifest identity. Under target-root exclusion recheck that identity, selected tree and persisted deterministic source paths before effects and after awaited proof; stale/foreign/mixed/unproved roots refuse with existing typed conflict/diagnostic. Reconcile only that target, reprove convergence before lifting exclusion, and admit coherent but unconverged roots without productive-ready filtering. The ordinary {} and exact Acceptance branches retain their distinct authority. Read-only observation cannot reconcile. Verify actual current root, source/projection agreement and applicable snapshot identities before lifting exclusion; preserve ordinary source diagnostics and legitimate changes. No reliance on a lost in-memory guard, new persisted migration marker or unproved power-loss/storage-failure guarantee. Residual trees are not automatically deleted; the manifest alone selects the root.
 
 Existing ArtifactRefs and Approval/Run history are immutable historical records and are not path-rewritten. Repository draft discovery after migration may create new ArtifactRefs for the same unchanged lifecycle bytes at the new deterministic paths. Existing freshness/project-manifest rules then determine whether pre-signoff material requires revalidation; migration itself does not fabricate conformance or approval continuity.
 
@@ -3279,7 +3383,7 @@ The existing full-source parser remains the authority for externally edited repo
 
 Existing OpenCode account endpoints and `OpenCodeAccountState` remain canonical. Settings reuses them; no settings-specific account shape/endpoints duplicate that owner.
 
-New authenticated same-origin Settings endpoints are limited to canonical queries/commands for:
+Authenticated same-origin Settings endpoints are limited to canonical queries/commands for (the existing readiness GET also admits the bounded local installer Bearer read specified in §35.3):
 
 - config state;
 - installation readiness;
@@ -3352,7 +3456,7 @@ A configuration-capable daemon/recovery flow may persist:
 }
 ```
 
-as a valid non-productive configuration so authenticated Settings can expose and repair readiness blockers. The productive fresh installer may use the same canonical shape only as an intermediate rollback-safe state while guided setup is still in progress; **it must not treat that state as successful installation or defer mandatory first-run repository/OpenCode-account/model choices to the browser.** Successful productive installation exits only after the installer-owned guided setup has established the required choices and the normal installer health proof passes.
+as a valid non-productive configuration so authenticated Settings can expose and repair readiness blockers. Fresh installation may use this shape only as an intermediate rollback-safe state, subject to `GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP` and `GW-FR-079-PRODUCTIVE-INSTALLATION-READINESS`. Its required readiness observation is §35.3; installation classification, commit, rollback and finalization are owned by `GW-DOC-TECHNICAL-ARCHITECTURE` §§2/34.13. An established update/recovery may remain configuration-capable; neither config validity nor retained bytes constitute proof of prior successful installation.
 
 Daemon startup under incomplete v4 configuration:
 
@@ -3373,7 +3477,8 @@ This section is the P6 realization of `GW-DOC-OPENCODE-INTEGRATION-V1`. It exten
 
 ### 36.1 Productive invocation failure event
 
-`PRODUCTIVE_INVOCATION_FAILED` is coordinator-owned and is emitted only when Order's own deterministic productive-invocation admission fails before the failing action can correctly be attributed to an admitted provider turn.
+Current productive admission concern: `GW-SPEC-ORDER-PRODUCTIVE-ADMISSION` (§36.1–36.3, §36.5, §36.7 and §37.3).
+`PRODUCTIVE_INVOCATION_FAILED` is coordinator-owned and is emitted only when Order's own deterministic productive-invocation admission fails before the failing action can correctly be attributed to an admitted provider turn. It requires an admitted Run; failure preparing a successor before Run creation follows §§10/17/21.
 
 Its classification is limited to existing terminal classifications `PRECONDITION_FAILED` and `ENVIRONMENT_BLOCKED`.
 
@@ -3470,7 +3575,11 @@ Before the first productive inference Order proves, for the exact live provider 
 
 Trusted integration semantics may influence model execution, but they do not enlarge `ExecutionTask.changeSurface`, mutate `AGENTS.md`, override canonical P1-P7 authority, bypass permissions, adopt artifacts or satisfy validation/signoff.
 
-The productive admission boundary proves and binds the selected integration/account identity plus exact Order-owned repository/context/config identities for the lifetime of the live provider binding. These identities are transient admission/freshness state, not a separate durable evidence contract. Existing Run/provider diagnostics remain the durable execution evidence already owned elsewhere; this section does not require adding account/config identity fields to ProviderDiagnosticRecord or another persisted model. Order does not fabricate hashes for provider-native semantic bytes that OpenCode does not expose through its public API.
+The productive admission boundary proves and binds the selected integration/account identity plus exact Order-owned repository/context/config identities for the lifetime of the live provider binding. Order does not fabricate hashes for provider-native semantic bytes that OpenCode does not expose through its public API.
+
+#### Productive admission implementation realization
+
+These identities are transient admission/freshness state, not a separate durable evidence contract. Existing Run/provider diagnostics remain the durable execution evidence already owned elsewhere; this section does not require adding account/config identity fields to ProviderDiagnosticRecord or another persisted model.
 
 No new persisted instruction-domain model is introduced. The shell derives this admission from existing repository/context/account/config/permission owners.
 
@@ -3481,6 +3590,7 @@ This section amends existing canonical contracts only where the fresh 0.6.0 DESI
 
 ### 37.1 Resolved authority input
 
+Current authority decision concern: `GW-SPEC-ORDER-AUTHORITY-DECISIONS` (§37.1–37.2).
 The ProjectManifest grammar in §14 is unchanged.
 
 Before a productive stage consumes authority, Order derives one transient resolved authority projection from the validated manifest plus deterministic repository-pattern expansion:
@@ -3517,7 +3627,7 @@ HumanInputCategory is unchanged.
 
 `STAGE_CHOICE`, `AUTHORITY_DECISION` and `AUTHORITY_CONFLICT` are durable-decision categories. `HUMAN_INPUT_RECEIVED` records decision input only. It is never itself a P2-P7 authority artifact.
 
-For a STAGE Run whose latest answered input is a durable-decision category, `STAGE_COMPLETED` is admissible only when a later `ARTIFACT_PROPOSAL_DISPOSITIONED { disposition: "ADOPTED" }` exists in that Run's chronology. A rejected/cancelled proposal does not satisfy the boundary. Manual external authority edits stale/restart the Run through existing freshness rules rather than being retroactively attributed to the chat answer.
+For a current authoring completion, select the committed input evidence from the exact current/explicitly linked attempt chain plus answered durable-decision obligations across attempts at the owning stage, under GW-DOC-LIFECYCLE-CONTEXT. When such input is selected, the provider batch must contain one nonblank `AGENT_MESSAGE_FINAL` as the stage-owned semantic conformance rationale, alongside `STAGE_COMPLETED`. It accounts for the applicable material input by exact input/request identity and current canonical path/hash, including already-represented intent and explicit supersession; distinguish nonmaterial explanatory input. The coordinator proves the exact selected evidence and offered output/current authority/turn under §§10/12/18 and rejects missing rationale or unproved bindings before promotion. Semantic coverage remains the stage-owned conformance proposition, independently reviewed at R3; message presence or a claimed reference is not deterministic semantic proof. Changed governing intent requires actual authorized adoption or human Save; unchanged already-covered intent requires no new write. An unrelated adoption, rejection, new Run, chat answer or nominal confirmation alone does not establish coverage. If coverage is absent or uncertain, the stage must seek clarification, propose the necessary change or return to the owning authority rather than complete. Manual external authority edits follow existing freshness law. Replace the chronology-only later-adoption predicate for new completions; keep historical event decoders and original outcomes unchanged. No additional decision status, input taxonomy, evidence ledger or provider event type.
 
 ### 37.4 Signed task non-vacuity
 
@@ -3572,7 +3682,7 @@ V2 changed-path admission must deterministically reject:
 - a path outside signed `scope`;
 - a path admitted by `exclusions`;
 - any `AGENTS.md` repository-instruction path;
-- signed material authority, project-manifest/governance material, or immutable verification material that the task is not permitted to mutate.
+- project-origin signed material authority, project-manifest/governance material, or immutable verification material that the task is not permitted to mutate. Independent Order-source material never establishes a project path merely because its repository-relative spelling matches.
 
 If a changed production path passes those checks but is absent from `changeSurface`, forecast absence alone is not `SCOPE_BREACH`. The path remains candidate evidence and proceeds through ordinary V3-V6. V4/V5/V6 must then positively prove that it is the minimum same-layer physical decomposition needed solely to preserve an already-resolved responsibility/effect boundary and that canonical semantic ownership, public contracts, state meaning, effect boundaries, dependency direction/external dependencies, validation contract and authorized behavior are unchanged.
 
@@ -3580,7 +3690,9 @@ If those propositions change or cannot be proved, the candidate follows the exis
 
 No task mutation, dynamic scope expansion, second allowed-path list, variance DTO or persisted variance state is introduced. Existing candidate changed-path evidence plus V4-V6 evidence are the proof.
 
-The productive OpenCode permission profile is not a second scope owner. For BUILDER/REMEDIATOR, the shell projects each signed scope pattern into the minimum transient OpenCode wildcard envelope guaranteed to contain that canonical Bun.Glob scope, then appends last-match edit denies for Git metadata, all `AGENTS.md` paths, signed authority/project-manifest/verification material and workspace symlinks. Because the pinned OpenCode wildcard language cannot represent every Bun.Glob pattern exactly, this envelope may be a strict superset. The coordinator therefore re-applies this section's exact canonical `scope`/`exclusions`/protected-path validator to the current workspace diff before executing any requested in-task checkpoint; an invalid diff yields the existing V2 `SCOPE_BREACH` path and no checkpoint effect occurs. Final candidate V2 validation remains mandatory.
+The coordinator re-applies this section's exact canonical `scope`/`exclusions`/protected-path validator to the current workspace diff before executing any requested in-task checkpoint; an invalid diff yields the existing V2 `SCOPE_BREACH` path and no checkpoint effect occurs. Final candidate V2 validation remains mandatory.
+
+Provider-specific permission realization: The productive OpenCode permission profile is not a second scope owner. For BUILDER/REMEDIATOR, the shell projects each signed scope pattern into the minimum transient OpenCode wildcard envelope guaranteed to contain that canonical Bun.Glob scope, then appends last-match edit denies for Git metadata, all `AGENTS.md` paths, project-origin signed authority/project-manifest/verification material and workspace symlinks. Because the pinned OpenCode wildcard language cannot represent every Bun.Glob pattern exactly, this envelope may be a strict superset.
 
 The independent reviewer supplies V6 semantic evidence without owning the validation classification. A current productive `REVIEW_PASSED` carries `minimumChange = MINIMUM_SUFFICIENT | CHANGE_BLOAT` and a null/non-null summary accordingly. After V4 and V5 pass, the coordinator emits V6 PASS only for `MINIMUM_SUFFICIENT`; `CHANGE_BLOAT` becomes coordinator-owned `VALIDATION_FAILED / V6 / CHANGE_BLOAT` and follows the existing single targeted reduction policy.
 
@@ -3590,3 +3702,85 @@ The §37.6 checkpoint protocol and §37.7 forecast-variance validator are coordi
 
 Because same-Approval task dependencies do not transport candidate bytes and every Run starts from `Approval.baselineCommit`, a task cannot implement or modify the execution-control capability that determines whether that same task may continue. When the current baseline lacks a required capability, that correction is separately governed and integrated first; the dependent WorkItem is then freshly reconstructed/revalidated against the new exact baseline before sign-off.
 
+
+
+## 38. Candidate acceptance canonical contracts
+
+Authority: GW-DOC-WORK-LIFECYCLE §§2.2–2.4, GW-DOC-WORKBENCH-UX §14.8A, GW-DOC-VALIDATION-STANDARD §11.1 and GW-DOC-EXECUTION-CONTROL-PLANE. This section owns the carrier and command grammar; historical v3 records remain immutable.
+
+### 38.1 Exact membership and stage invariants
+
+Current candidate acceptance concern: `GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE` (§38.1–38.3).
+Use one new WorkStage AWAITING_ACCEPTANCE, ordinary human label Acceptance. Existing WorkStatus and WorkOutcome unchanged. After all exact current Approval tasks are successful, all-no-op -> COMPLETE/ALREADY_SATISFIED, otherwise -> AWAITING_ACCEPTANCE/ACTIVE/outcome null. Task CANDIDATE_DONE is technical success. Final accept -> COMPLETE/COMPLETE/CANDIDATE_DONE. Only this transition completes new candidate-producing work. Existing persisted historical COMPLETE is never reopened or assigned fabricated acceptance. A later bug after accepted completion is separate governed work. Current Approval is available for EXECUTION and AWAITING_ACCEPTANCE, final provenance only at COMPLETE. Source/authority freshness is rechecked before QA review admission and final acceptance; actual drift routes to earliest existing owner and invalidates current Approval. Reads never reconcile/mutate. Historical selections never control current mutation.
+
+For each signed task select its unique latest admitted successful terminal Run: CANDIDATE_RECORDED (with exact same reviewer V0-V7 evidence and replayed patch) or admitted TASK_ALREADY_SATISFIED (zero diff, exact completed BUILDER). Derive an ordered array of (ExecutionTaskId, RunEventId) sorted by task id, covering exactly all signed tasks under ApprovalId. Canonical candidate-set hash is the existing Sha256 value over canonicalJson([ApprovalId, ordered array of [ExecutionTaskId, RunEventId]]). Core owns pure ordered membership and canonical string construction using the existing canonicalJson function, plus exact hash comparison; the daemon composes those pure values with the existing shell sha256Text adapter (§3) and passes verified typed hashes into the pure fold/admission decisions. The same boundary verifies every historical replacement hash before selection/command admission. The browser uses only admitted OPENED/REVIEW_COMPLETED hashes and never computes a candidate hash; no new hash function or shell import in core; no path/role/hash alias, browser-created identity, partial membership or candidate aggregate persistence. Recompute on each mutation. No-op entries are evidence only; no fabricated candidate or acceptance action for all-no-op. Multiple independent task patches remain separate; any cross-task integrated behavior must be authorized as a cumulative task; never merge them implicitly.
+
+
+**Historical round reconstruction.** The initial OPENED round is reconstructed from the one admitted original (non-QA-linked) successful terminal event per signed task under this Approval; all tasks were successful at entry, and a terminal task cannot receive another ordinary Builder attempt without a new Approval. Reject absent/duplicate/contradictory original membership rather than choosing by timestamp. Sort the exact initial tuples and verify OPENED.candidateHash. Fold subsequent REVIEW_COMPLETED events in CandidateReviewEvent.sequence order: resolve submissionId to SUBMIT, its REPORT ids to the one owning task, and candidateEventId to the admitted successful reviewer event for that exact QA lineage. Replace only that task's member in the prior round, recompute and verify candidateHash. Other members are unchanged. Validate each round's hash, member ownership and lineage; missing proof is unavailable, not latest-candidate substitution. No timestamp correlation, combinatorial search, extra persisted membership or browser-derived hash. ACCEPT must equal the final reconstructed membership. Historical inspection derives exact member/round facts from existing immutable carriers.
+
+**Signed criterion and evidence inspection.** The signed task's acceptanceRefs are the authoritative criterion identities. Resolve explicit criteria through the selected Approval's signed project-manifest ArtifactRef and exact signed project authority member, or, when no project binding exists, the exact bound `orderSource.ref` of a signed Order member. Never consult the current catalog, live manifest, nearest heading, source scan or working-tree text for historical membership. The exact signed reference key itself is the criterion label where no structured criterion text is available; open the matching existing read-only signed document for its normative content. The acceptance surface must not parse or invent a separate criterion model. Reuse the existing Approval artifact/content and RunEvent/EvidenceRef read boundaries, including the exact criterion-filtered artifact observation in §18. The same authoritative manifest/closure resolution is used by the current proof owner and filtered read, not duplicated. No new criterion DTO or route. Whole-member validation proof does not assert a separate test for every ref. A missing/ambiguous signed resolution or corrupt required candidate evidence is unavailable proof, not positive criterion evidence. Historical read unavailability remains observational.
+
+### 38.2 Review event contract
+
+One canonical append-only CandidateReviewEvent domain stream per Approval (not a DTO or second execution state machine). CandidateReviewEventId uses the exact `review_<uuid>` scalar in §3, parsed by the canonical schema, and is distinct from RunEventId. The existing shell identity owner adds `newCandidateReviewEventId()` using its existing private UUID generator with prefix `review`; the daemon alone requests identity/time for event admission and supplies them to the pure transition/persistence boundaries; no browser/provider or alternate generator; strict outer fields are id, approvalId, sequence, occurredAt, actor and event (the discriminated payload below). Schema-first strict discriminated union in core. Event id is finding id for REPORT and submission id for SUBMIT; no duplicate status columns or copied candidate/task fields beyond exact references. Variants:
+- OPENED { candidateHash } coordinator-only, atomic at initial entry to Acceptance; subsequent return records exact candidate hash via REVIEW_COMPLETED.
+- REPORT { candidateHash, taskId, candidateEventId, acceptanceRefs: AuthorityRef[], expected, observed, reproduction, impact, evidence: RunEventId[] } human. All text nonblank; criterion refs are subset of selected signed task refs (may be empty for an unclassified observation), evidence IDs must belong to exact same WorkItem's admitted candidate lineage and resolve through existing evidence authorization. Candidate-producing and no-op members in a mixed set are reportable; no arbitrary filesystem or external URL trust. Optional screenshots/manual test output can be described in the reproduction/report text; native file upload is not required by this delta.
+- SUBMIT { candidateHash, findingIds: nonempty unique ids } human; exact open or retest-failed reports on one current candidate-producing task/member (original REPORT remains immutable across successor candidates); one outstanding submission per Approval, all selected reports same current task. Other reports remain open; user may submit another after this round. Durable queued submission blocks Accept.
+- RETEST_FAILED { findingId, candidateHash, observed, rationale, evidence: RunEventId[] } human; exact current reviewed successor, nonblank observed/rationale, same admitted lineage; remains unresolved and resubmittable.
+- REANALYSIS_REQUESTED is human-only, with a strict nested reason discriminant: { reason: NO_OP_CHALLENGE, candidateHash: Sha256, findingIds: nonempty unique ids, owner: PLAN, rationale } or { reason: CANDIDATE_PROOF_UNAVAILABLE, candidateHash: null, findingIds: [], owner: PLAN, rationale }. The first requires exactly the complete unresolved no-op member finding set of the current Approval; the second requires exact current Approval/sequence and repeated current missing/corrupt candidate-proof observation, no active correction, and operator decision to return for fresh package verification rather than keep waiting for exact proof restoration. Both atomically return PLAN and retain old history. No fake repair.
+- REVIEW_STARTED { submissionId, runId } coordinator-only, atomically with the direct QA reviewer Run admission; direct QA reviewer operational replacements link their new runId to the same submission. Remediator and successor reviewer Runs inherit the submission through their exact candidate/failure Run trigger lineage, including operational replacements; no redundant start event, duplicate charge or second submission.
+- REVIEW_COMPLETED { submissionId, candidateHash, candidateEventId } coordinator-only after successful new V0-V7 proof and return to Acceptance; reference exact new candidate proof for submitted task. The submitted reports now require retest, not automatic resolution. A failure/blocked/upstream result is derived from linked Run/WorkItem reaction, not an artificial successful completion.
+- DISPOSITION { findingId, candidateHash, outcome: RESOLVED | WITHDRAWN, rationale, followupWorkItemId: WorkItemId | null, withdrawalAttestation: null | NOT_A_KNOWN_UNMET_OBLIGATION } human; RESOLVED requires null attestation; WITHDRAWN requires NOT_A_KNOWN_UNMET_OBLIGATION. RESOLVED requires retest against current candidate after successful correction/review, WITHDRAWN before submission requires rationale and explicit human attestation that observation is mistaken and not a known unmet obligation; after submission requires independent evidence that it is not an unmet signed obligation; optional separate same-project WorkItem reference for unrelated follow-up. This does not alter the existing Investigation/Audit-only portable derivedFromWorkItemId grammar. Never defer or waive a known binding defect. Later candidate change invalidates affected prior dispositions: findings for changed task require retest again, unrelated unchanged task decisions remain valid only if their exact candidate IDs are unchanged. On REVIEW_COMPLETED the submitted reports and formerly disposed reports for the replaced member become retest-required; other unsubmitted open/retest-failed reports remain open, never implicitly included in SUBMIT. For a formerly disposed report not submitted in this round, retest relies on the current member's complete fresh V0–V7 proof and any exact prior assessment identified as historical (or none for a pre-submit withdrawal), not an invented current finding assessment. RESOLVED is admissible on an exact retest-required report against that current proof; post-submission WITHDRAWN still requires independent supporting evidence for that finding and never waives a known unmet obligation.
+- ACCEPT { candidateHash, candidateMembers: ordered tuple array above } human; final exact attribution/timestamp and immutable membership. No accepted status field: derive from valid ACCEPT event, with WorkItem completion updated atomically. Unique successful ACCEPT per Approval; never accept a historical Approval or use original sign-off as final decision.
+
+All ordinary QA operator commands bind expected candidate hash and expected latest review sequence (0 if no events); proof-unavailable reanalysis binds expectedCandidateHash=null, exact Approval and sequence and rechecks the actual diagnostic; stale-authority reconciliation binds exact observed owner/Approval/sequence; per-WorkItem mutation guard plus transactional recheck. Exact stale, foreign, duplicate, missing/corrupt evidence, unavailable current candidate or active/queued correction -> existing typed rejection; no writes or automatic retries on conflict. Reads return existing entities/event arrays, no view DTO, no new workflow-state cache. Retain history across restart and upstream return; current pending state derived from events/current Approval. No provider can emit human/coordinator acceptance events. Do not append to a completed Run, synthesize REVIEW_FAILED, create a fake provider session or reuse the original Approval as final acceptance.
+
+#### Acceptance event storage realization
+
+One SQLite table with id (CandidateReviewEventId per §3), approvalId FK, sequence integer >=1, occurredAt IsoDateTime, actor human identity normalized by trim, nonblank and no NUL as in §37.5 for human events / null for coordinator events, eventJson canonical validated union; unique (approvalId,sequence).
+
+HTTP status realization for stale, foreign, duplicate, missing/corrupt evidence, unavailable candidate or active/queued correction uses the existing typed 409/404/400 as applicable.
+
+The v4 acceptance-event table is the historical v3→v4 additive migration under §38.4. Productive schema is v5 under §§15/16/39; the stopped installer transitions supported v1/v2/v3 predecessors through v4 to v5, preserves predecessor rows and legacy COMPLETE semantics, and verifies rollback custody. No dual productive schema interpretation.
+
+
+### 38.3 Admission and provider proof
+
+Original REPORT identity and evidence remain immutable; unsubmitted open reports survive replacement and can be submitted against the successor, and disposed reports on the replaced task require retest again. Failed retest records current observed behavior/rationale and leaves the finding unresolved and resubmittable. Before submission a mistaken observation can be withdrawn with rationale and explicit non-defect attestation; after assessment withdrawal requires independent supporting evidence. Never waive a demonstrated binding defect. A finding against a no-op member of a mixed set requires explicit PLAN reanalysis; all-no-op completion remains terminal.
+
+#### Acceptance observation and admission law
+
+Acceptance observation returns the canonical CandidateReviewEvent sequence after exact WorkItem/Approval ownership. Historical observation is independent of current proof, including stale or historical Approval. Current observation binds exactly one expected review sequence and uses the same canonical response carrier. Admit only exact current ACTIVE/AWAITING_ACCEPTANCE and Approval, exact admitted review-stream sequence and coherent WorkItem/task/Run membership. Through the existing authority/source owner inspect the exact signed source and material freshness before testing candidate/criterion/evidence availability. Report actual source drift as `SOURCE_AUTHORITY_STALE` for a valid changed source or `WORK_ITEM_SOURCE_CONFLICT` for the exact semantic source diagnostic; other actual authority drift is `STALE_AUTHORITY` with earliest owner. Only after authority is current, verify exact ordered member lineage, every round hash, signed criterion resolution and required patch/validation evidence bytes through existing run/repository/authority readers. Missing or corrupt required proof is `CANDIDATE_PROOF_UNAVAILABLE`; malformed review-stream identity, incoherent state or changed sequence is `CURRENT_STATE_CONFLICT`, not proof loss. Unexpected/operational errors retain existing classification. A successful current observation returns the same canonical event array for the proven exact sequence; no hash/decision DTO, mutation, provider Run, checkout replay or state materialization. Recheck the canonical identity/sequence after asynchronous reads before returning success or a semantic diagnostic; mismatch is conflict. Current command admission independently repeats the relevant checks under the existing mutation guard. Human decisions bind canonical trimmed nonblank actor without NUL. Command fields match corresponding events excluding server-owned fields; Accept membership is core-computed. For human DISPOSITION, followupWorkItemId is null unless an existing same-project WorkItem is explicitly selected; RESOLVED requires withdrawalAttestation=null and WITHDRAWN requires NOT_A_KNOWN_UNMET_OBLIGATION. Server admission derives exact membership and absence of unresolved findings. Actual stale signed authority/source takes precedence over unavailable proof: proof-unavailable reanalysis requires current authority. Current stage/Approval, coherent evidence, current source/authority, per-WorkItem lock and transaction recheck mandatory for ordinary QA operations; recovery commands recheck their exact diagnostic instead of asserting the unavailable precondition. Observations never reconcile; stale identity rejects without writes. Queued submission suppresses further ordinary QA mutations. Before REVIEW_STARTED, if authority is stale or exact proof unavailable, stop scheduler admission and expose the exact explicit stale-owner/source reconciliation or proof-unavailable reanalysis action; these explicit recovery exceptions invalidate the queued submission by upstream return and preserve it as history. Only independently proved actual invalid signed specification under §17 permits the separate scheduler PLAN return before REVIEW_STARTED; never classify operational or unavailable proof as actual SPEC_INVALID. For the exact current queued SUBMIT, the sequence-bound current observation performs the §17 initial REVIEWER context prerequisites read-only after candidate proof and rechecks member/sequence/Approval after await. A local refusal retains SUBMIT and exposes its actual operational/current-state diagnostic, never fabricated candidate-proof loss or a Run. Historical reads and recovery-command candidate proof remain independent of this preparation check; historical mutations are rejected.
+
+#### Acceptance transport and presentation realization
+
+GET /api/work-items/:id/approvals/:approvalId/qa-events returns canonical CandidateReviewEvent[] in sequence order after exact WorkItem/Approval ownership. Without query parameters it is the observational history read, including stale or historical Approval, independent of current proof. With exactly one `expectedReviewSequence` query parameter (canonical nonnegative integer, no duplicate/unknown parameters), it is the current Acceptance proof observation over the same canonical response carrier; apply the queued initial-preparation observation in the admission law above to this current query only. The browser binds the current observation to exact WorkItem/Approval/sequence independently from history, treats pending or unmatched observation as unresolved, and maps only the stable semantic codes to the existing pure Acceptance decision. Refresh on canonical observation/mutation changes; no text parsing, local hash computation, or history-only acceptance grant. POST .../qa/report, /qa/submit, /qa/retest-failed, /qa/disposition, /qa/reanalysis, /qa/accept and /qa/prepare-test-copy bind expectedCandidateHash and expectedReviewSequence; human decisions additionally bind canonical trimmed nonblank actor without NUL. Fields match corresponding events excluding server-owned fields; Accept membership is core-computed. The six event-producing POST routes report, submit, retest-failed, disposition, reanalysis and accept return the one newly committed canonical CandidateReviewEvent; reanalysis/accept return that event only after the associated WorkItem transition commits atomically. No combined response projection. The existing reconcile-authority command continues to return WorkItem. On success the client reobserves canonical WorkItem/Approval/task/Run/event queries. Test-copy takes taskId and candidateEventId, returns validated absolute path string. The human confirmation statement on Accept is UI meaning, not an additional persisted field. Extend existing expected-owner reconciliation route to Acceptance. Both reanalysis branches use /qa/reanalysis rather than /qa/submit. For actual stale source, use the existing POST /api/work-item-sources/reconcile with the strict exact Acceptance body in §34.5. Return the existing WorkItemSourceReconciliation with only that WorkItem in updated (its lifecycle projection changed) and any exact remaining diagnostics.
+
+#### Acceptance reanalysis and source invalidation law
+
+Both reanalysis branches bind their exact reason discriminant; proof-unavailable reanalysis accepts expectedCandidateHash=null only with exact Approval/sequence and rechecked unavailable proof. Ordinary QA commands never bypass currentness. For actual stale source, only the exact targeted reconciliation branch may apply an Acceptance source-authority return. Under the exact WorkItem mutation guard, verify ACTIVE/AWAITING_ACCEPTANCE, current Approval and review sequence, absence of active correction Run, and re-inspect the canonical source with existing source owner and duplicate/identity rules. A valid changed source applies only that WorkItem's existing source projection plan and returns R1; an actually missing/invalid/unresolved source explicitly invalidates the signed lifecycle to R1 without adopting invalid bytes, path, classification or source hash, leaving the exact diagnostic to block further productive work. The latter is an explicit signed-authority invalidation, not acceptance of a source reclassification. For both, use the existing pure SOURCE_AUTHORITY_CHANGED transition under §31/38 (R1/ACTIVE/null), atomically invalidate current Approval ownership and make any outstanding old tasks BLOCKED under §21, preserving already successful task states and immutable QA/Run evidence. The queued submission is historical through old Approval ownership, not a synthetic event. No other WorkItem plans or artifact writes. Before effects recheck current Approval/sequence/stage and the selected source classification; a duplicate/forbidden reclassification is not a valid projection and cannot be adopted. If semantic invalidity is established, only the explicit lifecycle invalidation branch is permitted. Reject unchanged/restored source, foreign/stale sequence, operational read inability or active mutation without writes. Ordinary bulk operator reconciliation with `{}` rejects before applying any changed Acceptance plan; startup/configuration reconciliation leaves Acceptance source/lifecycle/artifact projections untouched and current proof observation exposes its drift. Neither is a substitute for exact targeted return. No direct signed-source edit, new endpoint or parallel source owner.
+
+`QaFindingAssessment` is the strict canonical nested value (not an event/DTO): `{ findingId: CandidateReviewEventId; verdict: SATISFIED | NOT_REPRODUCED | FAIL_REPAIRABLE | UPSTREAM; rationale: string; evidence: readonly EvidenceRef[] }`. QA-linked REVIEW_PASSED/REVIEW_FAILED carries a nonempty `qaAssessments` array; ordinary reviewer events omit it. The evidence uses the existing provider-admitted EvidenceRef carrier, not future coordinator-created RunEvent IDs; verify exact evidence scope before persisting the review event. The existing approvalContext owner in daemon/authority resolves the ordinary signed execution context plus the canonical immutable SUBMIT event and its exact REPORT events in SUBMIT.findingIds order (including their signed criterion refs and original member identity). For each submitted finding, also resolve its latest admitted RETEST_FAILED event strictly preceding that SUBMIT, if present, from the same Approval's immutable sequence; retain its observed behavior, rationale, evidence references and exact candidateHash/round alongside the original REPORT. Include no later event, foreign finding or unrelated report. A failed retest against an earlier member is identified as historical, not evidence against a different candidate; the current replay target is still the exact submitted member. Use the existing admitted evidence readers for referenced evidence; missing evidence is never represented as verified. The immutable ordered input is SUBMIT followed by each REPORT and its optional preceding RETEST_FAILED, using the existing canonical events rather than new fields or persisted projections. For QA-linked Runs the existing contextHash projection includes the exact role, triggerEventId, immutable task fields (all canonical ExecutionTask fields except the mutable state), ordinary resolved authority/material/source inputs and these exact canonical submission/report/retest values. Render those same immutable task and submission/report/retest values plus existing role/trigger evidence in the provider prompt. Task state changes at admission or recovery cannot change this hash. The exact trigger exists before each Run is created; do not include its own Run ID or future REVIEW_STARTED ID. Ordinary Runs retain their existing context behavior and omit QA input. This is a local canonical JSON/hash input in the existing owner, not a new exported task representation or stored field. The initial scheduler obtains the input from the admitted queued SUBMIT before computing contextHash and creating the fresh REVIEWER Run; the REVIEW_STARTED event and Run/task/lifecycle transition then commit atomically. After admission reconstruct from exact REVIEW_STARTED/direct trigger or successor candidate/failure lineage and verify the same canonical hash before provider invocation, never derive from future event IDs or current/latest unbound findings. Operational replacement uses the same immutable input, role and trigger; remediator/successor reviewer use their own role and trigger with the same submission/report/retest input. No second context store, hash owner or ambient chat. A failed finding requires a corresponding FAIL_REPAIRABLE or UPSTREAM assessment consistent with the existing failure class; mixed upstream/repairable findings route upstream, not a partial repair. Ordinary V4 may independently fail an obligation outside the submitted reports even when all submitted assessments are SATISFIED or NOT_REPRODUCED: in that case retain the ordinary REVIEW_FAILED classification, exact summary/evidence and complete assessment array; never invent a failing finding or convert ordinary V4 failure to PASS. A missing/invalid assessment is invalid provider output under existing bounded recovery, not a semantic failure or success. The coordinator continues to own V0–V7 and their existing failure reactions independently of finding assessments. Exact submitted IDs once each, same task and admitted lineage; PASS only SATISFIED/NOT_REPRODUCED plus ordinary V4 proof. Failure verdicts agree with existing failure classification/return owner. Coordinator atomically records REVIEW_STARTED with task RUNNING and EXECUTION; final successful reviewer records candidate and REVIEW_COMPLETED with return to Acceptance; blocked/upstream outcomes retain linked history. ACCEPT and terminal WorkItem update commit together. Human disposition never provider-authored.
+
+### 38.4 SQLite v4 acceptance-event foundation
+
+```sql
+CREATE TABLE candidateReviewEvents (
+  id TEXT PRIMARY KEY,
+  approvalId TEXT NOT NULL REFERENCES approvals(id),
+  sequence INTEGER NOT NULL CHECK (sequence >= 1),
+  occurredAt TEXT NOT NULL,
+  actor TEXT CHECK (actor IS NULL OR length(trim(actor)) > 0),
+  eventJson TEXT NOT NULL CHECK (json_valid(eventJson)),
+  UNIQUE (approvalId, sequence)
+) STRICT;
+```
+
+Historical v4 schema is v3 tables plus this table and user_version=4. Installer alone migrates stopped v3 transactionally, verifies exact v3 rows unchanged, sets version 4 only after checks. Legacy COMPLETE without events retains original provenance. Supported predecessor migration reaches v3 then v4 then v5 (§39) before activation; fresh installation creates v5 directly. Failed migration/activation restores exact prior DB/config/daemon using existing rollback custody. No dual productive schema, no fabricated historical events; config schema unchanged.
+
+
+## 39. Order-source material custody and additive SQLite v5
+
+The full bytes are retained once per hash before dependent material persistence; observation never creates custody.
+
+The source-aware ArtifactRef law in §5–6 uses additive `artifactRefs.orderSourceJson TEXT` with NULL for every legacy project row and canonical JSON for an Order source. A non-null value requires valid JSON, GOVERNANCE role, non-null layer and commit. Exact snapshot identity includes NULL-safe equality of the source column. Legacy row parsing omits the optional member. Ordinary runtime requires v5; migration of v4 uses the existing installer-only archived-original/candidate custody and atomic schema transaction. Preserve every old table row, ID, Approval hash, dependency, event and task; verify old projections, all new values NULL, foreign keys, integrity and schema before setting user_version=5. No historical rebind or auto-promotion. Existing v1/v2/v3 installation routes converge through v4 where applicable. Historical and current reads use the single source-aware shell read boundary; source blobs at `authority/sha256/<hex>` are immutable and retained as part of backup/restore. Project path permissions, changeSurface, proposal targets and V2/V5 protected paths exclude Order-source material. The exact distribution catalog is derived data, not an independent semantic registry.

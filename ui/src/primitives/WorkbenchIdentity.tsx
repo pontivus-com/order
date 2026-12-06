@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
-export const WorkbenchIdentity = ({ navigation, identity, utilities }: Readonly<{
-  navigation: ReactNode; identity: ReactNode; utilities: ReactNode;
-}>) => (
-  <div className="order-workbench-identity" data-testid="workbench-identity">
-    <div className="order-workbench-identity-navigation">{navigation}</div>
+
+export const WorkbenchIdentity = ({
+  identity,
+  utilities,
+}: Readonly<{ identity: ReactNode; utilities: ReactNode }>) => (
+  <header className="order-workbench-identity" data-testid="workbench-identity" aria-label="Selected work item">
     <div className="order-workbench-identity-primary">{identity}</div>
-    <div className="order-workbench-identity-utilities">{utilities}</div>
-  </div>
+    <div className="order-workbench-identity-utilities" role="group" aria-label="Work item actions">
+      {utilities}
+    </div>
+  </header>
 );

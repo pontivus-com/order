@@ -18,8 +18,7 @@ import {
   artifactSemanticIdentityKey,
   canonicalJson,
   compareArtifactSemanticIdentity,
-  projectArtifactIdentity,
-  type ArtifactIdentityProjection,
+  currentArtifactIdentity,
 } from "./canonical.ts";
 
 export type PreSignoffStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
@@ -142,9 +141,99 @@ const requireResolvedGovernanceRule = (
   }
 };
 
+// Ref closure selects exact identities only; layer/precedence order remains owned by the resolver.
+export const resolveAuthorityRefClosure = (
+  authority: Pick<ResolvedProjectAuthority, "authorityRefs">,
+  dependencies: ProjectManifest["refDependencies"],
+  seeds: readonly AuthorityRef[],
+  admittedOrderRefs: readonly AuthorityRef[] = [],
+): readonly AuthorityRef[] => {
+  const reachable = new Set([...authority.authorityRefs.map(([ref]) => ref),...admittedOrderRefs]);
+  const visited = new Set<AuthorityRef>();
+  const pending = [...seeds];
+  while (pending.length > 0) {
+    const ref = pending.pop();
+    if (ref === undefined || visited.has(ref)) continue;
+    if (!reachable.has(ref)) throw new TypeError(`unresolved AuthorityRef: ${ref}`);
+    visited.add(ref);
+    if (Object.hasOwn(dependencies, ref)) {
+      for (const dependency of dependencies[ref] ?? []) pending.push(dependency);
+    }
+  }
+  return [...visited].sort();
+};
+
+// Explicit references use an exact project binding when declared. Only its
+// absence permits an admitted Order binding. Mandatory Order selection is
+// deliberately separate; the same spelling may independently select both.
+export const explicitAuthorityOrigin = (
+  ref: AuthorityRef,
+  projectPath: RepositoryPath | undefined,
+  admittedOrderRefs: readonly AuthorityRef[],
+): "PROJECT" | "ORDER" => {
+  if (projectPath !== undefined) return "PROJECT";
+  if (admittedOrderRefs.includes(ref)) return "ORDER";
+  throw new TypeError("unresolved explicit AuthorityRef: " + ref);
+};
+
+// Signed selection consumes only the signed manifest and original member
+// set. The caller supplies the exact project layers admitted by that
+// manifest's repository-pattern law; no current source lookup is permitted.
+export const selectSignedAuthorityMember = (
+  ref: AuthorityRef,
+  projectPath: RepositoryPath | undefined,
+  projectLayers: readonly NonNullable<ArtifactRef["authorityLayer"]>[],
+  signed: readonly ArtifactRef[],
+): ArtifactRef => {
+  const governance = signed.filter(member =>
+    member.role === "GOVERNANCE" && member.authorityLayer !== null);
+  const orderRefs = governance.flatMap(member =>
+    member.orderSource === undefined ? [] : [member.orderSource.ref]);
+  const origin = explicitAuthorityOrigin(ref, projectPath, orderRefs);
+  const matches = governance.filter(member =>
+    origin === "PROJECT"
+      ? member.orderSource === undefined && member.repositoryPath === projectPath &&
+        member.authorityLayer !== null && projectLayers.includes(member.authorityLayer)
+      : member.orderSource?.ref === ref);
+  if (matches.length !== 1)
+    throw new TypeError("signed reference does not resolve to an exact authority ArtifactRef: " + ref);
+  return matches[0]!;
+};
+
+// Resolve by declared selection purpose before deduplicating any ref spelling.
+export const resolveSourceAwareAuthorityRefs = (
+  authority: Pick<ResolvedProjectAuthority,"authorityRefs">,
+  catalogRefs: readonly AuthorityRef[],
+  dependencies: ProjectManifest["refDependencies"],
+  mandatoryOrder: readonly AuthorityRef[],
+  explicit: readonly AuthorityRef[],
+  projectOnly: readonly AuthorityRef[],
+): Readonly<{projectRefs:readonly AuthorityRef[];orderRefs:readonly AuthorityRef[]}> => {
+  const project=new Map(authority.authorityRefs);
+  const order=new Set(catalogRefs);
+  const projectRefs=new Set<AuthorityRef>();
+  const orderRefs=new Set<AuthorityRef>();
+  for(const ref of mandatoryOrder){
+    if(!order.has(ref))throw new TypeError("mandatory Order authority is unavailable: "+ref);
+    orderRefs.add(ref);
+  }
+  for(const ref of projectOnly){
+    if(!project.has(ref))throw new TypeError("project-owned AuthorityRef is unavailable: "+ref);
+    projectRefs.add(ref);
+  }
+  const mandatoryDependencies=mandatoryOrder.flatMap(ref=>dependencies[ref]??[]);
+  const closure=resolveAuthorityRefClosure(authority,dependencies,[...explicit,...projectOnly,...mandatoryDependencies],catalogRefs);
+  for(const ref of closure){
+    if(explicitAuthorityOrigin(ref,project.get(ref),catalogRefs)==="PROJECT")projectRefs.add(ref);
+    else orderRefs.add(ref);
+  }
+  return {projectRefs:[...projectRefs].sort(),orderRefs:[...orderRefs].sort()};
+};
+
 export const resolveProjectAuthority = (
   manifest: ProjectManifest,
   expandedSources: ExpandedAuthoritySources,
+  admittedOrderRefs: readonly AuthorityRef[] = [],
 ): ResolvedProjectAuthority => {
   const layers: ResolvedAuthorityLayer[] = projectAuthorityLayers.map((layer) => {
     const supplied = expandedSources[layer];
@@ -184,6 +273,17 @@ export const resolveProjectAuthority = (
     }
     authorityRefs.push([authorityRef, path]);
   }
+
+  // Validate all declared edges and stage refs, including currently unused ones.
+  resolveAuthorityRefClosure(
+    { authorityRefs },
+    manifest.refDependencies,
+    [
+      ...Object.keys(manifest.refDependencies),
+      ...Object.values(manifest.stageAuthorityRefs).flatMap((refs) => refs ?? []),
+    ],
+    admittedOrderRefs,
+  );
 
   const p1Sources = new Set(
     layers.find((layer) => layer.layer === "p1")?.sources ?? [],
@@ -258,6 +358,37 @@ export const projectAuthorityForLayers = (
     fitnessGateIdsByDefaultRuleId:
       includesP1 ? authority.fitnessGateIdsByDefaultRuleId : [],
     fitnessGateIds: includesP1 ? authority.fitnessGateIds : [],
+    authorityRefs: authority.authorityRefs.filter(([, path]) =>
+      sourcePaths.has(path)
+    ),
+  };
+};
+
+export const projectAuthorityForSources = (
+  authority: ResolvedProjectAuthority,
+  sources: readonly RepositoryPath[],
+): ResolvedProjectAuthority => {
+  const included = new Set(sources);
+  const layers = authority.layers.map((entry) => ({
+    layer: entry.layer,
+    sources: entry.sources.filter((path) => included.has(path)),
+    precedence: entry.precedence.filter((path) => included.has(path)),
+  }));
+  const sourcePaths = new Set(layers.flatMap((entry) => entry.sources));
+  for (const rule of [...authority.overrides, ...authority.extensions]) {
+    if (!sourcePaths.has(rule.source)) {
+      throw new TypeError(
+        `material authority projection omitted applicable governance source: ${rule.source}`,
+      );
+    }
+  }
+  return {
+    layers,
+    inheritedDefaultRuleIds: authority.inheritedDefaultRuleIds,
+    overrides: authority.overrides,
+    extensions: authority.extensions,
+    fitnessGateIdsByDefaultRuleId: authority.fitnessGateIdsByDefaultRuleId,
+    fitnessGateIds: authority.fitnessGateIds,
     authorityRefs: authority.authorityRefs.filter(([, path]) =>
       sourcePaths.has(path)
     ),
@@ -390,7 +521,7 @@ export const deduplicateArtifacts = (
   for (const artifact of artifacts) {
     const key = artifactSemanticIdentityKey(artifact);
     const current = byIdentity.get(key);
-    if (current !== undefined && current.sha256 !== artifact.sha256) {
+    if (current !== undefined && materialIdentity(current) !== materialIdentity(artifact)) {
       throw new TypeError("resolved context contains contradictory semantic artifact identity");
     }
     byIdentity.set(key, artifact);
@@ -407,7 +538,7 @@ export const deduplicateArtifactsPreservingOrder = (
     const key = artifactSemanticIdentityKey(artifact);
     const current = byIdentity.get(key);
     if (current !== undefined) {
-      if (current.sha256 !== artifact.sha256) {
+      if (materialIdentity(current) !== materialIdentity(artifact)) {
         throw new TypeError(
           "resolved context contains contradictory semantic artifact identity",
         );
@@ -462,8 +593,8 @@ export const resolveApplicableArtifactIds = (
   ]);
 
 export const materialIdentity = (
-  value: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256">,
-): string => canonicalJson(projectArtifactIdentity(value));
+  value: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256" | "orderSource">,
+): string => canonicalJson(currentArtifactIdentity(value));
 
 export const approvalMaterialIsFresh = (
   signed: readonly ArtifactRef[],
@@ -485,8 +616,8 @@ export const approvalMaterialIsFresh = (
 
 export const sortedMaterialProjection = (
   artifacts: readonly ArtifactRef[],
-): readonly ArtifactIdentityProjection[] =>
-  [...artifacts].sort(compareArtifactSemanticIdentity).map(projectArtifactIdentity);
+): readonly ReturnType<typeof currentArtifactIdentity>[] =>
+  [...artifacts].sort(compareArtifactSemanticIdentity).map(currentArtifactIdentity);
 
 export type ArtifactDependencyEdge = readonly [ArtifactRefId, ArtifactRefId];
 

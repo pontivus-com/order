@@ -1,15 +1,30 @@
 import {
   ApprovalSchema,
+  AbsoluteDirectoryPathSchema,
+  AgentInstructionsPutSchema,
+  AgentInstructionsStateSchema,
+  CandidateReviewEventSchema,
+  QaReportCommandSchema,
+  QaSubmitCommandSchema,
+  QaRetestFailedCommandSchema,
+  QaDispositionCommandSchema,
+  QaReanalysisCommandSchema,
+  QaAcceptCommandSchema,
+  QaPrepareTestCopyCommandSchema,
+  ReconcileWorkItemSourcesCommandSchema,
+  type CandidateReviewEvent,
   ArtifactRefSchema,
   CommitWorkItemDocumentationSchema,
   ConnectRepositorySchema,
   ConnectedRepositoryStateSchema,
+  UpdateRepositoryGitIdentitySchema,
   CreateWorkItemSourceSchema,
   DisconnectRepositorySchema,
   ExpectedHashMarkdownWriteSchema,
   ExpectedHashWorkItemBodyWriteSchema,
   ExpectedHashWriteResultSchema,
   ExecutionTaskSchema,
+  type ExecutionTaskAction,
   ActivateOpenCodeAccountSchema,
   InstallationReadinessSchema,
   MigrateWorkItemDocumentRootSchema,
@@ -24,6 +39,8 @@ import {
   SetWorkItemArchivedSchema,
   OrderHttpErrorSchema,
   ReconcileWorkItemAuthoritySchema,
+  ResumeWorkItemSchema,
+  StartWorkItemRunSchema,
   RunEventSchema,
   ProjectManifestSchema,
   RunSchema,
@@ -36,20 +53,25 @@ import {
   WorkItemDocumentationGitStatusSchema,
   WorkItemSchema,
   WorkItemSchemaCatalogEntrySchema,
-  WorkItemSourceDiagnosticSchema,
+  WorkItemSourceDiagnosticsSchema,
   WorkItemSourceReconciliationSchema,
   WorkItemSourceSnapshotSchema,
+  type AgentInstructionsPut,
+  type AgentInstructionsState,
   type Approval,
+  type AuthorityRef,
   type ArtifactRef,
   type CommitWorkItemDocumentation,
   type ConnectRepository,
   type ConnectedRepositoryState,
+  type UpdateRepositoryGitIdentity,
   type CreateWorkItemSource,
   type DisconnectRepository,
   type ExpectedHashMarkdownWrite,
   type ExpectedHashWorkItemBodyWrite,
   type ExpectedHashWriteResult,
   type ExecutionTask,
+  type ExecutionTaskId,
   type ActivateOpenCodeAccount,
   type InstallationReadiness,
   type MigrateWorkItemDocumentRoot,
@@ -60,6 +82,7 @@ import {
   type OrderConfigState,
   type OrderHttpError,
   type ReconcileWorkItemAuthority,
+  type StartWorkItemRun,
   type RemoveOpenCodeAccount,
   type RenameOpenCodeAccount,
   type StartOpenCodeAccountLogin,
@@ -68,6 +91,7 @@ import {
   type RunEvent,
   type RunEventId,
   type RunId,
+  type Sha256,
   type SignoffPackage,
   type SetWorkItemArchived,
   type UpdateConfiguredModel,
@@ -102,6 +126,11 @@ export const isCurrentStateConflict = (
 ): error is OrderHttpRequestFailure =>
   isOrderHttpRequestFailure(error) &&
   error.orderError.code === "CURRENT_STATE_CONFLICT";
+
+export const sourceSettlementDiagnostic = (error: unknown): WorkItemSourceDiagnostic | null =>
+  isOrderHttpRequestFailure(error) &&
+  error.orderError.sourceDiagnostic?.code === "SOURCE_SETTLEMENT_REQUIRED"
+    ? error.orderError.sourceDiagnostic : null;
 
 const requestFailure = (
   status: number,
@@ -160,6 +189,21 @@ export const getWorkItem = async (
     `/api/work-items/${encodeURIComponent(workItemId)}`,
   ));
 
+export const observeWorkItemAuthorityCurrentness = async (
+  workItemId: WorkItemId,
+  expectedStage: WorkItem["stage"],
+  expectedIdentity: string | null,
+): Promise<WorkItem> => {
+  const params = new URLSearchParams({view:"authority-currentness",expectedStage});
+  params.set(expectedStage === "EXECUTION" ? "expectedApprovalId" : "expectedRunId",expectedIdentity ?? "none");
+  const observed = WorkItemSchema.parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}?${params}`,
+  ));
+  if (observed.id !== workItemId || observed.stage !== expectedStage)
+    throw new TypeError("authority currentness response owner changed");
+  return observed;
+};
+
 export const listWorkItemSchemas = async (): Promise<readonly WorkItemSchemaCatalogEntry[]> =>
   WorkItemSchemaCatalogEntrySchema.array().parse(await json("/api/work-item-schemas"));
 
@@ -167,13 +211,57 @@ export const listProjects = async (): Promise<readonly ProjectManifest[]> =>
   ProjectManifestSchema.array().parse(await json("/api/projects"));
 
 export const listWorkItemSourceDiagnostics = async (): Promise<readonly WorkItemSourceDiagnostic[]> =>
-  WorkItemSourceDiagnosticSchema.array().parse(await json("/api/work-item-sources/diagnostics"));
+  WorkItemSourceDiagnosticsSchema.parse(await json("/api/work-item-sources/diagnostics"));
 
 export const reconcileWorkItemSources = async (): Promise<WorkItemSourceReconciliation> =>
   WorkItemSourceReconciliationSchema.parse(await json(
     "/api/work-item-sources/reconcile",
     mutation("POST", {}),
   ));
+
+export const reconcileRepositorySources = async (
+  repositoryRoot: string, expectedManifestSha256: ConnectedRepositoryState["manifestSha256"],
+): Promise<WorkItemSourceReconciliation> =>
+  WorkItemSourceReconciliationSchema.parse(await json(
+    "/api/work-item-sources/reconcile",
+    mutation("POST", ReconcileWorkItemSourcesCommandSchema.parse({repositoryRoot, expectedManifestSha256})),
+  ));
+
+export const reconcileProjectSources = async (
+  projectId: string, repositoryRoot?: string,
+): Promise<WorkItemSourceReconciliation> => {
+  const matches = (await getConnectedRepositories()).filter(row => row.projectId === projectId);
+  const selected = matches.length === 1 ? matches[0]! : null;
+  if (selected === null || (repositoryRoot !== undefined && selected.repositoryRoot !== repositoryRoot) ||
+      selected.workItemsRoot === null || selected.manifestSha256 === null ||
+      (selected.status !== "READY" &&
+        !(selected.attention.length === 1 && selected.attention[0] === "WORKITEM_ROOT_INVALID"))) {
+    throw new TypeError("No unique, currently identified repository root is available for source reconciliation");
+  }
+  return reconcileRepositorySources(selected.repositoryRoot, selected.manifestSha256);
+};
+
+export const readReconciledWorkItem = async (
+  projectId: string, workItemId: WorkItemId, sourcePath: string, repositoryRoot?: string,
+): Promise<WorkItem | null> => {
+  const repositories = (await getConnectedRepositories()).filter(row => row.projectId === projectId);
+  if (repositories.length !== 1 || repositories[0]!.status !== "READY" ||
+      (repositoryRoot !== undefined && repositories[0]!.repositoryRoot !== repositoryRoot)) {
+    throw new TypeError("Current repository identity is not proved");
+  }
+  const root = repositories[0]!.repositoryRoot;
+  const rows = (await listWorkItemsIncludingArchived()).filter(item => item.id === workItemId);
+  if (rows.length === 0) return null;
+  if (rows.length !== 1) throw new TypeError("WorkItem identity is ambiguous");
+  const [item, source] = await Promise.all([getWorkItem(workItemId), getWorkItemSource(workItemId)]);
+  if (item.id !== workItemId || item.projectId !== projectId || item.repositoryRoot !== root ||
+      item.sourcePath !== sourcePath || source.path !== sourcePath ||
+      source.metadata.id !== workItemId || source.metadata.projectId !== projectId ||
+      source.sha256 !== item.sourceSha256) {
+    throw new TypeError("Current WorkItem source identity is not proved");
+  }
+  return item;
+};
 
 export const createWorkItem = async (
   input: CreateWorkItemSource,
@@ -256,11 +344,140 @@ export const listLifecycleArtifacts = async (
     `/api/work-items/${encodeURIComponent(workItemId)}/lifecycle-artifacts`,
   ));
 
+export const getCurrentApproval = async (workItemId: WorkItemId): Promise<Approval | null> =>
+  ApprovalSchema.nullable().parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/current-approval`,
+  ));
+
+export const listApprovals = async (workItemId: WorkItemId): Promise<readonly Approval[]> =>
+  ApprovalSchema.array().parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/approvals`,
+  ));
+
+export const listApprovalArtifacts = async (
+  workItemId: WorkItemId,
+  approvalId: Approval["id"],
+  criterion?: Readonly<{ taskId: ExecutionTask["id"]; acceptanceRef: AuthorityRef }>,
+): Promise<readonly ArtifactRef[]> => {
+  const query = criterion === undefined ? "" : "?" + new URLSearchParams({
+    taskId: criterion.taskId, acceptanceRef: criterion.acceptanceRef,
+  }).toString();
+  const artifacts = ArtifactRefSchema.array().parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/approvals/${encodeURIComponent(approvalId)}/artifacts${query}`,
+  ));
+  if (criterion !== undefined && artifacts.length !== 1) throw new TypeError("Expected exactly one signed criterion document");
+  return artifacts;
+};
+
+const approvalQaPath = (workItemId: WorkItemId, approvalId: Approval["id"]): string =>
+  `/api/work-items/${encodeURIComponent(workItemId)}/approvals/${encodeURIComponent(approvalId)}`;
+
+export const listCandidateReviewEvents = async (
+  workItemId: WorkItemId, approvalId: Approval["id"], expectedReviewSequence?: number, signal?: AbortSignal,
+): Promise<readonly CandidateReviewEvent[]> =>
+  CandidateReviewEventSchema.array().parse(await json(
+    approvalQaPath(workItemId, approvalId) + "/qa-events" +
+      (expectedReviewSequence === undefined ? "" : "?expectedReviewSequence=" + expectedReviewSequence),
+    signal===undefined?undefined:{signal},
+  ));
+
+export const reportCandidateFinding = async (
+  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaReportCommandSchema.parse>,
+): Promise<CandidateReviewEvent> =>
+  CandidateReviewEventSchema.parse(await json(
+    approvalQaPath(workItemId, approvalId) + "/qa/report", mutation("POST", QaReportCommandSchema.parse(command)),
+  ));
+
+export const submitCandidateFindings = async (
+  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaSubmitCommandSchema.parse>,
+): Promise<CandidateReviewEvent> =>
+  CandidateReviewEventSchema.parse(await json(
+    approvalQaPath(workItemId, approvalId) + "/qa/submit", mutation("POST", QaSubmitCommandSchema.parse(command)),
+  ));
+
+export const recordCandidateRetestFailure = async (
+  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaRetestFailedCommandSchema.parse>,
+): Promise<CandidateReviewEvent> =>
+  CandidateReviewEventSchema.parse(await json(
+    approvalQaPath(workItemId, approvalId) + "/qa/retest-failed", mutation("POST", QaRetestFailedCommandSchema.parse(command)),
+  ));
+
+export const recordCandidateDisposition = async (
+  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaDispositionCommandSchema.parse>,
+): Promise<CandidateReviewEvent> =>
+  CandidateReviewEventSchema.parse(await json(
+    approvalQaPath(workItemId, approvalId) + "/qa/disposition", mutation("POST", QaDispositionCommandSchema.parse(command)),
+  ));
+
+export const requestCandidateReanalysis = async (
+  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaReanalysisCommandSchema.parse>,
+): Promise<CandidateReviewEvent> =>
+  CandidateReviewEventSchema.parse(await json(
+    approvalQaPath(workItemId, approvalId) + "/qa/reanalysis", mutation("POST", QaReanalysisCommandSchema.parse(command)),
+  ));
+
+export const acceptCandidate = async (
+  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaAcceptCommandSchema.parse>,
+): Promise<CandidateReviewEvent> =>
+  CandidateReviewEventSchema.parse(await json(
+    approvalQaPath(workItemId, approvalId) + "/qa/accept", mutation("POST", QaAcceptCommandSchema.parse(command)),
+  ));
+
+export const prepareCandidateTestCopy = async (
+  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaPrepareTestCopyCommandSchema.parse>,
+): Promise<string> =>
+  AbsoluteDirectoryPathSchema.parse(await json(
+    approvalQaPath(workItemId, approvalId) + "/qa/prepare-test-copy", mutation("POST", QaPrepareTestCopyCommandSchema.parse(command)),
+  ));
+
+export const reconcileAcceptanceSource = async (
+  workItemId: WorkItemId, expectedApprovalId: Approval["id"], expectedReviewSequence: number,
+): Promise<WorkItemSourceReconciliation> =>
+  WorkItemSourceReconciliationSchema.parse(await json(
+    "/api/work-item-sources/reconcile",
+    mutation("POST", ReconcileWorkItemSourcesCommandSchema.parse({workItemId, expectedApprovalId, expectedReviewSequence})),
+  ));
+
 export const listExecutionTasks = async (
   workItemId: WorkItemId,
-): Promise<readonly ExecutionTask[]> =>
-  ExecutionTaskSchema.array().parse(await json(
-    `/api/work-items/${encodeURIComponent(workItemId)}/tasks`,
+  approvalId?: Approval["id"],
+): Promise<readonly ExecutionTask[]> => {
+  const query = approvalId === undefined ? "" : `?approvalId=${encodeURIComponent(approvalId)}`;
+  const tasks = ExecutionTaskSchema.array().parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/tasks${query}`,
+  ));
+  if (approvalId !== undefined && tasks.some(task => task.approvalId !== approvalId)) {
+    throw new TypeError("task response does not match selected Approval");
+  }
+  return tasks;
+};
+
+export const observeExecutionTaskActionEligibility = async (
+  workItemId: WorkItemId,
+  task: ExecutionTask,
+  action: ExecutionTaskAction,
+  expectedRunId: RunId | null,
+  expectedRunEventSequence: number,
+): Promise<ExecutionTask> => {
+  const query = new URLSearchParams({
+    view: "action-eligibility", action, expectedApprovalId: task.approvalId,
+    executionTaskId: task.id, expectedRunId: expectedRunId ?? "none",
+    expectedRunEventSequence: String(expectedRunEventSequence),
+  });
+  const observed = ExecutionTaskSchema.parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/tasks?${query}`,
+  ));
+  if (observed.id !== task.id || observed.approvalId !== task.approvalId ||
+      observed.state !== task.state) throw new TypeError("execution eligibility identity changed");
+  return observed;
+};
+
+export const listSignoffPackageArtifacts = async (
+  workItemId: WorkItemId,
+  expectedPackageHash: Sha256,
+): Promise<readonly ArtifactRef[]> =>
+  ArtifactRefSchema.array().parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/signoff-package/artifacts?expectedPackageHash=${encodeURIComponent(expectedPackageHash)}`,
   ));
 
 export const getSignoffPackage = async (
@@ -287,10 +504,11 @@ export const listRunEvents = async (
 
 export const startInteractiveRun = async (
   workItemId: WorkItemId,
+  command: StartWorkItemRun = { mode: "INTERACTIVE" },
 ): Promise<Run> =>
   RunSchema.parse(await json(
     `/api/work-items/${encodeURIComponent(workItemId)}/runs`,
-    mutation("POST", { mode: "INTERACTIVE" }),
+    mutation("POST", StartWorkItemRunSchema.parse(command)),
   ));
 
 export const submitRunInput = async (
@@ -317,6 +535,21 @@ export const resumeWorkItem = async (
     mutation("POST", {}),
   ));
 
+// Execution-stage resume targets one exact signed task; stage resume above
+// keeps the empty body. No alternate endpoint or transport DTO is introduced.
+export const resumeExecutionTask = async (
+  workItemId: WorkItemId,
+  executionTaskId: ExecutionTaskId,
+  expectedApprovalId: Approval["id"],
+  expectedRunId: RunId,
+): Promise<WorkItem> =>
+  WorkItemSchema.parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/resume`,
+    mutation("POST", ResumeWorkItemSchema.parse({
+      executionTaskId, expectedApprovalId, expectedRunId,
+    })),
+  ));
+
 export const reconcileWorkItemAuthority = async (
   workItemId: WorkItemId,
   input: ReconcileWorkItemAuthority,
@@ -339,6 +572,40 @@ export const signOffWorkItem = async (
     }),
   ));
 
+export const readProposalTarget = async (
+  proposalEventId: RunEventId,
+): Promise<Uint8Array> =>
+  new Uint8Array(await (
+    await request(
+      `/api/run-events/${encodeURIComponent(proposalEventId)}/proposal-target`,
+    )
+  ).arrayBuffer());
+
+// P6 §18 read-only pending-adoption proof. This is an independent observation
+// keyed by exact proposal identity and Run sequence; it returns the unchanged
+// persisted CREATED RunEvent, never an eligibility model or an authority grant.
+// Raw target inspection above remains a separate, independent observation.
+export const observeProposalAdoptionEligibility = async (
+  proposalEventId: RunEventId,
+  expectedRunEventSequence: number,
+): Promise<RunEvent> => {
+  if (!Number.isInteger(expectedRunEventSequence) || expectedRunEventSequence < 0) {
+    throw new TypeError("proposal eligibility requires a canonical nonnegative sequence");
+  }
+  const query = new URLSearchParams({
+    view: "adoption-eligibility",
+    expectedRunEventSequence: String(expectedRunEventSequence),
+  });
+  const observed = RunEventSchema.parse(await json(
+    `/api/run-events/${encodeURIComponent(proposalEventId)}/proposal-target?${query}`,
+  ));
+  if (observed.id !== proposalEventId ||
+      observed.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposal eligibility response is not the exact CREATED event");
+  }
+  return observed;
+};
+
 export const adoptProposal = async (
   proposalEventId: RunEventId,
 ): Promise<ArtifactRef> =>
@@ -349,11 +616,18 @@ export const adoptProposal = async (
 
 export const rejectProposal = async (
   proposalEventId: RunEventId,
-): Promise<RunEvent> =>
-  RunEventSchema.parse(await json(
+): Promise<RunEvent> => {
+  const event = RunEventSchema.parse(await json(
     `/api/run-events/${encodeURIComponent(proposalEventId)}/reject`,
     mutation("POST", {}),
   ));
+  if (event.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+      event.event.proposalEventId !== proposalEventId ||
+      event.event.disposition !== "REJECTED") {
+    throw new TypeError("proposal rejection response did not match the requested proposal");
+  }
+  return event;
+};
 
 export const startExecutionTask = async (
   workItemId: WorkItemId,
@@ -394,6 +668,17 @@ export const readEvidence = async (
 export const getOrderConfigState = async (): Promise<OrderConfigState> =>
   OrderConfigStateSchema.parse(await json("/api/settings/config"));
 
+export const getAgentInstructionsState = async (): Promise<AgentInstructionsState> =>
+  AgentInstructionsStateSchema.parse(await json("/api/settings/agent-instructions"));
+
+export const putAgentInstructions = async (
+  input: AgentInstructionsPut,
+): Promise<AgentInstructionsState> =>
+  AgentInstructionsStateSchema.parse(await json(
+    "/api/settings/agent-instructions",
+    mutation("PUT", AgentInstructionsPutSchema.parse(input)),
+  ));
+
 export const getInstallationReadiness = async (): Promise<InstallationReadiness> =>
   InstallationReadinessSchema.parse(await json("/api/settings/readiness"));
 
@@ -401,6 +686,15 @@ export const getConnectedRepositories = async (): Promise<readonly ConnectedRepo
   ConnectedRepositoryStateSchema.array().readonly().parse(
     await json("/api/settings/repositories"),
   );
+
+export const inspectRepositoryCandidate = async (root: string): Promise<ConnectedRepositoryState> => {
+  const exact = AbsoluteDirectoryPathSchema.parse(root);
+  const rows = ConnectedRepositoryStateSchema.array().length(1).parse(
+    await json("/api/settings/repositories?candidateRoot="+encodeURIComponent(exact)));
+  const result = rows[0]!;
+  if (result.repositoryRoot !== exact) throw new TypeError("candidate repository identity changed");
+  return result;
+};
 
 export const getAvailableOpenCodeModels = async (): Promise<readonly OpenCodeModelRef[]> =>
   OpenCodeModelRefSchema.array().readonly().parse(await json("/api/settings/models"));
@@ -413,6 +707,14 @@ export const connectRepository = async (
     mutation("POST", ConnectRepositorySchema.parse(input)),
   );
 
+export const updateRepositoryGitIdentity = async (
+  input: UpdateRepositoryGitIdentity,
+): Promise<ConnectedRepositoryState> =>
+  ConnectedRepositoryStateSchema.parse(await json(
+    "/api/settings/repositories/git-identity",
+    mutation("PUT", UpdateRepositoryGitIdentitySchema.parse(input)),
+  ));
+
 export const disconnectRepository = async (
   input: DisconnectRepository,
 ) =>
@@ -421,21 +723,28 @@ export const disconnectRepository = async (
     mutation("POST", DisconnectRepositorySchema.parse(input)),
   );
 
+const activatedConfigState = (response: unknown): OrderConfigState => {
+  if (typeof response !== "object" || response === null || !("configState" in response)) {
+    throw new TypeError("Settings activation response has no configuration state");
+  }
+  return OrderConfigStateSchema.parse(response.configState);
+};
+
 export const updateConfiguredModel = async (
   input: UpdateConfiguredModel,
-) =>
-  await json(
+): Promise<OrderConfigState> =>
+  activatedConfigState(await json(
     "/api/settings/model",
     mutation("PUT", UpdateConfiguredModelSchema.parse(input)),
-  );
+  ));
 
 export const updateReferenceRoots = async (
   input: UpdateReferenceRoots,
-) =>
-  await json(
+): Promise<OrderConfigState> =>
+  activatedConfigState(await json(
     "/api/settings/reference-roots",
     mutation("PUT", UpdateReferenceRootsSchema.parse(input)),
-  );
+  ));
 
 export const migrateWorkItemDocumentRoot = async (
   input: MigrateWorkItemDocumentRoot,
