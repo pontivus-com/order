@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Complete targeted December 6 post-UAT documentation corrections: correlated proposal identity, read-only adoption eligibility and nonmutating rejection, retained feedback proof, role-aware Activity, exact initial Skill references and competency-based qualification. Documentation only; patch target `release/v0.6.0`.
+
 - Close the December 6 post-UAT dispatch-readiness review: align exact affected-candidate handoff criteria, retained verification status, bounded Skill library source qualification and historical coordinator handoff with the focused implementation plan. Documentation only; patch target `release/v0.6.0`.
 
 - Align December 6 UAT requirements, solution design, implementation ownership and focused verification; reconcile canonical proposal and context-bound provider admission, retained request proof and reviewed Skill library packaging. Documentation only; patch target `release/v0.6.0`.
