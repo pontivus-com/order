@@ -2824,10 +2824,20 @@ try {
           stageResults.push({stage, next: work.stage, proposing, completed, adopted, proposalTrace, completionTrace, history,
             proposalHistory, feedback, rejected, renderedArtifact, marker});
         }
+        // The rail can advance before the exact Approval package observation
+        // settles. Finish that rendered read before ending the browser journey.
+        await page.getByTestId("review-workspace").getByRole("button", {
+          name: "Sign off exact package", exact: true,
+        }).waitFor({state: "visible", timeout: 180_000});
         assert(pageErrors.length === 0, "rendered proposal page errors: " + JSON.stringify(pageErrors));
       } finally {
         await browser.close();
       }
+      // Closing a browser can abandon a response, not the daemon's admitted
+      // effectful read. Prove the fixture has drained before its short shutdown
+      // watchdog starts; never treat an outstanding operation as settled.
+      await wait("rendered proposal HTTP operations drained",
+        async () => daemon.http.server.pendingRequests === 0 ? true : null, 180_000);
       const currentDocuments = ArtifactRefSchema.array().parse(await json("GET", workPath(work.id) + "/lifecycle-artifacts"));
       const finalSource = WorkItemSourceSnapshotSchema.parse(await json("GET", workPath(work.id) + "/source"));
       assert(finalSource.sha256 === initialSource.sha256 && invalidProposalGuard !== undefined,
