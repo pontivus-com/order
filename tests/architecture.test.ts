@@ -2398,18 +2398,19 @@ describe("architecture fitness", () => {
       const production = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-production-ownership\r?\n([\s\S]*?)^~~~$/gm)];
       const productionBytes = production[0]?.[1];
       if (production.length !== 1 || productionBytes === undefined ||
-          hashBlob(Buffer.from(productionBytes, "utf8")) !== "c4a9364bdc1c3ed886e72d933b8f7e410b1a1700") {
+          hashBlob(Buffer.from(productionBytes, "utf8")) !== "35139ef584fc3cce068223223b453d35f2dbb6a8") {
         throw new Error("missing or changed exact December 1 UAT source/test ownership");
       }
       const owners = productionBytes.trimEnd().split("\n");
       const productionPaths = owners.map((row, index) => {
         const match = row.match(/^T0[3-7]\t((?:(?:\.github\/workflows\/ci\.yml|bun\.lock|docs\/architecture\/opencode-integration\.md|package\.json)|src\/|ui\/src\/|tests\/)[^\t\r\n]*)$/) ??
-          row.match(/^T07\t(playwright\.config\.ts)$/);
+          row.match(/^T07\t(playwright\.config\.ts)$/) ??
+          row.match(/^T04\t(resources\/agent-(?:instructions|skill-library)\.json)$/);
         if (!match?.[1] || (index > 0 && owners[index - 1]! >= row)) throw new Error("invalid December 1 ownership row");
         return match[1];
       });
-      if (productionPaths.length !== 92 || new Set(productionPaths).size !== productionPaths.length) {
-        throw new Error("December 1 source/test scope must contain 92 unique owned paths");
+      if (productionPaths.length !== 99 || new Set(productionPaths).size !== productionPaths.length) {
+        throw new Error("December 1 source/test scope must contain 99 unique owned paths");
       }
       return {
         historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231",
