@@ -193,7 +193,7 @@ Exclusions and boundary distinction: the daemon/CLI bearer-only global /api/tick
 
 ### 3.4 Proof mapping and existing case-body dispositions
 
-The required propositions are P01–P10 in PLAN §5 and the individual C rows above. Existing exact productive case names are `Order required certification <PV-ID>` in tests/productive-certification.test.ts, registered by tests/required-case-inventory.ts. Source assertions below were inspected; neither a named case nor a prior report is current PASS. Preserve valid narrow proof, strengthen existing owners or add only independently executable missing propositions. No new runner or second inventory.
+Historical case-body evidence follows, including previously proposed residual allocations; it is not a current test backlog. Existing exact productive case names were `Order required certification <PV-ID>` in tests/productive-certification.test.ts, registered by tests/required-case-inventory.ts. A named case or prior report is not current PASS. [PLAN §§4–5](../implementation-plan.md#4-execution-cadence-and-remediation-discipline) own current execution.
 
 | Coverage | Exact existing productive case / actual assertion | Missing integrated or negative proof |
 |---|---|---|
