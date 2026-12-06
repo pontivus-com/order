@@ -558,12 +558,18 @@ export const reconcileWorkItemSources = async (
 ): Promise<WorkItemSourceReconciliation> => {
   requireRuntimeInfrastructureSound(runtime);
   const roots = new Set(repositoryRoots);
-  if (heldRoot !== undefined && (roots.size !== 1 || !roots.has(heldRoot) || !runtime.repositorySourceEffects.has(heldRoot)))
-    throw new TypeError("exact repository reconciliation does not own its exclusion");
+  if (heldRoot !== undefined) {
+    const claims = runtime.repositoryPathMutations.get(heldRoot);
+    if (roots.size !== 1 || !roots.has(heldRoot) || !runtime.repositorySourceEffects.has(heldRoot) ||
+        claims === undefined || claims.size !== 1 || ![...claims].some(claim => claim.length === 1 && claim[0] === "."))
+      throw new TypeError("exact repository reconciliation does not own its exclusion");
+  }
   for (const root of roots) {
-    if (root !== heldRoot && runtime.repositorySourceEffects.has(root)) throw new TypeError("repository source operation is active");
-    if (operator || runtime.repositoryPathMutations.has(root))
-      requireRepositoryMutationAvailable(runtime, root, ["."]);
+    if (root !== heldRoot) {
+      if (runtime.repositorySourceEffects.has(root)) throw new TypeError("repository source operation is active");
+      if (operator || runtime.repositoryPathMutations.has(root))
+        requireRepositoryMutationAvailable(runtime, root, ["."]);
+    }
     if (loadWorkItems(runtime.database).some(item => item.repositoryRoot === root && runtime.operatorMutations.has(item.id)))
       throw new TypeError("repository source reconciliation conflicts with an active mutation");
   }
@@ -576,7 +582,12 @@ export const reconcileWorkItemSources = async (
     const plans=inspected.plans.filter(plan=>!acceptance.has(plan.workItem.id));
     const priorById = new Map(loadWorkItems(runtime.database).map(item => [item.id, item] as const));
     const changedPlans = plans.filter(plan => JSON.stringify(priorById.get(plan.workItem.id)) !== JSON.stringify(plan.workItem));
-    const affectedIds = changedPlans.map(plan => plan.workItem.id).sort();
+    // A settled SOURCE projection does not establish that all applicable draft
+    // snapshots exist. Recover missing snapshots without repeating its lifecycle
+    // effects; active Runs retain their own artifact custody.
+    const draftPlans = plans.filter(plan => !loadRunsForWorkItem(runtime.database, plan.workItem.id)
+      .some(run => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"));
+    const affectedIds = [...new Set([...changedPlans, ...draftPlans].map(plan => plan.workItem.id))].sort();
     const stablePlanProjection = (values: readonly QueuePlan[]) => values.map((plan) => ({
       disposition: plan.disposition,
       source: plan.source,
@@ -620,11 +631,10 @@ export const reconcileWorkItemSources = async (
       withTransaction(runtime.database, () => {
         for (const plan of changedPlans) applyPlan(runtime, plan);
       });
-      for (const plan of changedPlans.filter((value) => value.disposition !== "UNCHANGED")) {
+      for (const plan of draftPlans) {
         const project = inspected.projects.get(plan.workItem.projectId);
-        if (project !== undefined) {
-          await materializeLifecycleDrafts(runtime, plan.workItem, project);
-        }
+        if (project === undefined) throw new TypeError("WorkItem source project disappeared during draft materialization");
+        await materializeLifecycleDrafts(runtime, plan.workItem, project);
       }
       for (const [root, hash] of manifests) requireSelectedRepositorySourcePaths(runtime, root, hash);
       for (const plan of plans) {

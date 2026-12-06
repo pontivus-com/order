@@ -121,6 +121,8 @@ describe("daemon control plane", () => {
       fs.writeFileSync(draft,"# Retained draft\\n");
       await coord.reconcileSources(runtime,[selected]);
       const retained = coord.listArtifacts(runtime,one.id);
+      if (!retained.some(artifact=>artifact.role==="R1"&&artifact.repositoryPath===core.workItemDocumentPath(oldRoot,one.id,"R1")))
+        throw Error("unchanged SOURCE did not discover its present draft");
       const unrelatedBefore = coord.getWorkItem(runtime,two.id);
       const unrelatedPath = path.join(other,two.sourcePath);
       fs.writeFileSync(unrelatedPath,fs.readFileSync(unrelatedPath,"utf8").replace("# Unrelated root","# Changed outside selected root"));
@@ -135,6 +137,9 @@ describe("daemon control plane", () => {
         try { await settings.reconcileExactRepositorySources(owner,root,hash); return null; }
         catch(error) { return String(error); }
       };
+      let ordinaryRefusal = null;
+      try { await rt.withRepositoryMutation(restarted,selected,["."],()=>{throw Error("ordinary mutation effect was admitted");}); }
+      catch(error) { ordinaryRefusal = String(error); }
       const stale = await attempt(selected,"sha256:"+"0".repeat(64));
       const foreign = await attempt(state,manifest.sha256);
       const surplus = contracts.ReconcileWorkItemSourcesCommandSchema.safeParse({repositoryRoot:selected,expectedManifestSha256:manifest.sha256,extra:true}).success;
@@ -145,9 +150,12 @@ describe("daemon control plane", () => {
       const beforeRecovery = coord.listArtifacts(restarted,one.id);
       const recovered = await attempt(selected,manifest.sha256);
       const repeated = await attempt(selected,manifest.sha256);
+      let competing;
+      await rt.withRepositoryMutation(restarted,selected,["."],async()=>{competing=await attempt(selected,manifest.sha256);});
       console.log(JSON.stringify({
         isolated, attention:states.find(x=>x.repositoryRoot===selected).attention,
-        stale, foreign, surplus, mixed, recovered, repeated,
+        stale, foreign, surplus, mixed, recovered, repeated, ordinaryRefusal, competing,
+        claimsReleased:restarted.repositoryPathMutations.size===0&&restarted.repositorySourceEffects.size===0,
         cleared:!restarted.repositorySourceAttention.has(selected),
         unchangedSnapshot:JSON.stringify(retained)===JSON.stringify(beforeRecovery)&&JSON.stringify(retained)===JSON.stringify(coord.listArtifacts(restarted,one.id)),
         unchangedOther:JSON.stringify(unrelatedBefore)===JSON.stringify(coord.getWorkItem(restarted,two.id)),
@@ -165,6 +173,9 @@ describe("daemon control plane", () => {
     );
     expect(output.recovered).toBeNull();
     expect(output.repeated).toBeNull();
+    expect(String(output.ordinaryRefusal)).toContain("Repository source convergence is required");
+    expect(String(output.competing)).toContain("REPOSITORY_MUTATION_IN_PROGRESS");
+    expect(output.claimsReleased).toBe(true);
     expect(output.cleared).toBe(true);
     expect(output.unchangedSnapshot).toBe(true);
     expect(output.unchangedOther).toBe(true);

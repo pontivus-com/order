@@ -231,14 +231,13 @@ export const requireRepositoryMutationAvailable = (
   return requested;
 };
 
-export const withRepositoryMutation = async <T>(
+const withRepositoryPathClaim = async <T>(
   runtime: CoordinatorRuntime,
   repositoryRoot: string,
   paths: readonly RepositoryPath[],
   operation: () => Promise<T> | T,
-  exactProposalEventId: RunEventId | null = null,
+  exactProposalEventId: RunEventId | null,
 ): Promise<T> => {
-  requireRepositorySourceAvailable(runtime, repositoryRoot);
   const requested = requireRepositoryMutationAvailable(runtime, repositoryRoot, paths, exactProposalEventId);
   // Check and acquire the whole path set before yielding. No partial claim,
   // wait queue, provider-lifetime reservation or persisted shadow state.
@@ -252,6 +251,30 @@ export const withRepositoryMutation = async <T>(
     claims.delete(requested);
     if (claims.size === 0) runtime.repositoryPathMutations.delete(repositoryRoot);
   }
+};
+
+export const withRepositoryMutation = async <T>(
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  paths: readonly RepositoryPath[],
+  operation: () => Promise<T> | T,
+  exactProposalEventId: RunEventId | null = null,
+): Promise<T> => {
+  requireRepositorySourceAvailable(runtime, repositoryRoot);
+  return withRepositoryPathClaim(runtime, repositoryRoot, paths, operation, exactProposalEventId);
+};
+
+// Exact source reconciliation may recover a coherent but nonproductive root.
+// It still takes the same root-wide claim and admits no overlapping source
+// effect, path mutation or durable adoption.
+export const withRepositorySourceReconciliation = async <T>(
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  operation: () => Promise<T> | T,
+): Promise<T> => {
+  if (runtime.repositorySourceEffects.has(repositoryRoot))
+    throw new TypeError("repository source operation is active");
+  return withRepositoryPathClaim(runtime, repositoryRoot, ["."], operation, null);
 };
 
 const requireWorkItemMutationRoot = (runtime: CoordinatorRuntime, workItemId: WorkItemId, ownedRoots?: ReadonlySet<string>): void => {

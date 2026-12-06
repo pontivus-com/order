@@ -80,6 +80,7 @@ import {
   requireRepositorySourceAvailable,
   requireRepositoryMutationAvailable,
   withRepositoryMutation,
+  withRepositorySourceReconciliation,
   type CoordinatorRuntime,
 } from "./runtime.ts";
 import {
@@ -1065,7 +1066,7 @@ export const reconcileExactRepositorySources = async (
   requireSelectedRepositorySourcePaths(runtime, repositoryRoot, expectedManifestSha256);
   if (repositoryWorkItems(runtime, repositoryRoot).some(item => runtime.operatorMutations.has(item.id)))
     throw new TypeError("repository source reconciliation conflicts with active work");
-  return withRepositoryMutation(runtime, repositoryRoot, ["."], async () => {
+  return withRepositorySourceReconciliation(runtime, repositoryRoot, async () => {
     runtime.repositorySourceEffects.add(repositoryRoot);
     try {
       const result = await reconcileSources(runtime, [repositoryRoot], true, repositoryRoot, expectedManifestSha256);
@@ -1214,7 +1215,8 @@ export const migrateWorkItemDocumentRoot = async (
     } catch (error) {
       if (committed) {
         activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
-        throw new TypeError("WorkItem document root committed; source convergence requires recovery", { cause: error });
+        throw new TypeError("WorkItem document root committed at " + command.targetWorkItemsRoot +
+          "; source convergence requires recovery: " + (error instanceof Error ? error.message : String(error)), { cause: error });
       }
       if (staged !== null) {
         // Prove restoration of the physical tree and manifest before returning
