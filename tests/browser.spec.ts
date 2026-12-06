@@ -14025,3 +14025,162 @@ test("selected Run technical context reports retained instruction evidence read-
     .click();
   await expect(page.getByTestId("work-item-workspace")).toBeVisible();
 });
+
+test("U2-DEC06-LIBRARY-SAVE-ADOPT", { annotation: { type: "fixture-seed", description: "default:Adoptable reviewed skill|Settings simulated account@" } }, async ({
+  page,
+  request,
+  browserFixture,
+}) => {
+  await authenticate(browserFixture, page, request);
+  const readConfig = async (): Promise<{
+    version: number;
+    skills: Array<{ id: string; markdown: string }>;
+    prompts: unknown[];
+    assignments: unknown[];
+  }> => {
+    const response = await page.request.get("/api/settings/agent-instructions");
+    expect(response.status()).toBe(200);
+    return response.json();
+  };
+  const before = await readConfig();
+  expect(before.version).toBe(2);
+  expect(before.skills).toHaveLength(21);
+  expect(before.skills.map((skill) => skill.id)).not.toContain("moka/adversarial-tester");
+  expect(before.prompts).toHaveLength(13);
+  expect(before.assignments).toHaveLength(22);
+
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  const settings = page.getByTestId("settings-workspace");
+  await expect(settings).toBeVisible();
+  await settings.getByRole("link", { name: "Skills", exact: true }).click();
+  const skills = page.getByTestId("settings-skills");
+  const reviewed = skills.getByTestId("skill-reviewed-detail");
+  await expect(reviewed).toBeVisible();
+  await expect(reviewed).toContainText("moka/adversarial-tester");
+  await reviewed.getByRole("button", { name: "Adopt reviewed skill", exact: true }).click();
+
+  await expect.poll(async () => (await readConfig()).skills.length).toBe(22);
+  const after = await readConfig();
+  const adopted = after.skills.find((skill) => skill.id === "moka/adversarial-tester");
+  expect(adopted).toBeDefined();
+  expect(adopted!.markdown.length).toBeGreaterThan(0);
+  // Local authored content and the complete assignment/prompt inventory survive.
+  for (const skill of before.skills) {
+    expect(after.skills.find((value) => value.id === skill.id)?.markdown).toBe(skill.markdown);
+  }
+  expect(after.prompts).toHaveLength(13);
+  expect(after.assignments).toHaveLength(22);
+});
+
+test("U2-DEC06-REVIEW-ACTION-CONTINUITY-APPROVAL", { annotation: { type: "fixture-seed", description: "default:Awaiting sign-off@" } }, async ({
+  page,
+  request,
+  browserFixture,
+}) => {
+  test.slow();
+  await authenticate(browserFixture, page, request);
+  await openWorkItem(page, "Awaiting sign-off");
+  const review = page.getByTestId("review-workspace");
+  await expect(review).toBeVisible();
+  await expect(page.getByTestId("approval-connectivity-notice")).toHaveCount(0);
+  // A prior SUCCESSFUL same-key observation is required: dataUpdatedAt > 0.
+  await expect(review.getByRole("button", { name: "Sign off exact package" })).toBeVisible();
+
+  let failedRefetches = 0;
+  page.on("response", (response) => {
+    if (response.status() === 500 &&
+        new URL(response.url()).pathname.includes("/signoff-package")) {
+      failedRefetches += 1;
+    }
+  });
+  await page.route("**/signoff-package**", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "INTERNAL_ERROR",
+          message: "injected observation failure",
+          sourceDiagnostic: null,
+          staleAuthorityOwner: null,
+        }),
+      });
+    } else await route.fallback();
+  });
+  // The selected observation key stays fixed: do not re-click Approval, which
+  // would change the key and reset the query failureCount. refetchInterval is
+  // 2000 ms, so three completed failed refetches need roughly 6-8 seconds.
+  // TanStack refetchInterval does not run while the window is backgrounded.
+  await page.bringToFront();
+  await page.evaluate(() => window.focus());
+  await expect
+    .poll(() => failedRefetches, { message: "same-key completed failed refetches" })
+    .toBeGreaterThanOrEqual(3);
+  await expect(page.getByTestId("approval-connectivity-notice")).toBeVisible();
+  await expect(review).toContainText("Approval observation is being retried");
+  // The last coherent package and action slots stay inspectable; sign-off
+  // remains disabled until current proof is restored.
+  await expect(review.getByRole("button", { name: /Sign off/i })).toBeDisabled();
+
+  await page.unroute("**/api/**");
+  await page.waitForTimeout(2500);
+  await expect(page.getByTestId("approval-connectivity-notice")).toHaveCount(0);
+});
+
+test("U2-DEC06-ACTIVITY-DIALOGUE-CHRONOLOGY", { annotation: { type: "fixture-seed", description: "default:Failed implementation feedback@" } }, async ({
+  page,
+  request,
+  browserFixture,
+}) => {
+  await authenticate(browserFixture, page, request);
+  await openWorkItem(page, "Failed implementation feedback");
+  await selectWorkflowMaterial(page, "Implementation agent · Attempt 1");
+  const chronology = page.getByTestId("run-event-timeline");
+  await expect(chronology).toBeVisible();
+
+  // Every rendered row must carry the event-keyed identity. This is an
+  // explicit check that Astryx ListItem forwards data-timeline-item-id; if it
+  // does not, this assertion fails for G rather than falling back to scrollTop.
+  const rows = chronology.locator("[data-timeline-item-id]");
+  const ids = await rows.evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("data-timeline-item-id")),
+  );
+  expect(ids.length).toBeGreaterThan(0);
+  expect(ids.every((id) => typeof id === "string" && id.length > 0)).toBe(true);
+  expect(new Set(ids).size).toBe(ids.length);
+
+  // The event span contains only canonical presentation.detail; subject and
+  // proposal state live in separate spans, never merged into the detail text.
+  const details = chronology.locator("[data-event-id][data-event-tag]");
+  expect(await details.count()).toBeGreaterThan(0);
+  await expect(chronology.locator('[data-event-tag="GATE_PASSED"]')).toHaveText([
+    "test passed.",
+    "typecheck passed.",
+  ]);
+  for (const detail of await details.all()) {
+    const text = ((await detail.textContent()) ?? "").trim();
+    const subject = await detail
+      .locator(
+        "xpath=preceding-sibling::span[contains(@class,'order-workbench-timeline-subject')]",
+      )
+      .textContent();
+    expect((subject ?? "").trim()).not.toBe(text);
+  }
+
+  // Rows stay contained in the single timeline scrollport at every breakpoint.
+  for (const width of [1440, 1000, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    const contained = await chronology
+      .locator(".order-workbench-timeline")
+      .evaluate((node) => {
+        const outer = node.getBoundingClientRect();
+        return Array.from(node.querySelectorAll("[data-timeline-item-id]")).every(
+          (row) => {
+            const rect = row.getBoundingClientRect();
+            return rect.left >= outer.left - 1 && rect.right <= outer.right + 1;
+          },
+        );
+      });
+    expect(contained).toBe(true);
+  }
+});
