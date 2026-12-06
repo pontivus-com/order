@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Preserve deterministic SOURCE recovery identity for archive-marker publication/removal uncertainty; use the shared publication owner's verified readback and exercise both marker synchronization-failure paths. Release impact: patch; target: `release/v0.6.0`.
+
 - Exercise exact-id source creation, body/full-source Save, title Save and archive/restore settlement recovery after real post-publication database rollback; verify no replay, duplicate registration or unrelated-root effect. Release impact: patch; target: `release/v0.6.0`.
 
 - End PV-APPROVAL at the actual rendered signed idle EXECUTION boundary per the coverage audit; compare persisted prospective and immutable signed material identities rather than falsely requiring equal snapshot IDs, preserve the signed-baseline and criterion checks, and leave the stale QA observation assertion with PV-QA. Release impact: patch; target: `release/v0.6.0`.

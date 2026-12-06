@@ -102,12 +102,38 @@ describe("daemon control plane", () => {
     ["U2-C02.04", "title"],
     ["U2-C02.05-ARCHIVE", "archive"],
     ["U2-C02.05-RESTORE", "restore"],
+    ["U2-C02.05-ARCHIVE-UNCERTAIN", "archive-uncertain"],
+    ["U2-C02.05-RESTORE-UNCERTAIN", "restore-uncertain"],
   ] as const)("%s", (_caseName, effect) => {
     const repository = createRepository();
     const unrelated = createRepository("unrelated-settlement");
     const state = tempDir("order-source-settlement-");
     const output = bunEval(`
-      const fs = await import("node:fs");
+      const selectedEffect = ${JSON.stringify(effect)};
+      const uncertain = selectedEffect.endsWith("-uncertain");
+      const effect = selectedEffect.replace(/-uncertain$/, "");
+      const fs = require("node:fs");
+      const originalFsync = fs.fsyncSync;
+      let markerTarget = null;
+      let faultCount = 0;
+      if (uncertain) {
+        // Intercept only the exact marker parent's synchronization, after the
+        // real link/unlink has happened and any creation temporary is gone.
+        // Leave all other descriptors and fixture operations real.
+        fs.fsyncSync = (fd) => {
+          if (markerTarget !== null && fs.fstatSync(fd).isDirectory() &&
+              fs.readlinkSync("/proc/self/fd/"+fd) === require("node:path").dirname(markerTarget) &&
+              fs.existsSync(markerTarget) === (effect==="archive") &&
+              !fs.readdirSync(require("node:path").dirname(markerTarget)).some(name=>name.startsWith(".order-write-"))) {
+            faultCount++;
+            markerTarget = null;
+            throw Object.assign(new Error("fixture marker directory sync failure"),{code:"EIO"});
+          }
+          return originalFsync(fd);
+        };
+        if ((await import("node:fs")).fsyncSync !== fs.fsyncSync)
+          throw Error("fixture cannot intercept the actual fsync binding");
+      }
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
       const settings = await import("./src/daemon/settings.ts");
@@ -117,7 +143,6 @@ describe("daemon control plane", () => {
       const server = await import("./src/daemon/server.ts");
       const root = ${JSON.stringify(repository)};
       const otherRoot = ${JSON.stringify(unrelated)};
-      const effect = ${JSON.stringify(effect)};
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
       const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
         version:4,model:null,repositoryRoots:[root,otherRoot],referenceRoots:[],
@@ -148,9 +173,13 @@ describe("daemon control plane", () => {
         const expectedBytes = oldSource===null ? null :
           effect==="body"||effect==="full-source" ? core.recomposeWorkItemSourceBody(oldSource.markdown,expectedBody) :
           effect==="title" ? core.rewriteWorkItemSourceTitle(oldSource.markdown,"Revised title") : oldSource.markdown;
-        database.exec(effect==="create"
-          ? "CREATE TEMP TRIGGER refuse_source_settlement BEFORE INSERT ON workItems BEGIN SELECT RAISE(ABORT,'fixture source rollback'); END;"
-          : "CREATE TEMP TRIGGER refuse_source_settlement BEFORE UPDATE ON workItems BEGIN SELECT RAISE(ABORT,'fixture source rollback'); END;");
+        if (uncertain) {
+          markerTarget = root+"/"+core.workItemArchiveMarkerPath(sourceRoot,item.id);
+        } else {
+          database.exec(effect==="create"
+            ? "CREATE TEMP TRIGGER refuse_source_settlement BEFORE INSERT ON workItems BEGIN SELECT RAISE(ABORT,'fixture source rollback'); END;"
+            : "CREATE TEMP TRIGGER refuse_source_settlement BEFORE UPDATE ON workItems BEGIN SELECT RAISE(ABORT,'fixture source rollback'); END;");
+        }
         let failure = null;
         try {
           if(effect==="create") await create("fixture","Recovered creation");
@@ -159,6 +188,7 @@ describe("daemon control plane", () => {
           else if(effect==="title") await coord.updateTitle(runtime,item.id,{expectedSourceSha256:oldSource.sha256,title:"Revised title"});
           else await coord.setArchived(runtime,item.id,{expectedArchived:effect==="restore",archived:effect==="archive"});
         } catch(error) { failure=server.classifyHttpFailure(error); }
+        if(uncertain && faultCount!==1) throw Error("actual marker synchronization fault was not observed exactly once");
         if(failure===null || failure.sourceDiagnostic===null) throw Error("settlement failure lacked its exact diagnostic");
         const diagnostic=failure.sourceDiagnostic;
         const id=diagnostic.workItemId;
@@ -175,7 +205,8 @@ describe("daemon control plane", () => {
             diagnostic.code==="SOURCE_SETTLEMENT_REQUIRED"&&diagnostic.projectId==="fixture"&&
             diagnostic.path===core.workItemDocumentPath(sourceRoot,id,"SOURCE")&&
             diagnostic.workItemId===published.metadata.id&&(item===null||id===item.id)&&
-            failure.staleAuthorityOwner===null&&failure.message.includes("fixture source rollback"),
+            failure.staleAuthorityOwner===null&&failure.message.includes(
+              uncertain?"File publication readback or synchronization failed":"fixture source rollback"),
           rowsUnchanged:JSON.stringify(sql.loadWorkItems(database))===oldRows,
           publishedExact:effect==="create" ?
             published.title==="Recovered creation"&&published.metadata.projectId==="fixture"&&
@@ -185,7 +216,7 @@ describe("daemon control plane", () => {
           notLatched:runtime.infrastructureFault===null,
           guardsReleased:runtime.operatorMutations.size===0&&runtime.repositoryPathMutations.size===0&&runtime.repositorySourceEffects.size===0,
         };
-        database.exec("DROP TRIGGER refuse_source_settlement");
+        if (!uncertain) database.exec("DROP TRIGGER refuse_source_settlement");
         await recover();
         const recovered=coord.getWorkItem(runtime,id);
         const recoveredSnapshot=JSON.stringify(recovered);
@@ -211,7 +242,7 @@ describe("daemon control plane", () => {
           guardsReleased:runtime.operatorMutations.size===0&&runtime.repositoryPathMutations.size===0&&runtime.repositorySourceEffects.size===0,
         };
         console.log(JSON.stringify(result));
-      } finally { database.close(); }
+      } finally { fs.fsyncSync=originalFsync; database.close(); }
     `);
     expect(output).toEqual({
       afterFailure:{

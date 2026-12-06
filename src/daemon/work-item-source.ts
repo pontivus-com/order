@@ -1236,10 +1236,6 @@ const setWorkItemArchivedUnlocked = async (
   );
   // The diagnostic remains a WorkItem source diagnostic: callers can recover
   // through the source boundary while the detail identifies the marker effect.
-  const markerPath = workItemArchiveMarkerPath(
-    project.manifest.workItems.root,
-    workItem.id,
-  );
   const markerState = readWorkItemArchived(
     project.repositoryRoot,
     project.manifest.workItems.root,
@@ -1257,7 +1253,7 @@ const setWorkItemArchivedUnlocked = async (
   try {
     setWorkItemArchivedFile(project.repositoryRoot, project.manifest.workItems.root, workItem.id, command.archived);
   } catch (error) {
-    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(runtime, workItem.projectId, markerPath, workItem.id, error, "archive marker");
+    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, "archive marker");
     throw error;
   }
   return settlePublishedSourceMutation(runtime, workItem, "archive marker", () => {

@@ -349,10 +349,10 @@ export const setWorkItemArchivedFile = (
   if (archived) {
     requireArchiveMarkerParent(target);
     if (current) throw new TypeError("WorkItem is already archived");
+    // The shared publication owner already proves the exact bytes and mode
+    // after synchronization. Further marker readback belongs to the guarded
+    // durable settlement, where a failure is classified as post-publication.
     createRegularFileExclusive(target, archiveMarkerBytes);
-    if (!readWorkItemArchived(repositoryRoot, workItemsRoot, workItemId)) {
-      throw new TypeError("WorkItem archive marker creation did not persist");
-    }
     return;
   }
   if (!current) throw new TypeError("WorkItem is not archived");
