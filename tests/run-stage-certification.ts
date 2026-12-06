@@ -2821,14 +2821,59 @@ try {
           await page.getByTestId("workflow-rail").getByRole("button", {name: nextLabel, exact: true}).waitFor({state: "visible"});
           await wait("rendered current stage " + nextLabel, async () =>
             (await page.getByTestId("workflow-rail").getByRole("button", {name: nextLabel, exact: true}).getAttribute("aria-current")) === "step" ? true : null);
+          if (stage === "R1") {
+            // Exercise guarded Return in the same actual productive journey.
+            // The following R2 proposal must then own attention automatically.
+            const rail = page.getByTestId("workflow-rail");
+            const research = rail.getByRole("button", {name: "Research", exact: true});
+            const requirements = rail.getByRole("button", {name: "Requirements", exact: true});
+            await research.click();
+            await wait("deliberate Research inspection", async () =>
+              (await research.getAttribute("aria-pressed")) === "true" ? true : null);
+            if (!await renderedMarker.isVisible()) {
+              await page.getByRole("button", {name: "View Research document", exact: true}).click();
+              await renderedMarker.waitFor({state: "visible"});
+            }
+            const editor = page.getByLabel("Research document Markdown source");
+            if (!await editor.isVisible()) await page.getByRole("button", {name: "Edit", exact: true}).click();
+            await editor.waitFor({state: "visible"});
+            const unsaved = "Exact unsaved Research navigation witness.";
+            await editor.locator(".cm-line").first().click();
+            await editor.press("Control+End");
+            await page.keyboard.insertText("\n" + unsaved);
+            await editor.getByText(unsaved, {exact: true}).waitFor({state: "visible"});
+            const returnToRequirements = page.getByRole("button", {name: "Return to Requirements", exact: true});
+            const guard = page.getByRole("alertdialog", {name: "Discard unsaved Markdown?"});
+            await returnToRequirements.click();
+            await guard.waitFor({state: "visible"});
+            await guard.getByRole("button", {name: "Cancel", exact: true}).click();
+            await guard.waitFor({state: "hidden"});
+            assert(await editor.getByText(unsaved, {exact: true}).isVisible() &&
+              await research.getAttribute("aria-pressed") === "true",
+              "cancelled Return lost the historical draft or changed selected material");
+            await returnToRequirements.click();
+            await guard.waitFor({state: "visible"});
+            await guard.getByRole("button", {name: "Discard unsaved changes", exact: true}).click();
+            await wait("Return restores current Requirements selection", async () =>
+              (await requirements.getAttribute("aria-pressed")) === "true" ? true : null);
+            assert(readFileSync(join(work.repositoryRoot, path), "utf8") === markdown,
+              "discarded historical draft changed governed Research bytes");
+          }
           stageResults.push({stage, next: work.stage, proposing, completed, adopted, proposalTrace, completionTrace, history,
             proposalHistory, feedback, rejected, renderedArtifact, marker});
         }
-        // The rail can advance before the exact Approval package observation
-        // settles. Finish that rendered read before ending the browser journey.
-        await page.getByTestId("review-workspace").getByRole("button", {
-          name: "Sign off exact package", exact: true,
-        }).waitFor({state: "visible", timeout: 180_000});
+        // This case ends before the explicit documentation Git commit.
+        // Await the real Approval observation, including its required refusal
+        // to sign off an uncommitted source; PV-APPROVAL owns the positive path.
+        const approval = page.getByTestId("review-workspace");
+        await approval.getByText("Approval package unavailable", {exact: true}).first().waitFor({
+          state: "visible", timeout: 180_000,
+        });
+        await approval.getByText("WorkItem source is not committed at the selected sign-off baseline", {
+          exact: true,
+        }).first().waitFor({state: "visible"});
+        assert(await approval.getByRole("button", {name: "Sign off exact package", exact: true}).count() === 0,
+          "uncommitted proposal journey incorrectly offers authorization");
         assert(pageErrors.length === 0, "rendered proposal page errors: " + JSON.stringify(pageErrors));
       } finally {
         await browser.close();
