@@ -155,7 +155,10 @@ if [[ "${1:-}" == "serve" ]]; then
     echo "Certification: productive model binding fault" >&2
     export OPENCODE_CONFIG_CONTENT="$(bun -e '
       const base = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
-      const simulation = { ...(base.providers?.simulation ?? {}), models: {} };
+      const simulation = base.providers.simulation;
+      const alternate = simulation.models["order-sim-model-alt"];
+      if (!alternate) throw new Error("Certification alternate model is missing");
+      simulation.models = { "order-sim-model-alt": alternate };
       process.stdout.write(JSON.stringify({ ...base, providers: { ...(base.providers ?? {}), simulation } }));
     ')"
   fi
