@@ -1,0 +1,71 @@
+name: Order targeted verification
+on:
+  pull_request_review:
+    types: [submitted]
+permissions:
+  contents: read
+concurrency:
+  group: order-targeted-verification-96
+  cancel-in-progress: false
+jobs:
+  selected:
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order U2-C02.04 for 6eea20d80a93a7225e47940a01813ab9104964f1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout pinned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin 6eea20d80a93a7225e47940a01813ab9104964f1
+          git checkout --detach 6eea20d80a93a7225e47940a01813ab9104964f1
+          test "$(git rev-parse HEAD)" = "6eea20d80a93a7225e47940a01813ab9104964f1"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: dependency-lock
+        run: bun ci
+      - name: Typecheck candidate
+        run: bun run tsc --noEmit
+      - name: Exact source recovery case
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="${RUNNER_TEMP}/order-exact-source-recovery.json"
+          node node_modules/vitest/vitest.mjs run tests/daemon-source.test.ts -t '(^|[ >])U2-C02\.04$' --reporter=default --reporter=json --outputFile.json="$report"
+          node -e 'const r=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); const passed=r.testResults.flatMap(t=>t.assertionResults).filter(a=>a.status==="passed"); if(r.numPassedTests!==1 || r.numFailedTests!==0 || passed.length!==1 || passed[0].title!=="U2-C02.04" || !passed[0].ancestorTitles.includes("daemon control plane")) process.exit(1)' "$report"
+      - name: Retain exact source recovery report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: order-exact-source-recovery
+          path: ${{ runner.temp }}/order-exact-source-recovery.json
+          if-no-files-found: warn
+          retention-days: 14
