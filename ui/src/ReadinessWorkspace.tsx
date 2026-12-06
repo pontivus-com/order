@@ -317,6 +317,22 @@ export const ReadinessWorkspace = ({
     material.runId === currentRunId &&
     currentInteraction?.tag === "REQUIRED_INPUT";
 
+  // An adopted R3 draft is inspectable before conformance. It is not a
+  // completed verdict or an exact reviewed package.
+  const currentDialogue = workItem.stage === "R3" &&
+    material.kind === "STAGE_RUN" && material.runId === currentRunId;
+  const adoptedDraftEvent = currentDialogue
+    ? runEvents.findLast(event => event.runId === currentRunId &&
+        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.disposition === "ADOPTED")
+    : undefined;
+  const adoptedDraftId = adoptedDraftEvent?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+    ? adoptedDraftEvent.event.adoptedArtifactRefId : null;
+  const currentDraft = adoptedDraftId === null ? null :
+    currentLifecycleArtifacts.find(artifact =>
+      artifact.id === adoptedDraftId && artifact.workItemId === workItem.id && artifact.role === "R3") ?? null;
+  const draftMaterialState = currentDraft === null ? null : materialStateForArtifact(currentDraft);
+
   const selectedSecondary = (() => {
     switch (material.kind) {
       case "STAGE_RUN":
@@ -326,6 +342,23 @@ export const ReadinessWorkspace = ({
             runs={runs}
             runEvents={runEvents}
             selectedRunId={material.runId}
+            stateNotice={currentDialogue ? reviewNotice : undefined}
+            stateAction={currentDialogue ? reviewAction : undefined}
+            companion={currentDraft === null ? undefined : (
+              <WorkbenchResourceList items={[{
+                id: "readiness-draft-" + currentDraft.id,
+                label: "Governed readiness draft",
+                detail: draftMaterialState === null ? "Adopted — conformance required" : materialPresentationStateLabel(draftMaterialState),
+                action: (
+                  <WorkbenchAction
+                    label="Read readiness review"
+                    icon={<WorkbenchIcon name="document" />}
+                    tone="secondary"
+                    onClick={() => onSelectMaterial({ kind: "SUPPORTING_DOCUMENT", artifactId: currentDraft.id })}
+                  />
+                ),
+              }]} />
+            )}
             currentRunId={workItem.stage === "R3" ? currentRunId : null}
             currentInteraction={workItem.stage === "R3" ? currentInteraction : null}
             currentAttention={currentAttention}
