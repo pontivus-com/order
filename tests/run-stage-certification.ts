@@ -5770,10 +5770,31 @@ CREATE TABLE candidateReviewEvents (
         !existsSync(join(addition, secondarySource.path)),
       "document-root activation lost source identity",
     );
+    // Migration and configuration activation legitimately rearm the coordinator.
+    // Only retry its exact pre-effect admission refusal, preserving the original
+    // expected config hash. Never retry a stale, post-effect or unknown failure.
+    const activateSettingsWhenIdle = async (
+      method: "PUT" | "POST", path: string,
+      body: { expectedConfigSha256: string } & Record<string, unknown>,
+    ): Promise<unknown> => wait("Settings admission " + path, async () => {
+      const response = await request(method, path, body);
+      if (response.status === 200) return { result: await response.json() };
+      const errorBody = await response.text();
+      if (response.status === 409) {
+        const error = z.object({code:z.string(),message:z.string()}).safeParse(JSON.parse(errorBody));
+        if (error.success && error.data.code === "CURRENT_STATE_CONFLICT" &&
+            error.data.message === "Settings configuration mutation is blocked while coordinator work is being admitted") {
+          assert((await configState()).sha256 === body.expectedConfigSha256,
+            "busy Settings refusal changed the expected config identity");
+          return null;
+        }
+      }
+      throw new Error(method + " " + path + " returned " + response.status + ": " + errorBody);
+    }, 10_000);
     const refs = join(root, "explicit-reference");
     mkdirSync(refs);
     writeFileSync(join(refs, "reference.md"), "Independent reference\n");
-    await json("PUT", "/api/settings/reference-roots", {
+    await activateSettingsWhenIdle("PUT", "/api/settings/reference-roots", {
       expectedConfigSha256: (await configState()).sha256,
       referenceRoots: [refs],
     });
@@ -5781,11 +5802,11 @@ CREATE TABLE candidateReviewEvents (
       (await configState()).config.referenceRoots.includes(refs),
       "reference roots did not activate",
     );
-    await json("PUT", "/api/settings/reference-roots", {
+    await activateSettingsWhenIdle("PUT", "/api/settings/reference-roots", {
       expectedConfigSha256: (await configState()).sha256,
       referenceRoots: [],
     });
-    await json("PUT", "/api/settings/model", {
+    await activateSettingsWhenIdle("PUT", "/api/settings/model", {
       expectedConfigSha256: (await configState()).sha256,
       model,
     });
@@ -5794,7 +5815,7 @@ CREATE TABLE candidateReviewEvents (
         JSON.stringify(model),
       "model did not activate",
     );
-    await json("POST", "/api/settings/repositories/disconnect", {
+    await activateSettingsWhenIdle("POST", "/api/settings/repositories/disconnect", {
       repositoryRoot: addition,
       expectedConfigSha256: (await configState()).sha256,
     });
