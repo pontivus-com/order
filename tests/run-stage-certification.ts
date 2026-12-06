@@ -2665,6 +2665,27 @@ try {
             "rendered human input changed exact Run/request/text identity");
           return received;
         };
+        const waitForRenderedProposal = async (run: Run, proposal: RunEvent) => {
+          const review = page.getByTestId("proposal-review-workspace");
+          try {
+            await review.getByTestId("document-change-region").first().waitFor({state: "visible"});
+          } catch (error) {
+            const observed = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+            const actualRun = await currentRun(work, run);
+            const history = await events(run);
+            const rail = await page.getByTestId("workflow-rail").getByRole("button").evaluateAll(buttons =>
+              buttons.map(button => ({label: button.textContent, current: button.getAttribute("aria-current"),
+                pressed: button.getAttribute("aria-pressed")})));
+            throw new Error("rendered proposal absent; " + JSON.stringify({
+              stage: run.stage, workStage: observed.stage, workStatus: observed.status,
+              runId: run.id, runStatus: actualRun.status, proposalId: proposal.id,
+              history: history.map(event => ({id: event.id, sequence: event.sequence, tag: event.event.tag})),
+              rail, pageErrors,
+              workspace: (await page.evaluate(() => document.body.innerText)).slice(0, 6000),
+            }), {cause: error});
+          }
+          return review;
+        };
         const stageLabels = {R1: "Research", R2: "Requirements", DESIGN: "Solution design", PLAN: "Implementation plan", R3: "Readiness review"} as const;
         const nextStages = {R1: "R2", R2: "DESIGN", DESIGN: "PLAN", PLAN: "R3", R3: "AWAITING_SIGNOFF"} as const;
         for (const stage of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) {
@@ -2726,8 +2747,7 @@ try {
             }
             feedback.push(await send(run, answer, question.id));
             const first = await waitEvent(work, run, "ARTIFACT_PROPOSAL_CREATED");
-            const review = page.getByTestId("proposal-review-workspace");
-            await review.getByTestId("document-change-region").first().waitFor({state: "visible"});
+            const review = await waitForRenderedProposal(run, first);
             assert((await review.innerText()).includes("Certified fixture proposition for R1"),
               "rendered first proposal is not the exact initial diff");
             assert(!existsSync(join(work.repositoryRoot, path)), "unaccepted proposal wrote canonical bytes");
@@ -2756,8 +2776,7 @@ try {
           const proposing = await currentRun(work, run);
           assert(proposing.providerSessionId !== null && !existsSync(join(work.repositoryRoot, path)),
             "proposal did not retain the session and unchanged canonical target");
-          const review = page.getByTestId("proposal-review-workspace");
-          await review.getByTestId("document-change-region").first().waitFor({state: "visible"});
+          const review = await waitForRenderedProposal(run, proposed);
           assert((await review.innerText()).includes(marker), "rendered current proposal differs from revised bytes");
           const adopted = ArtifactRefSchema.parse(await clickCommand(
             review.getByRole("button", {name: "Adopt", exact: true}),

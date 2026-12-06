@@ -964,6 +964,33 @@ describe("workflow presentation policy", () => {
     ).toEqual({ kind: "STAGE_RUN", runId: running.id });
   });
 
+  it("U2-P01 retains coherent current proposal during ancillary transport convergence", () => {
+    const running = stageRun("PLAN", "RUNNING", 1, uuidC);
+    const proposal: ProposalSelection = { runId: running.id, eventId: `event_${uuidF}` };
+    const input = {
+      reachedStages: reachedAll,
+      workItem: workItem("PLAN"),
+      selectedStep: "PLAN" as const,
+      runs: [running],
+      artifacts: [],
+      currentStageRunId: running.id,
+      currentStageRunActive: true,
+      currentAttention: "CONVERGING" as const,
+      stageInteraction: { tag: "OPEN" as const },
+      executionOwner: { tag: "NONE" as const },
+    };
+    expect(resolveWorkflowMaterial({ ...input, pendingProposal: proposal })).toEqual({
+      kind: "PROPOSAL", ...proposal,
+    });
+    expect(resolveWorkflowMaterial({ ...input, stageInteraction: null, pendingProposal: null })).toEqual({
+      kind: "STAGE_RUN", runId: running.id,
+    });
+    expect(resolveWorkflowMaterial({
+      ...input, pendingProposal: proposal,
+      stageInteraction: { tag: "REQUIRED_INPUT", requestEventId: `event_${uuidI}` },
+    })).toEqual({ kind: "STAGE_RUN", runId: running.id });
+  });
+
   it("keeps canonical lifecycle document material stable during transport convergence", () => {
     const plan = artifact("PLAN", uuidB);
     const completed = stageRun("PLAN", "COMPLETED", 1, uuidC);

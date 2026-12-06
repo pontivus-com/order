@@ -938,11 +938,7 @@ export const resolveWorkflowMaterial = (
       (
         input.currentAttention === "BLOCKER" ||
         input.currentAttention === "RECOVERY" ||
-        input.stageInteraction?.tag === "REQUIRED_INPUT" ||
-        (
-          input.currentAttention === "CONVERGING" &&
-          input.currentStageRunActive === true
-        )
+        input.stageInteraction?.tag === "REQUIRED_INPUT"
       )
     ) {
       return { kind: "STAGE_RUN", runId: ownerRun.id };
@@ -962,10 +958,14 @@ export const resolveWorkflowMaterial = (
       };
     }
 
+    // A coherent, already observed proposal stays primary during unrelated
+    // transport convergence. Mutation eligibility is independently fenced.
     if (
       ownerRun !== null &&
-      input.stageInteraction !== null &&
-      input.stageInteraction.tag !== "CLOSED"
+      (
+        (input.currentAttention === "CONVERGING" && input.currentStageRunActive === true) ||
+        (input.stageInteraction !== null && input.stageInteraction.tag !== "CLOSED")
+      )
     ) {
       return { kind: "STAGE_RUN", runId: ownerRun.id };
     }
