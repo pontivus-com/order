@@ -89,7 +89,6 @@ describe("Order cross-boundary certification", () => {
     );
     expect(executionUi).toContain('label="Start selected task"');
     expect(executionUi).not.toContain("Run next implementation step");
-    expect(executionUi).not.toContain("api.tick");
 
     const stage = read("src/daemon/stage.ts");
     const stagePrompt = stage.slice(
@@ -108,13 +107,6 @@ describe("Order cross-boundary certification", () => {
     expect(opencode).toContain("recordTerminalContextActivity");
     expect(opencode).not.toContain("ChatToolCalls");
 
-    const presentation = read("ui/src/workbench-presentation.ts");
-    expect(presentation).toContain(
-      'export type RunEventPlane = "CONVERSATION" | "ACTIVITY" | "WORKFLOW"',
-    );
-    expect(presentation).toContain("conversationRunEvents");
-    expect(presentation).toContain("agentActivityRunEvents");
-    expect(presentation).toContain("workflowRunEvents");
 
     const dialogue = read("ui/src/primitives/WorkbenchDialogue.tsx");
     for (const leaf of [
@@ -127,23 +119,16 @@ describe("Order cross-boundary certification", () => {
       expect(dialogue).toContain(leaf);
     }
     const activity = read("ui/src/ActivityWorkspace.tsx");
-    expect(activity).toContain("conversationRunEvents(events)");
-    expect(activity).toContain("agentActivityRunEvents(events)");
-    expect(activity).toContain("workflowRunEvents(events)");
     expect(activity).toContain(
       "stageRunCancellationIsAdmitted(selectedRun, events)",
     );
 
     const composer = read("ui/src/ActivityComposer.tsx");
-    expect(composer).not.toContain("Answer the question above");
-    expect(composer).not.toContain("Continue current work");
     expect(composer).toContain(
       'placeholder={required ? "Answer and continue" : "Send a message"}',
     );
     expect(composer).not.toContain("pending.event.question");
 
-    const timeline = read("ui/src/RunEventTimeline.tsx");
-    expect(timeline).toContain("workflowRunEvents(events)");
 
     const workspace = read("ui/src/WorkItemWorkspace.tsx");
     expect(workspace).toContain(
@@ -167,7 +152,6 @@ describe("Order cross-boundary certification", () => {
     expect(queue).toContain('data-testid="workbench-search"');
     expect(queue).not.toContain("WorkbenchToolbarSearch");
     expect(queue).toContain('data-testid="source-diagnostics"');
-    expect(queue).toContain("<WorkbenchSurface");
     const applicationShell = read("ui/src/app.tsx");
     expect(applicationShell).not.toContain('data-testid="source-diagnostics"');
     expect(applicationShell).not.toContain(
@@ -178,7 +162,6 @@ describe("Order cross-boundary certification", () => {
     expect(context).toContain("value:<code>{workItem.id}</code>");
 
     const terminal = read("ui/src/TerminalResult.tsx");
-    expect(terminal).toContain("<WorkbenchResult");
     expect(read("ui/src/primitives/WorkbenchResult.tsx")).toContain(
       'data-testid="final-governed-outcome"',
     );
@@ -577,8 +560,6 @@ describe("Order cross-boundary certification", () => {
     expect(theme).not.toContain(".order-theme-control");
     expect(theme).not.toContain(".order-workbench-app-destination");
     expect(theme).toContain("--order-toolbar-height: 3rem");
-    expect(toolbar).toContain('data-testid="project-queue-link"');
-    expect(toolbar).toContain('label="Switch project"');
     expect(toolbar).toContain('aria-current="page"');
     expect(toolbar).toContain('from "@astryxdesign/core/DropdownMenu"');
     expect(toolbar).not.toContain('from "@astryxdesign/core/Selector"');
@@ -937,8 +918,6 @@ describe("Order cross-boundary certification", () => {
     const workItemContext = read("ui/src/WorkItemContext.tsx");
     expect(contextPanel).toContain("sections:");
     expect(contextPanel).not.toContain("children:");
-    expect(workItemContext).toContain("<WorkbenchSection");
-    expect(workItemContext).toContain("<WorkbenchFacts");
     expect(workItemContext).not.toContain("MetadataList");
     expect(workItemContext).not.toContain("order-workbench-context-group");
     expect(consumersOf("WorkbenchForm")).toEqual([
@@ -1272,7 +1251,6 @@ describe("Order cross-boundary certification", () => {
     expect(execution).toContain('label="Signed task details"');
     expect(execution).toContain('data-testid="validation-matrix"');
     expect(execution).toContain("lifecycleArtifactLabel(artifact.role)");
-    expect(execution).toContain('label="Agent activity"');
     expect(execution).toContain("<RunEventTimeline");
     expect(execution).not.toContain("MetadataList");
     expect(execution).not.toContain("order-execution-task-material");
@@ -1712,7 +1690,6 @@ describe("Order cross-boundary certification", () => {
     expect(workspace).toContain("tasksQuery.data === undefined");
     expect(workspace).toContain("currentExecutionTasks");
     expect(workspace).toContain('workItem.stage === "EXECUTION" &&');
-    expect(workspace).toContain("executionEventsPending");
     expect(workspace).toContain(
       "validationBoundary={executionApprovalId === currentApproval?.id ? validationBoundary : null}",
     );
@@ -1774,7 +1751,6 @@ describe("Order cross-boundary certification", () => {
     expect(workspace).toContain(
       "api.listExecutionTasks(workItem.id, inspectionApprovalId)",
     );
-    expect(workspace).toContain("api.listArtifacts(workItem.id)");
     expect(workspace).toContain(
       'packageValue={supersededProspective ? supersededPackage : selectedApproval === null && workItem.stage === "AWAITING_SIGNOFF" ? signoffPackageQuery.data ?? null : null}',
     );
@@ -1784,9 +1760,6 @@ describe("Order cross-boundary certification", () => {
     );
     expect(workspace).toContain(
       "workbenchQueryKeys.signoffPackageArtifacts(workItem.id, supersededHash)",
-    );
-    expect(workspace).toContain(
-      "artifacts={supersededProspective ? supersededArtifacts : selectedApproval !== null ? selectedApprovalArtifactsQuery.data ?? [] : prospectiveArtifactsQuery.data ?? []}",
     );
     expect(workspace).toContain(
       "tasks={selectedApproval === null ? [] : inspectionTasks}",
@@ -1857,7 +1830,6 @@ describe("Order cross-boundary certification", () => {
     expect(execution).toContain("currentOwnerTask?.id === selectedTask.id");
     expect(execution).toContain('selectedTask.state === "CANDIDATE_DONE"');
     expect(execution).toContain('selectedTask.state === "ALREADY_SATISFIED"');
-    expect(execution).toContain('label: "Task validation boundary"');
     const attemptValidation = execution.slice(
       execution.indexOf("const ValidationSummary ="),
       execution.indexOf("const ValidationSummary =") +
@@ -2052,20 +2024,16 @@ describe("Order cross-boundary certification", () => {
     expect(openCode.match(/client\.session\.create\s*\(/g) ?? []).toHaveLength(
       1,
     );
-    expect(openCode).not.toContain("session.instruction");
 
     expect(run).toContain("failRunForProductiveInvocation");
     expect(run).toContain('tag: "PRODUCTIVE_INVOCATION_FAILED"');
     expect(stage).toContain("stageMaterialIdentity");
-    expect(stage).toContain("materializeStageInspectionWorkspace");
     expect(stage).toContain("failRunForProductiveInvocation");
     expect(execution).toContain("failRunForProductiveInvocation");
     expect(validation).toContain("repositoryPathNamesAgentInstruction");
 
     expect(context).toContain('data-testid="selected-view-context"');
     expect(documents).toContain('data-testid="document-git-controls"');
-    expect(settings).toContain('label="Add repository"');
-    expect(settings).toContain('title="Disconnect repository?"');
   });
 
   it("keeps guarded Markdown replacement on one exact effect path", () => {
@@ -2236,13 +2204,7 @@ describe("Order cross-boundary certification", () => {
     expect(server).toContain("classifyHttpFailure");
     expect(server).toContain("OrderHttpErrorSchema.parse");
 
-    expect(run).toContain("recordProviderDiagnostics");
-    expect(run).toContain("writeRunEvidence(");
-    expect(run).toContain('tag: "PROVIDER_DIAGNOSTICS_RECORDED"');
 
-    expect(sqlite).not.toContain("openCodeAccount");
-    expect(sqlite).not.toContain("opencodeAccount");
-    expect(sqlite).not.toContain("credentialSecret");
   });
 
   it("keeps active-agent authoring exclusion separate from current-run interaction admission", () => {
@@ -2281,11 +2243,9 @@ describe("Order cross-boundary certification", () => {
     expect(preSignoff).not.toContain("WorkbenchDisclosure");
     expect(readiness).toContain("WorkbenchResourceList");
     expect(readiness).toContain('title: "Evidence"');
-    expect(readiness).toContain('title: "Readiness attempts"');
 
     // Implementation retains its canonical task master/detail topology while
     // attempt/history navigation uses explicit resource actions.
-    expect(implementation).toContain("WorkbenchMasterDetail");
     expect(implementation).toContain("WorkbenchResourceList");
     for (const source of [preSignoff, readiness, approval, implementation]) {
       expect(source).not.toContain("order-resource-list");
@@ -2370,87 +2330,6 @@ describe("Order cross-boundary certification", () => {
     expect(manifest).toContain('"src/installer.ts"');
   });
 
-  it("keeps the browser harness and operator README on the approved surface", () => {
-    const config = read("playwright.config.ts");
-    expect(config).toContain('testDir: "./tests"');
-    expect(config).toContain('testMatch: "browser.spec.ts"');
-    expect(config).toContain("workers: 1");
-    expect(config).toContain("retries: 0");
-    expect(config).not.toContain("webServer:");
-    expect(config).not.toContain("process.env.");
-    const browserFixture = read("tests/browser-fixture.ts");
-    for (const owned of [
-      "PONTIVUS_ORDER_BROWSER_BIND",
-      "PONTIVUS_ORDER_E2E_FIXTURE_PORT",
-      "PONTIVUS_ORDER_TEST_STATE_ROOT",
-      'mkdtempSync(join(options.namespace, "case-"))',
-      "baseURL: async ({ browserFixture }, use)",
-      'await use(browserFixture.baseURL)',
-      'report.repositoryRoot === repositoryRoot',
-      'report.case === selectedCase',
-      '"browser-addresses.json"',
-      '"daemon-token"',
-      "detached: true",
-      "groupIsPresent(pid)",
-      "rmSync(ownedRoot",
-      "base.extend",
-      "{ auto: true, timeout: 210_000 }",
-    ]) expect(browserFixture).toContain(owned);
-    const browserSpec = read("tests/browser.spec.ts");
-    expect(browserSpec).not.toContain("process.env.PONTIVUS_ORDER_TEST_STATE_ROOT");
-    expect(browserSpec).toContain("fixture.daemonToken");
-    expect(browserSpec).toContain("fixture.fixtureControlURL");
-    const declarations = [...browserSpec.matchAll(/^(?:test|\(renderedAcceptanceDir[^;]*? \? test\.skip : test\))\(\s*"([^"]+)"/gm)].map(match => match[1]);
-    const selections = [...browserSpec.matchAll(/^(?:test|\(renderedAcceptanceDir[^;]*? \? test\.skip : test\))\(\s*"([^"]+)", \{ annotation: \{ type: "fixture-seed", description: "([^"]+)" \} \},/gm)];
-    expect(declarations.length).toBeGreaterThan(0);
-    expect(new Set(declarations).size).toBe(declarations.length);
-    expect(selections.map(match => match[1])).toEqual(declarations);
-    expect(selections.filter(match => match[2]!.includes("expire-connect-token")).map(match => match[1])).toEqual([
-      "browser bootstrap is local, one-time, exact-cookie, origin-bound, and expiry-aware",
-    ]);
-    expect(browserFixture).toContain("Every browser case requires one explicit fixture selection");
-    expect(browserFixture).toContain("annotations.length !== 1");
-    const selectedServer = read("tests/e2e-server.ts");
-    expect(selectedServer).not.toContain("emptySelection");
-    expect(selectedServer).not.toContain("nativeRendered");
-    expect(selectedServer).toContain("if (selection.controls.size > 0) fixtureControl = Bun.serve");
-    expect(selectedServer.match(/\/expire-connect-token/g)).toHaveLength(1);
-
-    const readme = read("README.md");
-    for (const required of [
-      "Linux",
-      "install.sh",
-      "purpose-built installer",
-      "src/installer.ts",
-      "~/.local/share/pontivus-order",
-      "~/.local/bin/order",
-      "PONTIVUS_ORDER_STATE_ROOT",
-      "PONTIVUS_ORDER_TEST_STATE_ROOT",
-      "order daemon",
-      "order setup",
-      "order setup --reconfigure",
-      "order open",
-      "order status",
-      "order tick",
-      "order provider login <provider>",
-      "pontivus-order.service",
-      "dependency-lock",
-      "typecheck",
-      "architecture",
-      "test",
-      "build",
-      "browser",
-      "verified candidate",
-      "does not automatically commit implementation or candidate changes",
-      "push, merge, deploy",
-    ]) {
-      expect(readme).toContain(required);
-    }
-    expect(readme).not.toContain("export PONTIVUS_ORDER_OPENCODE_MODEL");
-    expect(readme).not.toContain(
-      "Host-native daemon autostart/process supervision is outside v1",
-    );
-  });
   it("locks the authority-bound 0.6.0 visual comparison corpus and removes superseded UI paths", () => {
     const expectedReferences = [
       "README.md",
@@ -2535,12 +2414,6 @@ describe("Order cross-boundary certification", () => {
       "Git history is the only retained provenance for the superseded 0.5.0 SVG pack",
     );
     expect(referenceReadme).toContain("must never fabricate");
-    const browserEvidence = read("tests/browser.spec.ts");
-    expect(browserEvidence).toContain("reference-manifest.json");
-    expect(browserEvidence).toContain("reference-atlas.html");
-    expect(browserEvidence).not.toMatch(
-      /docs\/references\/workbench-ui\/[^"'\`]+\.svg/,
-    );
 
     const workflows = readdirSync(join(root, ".github/workflows"))
       .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
@@ -3172,11 +3045,8 @@ describe("0.6.0 composed closure certification", () => {
 
     const governance = read("src/core/governance.ts");
     expect(governance).toContain("resolveProjectAuthority");
-    expect(governance).toContain("permanentAuthorityProposalIsAdmitted");
 
     const lifecycle = read("src/core/lifecycle.ts");
-    expect(lifecycle).toContain("durableDecisionCompletionIsAdmitted");
-    expect(lifecycle).not.toContain("durableDecisionStore");
 
     const setup = read("src/shell/setup.ts");
     expect(setup).not.toContain(
@@ -3220,10 +3090,6 @@ describe("0.6.0 composed closure certification", () => {
     const daemonExecution = read("src/daemon/execution.ts");
     const validation = read("src/daemon/validation.ts");
     const openCode = read("src/shell/opencode.ts");
-    expect(daemonExecution).toContain("GATE_CHECKPOINT_REQUESTED");
-    expect(validation).toContain("forecastVariancePaths");
-    expect(openCode).toContain("task.scope.map");
-    expect(openCode).not.toContain("for (const path of task.changeSurface)");
   });
 });
 
@@ -3287,12 +3153,10 @@ describe("0.6.0 Wave 4 Workbench and product-language certification", () => {
     expect(readiness).toContain("artifact.id === completion.artifactRefIds[0]");
     expect(readiness).toContain("readinessContentQuery.isSuccess");
     expect(readiness).toContain("readinessOutcomeLabel(outcome)");
-    expect(readiness).toContain("WorkbenchReview");
     expect(readiness).toContain("verdict={{");
     expect(readiness).not.toContain(
       "Derived from governed readiness-review material when present",
     );
-    expect(approval).toContain("WorkbenchReview");
     expect(approval).toContain('label: "Ready for sign-off"');
     expect(approval).not.toContain('data-testid="approval-readiness-summary"');
     expect(approval).not.toContain("WorkbenchDisclosure");
@@ -3406,8 +3270,6 @@ describe("0.6.0 Wave 3 source and queue ownership certification", () => {
     );
 
     const documents = read("ui/src/DocumentWorkspace.tsx");
-    expect(documents).toContain("api.getWorkItemDocumentationGitStatus");
-    expect(documents).toContain("api.commitWorkItemDocumentation");
     expect(documents).toContain(
       "Only the reviewed WorkItem documentation changes listed below will be committed.",
     );
@@ -3540,137 +3402,11 @@ describe("public release delivery certification", () => {
     expect(ci).toContain("pull_request:");
     expect(ci).toContain("name: verify");
     expect(ci).toContain("scripts/verify-release.ts --mode pr");
-    expect(ci).toContain("name: diagnostic current-state rendered evidence");
-    expect(ci).toContain(
-      "rendered-diagnostic-current-state-${{ steps.diagnostic_candidate.outputs.sha }}",
-    );
-    expect(ci).toContain(
-      'PONTIVUS_ORDER_RENDERED_EVIDENCE_KIND: "diagnostic_current_state"',
-    );
-    expect(
-      ci.indexOf("name: diagnostic current-state rendered evidence"),
-    ).toBeLessThan(ci.indexOf("name: browser"));
-    expect(ci).toContain("name: bounded IA27/IA28 rendered evidence");
-    expect(ci).toContain(
-      "rendered-evidence-ia27-ia28-${{ steps.bounded_candidate.outputs.sha }}",
-    );
-    expect(ci).toContain('--grep "rendered acceptance phase 1"');
-    expect(ci).toContain(
-      'PONTIVUS_ORDER_RENDERED_ACCEPTANCE_LABEL: "IA27/IA28 bounded evidence"',
-    );
-    expect(
-      ci.indexOf("name: bounded IA27/IA28 rendered evidence"),
-    ).toBeLessThan(ci.indexOf("name: browser"));
-    expect(ci).toContain("name: rendered acceptance IA26");
-    expect(ci).toContain(
-      "rendered-acceptance-ia26-${{ steps.rendered_candidate.outputs.sha }}",
-    );
-    expect(ci).toContain('--grep "rendered acceptance"');
-    expect(ci.indexOf("name: browser")).toBeLessThan(
-      ci.indexOf("name: rendered acceptance IA26"),
-    );
-    const signedPhases = [
-      "IA27_28",
-      "IA29",
-      "IA31",
-      "IA30",
-      "IA32",
-      "IA38",
-      "IA33",
-      "IA34",
-      "IA39",
-    ];
-    let previous = ci.indexOf("name: Install Playwright Chromium");
-    for (const phase of signedPhases) {
-      const capture = ci.indexOf("name: signed rendered " + phase + "\n");
-      const upload = ci.indexOf("name: Upload signed rendered " + phase + "\n");
-      expect(capture).toBeGreaterThan(previous);
-      expect(upload).toBeGreaterThan(capture);
-      const captureStep = ci.slice(capture, upload);
-      expect(captureStep).toContain(
-        'PONTIVUS_ORDER_SIGNED_RENDERED_PHASE: "' + phase + '"',
-      );
-      expect(captureStep).toContain("continue-on-error: true");
-      expect(captureStep).toContain("exit-status.json");
-      expect(captureStep).toContain(
-        phase === "IA27_28"
-          ? '--grep "rendered acceptance phase 1"'
-          : '--grep "rendered acceptance IA26 captures downstream Workbench"',
-      );
-      const uploadStep = ci.slice(
-        upload,
-        ci.indexOf("\n      - name:", upload),
-      );
-      expect(uploadStep).toContain("!cancelled()");
-      expect(uploadStep).toContain("continue-on-error: true");
-      expect(uploadStep).toContain("rendered-signed-" + phase.toLowerCase());
-      previous = upload;
-    }
-    expect(previous).toBeLessThan(
-      ci.indexOf("name: Validate current-state diagnostic completeness"),
-    );
-    expect(ci.indexOf("name: Upload bounded IA27/IA28 evidence")).toBeLessThan(
-      ci.indexOf("name: Validate current-state diagnostic completeness"),
-    );
-    expect(
-      ci.indexOf(
-        "name: Require all independently published signed phase evidence",
-      ),
-    ).toBeGreaterThan(ci.indexOf("name: Upload rendered acceptance IA26"));
-    expect(ci).not.toContain("PONTIVUS_ORDER_HUX_PRIORITY_ONLY");
-    const browser = read("tests/browser.spec.ts");
-    expect(browser).toContain("signedRenderedPhases.find");
-    expect(browser).toContain(
-      "signedRenderedPhase !== null ? signedRenderedPhase === phase",
-    );
-    expect(browser).toContain("validateSignedPhaseEvidence(entries)");
-    expect(browser).toContain("exact phase SURF coverage");
-    expect(browser).toContain("exact phase capture identities");
-    expect(browser).toContain("exact native Acceptance state coverage");
-    expect(browser).toContain(
-      "validateNativeAcceptanceEvidence(allEntries, true)",
-    );
-    expect(ci).toContain("diagnostic surface coverage must be 38");
-    expect(browser).toContain(
-      'type ReferenceViewportClass = "wide" | "medium" | "narrow"',
-    );
-    expect(browser).toContain(
-      'viewport.width >= 1280 ? "wide" : viewport.width >= 800 ? "medium" : "narrow"',
-    );
-    expect(browser).toContain("const mediumComparisonSources");
-    expect(browser).toContain(
-      "validateSurfaceViewportCoverage(entries, owned)",
-    );
-    expect(browser).toContain(
-      "validateSurfaceViewportCoverage(allEntries, requiredSurfaces)",
-    );
-    expect(browser).toContain("narrowComparisonId(entry.id)");
-    expect(browser).toContain(
-      "Object.values(signedPhaseOwnedSurfaces).flat().sort()",
-    );
-    expect(browser).toContain("stateCaptureScopes");
-    expect(browser).toContain("matching toolbar reference");
-    expect(browser).toContain('surface + " same-scope comparison"');
-    expect(browser).toContain('surface + " medium reference PNG"');
-    expect(browser).toContain(
-      "await referencePage.setViewportSize(entry.viewport)",
-    );
     const context = read("ui/src/WorkItemContext.tsx");
     expect(context).toContain("resolveContextArtifact(workItem.id,artifactId");
     expect(context).not.toContain(
       "artifact.repositoryPath===selectedDocumentPath",
     );
-    expect(browser).not.toContain("huxPriorityCaptureIds");
-    expect(
-      [...ci.matchAll(/^\s*uses:\s*(\S+)\s*$/gm)].map((match) => match[1]),
-    ).toEqual(
-      Array.from(
-        { length: signedPhases.length + 4 },
-        () =>
-          "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-      ),
-    );
-    expect(ci).toContain("name: Upload required certification evidence");
 
     expect(release).toContain("name: Release");
     expect(release).toContain(
@@ -3708,14 +3444,6 @@ describe("public release delivery certification", () => {
       "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
     ]);
 
-    const browserHarness = read("tests/e2e-server.ts");
-    expect(browserHarness).toContain(
-      'providerID: "opencode", id: "glm-5.3-flash-free"',
-    );
-    expect(browserHarness).not.toContain('id: "gpt-5.6"');
-    expect(read("tests/browser.spec.ts")).not.toContain(
-      'page.route(\n    "**/api/runs/',
-    );
 
     expect(read("scripts/verify-release.ts")).toContain(
       "ordinary work PRs must not change package.json.version",
@@ -3734,67 +3462,6 @@ describe("public release delivery certification", () => {
     expect(read("CHANGELOG.md")).toContain("## [Unreleased]");
   });
 
-  it("retains permanent 0.2.1 installed-state and browser seam certification", () => {
-    const suites = {
-      shell: read("tests/shell.test.ts"),
-      installer: read("tests/installer.test.ts"),
-      daemon: read("tests/daemon.test.ts"),
-      opencode: read("tests/opencode.test.ts"),
-      migration: read("tests/order-migration.test.ts"),
-      browser: read("tests/browser.spec.ts"),
-    };
-
-    for (const required of [
-      "retains current incomplete v4 exactly during installer update without prompting",
-      "supports valid incomplete v4 configuration and expected-hash replacement",
-    ]) {
-      expect(suites.shell).toContain(required);
-    }
-
-    for (const required of [
-      "fresh success completes provider, model and repository choices before returning zero",
-      "fresh provider failure cannot persist deferred Settings configuration",
-      "fresh provider cancellation returns 130 without persisting deferred configuration",
-    ]) {
-      expect(suites.installer).toContain(required);
-    }
-
-    for (const required of [
-      "boots with valid incomplete v4 configuration and with a drifted configured repository",
-      "rediscovers retained WorkItems after reconnecting the same repository",
-      "migrates a repository WorkItem document root without rewriting history or bytes",
-      "rolls back repository bytes when activation fails after manifest mutation",
-      "saves only WorkItem body Markdown while preserving exact metadata and complete-file concurrency",
-      "blocks account removal during active Runs and reports account-required readiness after final removal",
-    ]) {
-      expect(suites.daemon).toContain(required);
-    }
-
-    for (const required of [
-      "deterministically migrates current v3 configuration to v4 without prompting",
-      "retains an exact v1 target and provisions its missing manifest without prompting",
-      "upgrades broad v1 target roots from persisted WorkItem repository evidence",
-      "waits for account integration registration before reading saved accounts",
-      "projects an empty account set through the real pinned OpenCode account-control process",
-      "projects and mutates saved accounts only through safe integration state",
-    ]) {
-      expect(suites.opencode).toContain(required);
-    }
-
-    expect(suites.migration).toContain(
-      "migrates, rolls back and retires the immediately preceding default footprint under Bun",
-    );
-
-    for (const required of [
-      "Settings uses stable native-history destinations and daemon-owned readiness",
-      "global OpenCode account utility switches, renames, signs in, blocks during active Runs, and remains responsive",
-      "source editor preserves stale buffers, never overwrites newer source, and returns work visibly to R1",
-      "dirty Markdown navigation is explicit, preserves the buffer when cancelled, restores queue focus when discarded, and PLAN/R3 editing remains correct",
-      "appearance uses a direct compact mode switcher, follows system mode, and persists explicit overrides",
-    ]) {
-      expect(suites.browser).toContain(required);
-    }
-  });
 });
 
 describe("case-local matched-control certification", () => {

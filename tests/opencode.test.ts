@@ -1934,6 +1934,12 @@ describe("OpenCode shell", () => {
         try { projection.parseEvent(value); return null; }
         catch (error) { return error instanceof Error ? error.message.slice(0, 90) : String(error); }
       };
+      const wrongLayer = { ...proposal, authorityLayer: "P4" };
+      const malformed = { ...proposal, tag: "NOT_A_CANONICAL_TAG" };
+      const canonicalAccepts = (value) => {
+        try { return projection.canonicalParseEvent(value).tag; }
+        catch (error) { return null; }
+      };
       console.log(JSON.stringify({
         role: projection.role,
         tuples: projection.context.admittedProposalTuples?.length ?? null,
@@ -1941,9 +1947,13 @@ describe("OpenCode shell", () => {
         schemaCorrelated: projection.schemaText.includes("docs/product.md") &&
           projection.schemaText.includes("GOVERNANCE"),
         admitted: projection.parseEvent(proposal).tag === "ARTIFACT_PROPOSAL_CREATED",
-        wrongLayer: refuse({ ...proposal, authorityLayer: "P4" }),
+        wrongLayer: refuse(wrongLayer),
         wrongPath: refuse({ ...proposal, targetPath: "docs/requirements.md" }),
         wrongBase: refuse({ ...proposal, baseSha256: "sha256:" + "a".repeat(64) }),
+        // Role-agnostic canonical parse admits the valid-shaped wrong tuple;
+        // only the contextual parse refuses it, as a distinct admission refusal.
+        canonicalAcceptsWrongLayer: canonicalAccepts(wrongLayer),
+        canonicalRefusesMalformed: canonicalAccepts(malformed) === null,
         tagAdmitted: projection.tags.includes("ARTIFACT_PROPOSAL_CREATED"),
         repairUsesContext: o.providerOutputProjectionForRole("STAGE", {
           admittedProposalTuples: [tuple],
@@ -1959,6 +1969,8 @@ describe("OpenCode shell", () => {
       wrongLayer: string | null;
       wrongPath: string | null;
       wrongBase: string | null;
+      canonicalAcceptsWrongLayer: string | null;
+      canonicalRefusesMalformed: boolean;
       tagAdmitted: boolean;
       repairUsesContext: boolean;
     };
@@ -1970,8 +1982,97 @@ describe("OpenCode shell", () => {
     expect(output.wrongLayer).not.toBeNull();
     expect(output.wrongPath).not.toBeNull();
     expect(output.wrongBase).not.toBeNull();
+    expect(output.canonicalAcceptsWrongLayer).toBe("ARTIFACT_PROPOSAL_CREATED");
+    expect(output.canonicalRefusesMalformed).toBe(true);
     expect(output.tagAdmitted).toBe(true);
     expect(output.repairUsesContext).toBe(true);
+  });
+
+  it("U2-DEC06-PROPOSAL-PRODUCTIVE-REPAIR-EXECUTION", () => {
+    const output = bunEval(
+      `
+      const o = await import("./src/shell/opencode.ts");
+      const finding = "review_11111111-1111-4111-8111-111111111111";
+      const reviewer = o.providerOutputProjectionForRole("REVIEWER", {
+        qaFindingIds: [finding],
+      });
+      const ordinaryReviewer = o.providerOutputProjectionForRole("REVIEWER");
+      const builder = o.providerOutputProjectionForRole("BUILDER", {
+        admittedGateIds: ["test"],
+      });
+      const checkpoint = { tag: "GATE_CHECKPOINT_REQUESTED", gateId: "test" };
+      const unsignedCheckpoint = { ...checkpoint, gateId: "architecture" };
+      const admit = (projection, value) => {
+        try { projection.parseEvent(value); return true; }
+        catch { return false; }
+      };
+      const ordinaryVerdict = {
+        tag: "REVIEW_PASSED", evidence: [],
+        minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null,
+      };
+      const qaVerdict = {
+        ...ordinaryVerdict,
+        qaAssessments: [{ findingId: finding, verdict: "SATISFIED",
+          rationale: "checked", evidence: [] }],
+      };
+      const accept = (value, projection) => {
+        try { projection.parseEvent(value); return true; }
+        catch { return false; }
+      };
+      console.log(JSON.stringify({
+        builderTags: o.providerOutputProjectionForRole("BUILDER").tags,
+        reviewerTags: reviewer.tags,
+        remediatedTags: o.providerOutputProjectionForRole("REMEDIATOR").tags,
+        exactFinding: accept(qaVerdict, reviewer),
+        missingFinding: accept({ ...qaVerdict, qaAssessments: [] }, reviewer),
+        foreignFinding: accept({ ...qaVerdict, qaAssessments: [{
+          ...qaVerdict.qaAssessments[0],
+          findingId: "review_22222222-2222-4222-8222-222222222222",
+        }] }, reviewer),
+        submitNotProviderOutput: !reviewer.tags.includes("SUBMIT"),
+        schemaConstrained: reviewer.schemaText.includes(finding),
+        gateByteConstrained: builder.schemaText.includes('"const":"test"') &&
+          builder.schemaText.includes("GATE_CHECKPOINT_REQUESTED"),
+        signedGateAdmitted: admit(builder, checkpoint),
+        unsignedGateRefused: admit(builder, unsignedCheckpoint),
+        ordinaryVerdictAdmitted: admit(ordinaryReviewer, ordinaryVerdict),
+        qaForbiddenOrdinary: admit(ordinaryReviewer, qaVerdict),
+        qaAdmittedLinked: admit(reviewer, qaVerdict),
+      }));
+    `,
+    ) as {
+      builderTags: string[];
+      reviewerTags: string[];
+      remediatedTags: string[];
+      exactFinding: boolean;
+      missingFinding: boolean;
+      foreignFinding: boolean;
+      submitNotProviderOutput: boolean;
+      schemaConstrained: boolean;
+      gateByteConstrained: boolean;
+      signedGateAdmitted: boolean;
+      unsignedGateRefused: boolean;
+      ordinaryVerdictAdmitted: boolean;
+      qaForbiddenOrdinary: boolean;
+      qaAdmittedLinked: boolean;
+    };
+    expect(output.builderTags).toContain("GATE_CHECKPOINT_REQUESTED");
+    expect(output.reviewerTags).toContain("REVIEW_PASSED");
+    expect(output.reviewerTags).not.toContain("GATE_CHECKPOINT_REQUESTED");
+    expect(output.remediatedTags).not.toContain("GATE_CHECKPOINT_REQUESTED");
+    expect(output.exactFinding).toBe(true);
+    expect(output.missingFinding).toBe(false);
+    expect(output.foreignFinding).toBe(false);
+    expect(output.submitNotProviderOutput).toBe(true);
+    expect(output.schemaConstrained).toBe(true);
+    // Signed task.gateIds and the ordinary-vs-linked QA split are in the
+    // actual rendered/parsed request schema bytes, not prompt prose alone.
+    expect(output.gateByteConstrained).toBe(true);
+    expect(output.signedGateAdmitted).toBe(true);
+    expect(output.unsignedGateRefused).toBe(false);
+    expect(output.ordinaryVerdictAdmitted).toBe(true);
+    expect(output.qaForbiddenOrdinary).toBe(false);
+    expect(output.qaAdmittedLinked).toBe(true);
   });
 
   it("U2-P10-PROVIDER-FAILURE-DETAIL", () => {

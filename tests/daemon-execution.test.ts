@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   bunEval,
   createFakeOpenCode,
+  createFakeOpenCodeWithOutputs,
   createRepository,
   fixtureManifest,
   fixturePlan,
@@ -1483,6 +1484,88 @@ describe("daemon control plane", () => {
     expect(output.none).toEqual(["approval_a", "approval_b", "approval_c"]);
     expect(output.secondAdmitted).toEqual(["approval_a", "approval_c", "approval_b"]);
     expect(output.mixed).toEqual(["approval_b", "approval_a", "approval_c"]);
+  });
+
+  it("U2-DEC06-EXECUTION-SETTLEMENT-BATCH", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-settlement-batch-");
+    // Invalid complete batch at the real provider boundary: two mutually
+    // exclusive controlling actions in one response, with no seeded successor.
+    const invalidBatch = JSON.stringify([
+      { tag: "STAGE_BLOCKED", reason: "batch has two controls", owningStage: "EXECUTION" },
+      { tag: "TASK_ALREADY_SATISFIED", summary: "conflicting no-op" },
+    ]);
+    const binary = createFakeOpenCodeWithOutputs([invalidBatch], "fix");
+    const output = bunEval(
+      `
+      ${seedSignoffScript(repository, state)}
+      const exec = await import("./src/daemon/execution.ts");
+      const admission = await exec.startEligibleTask(runtime);
+      if (admission === null) throw new Error("no admitted valid predecessor");
+      const run = admission.run;
+      const task = (await authority.canonicalTasksForApproval(runtime, approval))[0];
+      if (run.role !== "BUILDER" || run.executionTaskId !== task.id ||
+          run.baselineCommit !== approval.baselineCommit || run.status !== "RUNNING") {
+        throw new Error("valid admitted predecessor identity mismatch");
+      }
+      const otherRunsBefore = JSON.stringify(runStore.listRuns(runtime, work)
+        .filter(value => value.id !== run.id)
+        .sort((a, b) => String(a.id).localeCompare(String(b.id))));
+      const qaBefore = JSON.stringify(coord.observeCandidateReviewEvents(runtime, work, approval.id));
+      await exec.executeMutatingRun(runtime, run, task, approval);
+      const events = coord.listRunEvents(runtime, run.id);
+      const current = coord.getRun(runtime, run.id);
+      const taskAfter = (await authority.canonicalTasksForApproval(runtime, approval))[0];
+      const controlling = events.map(value => value.event.tag).filter(tag => [
+        "STAGE_BLOCKED", "TASK_ALREADY_SATISFIED", "GATE_CHECKPOINT_REQUESTED",
+        "AGENT_MESSAGE_FINAL", "REVIEW_PASSED", "REVIEW_FAILED",
+        "CANDIDATE_STATE_RECORDED", "CANDIDATE_RECORDED",
+      ].includes(tag));
+      const failures = events.filter(value => value.event.tag === "PRODUCTIVE_INVOCATION_FAILED")
+        .map(value => ({ classification: value.event.classification,
+          detail: value.event.detail.slice(0, 120) }));
+      console.log(JSON.stringify({
+        controlling,
+        gates: events.filter(value => value.event.tag === "GATE_PASSED" ||
+          value.event.tag === "GATE_FAILED").length,
+        v4ToV7: events.filter(value => value.event.tag === "VALIDATION_PASSED" &&
+          ["V4", "V5", "V6", "V7"].includes(value.event.stage)).length,
+        failures,
+        status: current.status,
+        terminal: current.terminalClassification,
+        taskState: taskAfter.state,
+        attempts: [run.attempt, current.attempt],
+        otherRunsUnchanged: otherRunsBefore === JSON.stringify(
+          runStore.listRuns(runtime, work).filter(value => value.id !== run.id)
+            .sort((a, b) => String(a.id).localeCompare(String(b.id)))),
+        humanDecisionsUnchanged: qaBefore === JSON.stringify(
+          coord.observeCandidateReviewEvents(runtime, work, approval.id)),
+      }));
+    `,
+      providerEnvironment(binary, state),
+    ) as {
+      controlling: string[];
+      gates: number;
+      v4ToV7: number;
+      failures: Array<{ classification: string; detail: string }>;
+      status: string;
+      terminal: string | null;
+      taskState: string;
+      attempts: number[];
+      otherRunsUnchanged: boolean;
+      humanDecisionsUnchanged: boolean;
+    };
+    expect(output.controlling).toEqual([]);
+    expect(output.gates).toBe(0);
+    expect(output.v4ToV7).toBe(0);
+    expect(output.failures).toHaveLength(1);
+    expect(output.failures[0]!.classification).toBe("PRECONDITION_FAILED");
+    expect(output.status).toBe("FAILED");
+    expect(output.terminal).toBe("PRECONDITION_FAILED");
+    expect(output.taskState).toBe("BLOCKED");
+    expect(output.attempts).toEqual([output.attempts[0], output.attempts[0]]);
+    expect(output.otherRunsUnchanged).toBe(true);
+    expect(output.humanDecisionsUnchanged).toBe(true);
   });
 
   it("U2-P06-GATE-FENCE", () => {

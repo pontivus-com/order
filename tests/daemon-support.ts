@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach } from "vitest";
 
 import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
@@ -182,6 +182,14 @@ const own = dirname(fileURLToPath(import.meta.url));
 const mode = existsSync(join(own, "mode"))
   ? readFileSync(join(own, "mode"), "utf8").trim()
   : "fix";
+// Bounded test-only output injection: an ordered list of canonical provider
+// response strings, consumed one per prompt. It replaces mode-derived output
+// only when explicitly supplied by a case fixture; no production path reads it.
+const outputsPath = join(own, "ordered-outputs.json");
+const orderedOutputs = existsSync(outputsPath)
+  ? JSON.parse(readFileSync(outputsPath, "utf8"))
+  : null;
+let outputTurn = 0;
 
 if (args.length === 1 && args[0] === "--version") {
   console.log("opencode v2.4.4");
@@ -424,6 +432,12 @@ const server = Bun.serve({
         output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"ok","evidence":[]}]';
       }
 
+      if (Array.isArray(orderedOutputs)) {
+        const replacement = orderedOutputs[outputTurn];
+        outputTurn += 1;
+        if (typeof replacement === "string") output = replacement;
+      }
+
       const now = Date.now();
       session.messages.push({
         id: body.id,
@@ -472,6 +486,20 @@ export const createFakeOpenCode = (mode = "fix"): string => {
   writeFileSync(binary, fakeOpenCode, { mode: 0o755 });
   chmodSync(binary, 0o755);
   writeFileSync(join(root, "mode"), mode);
+  return binary;
+};
+
+/** Bounded fixture: emit exactly the supplied canonical responses, in order,
+ * at each real prompt boundary of an otherwise unchanged fake provider. */
+export const createFakeOpenCodeWithOutputs = (
+  outputs: readonly string[],
+  mode = "fix",
+): string => {
+  const binary = createFakeOpenCode(mode);
+  writeFileSync(
+    join(dirname(binary), "ordered-outputs.json"),
+    JSON.stringify(outputs),
+  );
   return binary;
 };
 

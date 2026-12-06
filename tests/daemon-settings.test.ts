@@ -967,7 +967,7 @@ describe("daemon control plane", () => {
     };
     expect(output.records).toBe(10);
     expect(output.sha).toBe(
-      "sha256:4200087a67d9b6709b843778829dbfc587eb3163674712379ac9ed7fb780fe29",
+      "sha256:cb095c239c6eb53fc783ea6ae769b1290ab8cf381abdb7ab874c0cef7c61d9d6",
     );
     expect(output.curated).toBe(10);
     expect(output.saved).toBe(true);

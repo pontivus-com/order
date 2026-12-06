@@ -116,7 +116,7 @@ describe("shipped agent-instructions resource (D05.7)", () => {
     expect(catalog.records).toHaveLength(10);
     expect(agentSkillLibrarySha256()).toBe(
       Sha256Schema.parse(
-        "sha256:4200087a67d9b6709b843778829dbfc587eb3163674712379ac9ed7fb780fe29",
+        "sha256:cb095c239c6eb53fc783ea6ae769b1290ab8cf381abdb7ab874c0cef7c61d9d6",
       ),
     );
     // The browser-visible parsed catalog is the same immutable packaged catalog.
@@ -146,6 +146,59 @@ describe("shipped agent-instructions resource (D05.7)", () => {
       expect(record!.commit).toMatch(/^[0-9a-f]{40}$/);
     }
     expect(curatedCount).toBe(10);
+    // Substantive source/competency qualification, not structure or checksum
+    // alone: each immutable record has a reviewed disposition at the R1 owner
+    // and the D05.7 closure records the effective-content audit.
+    const researchPath = new URL(
+      "../docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/research.md",
+      import.meta.url,
+    );
+    const research = readFileSync(researchPath, "utf8");
+    const section = research.slice(
+      research.indexOf("### 2026-12-06 source and competency qualification"),
+    );
+    for (const record of catalog.records) {
+      expect(section).toContain(record.sourceId);
+    }
+    expect(section).toContain("MIT license blob");
+    expect(section).toContain("18 included supporting-reference blobs");
+    expect(section).toContain("Qualified for");
+    const closure = readFileSync(designPath, "utf8");
+    expect(closure).toContain("2026-12-06 closure disposition (D05.7 owner)");
+
+    // Effective-content exclusions are proved on the immutable record bytes,
+    // not by document phrases or count/checksum adequacy.
+    const adversarial = byId.get("moka/adversarial-tester");
+    expect(adversarial).toBeDefined();
+    expect(adversarial!.sha256.startsWith("sha256:4007860141dde67")).toBe(true);
+    for (const excluded of [
+      "Verdict: don't merge",
+      "Verdict: merge",
+      "blocks the merge",
+      "Read the acceptance criteria and the repo's `CLAUDE.md` or `AGENTS.md` FIRST",
+      "The repo standards: the path of the repo's",
+    ]) {
+      expect(adversarial!.markdown).not.toContain(excluded);
+    }
+    // The only permitted mention is the recorded boundary-exclusion line, not
+    // an operative instruction to treat those files as authority.
+    expect(
+      adversarial!.markdown.split("\n").filter((line) =>
+        line.includes("CLAUDE.md") || line.includes("AGENTS.md")),
+    ).toEqual([
+      "- Source directive excluded: Checking against a repository CLAUDE.md/AGENTS.md as authority",
+    ]);
+    const writeGreatSkill = byId.get("moka/write-great-skill");
+    expect(writeGreatSkill).toBeDefined();
+    expect(writeGreatSkill!.sha256.startsWith("sha256:fe9f437fcdb4b26")).toBe(true);
+    for (const excluded of [
+      "set -euo pipefail",
+      "3 of 3 fire",
+      "script prints PASS",
+      "needs the `claude` CLI",
+    ]) {
+      expect(writeGreatSkill!.markdown).not.toContain(excluded);
+    }
   });
 
   it("U2-DEC06-LIBRARY-CONTRACT-SEED", () => {

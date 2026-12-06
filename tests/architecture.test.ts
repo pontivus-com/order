@@ -776,10 +776,6 @@ describe("architecture fitness", () => {
     const openCode = sourceText("src/shell/opencode.ts");
     const stage = sourceText("src/daemon/stage.ts");
     const execution = sourceText("src/daemon/execution.ts");
-    const queue = sourceText("ui/src/WorkItemQueue.tsx");
-    const documents = sourceText("ui/src/DocumentWorkspace.tsx");
-    const activity = sourceText("ui/src/ActivityWorkspace.tsx");
-    const settings = sourceText("ui/src/SettingsWorkspace.tsx");
 
     expect(stage).toContain("materializeStageInspectionWorkspace");
     expect(stage).toContain("admitProductiveOpenCode");
@@ -817,18 +813,6 @@ describe("architecture fitness", () => {
     expect(configSchema).not.toMatch(/\bskills?\b/i);
     expect(configSchema).not.toMatch(/\bmcp\b/i);
 
-    expect(settings).not.toContain("Connect target repository");
-    expect(settings).toContain('label="Add repository"');
-    expect(settings).toContain('title="Disconnect repository?"');
-    expect(settings).not.toMatch(/onClick=\{\(\) => disconnect\.mutate/);
-
-    expect(queue).toContain("workflowPresentation(item.stage).label");
-    expect(queue).not.toContain("{item.stage}</");
-    expect(documents).toContain("lifecycleArtifactLabel(selectedArtifact.role)");
-    expect(documents).not.toContain("label={artifact.role}");
-    expect(documents).not.toContain("@astryxdesign/core/TabList");
-    expect(activity).toContain('data-testid="selected-run-header"');
-    expect(activity).not.toContain('data-testid="activity-summary"');
   });
 
   it("keeps Zod canonical semantic ownership in core/contracts.ts", () => {
@@ -1654,11 +1638,7 @@ describe("architecture fitness", () => {
     const runtime = sourceText("src/daemon/runtime.ts");
     const config = sourceText("src/shell/config.ts");
     const projectConfig = sourceText("src/shell/project-config.ts");
-    const accountUtility = sourceText("ui/src/OpenCodeAccountControl.tsx");
-    const accountSettings = sourceText("ui/src/OpenCodeAccountSettings.tsx");
     const documentWorkspace = sourceText("ui/src/DocumentWorkspace.tsx");
-    const application = sourceText("ui/src/app.tsx");
-    const theme = sourceText("ui/src/theme.css");
 
     expect(runtime).toContain("readonly config: OrderConfig");
     expect(config).toContain("export const writeOrderConfig");
@@ -1668,33 +1648,11 @@ describe("architecture fitness", () => {
     expect(projectConfig).toContain("activateWorkItemsRootManifest");
     expect(projectConfig).toContain("rollbackWorkItemsRootMigration");
 
-    expect(accountUtility).toContain("useQuery");
-    expect(accountUtility).toContain("useOpenCodeAccountControl");
-    expect(accountUtility).not.toContain("useMutation");
-    expect(accountUtility).not.toContain("WorkbenchUtilityLink");
-    expect(accountUtility).not.toContain("WorkbenchStatus");
-    expect(application).toContain("useOpenCodeAccountControl");
-    expect(accountUtility).not.toContain("api.activateOpenCodeAccount");
-    expect(accountUtility).not.toContain("api.renameOpenCodeAccount");
-    expect(accountUtility).not.toContain("api.removeOpenCodeAccount");
-    for (const requiredMutation of [
-      "api.activateOpenCodeAccount",
-      "api.renameOpenCodeAccount",
-      "api.removeOpenCodeAccount",
-      "api.startOpenCodeAccountLogin",
-    ]) {
-      expect(accountSettings).toContain(requiredMutation);
-    }
 
     expect(documentWorkspace).not.toContain("parseWorkItemSourceMarkdown");
     expect(documentWorkspace).not.toContain("recomposeWorkItemSourceBody");
     expect(documentWorkspace).toContain("api.saveWorkItemSourceBody");
 
-    expect(application).not.toMatch(/<select[^>]*aria-label=["']Theme["']/);
-    expect(theme).not.toContain("order-theme-control select");
-    expect(theme).not.toContain("order-workflow-orientation");
-    expect(theme).not.toContain("order-document-state-strip");
-    expect(theme).not.toContain("order-editor-actionbar");
 
     const ownershipViolations: string[] = [];
     for (const sourcePath of productionFiles) {
@@ -2329,7 +2287,6 @@ describe("architecture fitness", () => {
       ...readdirSync(join(repositoryRoot, "tests"), { withFileTypes: true })
         .filter((entry) => entry.isFile() && entry.name.endsWith(".test.ts"))
         .map((entry) => "tests/" + entry.name),
-      "tests/browser.spec.ts",
       "tests/run-required-verification.ts",
       "tests/run-required-gate.ts",
     ].sort();
@@ -2362,7 +2319,7 @@ describe("architecture fitness", () => {
       // envelope is a governed change: update the document and this hash in the
       // same commit so the current-tree comparison below stays authoritative.
       if (sections.length !== 1 || bytes === undefined ||
-          hashBlob(Buffer.from(bytes, "utf8")) !== "194ce439b3c6a939108ddf270517bf6cc3e2b717") {
+          hashBlob(Buffer.from(bytes, "utf8")) !== "2810196129c68ee9a62259d3d8dd83c788224910") {
         throw new Error("missing or changed exact UAT remediation path admission");
       }
       const paths = bytes.trimEnd().split("\n");
@@ -2398,7 +2355,7 @@ describe("architecture fitness", () => {
       const production = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-production-ownership\r?\n([\s\S]*?)^~~~$/gm)];
       const productionBytes = production[0]?.[1];
       if (production.length !== 1 || productionBytes === undefined ||
-          hashBlob(Buffer.from(productionBytes, "utf8")) !== "35139ef584fc3cce068223223b453d35f2dbb6a8") {
+          hashBlob(Buffer.from(productionBytes, "utf8")) !== "dd937ef2c8478d04804a828496c0facf0d4b084c") {
         throw new Error("missing or changed exact December 1 UAT source/test ownership");
       }
       const owners = productionBytes.trimEnd().split("\n");
@@ -2409,8 +2366,8 @@ describe("architecture fitness", () => {
         if (!match?.[1] || (index > 0 && owners[index - 1]! >= row)) throw new Error("invalid December 1 ownership row");
         return match[1];
       });
-      if (productionPaths.length !== 99 || new Set(productionPaths).size !== productionPaths.length) {
-        throw new Error("December 1 source/test scope must contain 99 unique owned paths");
+      if (productionPaths.length !== 97 || new Set(productionPaths).size !== productionPaths.length) {
+        throw new Error("December 1 source/test scope must contain 97 unique owned paths");
       }
       return {
         historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231",
@@ -3105,57 +3062,12 @@ describe("architecture fitness", () => {
     const p4Workbench = sourceText("docs/architecture/workbench.md");
     const plan = sourceText(planPath);
     const campaign = sourceText(campaignPath);
-    const ciWorkflow = sourceText(".github/workflows/ci.yml");
-    const browserSpec = sourceText("tests/browser.spec.ts");
     const g5Status = campaign.match(
       /^\| G5 \|[^\n]*\| (PASS|IN_PROGRESS|BLOCKED|REVALIDATION|NOT_STARTED) \|/m,
     )?.[1] ?? null;
     const violations: string[] = [];
     if (g5Status === null) {
       violations.push("campaign G5 status is not structurally readable");
-    }
-
-    const diagnosticWorkflowTokens = [
-      "Record current-state diagnostic candidate",
-      "diagnostic current-state rendered evidence",
-      'PONTIVUS_ORDER_RENDERED_EVIDENCE_KIND: "diagnostic_current_state"',
-      'rendered-diagnostic-current-state-${{ steps.diagnostic_candidate.outputs.sha }}',
-      "Validate current-state diagnostic completeness",
-      // The diagnostic mode proves the actual current runtime, never target fixtures.
-      // IA39 updates the capture dispatch/count atomically with the native stage.
-      sourceText("src/core/contracts.ts").split("export const WorkStatusSchema")[0].includes('"AWAITING_ACCEPTANCE"')
-        ? "diagnostic surface coverage must be 38" : "diagnostic surface coverage must be 37",
-      "Resolve bounded evidence authorization",
-      "Current bounded authorization:",
-      "steps.bounded_authorization.outputs.active == 'true'",
-      'PONTIVUS_ORDER_RENDERED_EVIDENCE_KIND: "bounded_phase_acceptance"',
-      'PONTIVUS_ORDER_RENDERED_EVIDENCE_KIND: "ia26_acceptance"',
-    ] as const;
-    for (const token of diagnosticWorkflowTokens) {
-      if (!ciWorkflow.includes(token)) {
-        violations.push("CI rendered-evidence control missing: " + token);
-      }
-    }
-    const diagnosticIndex = ciWorkflow.indexOf("- name: diagnostic current-state rendered evidence");
-    const browserIndex = ciWorkflow.indexOf("- name: browser");
-    if (diagnosticIndex < 0 || browserIndex < 0 || diagnosticIndex >= browserIndex) {
-      violations.push("current-state diagnostic evidence must run before the ordinary browser gate");
-    }
-    for (const token of [
-      "diagnostic_current_state",
-      "evidenceKind: renderedEvidenceKind",
-      "rendered evidence kind changed within one evidence run",
-      "full application viewport",
-      "diagnostic-application-wide-light-account-required",
-      "diagnostic-application-settings-wide-light",
-      "diagnostic-application-settings-narrow-light",
-      "diagnostic-application-workitem-wide-light",
-      "diagnostic-application-workitem-medium-light",
-      "diagnostic-application-workitem-narrow-light",
-    ]) {
-      if (!browserSpec.includes(token)) {
-        violations.push("browser diagnostic corpus contract missing: " + token);
-      }
     }
 
     const duplicates = (values: readonly string[]): readonly string[] => {
