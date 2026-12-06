@@ -4,12 +4,19 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
-import type { Approval, ArtifactRef, AuthorityRef, ExecutionTask, CandidateReviewEvent, RunEvent, WorkItem } from "../../src/core/contracts.ts";
+import {
+  Sha256Schema,
+  canonicalEvidenceBytesAreExact,
+  canonicalEvidenceSelectionIsExact,
+  decodeCanonicalEvidenceUtf8,
+  type Approval, type ArtifactRef, type AuthorityRef, type ExecutionTask,
+  type CandidateReviewEvent, type RunEvent, type Sha256, type WorkItem,
+} from "../../src/core/contracts.ts";
 import { candidateFindingActionIsAdmitted, candidateFindingReviewStates, candidateMemberActionIsAdmitted, candidateEvidenceLineage,
   candidateSubmitIsAdmitted, candidateReviewProofMatchesHistory, deriveAcceptanceDecision, reconstructCandidateRounds, linkedSubmission } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import { acceptanceRoundEntries as roundEntries, resolveAcceptanceSelection, eventEvidence, lifecycleArtifactLabel, type EvidenceSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
+import { acceptanceRoundEntries as roundEntries, connectivityNoticeRequired, retainedRefreshFailureCount, resolveAcceptanceSelection, eventEvidence, lifecycleArtifactLabel, uniqueAdmissibleEvidenceRefs, type EvidenceSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
 import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
@@ -27,11 +34,16 @@ const formTitles: Record<FormAction,string> = {
   REPORT:"Report finding",SUBMIT:"Submit findings",RETEST:"Record retest",WITHDRAW:"Withdraw finding",
   RETURN:"Return to planning",ACCEPT:"Accept candidate",COPY:"Prepare test copy",
 };
+const sha256Bytes = async (bytes: Uint8Array): Promise<Sha256> => {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes.slice());
+  return Sha256Schema.parse("sha256:" + [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0")).join(""));
+};
 
-export const AcceptanceWorkspace = ({workItem,material,approvals,histories,historyPending,historyError,input,decision,
+export const AcceptanceWorkspace = ({workItem,material,approvals,histories,historyPending,historyError,refreshFailures=0,input,decision,
   signedArtifacts,active,onDirtyChange,onSelectMaterial,onReturnCurrent,onOpenEvidence,onOpenDocument,onOpenAttempt,onOpenWorkItem,onMutationError}:Readonly<{
   workItem:WorkItem; material:Material; approvals:readonly Approval[]; histories:readonly CandidateReviewEvent[];
-  historyPending:boolean; historyError:unknown; input:Parameters<typeof deriveAcceptanceDecision>[0];
+  historyPending:boolean; historyError:unknown; refreshFailures?:number; input:Parameters<typeof deriveAcceptanceDecision>[0];
   decision:ReturnType<typeof deriveAcceptanceDecision>; signedArtifacts:readonly ArtifactRef[];
   active:boolean; onDirtyChange:(dirty:boolean)=>void;
   onSelectMaterial:(material:Material,focusId?:string)=>void; onOpenWorkItem:(id:WorkItem["id"])=>void; onReturnCurrent:()=>void; onOpenEvidence:(selection:EvidenceSelection,focusId?:string)=>void;
@@ -61,12 +73,52 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   const [pending,setPending]=useState(false);
   const [criterionPending,setCriterionPending]=useState<string|null>(null);
   const [criterionFeedback,setCriterionFeedback]=useState<string|null>(null);
+  const [evidencePreflight,setEvidencePreflight]=useState<Readonly<{key:string;ready:boolean;reason:string|null}>|null>(null);
   const [discard,setDiscard]=useState<"CLOSE"|Readonly<{taskId:string}>|Readonly<{findingId:string}>|null>(null);
   const requestSerial=useRef(0);
   const originIdentity=JSON.stringify([active,workItem.id,approval?.id,round?.id,material.findingId,form?.action,taskId,findingIds,form?.sequence]);
   const currentOrigin=useRef(originIdentity);
   currentOrigin.current=originIdentity;
+  const evidencePreflightKey=JSON.stringify([approval?.id??null,form?.action??null,form?.sequence??null,evidenceIds]);
   useEffect(()=>()=>{requestSerial.current+=1;},[]);
+
+  // Preflight only the selected references. Every selected event's entire
+  // reference collection must be canonical/unambiguous, its exact bytes must
+  // be readable, and the text must be strictly UTF-8 representable. Late or
+  // superseded responses are discarded; the form and draft stay untouched.
+  useEffect(()=>{
+    if(form===null||evidenceIds.length===0){setEvidencePreflight(null);return;}
+    const serial=++requestSerial.current;
+    const origin=currentOrigin.current;
+    const key=evidencePreflightKey;
+    setEvidencePreflight({key,ready:false,reason:null});
+    void (async()=>{
+      try{
+        const selected=evidenceIds.flatMap(id=>{
+          const event=input.runEvents.find(value=>value.id===id);
+          if(event===undefined)throw new TypeError("selected evidence event is no longer present");
+          const refs=uniqueAdmissibleEvidenceRefs(eventEvidence(event));
+          if(refs===null||refs.length===0)throw new TypeError("selected evidence collection is not renderable or has ambiguous path identity");
+          return refs.map(ref=>({runId:event.runId,ref}));
+        });
+        for(const {runId,ref} of selected){
+          const bytes=await api.readEvidence(runId,ref.relativePath);
+          if(requestSerial.current!==serial||currentOrigin.current!==origin)return;
+          const text=decodeCanonicalEvidenceUtf8(bytes);
+          if(text===null)throw new TypeError("selected evidence bytes are not strictly UTF-8 representable");
+          const digest = await sha256Bytes(bytes);
+          if(requestSerial.current!==serial||currentOrigin.current!==origin)return;
+          if(!canonicalEvidenceBytesAreExact({ref,bytes,sha256Text:() => digest}))
+            throw new TypeError("selected evidence media type or exact hash is incompatible");
+        }
+        if(requestSerial.current===serial&&currentOrigin.current===origin)
+          setEvidencePreflight({key,ready:true,reason:null});
+      }catch(error){
+        if(requestSerial.current===serial&&currentOrigin.current===origin)
+          setEvidencePreflight({key,ready:false,reason:error instanceof Error?error.message:String(error)});
+      }
+    })();
+  },[evidencePreflightKey,form!==null,input.runEvents]);
   const formDirty=form!==null&&copyPath===null&&(
     [actor,expected,observed,reproduction,impact,rationale,outcome,confirmed,followup].some(value=>value.length>0)||
     criteria.length>0||evidenceIds.length>0||
@@ -165,13 +217,25 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   const report=reports.find(entry=>entry.id===selectedFinding);
   const chosenTask=tasks.find(task=>task.id===taskId);
   const chosenReport=reports.find(entry=>entry.id===findingIds[0]);
+  // Offer only lineage events whose ENTIRE required reference collection is
+  // canonical and unambiguous. Incompatible evidence stays inspectable through
+  // the existing read-only owners, never a selectable commit reference.
   const evidenceOptions=(id:string)=>{
     const member=memberFor(id);
     if(member===undefined)return [];
     try {
       const lineage=candidateEvidenceLineage(member,input.runs,input.runEvents);
-      return input.runEvents.filter(event=>lineage.has(event.runId)&&eventEvidence(event).length>0)
-        .map(event=>({value:event.id,label:eventEvidence(event).map(ref=>ref.relativePath).join(", ")}));
+      return input.runEvents
+        .filter(event=>lineage.has(event.runId))
+        .flatMap(event=>{
+          const refs=eventEvidence(event);
+          const run=input.runs.find(value=>value.id===event.runId);
+          if(run===undefined||!canonicalEvidenceSelectionIsExact({run,event,refs,allowedRunIds:lineage}))return [];
+          return [{
+            value:event.id,
+            label:event.runId+" · "+refs.map(ref=>ref.relativePath+" ("+ref.sha256.slice(0,8)+")").join(", "),
+          }];
+        });
     } catch {return [];}
   };
   const sequence=history.at(-1)?.sequence??0;
@@ -186,7 +250,9 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
   let submitEligible=false;
   try {submitEligible=candidateSubmitIsAdmitted(input,current,findingIds);} catch {/* fail closed */}
   const nonempty=(...values:string[])=>values.every(value=>value.trim().length>0);
-  const valid=stable&&form!==null&&(form.action==="COPY"?actionAllowed("PREPARE_TEST_COPY",taskId):nonempty(actor)&&(
+  const evidencePreflightReady=evidenceIds.length===0||
+    (evidencePreflight?.key===evidencePreflightKey&&evidencePreflight.ready);
+  const valid=stable&&evidencePreflightReady&&form!==null&&(form.action==="COPY"?actionAllowed("PREPARE_TEST_COPY",taskId):nonempty(actor)&&(
     form.action==="REPORT"?actionAllowed("REPORT",taskId)&&nonempty(expected,observed,reproduction,impact):
     form.action==="SUBMIT"?submitEligible:
     form.action==="RETEST"?findingIds.length===1&&findingAllowed("RETEST",findingIds[0]!)&&nonempty(rationale)&&(outcome==="RESOLVED"||outcome==="FAILED"&&nonempty(observed)):
@@ -438,8 +504,15 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
     </>:field("Your name",actor,setActor)}
   </>;
   if(!active)return null;
+  const acceptanceRefreshFailures=Math.max(refreshFailures,retainedRefreshFailureCount(artifactsQuery));
   return <>
     {criterionFeedback!==null&&form===null?<WorkbenchNotice tone="danger" title={criterionFeedback}/>:null}
+    {connectivityNoticeRequired(acceptanceRefreshFailures)?(
+      <div data-testid="acceptance-connectivity-notice">
+        <WorkbenchNotice tone="warning" title="Acceptance observation is being retried"
+          description="The last coherent candidate, review history and form remain available. Actions needing current proof stay disabled." />
+      </div>
+    ):null}
     <WorkbenchReview title="Acceptance" description="Review the exact verified candidate before human acceptance." verdict={verdict} sections={[
       {id:"criteria",title:"Acceptance criteria",content:<>{tasks.map(task=><WorkbenchResourceList key={task.id} label={task.objective}
         items={task.acceptanceRefs.map(ref=>{
@@ -492,7 +565,7 @@ export const AcceptanceWorkspace = ({workItem,material,approvals,histories,histo
         })}/></>}
     ]} decisions={primaryAction()}/>
     <WorkbenchTaskPanel open={form!==null&&discard===null} title={form===null?"Acceptance":formTitles[form.action]} onOpenChange={next=>{if(!next)closeForm();}}
-      body={formBody} feedback={feedback!==null||criterionFeedback!==null?<WorkbenchNotice tone="danger" title={feedback??criterionFeedback??""}/>:form!==null&&!stable&&copyPath===null?<WorkbenchNotice tone="warning" title="Review identity must remain current."/>:undefined}
+      body={formBody} feedback={feedback!==null||criterionFeedback!==null?<WorkbenchNotice tone="danger" title={feedback??criterionFeedback??""}/>:evidencePreflight?.key===evidencePreflightKey&&evidencePreflight.reason!==null?<WorkbenchNotice tone="warning" title="Selected evidence is unavailable" description={evidencePreflight.reason}/>:form!==null&&!stable&&copyPath===null?<WorkbenchNotice tone="warning" title="Review identity must remain current."/>:undefined}
       footer={<><WorkbenchAction label={copyPath!==null?"Close":"Cancel"} disabled={pending} onClick={closeForm}/>{copyPath===null&&form!==null?<WorkbenchAction label={formTitles[form.action]} tone="primary" type="submit" disabled={!valid} loading={pending}/>:null}</>}
       onSubmit={event=>{event.preventDefault();void submit();}}/>
     <WorkbenchConfirmation kind="destructive" open={discard!==null} title="Discard unsaved review form?"

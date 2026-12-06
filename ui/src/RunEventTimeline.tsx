@@ -14,7 +14,7 @@ import {
   WorkbenchTimeline, type WorkbenchTimelineItem,
 } from "./primitives/WorkbenchTimeline.tsx";
 
-/** Local view state only: never persisted as workflow state or RunEvent meaning. */
+/** Local view state only: never persisted workflow state or RunEvent meaning. */
 export type RunEventTimelineView = ActivityViewFilter;
 export type RunEventTimelineOrder = "newest" | "oldest";
 
@@ -135,12 +135,17 @@ export const RunEventTimeline = ({
       meta: <time dateTime={event.occurredAt} title={occurred.toLocaleString()}>
         {clock.format(occurred)}
       </time>,
-      body: <span data-event-id={event.id} data-event-tag={event.event.tag}>
-        <strong>{disposition.subject}</strong> {presentation.detail}
+      body: <>
+        <span className="order-workbench-timeline-subject">{disposition.subject}</span>
+        <span data-event-id={event.id} data-event-tag={event.event.tag}>
+          {presentation.detail}
+        </span>
         {proposalState === null
-          ? event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? " · Pending review" : ""
-          : " · " + proposalState}
-      </span>,
+          ? event.event.tag === "ARTIFACT_PROPOSAL_CREATED"
+            ? <span className="order-workbench-timeline-state"> · Pending review</span>
+            : null
+          : <span className="order-workbench-timeline-state"> · {proposalState}</span>}
+      </>,
       action: actions.length === 0 ? undefined : <>{actions}</>,
     };
   });

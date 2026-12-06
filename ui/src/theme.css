@@ -1053,6 +1053,14 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.order-workbench-timeline-subject {
+  min-width: 0;
+  display: block;
+  color: var(--color-text-primary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.order-workbench-timeline-state { color: var(--color-text-secondary); }
 .order-workbench-timeline-actions {
   min-width: 0;
   display: flex;

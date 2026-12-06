@@ -16,6 +16,8 @@ export type WorkbenchTimelineItem = Readonly<{
 /** Chronology edge that new rows enter. The primitive owns the scroll grammar. */
 export type WorkbenchTimelineLiveEdge = "start" | "end";
 
+type ScrollAnchor = Readonly<{ id: string; offset: number }>;
+
 export const WorkbenchTimeline = ({
   label, header, empty, items, liveEdge,
 }: Readonly<{
@@ -27,15 +29,31 @@ export const WorkbenchTimeline = ({
 }>) => {
   const scrollport = useRef<HTMLElement | null>(null);
   const scrollTop = useRef(0);
+  const anchor = useRef<ScrollAnchor | null>(null);
   const atLiveEdge = useRef(true);
   const previousIds = useRef<string | null>(null);
   const [rowsChangedAwayFromEdge, setRowsChangedAwayFromEdge] = useState(false);
+
+  // Remember the first visible event and its offset, so an insertion above the
+  // reading position cannot shift what the operator is reading.
+  const captureScroll = (node: HTMLElement): void => {
+    scrollTop.current = node.scrollTop;
+    const portTop = node.getBoundingClientRect().top;
+    for (const row of node.querySelectorAll<HTMLElement>("[data-timeline-item-id]")) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom <= portTop + 1) continue;
+      anchor.current = { id: row.dataset.timelineItemId ?? "", offset: rect.top - portTop };
+      return;
+    }
+    anchor.current = null;
+  };
 
   const moveToLiveEdge = (): void => {
     const node = scrollport.current;
     if (node === null) return;
     node.scrollTo({ top: liveEdge === "end" ? node.scrollHeight : 0 });
     scrollTop.current = node.scrollTop;
+    anchor.current = null;
     atLiveEdge.current = true;
     setRowsChangedAwayFromEdge(false);
   };
@@ -46,21 +64,33 @@ export const WorkbenchTimeline = ({
     const ids = items.map((item) => item.id).join("\u0000");
     const initialized = previousIds.current !== null;
     const changed = !initialized || previousIds.current !== ids;
-    if (!changed) {
-      node.scrollTop = scrollTop.current;
-    } else if (!initialized || atLiveEdge.current) {
-      moveToLiveEdge();
-    } else {
-      node.scrollTop = scrollTop.current;
-      setRowsChangedAwayFromEdge(true);
-    }
     previousIds.current = ids;
+    if (!changed) return; // an unchanged retrieval changes no row or attention
+    if (!initialized || atLiveEdge.current) {
+      moveToLiveEdge();
+      return;
+    }
+    const saved = anchor.current;
+    let restored = false;
+    if (saved !== null) {
+      for (const row of node.querySelectorAll<HTMLElement>("[data-timeline-item-id]")) {
+        if (row.dataset.timelineItemId !== saved.id) continue;
+        const delta = row.getBoundingClientRect().top
+          - node.getBoundingClientRect().top - saved.offset;
+        node.scrollTop += delta;
+        restored = true;
+        break;
+      }
+    }
+    if (!restored) node.scrollTop = scrollTop.current;
+    scrollTop.current = node.scrollTop;
+    setRowsChangedAwayFromEdge(true);
   }, [items, liveEdge]);
 
   const handleScroll = (): void => {
     const node = scrollport.current;
     if (node === null) return;
-    scrollTop.current = node.scrollTop;
+    captureScroll(node);
     const atEdge = liveEdge === "end"
       ? node.scrollHeight - node.scrollTop - node.clientHeight <= 8
       : node.scrollTop <= 8;
@@ -98,6 +128,7 @@ export const WorkbenchTimeline = ({
             ) : null}
             <ListItem
               itemKey={item.id}
+              data-timeline-item-id={item.id}
               label={item.heading}
               description={
                 <span className="order-workbench-timeline-description">

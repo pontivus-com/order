@@ -150,7 +150,6 @@ export const SkillsSettings = ({
   const [saved, setSaved] = useState(false);
   const [editorVersion, setEditorVersion] = useState(0);
   const [loadedSha256, setLoadedSha256] = useState<Sha256 | null>(null);
-  const [adoptRequest, setAdoptRequest] = useState<string | null>(null);
   const [adoptError, setAdoptError] = useState<string | null>(null);
   const [adopting, setAdopting] = useState(false);
 
@@ -262,8 +261,8 @@ export const SkillsSettings = ({
     }
   };
 
-  const adoptReviewedSkill = async (): Promise<void> => {
-    const record = reviewedSkillRecords.find((item) => item.sourceId === adoptRequest);
+  const adoptReviewedSkill = async (sourceId: string): Promise<void> => {
+    const record = reviewedSkillRecords.find((item) => item.sourceId === sourceId);
     if (record === undefined || state === null || adoptedIds.has(record.sourceId)) return;
     setAdopting(true);
     setAdoptError(null);
@@ -296,7 +295,6 @@ export const SkillsSettings = ({
       }
     } finally {
       setAdopting(false);
-      setAdoptRequest(null);
     }
   };
 
@@ -382,7 +380,7 @@ export const SkillsSettings = ({
         description={reviewedRecord.purpose}
         action={<WorkbenchAction label="Adopt reviewed skill" tone="primary"
           loading={adopting} disabled={adopting || conflict || state === null}
-          onClick={() => setAdoptRequest(reviewedRecord.sourceId)} />}
+          onClick={() => { void adoptReviewedSkill(reviewedRecord.sourceId); }} />}
         content={
           <>
             <WorkbenchFacts label="Reviewed source record" items={[
@@ -849,8 +847,11 @@ export const WorkflowsSettings = ({
     }
   };
 
-  const masterItems = (Object.keys(categoryLabels) as readonly (keyof typeof categoryLabels)[])
-    .flatMap((category) => {
+  const categories: readonly (keyof typeof categoryLabels)[] =
+    Object.keys(categoryLabels).filter(
+      (key): key is keyof typeof categoryLabels => key in categoryLabels,
+    );
+  const masterItems = categories.flatMap((category) => {
       const items = assignments.filter((item) => item.kind === category);
       const first = items[0];
       if (first === undefined) return [];

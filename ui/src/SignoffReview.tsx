@@ -15,9 +15,10 @@ import type { MaterialPresentationState } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { invalidateWorkbenchMutation } from "./query-keys.ts";
-import { lifecycleArtifactLabel, lifecycleArtifactRoleRank, type WorkflowMaterial } from "./workbench-presentation.ts";
+import { connectivityNoticeRequired, lifecycleArtifactLabel, lifecycleArtifactRoleRank, type WorkflowMaterial } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
+import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
@@ -132,6 +133,7 @@ export const SignoffReview = ({
   tasks,
   tasksPending,
   tasksError,
+  refreshFailures = 0,
   mutationsDisabled = false,
   reviewNotice,
   reviewAction,
@@ -156,6 +158,7 @@ export const SignoffReview = ({
   tasks: readonly ExecutionTask[];
   tasksPending: boolean;
   tasksError: unknown;
+  refreshFailures?: number;
   mutationsDisabled?: boolean;
   reviewNotice?: ReactNode;
   reviewAction?: ReactNode;
@@ -200,7 +203,7 @@ export const SignoffReview = ({
 
   const signoff = useMutation({
     mutationFn: () => {
-      if (packageSuperseded || packageValue === null || packageStale || artifactsPending || artifactsError !== null ||
+      if (packageSuperseded || packageValue === null || packageStale || artifactsError !== null ||
           artifacts.length === 0 || selection.packageHash !== packageValue.packageHash) {
         throw new TypeError("current sign-off package is unavailable");
       }
@@ -233,8 +236,12 @@ export const SignoffReview = ({
     );
   }
 
+  const retainedReview = packageValue !== null || artifacts.length > 0 || tasks.length > 0;
+  // Cold absence is the only loading state. An ordinary same-key fetch or a
+  // failed background retrieval with retained data keeps the exact package,
+  // artifact selection, review and operator input mounted.
   if (
-    !packageSuperseded && (artifactsPending ||
+    !retainedReview && (artifactsPending ||
     (currentApproval ? packageFetching : tasksPending))
   ) {
     return (
@@ -247,13 +254,12 @@ export const SignoffReview = ({
     );
   }
 
-  if (
-    !packageSuperseded && (artifactsError !== null ||
+  // A genuine identity change is explicit; a failed refresh with retained data
+  // stays inspectable and gates only the affected sign-off action.
+  if (!retainedReview && (artifactsError !== null ||
     (currentApproval ? packageError !== null && !packageStale : tasksError !== null))
   ) {
-    const error =
-      artifactsError ??
-      (currentApproval ? packageError : tasksError);
+    const error = artifactsError ?? (currentApproval ? packageError : tasksError);
     return (
       <div data-testid="review-workspace">
         <WorkbenchErrorState
@@ -372,35 +378,42 @@ export const SignoffReview = ({
           currentness: "Approval history",
         };
 
-  const approvalDecision =
-    currentApproval &&
-    !packageStale &&
-    packageValue !== null && selection.packageHash === packageValue.packageHash &&
-    artifacts.length > 0 && !artifactsPending && artifactsError === null
-      ? (
-        <div className="order-approval-decision">
-          <TextInput
-            label="Approved by"
-            value={approvedBy}
-            onChange={setApprovedBy}
-            placeholder="Operator identity"
-            isDisabled={mutationsDisabled || signoff.isPending}
-            width="100%"
-          />
-          <WorkbenchAction
-            label="Sign off exact package"
-            tone="primary"
-            loading={signoff.isPending}
-            disabled={
-              mutationsDisabled ||
-              approvedBy.trim().length === 0 ||
-              signoff.isPending
-            }
-            onClick={() => signoff.mutate()}
-          />
-        </div>
-      )
-      : undefined;
+  // One stable decision slot: retained review/input stay mounted, and only the
+  // affected sign-off action is disabled when its required proof is missing.
+  const signoffProofMissing =
+    packageSuperseded ? "The inspected package was superseded."
+      : packageStale ? "The approved authority is stale."
+      : packageValue === null ? "No exact package observation is available."
+      : selection.packageHash !== packageValue.packageHash ? "The selected package identity changed."
+      : artifacts.length === 0 ? "The exact package closure is unavailable."
+      : artifactsError !== null ? "Package artifact proof failed."
+      : null;
+  const approvalDecision = currentApproval ? (
+    <div className="order-approval-decision">
+      <TextInput
+        label="Approved by"
+        value={approvedBy}
+        onChange={setApprovedBy}
+        placeholder="Operator identity"
+        isDisabled={mutationsDisabled || signoff.isPending}
+        width="100%"
+      />
+      {signoffProofMissing === null ? null : (
+        <WorkbenchNotice tone="warning" title="Sign off is unavailable"
+          description={signoffProofMissing + " The reviewed package and your input remain available."} />
+      )}
+      <WorkbenchAction
+        label="Sign off exact package"
+        tone="primary"
+        loading={signoff.isPending}
+        disabled={
+          mutationsDisabled || signoffProofMissing !== null ||
+          approvedBy.trim().length === 0 || signoff.isPending
+        }
+        onClick={() => signoff.mutate()}
+      />
+    </div>
+  ) : undefined;
 
   const taskState = selectedTask === null ? null : taskStateLabel(selectedTask);
   const selectedTaskDescription =
@@ -460,6 +473,18 @@ export const SignoffReview = ({
       ]}/>
     }] : []),
     ...(reviewNotice === undefined ? [] : [{ id: "notice", title: "Current package status", content: reviewNotice }]),
+    ...(connectivityNoticeRequired(refreshFailures)
+      ? [{
+        id: "approval-connectivity",
+        title: "Approval observation",
+        content: (
+          <div data-testid="approval-connectivity-notice">
+            <WorkbenchNotice tone="warning" title="Approval observation is being retried"
+              description="The last coherent package, artifacts and review remain inspectable. Sign off stays disabled until proof is current." />
+          </div>
+        ),
+      }]
+      : []),
     ...sections,
     ...(signoff.error === null
           ? []

@@ -31,10 +31,12 @@ import {
   workbenchQueryKeys,
 } from "./query-keys.ts";
 import {
+  connectivityNoticeRequired,
   executionQaSubmissionEvents,
   executionTaskStateLabel,
   executionTaskStateTone,
   lifecycleArtifactLabel,
+  retainedRefreshFailureCount,
   runEventPresentation,
   runIsActive,
   runRoleLabel,
@@ -48,6 +50,7 @@ import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchAttention } from "./primitives/WorkbenchAttention.tsx";
 import { WorkbenchDisclosure } from "./primitives/WorkbenchDisclosure.tsx";
 import { WorkbenchMasterDetail } from "./primitives/WorkbenchMasterDetail.tsx";
+import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
@@ -442,6 +445,10 @@ export const ExecutionWorkspace = ({
     onSuccess:invalidate,onError:reportError,
   });
   const runningEligibility = selectedTask === null ? undefined : runningActionObservations.get(selectedTask.id);
+  const refreshDegraded = connectivityNoticeRequired(retainedRefreshFailureCount(
+    eventsQuery, selectedEligibility, exhaustedEligibility,
+    ...[...runningActionObservations.values()],
+  ));
   const admitted = observationReady && !mutationsDisabled && selectedEligibility.isSuccess && !selectedEligibility.isFetching;
   const canStart = admitted && actionKind === "START";
   const canResume = admitted && actionKind === "RESUME";
@@ -674,9 +681,13 @@ export const ExecutionWorkspace = ({
               failed={eventsQuery.isError}
             />
 
-            {eventsQuery.isPending ? (
+            {refreshDegraded ? (
+              <WorkbenchNotice tone="warning" title="Attempt observation is being retried"
+                description="The last coherent chronology and current action remain available. Commands needing current proof stay disabled." />
+            ) : null}
+            {eventsQuery.data === undefined && eventsQuery.isPending ? (
               <WorkbenchState kind="loading" title="Loading attempt chronology…" />
-            ) : eventsQuery.isError ? (
+            ) : eventsQuery.data === undefined && eventsQuery.isError ? (
               <WorkbenchState
                 kind="error"
                 title="Attempt chronology unavailable"

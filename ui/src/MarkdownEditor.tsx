@@ -161,7 +161,7 @@ export const MarkdownEditor = ({
       // A successful write is settled only when the canonical identity is
       // observed. Establish the new baseline from the exact submitted text
       // without touching the live buffer: text typed after submit stays dirty
-      // instead of being silently rebased or reported as a false conflict.
+      // instead of being silently rebased or a false conflict report.
       if (submittedMutation.resultSha256 !== null &&
           sha256 === submittedMutation.resultSha256) {
         setLoadedSha256(sha256);

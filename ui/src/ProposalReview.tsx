@@ -6,7 +6,8 @@ import * as api from "./http.ts";
 import { DocumentChangeView } from "./DocumentChangeView.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import {
-  lifecycleArtifactLabel, proposalDispositionFor, type ProposalSelection,
+  connectivityNoticeRequired, lifecycleArtifactLabel, proposalDispositionFor,
+  retainedRefreshFailureCount, type ProposalSelection,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
@@ -110,17 +111,25 @@ export const ProposalReview = ({
     retry: false,
     refetchInterval: 1000,
   });
-  const eligibilityProof =
+  // Retained matching data stays inspectable, but a failed or superseded
+  // current observation can never authorize Adopt. The proof must be bound to
+  // the exact proposal id and Run sequence of this selection; late responses
+  // for another key cannot supply it.
+  const observedProof = eligibilityQuery.data;
+  const proofBound =
+    observedProof !== undefined &&
+    observedProof.id === selection.eventId &&
+    observedProof.sequence === expectedSequence &&
+    observedProof.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
     proposal !== null &&
-    eligibilityQuery.data !== undefined &&
-    eligibilityQuery.data.id === selection.eventId &&
-    eligibilityQuery.data.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
-    sameCreatedProposal(eligibilityQuery.data.event, proposal)
-      ? eligibilityQuery.data : null;
+    sameCreatedProposal(observedProof.event, proposal);
+  const eligibilityProof = !eligibilityQuery.isError && proofBound ? observedProof : null;
   const adoptRefusal =
     !decisionOpen || eligibilityProof !== null || eligibilityQuery.isPending
       ? null
       : eligibilityRefusal(eligibilityQuery.error, !eligibilityQuery.isError);
+  const refreshFailures = retainedRefreshFailureCount(eventsQuery, targetQuery, eligibilityQuery);
+  const refreshDegraded = connectivityNoticeRequired(refreshFailures);
   const invalidate = (): Promise<void> =>
     invalidateWorkbenchMutation(queryClient, workItem.id);
   const decision = useMutation({
@@ -144,12 +153,16 @@ export const ProposalReview = ({
     },
   });
 
-  if (eventsQuery.isPending) return <WorkbenchState kind="loading" title="Loading proposal review…" />;
-  if (eventsQuery.isError) return <WorkbenchState kind="error" title="Proposal review unavailable"
-    description={eventsQuery.error instanceof Error ? eventsQuery.error.message : String(eventsQuery.error)} />;
+  // Only cold absence replaces the surface. A failed same-key refresh with a
+  // retained coherent observation keeps the review, target and decision slots.
+  if (eventsQuery.data === undefined && eventsQuery.isPending)
+    return <WorkbenchState kind="loading" title="Loading proposal review…" />;
+  if (eventsQuery.data === undefined && eventsQuery.isError)
+    return <WorkbenchState kind="error" title="Proposal review unavailable"
+      description={eventsQuery.error instanceof Error ? eventsQuery.error.message : String(eventsQuery.error)} />;
   if (proposal === null) return <WorkbenchState kind="empty" title="Proposal is no longer available"
     description="Return to the owning workflow step to select a current proposal event." />;
-  const interpretation = targetQuery.data !== undefined && !targetQuery.isError
+  const interpretation = targetQuery.data !== undefined
     ? proposal.baseSha256 === null && targetQuery.data.length !== 0
       ? { kind: "failure" as const, reason: "New proposal target observation did not establish absence." }
       : interpretMarkdownProposal(proposal.targetPath, proposal.baseSha256,
@@ -230,6 +243,18 @@ export const ProposalReview = ({
                 </div>
               ),
             }]),
+          ...(refreshDegraded || (eventsQuery.isError && eventsQuery.data !== undefined)
+            ? [{
+              id: "review-connectivity",
+              title: "Review refresh",
+              content: (
+                <div data-testid="proposal-connectivity-notice">
+                  <WorkbenchNotice tone="warning" title="Proposal observation is being retried"
+                    description="The retained proposal and exact target remain inspectable. Adopt stays disabled until authoritative applicability is proved again." />
+                </div>
+              ),
+            }]
+            : []),
           ...(decision.error === null
             ? []
             : [{

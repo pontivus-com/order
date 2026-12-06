@@ -26,6 +26,8 @@ import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import {
   sourceDiagnosticsForWorkItem,
+  connectivityNoticeRequired,
+  retainedRefreshFailureCount,
   bindProspectiveApprovalSelection,
   prospectiveApprovalIsSuperseded,
   resolveWorkflowMaterial,
@@ -215,9 +217,12 @@ export const WorkItemWorkspace = ({
     },
     enabled: currentApproval != null,
   });
+  // Membership is unresolved only on cold absence or a genuine error, never
+  // because the same-key artifact observation is in flight.
   const approvalMembershipUnresolved = currentApprovalRequired &&
-    (currentApprovalQuery.isPending || currentApprovalQuery.isError ||
-      (currentApproval != null && (!signedArtifactsQuery.isSuccess || signedArtifactsQuery.isFetching)));
+    (currentApprovalQuery.data === undefined && (currentApprovalQuery.isPending || currentApprovalQuery.isError) ||
+      (currentApproval != null && signedArtifactsQuery.data === undefined &&
+        (signedArtifactsQuery.isPending || signedArtifactsQuery.isError)));
   const tasksQuery = useQuery({
     queryKey: workbenchQueryKeys.approvalTasks(workItem.id, currentApproval?.id ?? null),
     queryFn: () => {
@@ -238,6 +243,10 @@ export const WorkItemWorkspace = ({
     queryKey: workbenchQueryKeys.signoffPackage(workItem.id),
     queryFn: () => api.getSignoffPackage(workItem.id),
     enabled: workItem.stage === "AWAITING_SIGNOFF",
+    // The sign-off observation must actually refetch at the affected stage so
+    // three completed same-key failures can increment failureCount while the
+    // last coherent package remains inspectable.
+    refetchInterval: workItem.stage === "AWAITING_SIGNOFF" ? 2000 : false,
   });
   // A cached package is inspection evidence, not a fresh current-package observation.
   // Wait for the current identity before binding an unselected package or requesting its closure.
@@ -251,7 +260,7 @@ export const WorkItemWorkspace = ({
     // Retain the canonical response by exact identity for read-only inspection
     // after the current package changes. This cache never authorizes sign-off.
     queryClient.setQueryData(workbenchQueryKeys.observedSignoffPackage(workItem.id, observed.packageHash), observed);
-  }, [queryClient, workItem.id, signoffPackageQuery.data, signoffPackageQuery.isSuccess, signoffPackageQuery.isFetching]);
+  }, [queryClient, workItem.id, signoffPackageQuery.data, signoffPackageQuery.isSuccess]);
   const prospectiveArtifactsQuery = useQuery({
     queryKey: workbenchQueryKeys.signoffPackageArtifacts(workItem.id, packageHash),
     queryFn: () => {
@@ -260,11 +269,13 @@ export const WorkItemWorkspace = ({
     },
     enabled: packageHash !== null,
     retry: false,
+    refetchInterval: workItem.stage === "AWAITING_SIGNOFF" ? 2000 : false,
   });
   const approvalsQuery = useQuery({
     queryKey: workbenchQueryKeys.approvals(workItem.id),
     queryFn: () => api.listApprovals(workItem.id),
     enabled: true,
+    refetchInterval: workItem.stage === "AWAITING_SIGNOFF" ? 2000 : false,
   });
   const qaApprovals = approvalsQuery.data ?? [];
   const qaHistories = useQueries({queries: qaApprovals.map(approval => ({queryKey: workbenchQueryKeys.qaHistory(workItem.id,approval.id), queryFn: () => api.listCandidateReviewEvents(workItem.id,approval.id), retry:false, refetchInterval: workItem.stage === "AWAITING_ACCEPTANCE" && approval.id === currentApproval?.id ? 2000 : false}))});
@@ -283,6 +294,7 @@ export const WorkItemWorkspace = ({
     },
     enabled: selectedStep === "AWAITING_SIGNOFF" && selectedApproval !== null,
     retry: false,
+    refetchInterval: workItem.stage === "AWAITING_SIGNOFF" ? 2000 : false,
   });
 
   const runs = runsQuery.data ?? [];
@@ -685,6 +697,28 @@ export const WorkItemWorkspace = ({
     retry:false, refetchInterval: 2000,
   });
   const acceptanceDiagnostic = api.isOrderHttpRequestFailure(qaProofQuery.error) ? qaProofQuery.error.orderError : null;
+  // Three completed failed refreshes of the same selected observation produce
+  // one stable notice. In-flight reads and isolated failures never do.
+  const refreshFailures = retainedRefreshFailureCount(
+    runsQuery, artifactsQuery, currentApprovalQuery, tasksQuery, sourceQuery,
+    diagnosticsQuery, signoffPackageQuery, approvalsQuery, qaProofQuery,
+    authorityCurrentnessQuery, ...runEventQueries, ...qaHistories,
+  );
+  // Surfaces with their own scoped notice own their identity; the global notice
+  // covers the remaining stages so no identity gets two notices.
+  const refreshDegraded = connectivityNoticeRequired(refreshFailures) &&
+    selectedStep !== "AWAITING_SIGNOFF" && selectedStep !== "EXECUTION" &&
+    selectedStep !== "AWAITING_ACCEPTANCE" && explicitMaterial?.kind !== "PROPOSAL";
+  // Per-surface counts keep one notice per selected identity; each child adds
+  // its own retained-data queries before deciding to display it.
+  const signoffRefreshFailures = retainedRefreshFailureCount(
+    signoffPackageQuery, prospectiveArtifactsQuery, selectedApprovalArtifactsQuery,
+    approvalsQuery, currentApprovalQuery, inspectionTasksObservation,
+  );
+  const acceptanceRefreshFailures = retainedRefreshFailureCount(
+    approvalsQuery, currentApprovalQuery, ...qaHistories, qaProofQuery,
+    inspectionTasksObservation,
+  );
   let currentRounds: ReturnType<typeof reconstructCandidateRounds> = new Map();
   let acceptanceCoherent = executionHistoryQuery?.isSuccess === true && !transportConverging && semanticCoherence === "COHERENT" && !mutationConflict;
   if (currentApproval != null && currentReviewHistory.length > 0) {
@@ -920,7 +954,7 @@ export const WorkItemWorkspace = ({
   }, [workItem.id]);
 
   // A scoped inspection notice is presentation-local and clears on a real
-  // selection change, never persisted as workflow state.
+  // selection change, never persisted workflow state.
   useEffect(() => {
     setUnavailableEventDetail(null);
   }, [workItem.id, selectedStep]);
@@ -1704,7 +1738,7 @@ export const WorkItemWorkspace = ({
           <AcceptanceWorkspace key={acceptanceDiscardVersion} workItem={workItem} material={acceptanceMaterial}
             active={material.kind==="ACCEPTANCE_REVIEW"} onDirtyChange={setDirtyState} approvals={qaApprovals}
             histories={allReviewEvents} historyPending={selectedHistoryPending}
-            historyError={selectedHistoryError}
+            historyError={selectedHistoryError} refreshFailures={acceptanceRefreshFailures}
             input={{...acceptanceInput,tasks:acceptanceApprovalId === currentApproval?.id ? coherenceTasks : inspectionTasks}} decision={acceptanceDecision} signedArtifacts={signedArtifacts}
             onSelectMaterial={(next,focusId)=>{
               requestSelection({step:"AWAITING_ACCEPTANCE",material:next});
@@ -1830,7 +1864,7 @@ export const WorkItemWorkspace = ({
             reviewNotice={currentReviewNotice}
             reviewAction={historicalReturn ?? currentMaterialAction}
             packageValue={supersededProspective ? supersededPackage : selectedApproval === null && workItem.stage === "AWAITING_SIGNOFF" ? signoffPackageQuery.data ?? null : null}
-            packageFetching={selectedApproval === null && signoffPackageQuery.isFetching}
+            packageFetching={selectedApproval === null && signoffPackageQuery.data === undefined && signoffPackageQuery.isPending}
             packageError={selectedApproval === null ? signoffPackageQuery.error : null}
             packageStale={selectedApproval === null && packageStaleOwner !== null}
             selectedApproval={selectedApproval}
@@ -1840,15 +1874,18 @@ export const WorkItemWorkspace = ({
             materialStateForArtifact={(artifact) => supersededProspective || (selectedApproval !== null && selectedApproval.id !== currentApproval?.id)
               ? { tag: "HISTORICAL" } : materialStateForArtifact(artifact)}
             artifacts={supersededProspective ? supersededArtifacts : selectedApproval !== null ? selectedApprovalArtifactsQuery.data ?? [] : prospectiveArtifactsQuery.data ?? []}
-            artifactsPending={approvalsQuery.isPending || (currentApprovalRequired && currentApprovalQuery.isPending) || (selectedApproval !== null
-              ? selectedApprovalArtifactsQuery.isPending || selectedApprovalArtifactsQuery.isFetching
-              : packageHash !== null && (prospectiveArtifactsQuery.isPending || prospectiveArtifactsQuery.isFetching))}
+            artifactsPending={approvalsQuery.data === undefined && approvalsQuery.isPending ||
+              (currentApprovalRequired && currentApprovalQuery.data === undefined && currentApprovalQuery.isPending) ||
+              (selectedApproval !== null
+                ? selectedApprovalArtifactsQuery.data === undefined && selectedApprovalArtifactsQuery.isPending
+                : packageHash !== null && prospectiveArtifactsQuery.data === undefined && prospectiveArtifactsQuery.isPending)}
             artifactsError={approvalsQuery.error ?? (currentApprovalRequired ? currentApprovalQuery.error : null) ?? (selectedApprovalUnresolved
               ? new TypeError("Selected Approval is unavailable")
               : selectedApproval !== null ? selectedApprovalArtifactsQuery.error : packageStaleOwner !== null ? null : prospectiveArtifactsQuery.error)}
             tasks={selectedApproval === null ? [] : inspectionTasks}
             tasksPending={selectedApproval !== null && inspectionTasksObservation.isPending}
             tasksError={selectedApproval === null ? null : inspectionTasksObservation.error}
+            refreshFailures={signoffRefreshFailures}
             mutationsDisabled={workflowMutationsDisabled}
             onOpenArtifactEvidence={openArtifactEvidence}
             onContextDocumentChange={onContextDocumentChange}
@@ -2043,6 +2080,14 @@ export const WorkItemWorkspace = ({
           tone="warning"
           title="Event unavailable"
           description={`The exact event ${unavailableEventDetail.eventId} in Run ${unavailableEventDetail.runId} is not present in the coherent observation. Reobserve that Run's history before inspecting it.`}
+        />
+      ) : null}
+
+      {refreshDegraded ? (
+        <WorkbenchNotice
+          tone="warning"
+          title="Background observation is unavailable"
+          description="The last coherent workflow state remains visible. Commands that need current proof stay disabled until a successful observation."
         />
       ) : null}
 

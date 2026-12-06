@@ -6,6 +6,7 @@ import {
   type AgentActivityCategory,
   type Approval,
   type CandidateReviewEvent,
+  canonicalEvidenceRefsAreRenderable,
   type EvidenceRef,
   type Sha256,
   type ArtifactRef,
@@ -1316,6 +1317,33 @@ export const selectedRunObservation = (run: Run): SelectedRunObservation => ({
   runId: run.id, role: run.role, stage: run.stage, attempt: run.attempt,
   identity: [run.id, run.role, run.stage, run.attempt].join(":"),
 });
+
+// A completed failed same-key refresh is distinguished from an in-flight read
+// and from cold absence by retained data plus a non-zero failure counter.
+// Bookkeeping is derived from the exact query observations, never persisted.
+export type RefreshObservation = Readonly<{
+  readonly dataUpdatedAt: number;
+  readonly failureCount: number;
+}>;
+
+export const retainedRefreshFailureCount = (
+  ...observations: readonly RefreshObservation[]
+): number => observations.reduce((maximum, observation) =>
+  observation.dataUpdatedAt > 0
+    ? Math.max(maximum, observation.failureCount)
+    : maximum, 0);
+
+export const connectivityNoticeRequired = (failures: number): boolean => failures >= 3;
+
+// Exact evidence identity: a reference collection is usable only when every
+// member is canonical, unique by relative path and carries one unambiguous
+// hash for that path. Ambiguous same-path identity is refused, not guessed.
+export const uniqueAdmissibleEvidenceRefs = (
+  refs: readonly EvidenceRef[],
+): readonly EvidenceRef[] | null =>
+  canonicalEvidenceRefsAreRenderable(refs) ? [...new Map(
+    refs.map((ref) => [ref.relativePath, ref] as const),
+  ).values()] : null;
 
 export type RunEventPresentation = Readonly<{
   label: string;
