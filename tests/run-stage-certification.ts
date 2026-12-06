@@ -2775,13 +2775,15 @@ try {
           await review.waitFor({state: "hidden"});
           const workspace = page.getByTestId("workflow-step-workspace");
           const renderedMarker = workspace.getByText(marker, {exact: true}).first();
-          if (stage === "R1" || stage === "R3") {
-            const label = stage === "R1" ? "View Research document" : "Read readiness review";
-            const open = page.getByRole("button", {name: label, exact: true});
-            await wait("current adopted material " + stage, async () =>
-              (await renderedMarker.isVisible() || await open.isVisible()) ? true : null);
-            if (!await renderedMarker.isVisible()) await open.click();
-          }
+          const documentActions = {
+            R1: "View Research document", R2: "View Requirements document",
+            DESIGN: "View Solution design document", PLAN: "View Implementation plan document",
+            R3: "Read readiness review",
+          } as const;
+          const open = page.getByRole("button", {name: documentActions[stage], exact: true});
+          await wait("current adopted material " + stage, async () =>
+            (await renderedMarker.isVisible() || await open.isVisible()) ? true : null);
+          if (!await renderedMarker.isVisible()) await open.click();
           await renderedMarker.waitFor({state: "visible"});
           const renderedArtifact = await workspace.innerText();
           const back = page.getByRole("button", {name: "Back to Readiness review", exact: true});
