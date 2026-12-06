@@ -994,6 +994,13 @@ const stageEvidenceSchema = z
       duplicateAcceptStatus: z.number(),
       copyValue: z.string(),
       targetValue: z.string(),
+      renderedQa: z.strictObject({
+        workItemId: z.string(), approvalId: z.string(), candidateEventId: z.string(),
+        commands: z.array(z.strictObject({path: z.string(), status: z.literal(200), body: z.record(z.string(), z.unknown())})).length(5),
+        mutations: z.array(z.string()).length(5),
+        finalText: z.string(), staleQaObservation: z.number(),
+        retestGuard: guardSchema, reanalysisGuard: guardSchema,
+      }).optional(),
     }),
     migrationProof: z.object({
       versionBefore: z.number(),
@@ -4037,24 +4044,52 @@ describe(mandatoryTitle, () => {
     );
   });
   it("PV-QA", () => {
-    const result = stageEvidence(),
-      proof = result.execution,
-      guards = result.ingressProof;
-    const tags = proof.qaHistory.map((row) => row.event.tag);
-    expect(tags).toContain("OPENED");
-    expect(tags).toContain("REVIEW_COMPLETED");
-    expect(tags).toContain("DISPOSITION");
-    expect(proof.accepted.event.tag).toBe("ACCEPT");
+    const proof = stageEvidence().execution;
+    const rendered = proof.renderedQa;
+    expect(rendered).toBeDefined();
+    if (rendered === undefined) throw Error("PV-QA requires rendered command evidence");
+    const tags = proof.qaHistory.map(row => row.event.tag);
+    expect(tags).toEqual(["OPENED","REPORT","SUBMIT","REVIEW_STARTED","REVIEW_COMPLETED","DISPOSITION","ACCEPT"]);
+    const [opened, report, submitted, started, round, disposition, accepted] = proof.qaHistory;
+    if (opened?.event.tag !== "OPENED" || report?.event.tag !== "REPORT" ||
+        submitted?.event.tag !== "SUBMIT" || started?.event.tag !== "REVIEW_STARTED" ||
+        round?.event.tag !== "REVIEW_COMPLETED" || disposition?.event.tag !== "DISPOSITION" ||
+        accepted?.event.tag !== "ACCEPT") throw Error("invalid rendered QA chronology");
+    expect(proof.qaHistory.every(row => row.approvalId === rendered.approvalId)).toBe(true);
+    expect(proof.accepted).toEqual(accepted);
+    expect(report.event.candidateEventId).toBe(rendered.candidateEventId);
+    expect(submitted.event.findingIds).toEqual([report.id]);
+    expect(started.event.submissionId).toBe(submitted.id);
+    expect(round.event.submissionId).toBe(submitted.id);
+    expect(disposition.event.findingId).toBe(report.id);
+    expect(disposition.event.outcome).toBe("RESOLVED");
+    expect(accepted.event.candidateHash).toBe(round.event.candidateHash);
+    const actor = report.actor;
+    expect(actor).toBe("certification operator");
+    expect([submitted.actor, disposition.actor, accepted.actor]).toEqual([actor, actor, actor]);
+    const path = "/api/work-items/" + rendered.workItemId + "/approvals/" + rendered.approvalId + "/qa/";
+    const {tag: _reportTag, candidateHash: _reportHash, ...reportFields} = report.event;
+    const {tag: _dispositionTag, candidateHash: _dispositionHash, ...dispositionFields} = disposition.event;
+    const initial = {expectedCandidateHash: opened.event.candidateHash, expectedReviewSequence: opened.sequence};
+    expect(rendered.commands).toEqual([
+      {path: path+"prepare-test-copy", status:200, body:{...initial,taskId:report.event.taskId,candidateEventId:rendered.candidateEventId}},
+      {path:path+"report",status:200,body:{...initial,actor,...reportFields}},
+      {path:path+"submit",status:200,body:{...initial,expectedReviewSequence:report.sequence,actor,findingIds:[report.id]}},
+      {path:path+"disposition",status:200,body:{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:round.sequence,actor,...dispositionFields}},
+      {path:path+"accept",status:200,body:{expectedCandidateHash:round.event.candidateHash,expectedReviewSequence:disposition.sequence,actor}},
+    ]);
+    expect(rendered.mutations).toEqual(rendered.commands.map(command => "POST "+command.path));
+    expect(rendered.finalText).toContain("Accepted by "+actor);
+    expect(proof.copyValue).toBe("export const value = 2;\n");
+    expect(proof.targetValue).toBe("export const value = 1;\n");
     expect(proof.prematureStatus).toBeGreaterThanOrEqual(400);
     expect(proof.staleSubmitStatus).toBeGreaterThanOrEqual(400);
     expect(proof.duplicateAcceptStatus).toBeGreaterThanOrEqual(400);
-    expect(result.staleQaObservation).toBeGreaterThanOrEqual(400);
-    for (const guard of [guards.retestGuard, guards.reanalysisGuard]) {
+    expect(rendered.staleQaObservation).toBeGreaterThanOrEqual(400);
+    for (const guard of [rendered.retestGuard, rendered.reanalysisGuard]) {
       expect(guard.status).toBe(409);
       expect(guard.code).toBe("CURRENT_STATE_CONFLICT");
-      expect(guard.message).toContain(
-        "Acceptance identity or review sequence changed",
-      );
+      expect(guard.message).toContain("Acceptance identity or review sequence changed");
     }
   });
   it("PV-TASK", () => {

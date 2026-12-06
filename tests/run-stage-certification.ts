@@ -7000,7 +7000,89 @@ CREATE TABLE candidateReviewEvents (
           expectedCandidateHash: opened.event.candidateHash,
           expectedReviewSequence: opened.sequence,
         };
-        const copy = await json("POST", qaBase + "/qa/prepare-test-copy", {
+        // Only the selected P07 case exercises rendered operator actions.
+        // Other execution cases preserve their existing API-only prerequisites.
+        const qaBrowser = caseId === "PV-QA"
+          ? await chromium.launch({headless: true, executablePath: chromium.executablePath()}) : null;
+        try {
+        const qaPage = qaBrowser === null ? null : await qaBrowser.newPage({viewport: {width: 1400, height: 1000}});
+        const qaMutations: string[] = [], qaErrors: string[] = [];
+        const qaCommands: {path: string; status: number; body: unknown}[] = [];
+        if (qaPage !== null) {
+          qaPage.on("pageerror", error => qaErrors.push(error.message));
+          qaPage.on("request", req => {
+            const path = new URL(req.url()).pathname;
+            if (path.startsWith("/api/") && req.method() !== "GET") qaMutations.push(req.method() + " " + path);
+          });
+          const connect = await request("POST", "/api/auth/connect-token", {}, {Authorization: "Bearer " + token});
+          assert(connect.status === 200, "rendered QA browser bootstrap refused");
+          const connectToken = z.object({token: z.string()}).parse(await connect.json()).token;
+          await qaPage.goto(base + "/connect?token=" + encodeURIComponent(connectToken));
+          await qaPage.goto(base + "/?workItem=" + work.id);
+          await qaPage.getByTestId("work-item-workspace").waitFor({state: "visible"});
+        }
+        const qaPost = async (suffix: string, body: Record<string, unknown>): Promise<unknown> => {
+          const path = qaBase + "/qa/" + suffix;
+          if (qaPage === null) return json("POST", path, body);
+          const workspace = qaPage.getByTestId("workflow-step-workspace");
+          const titles: Record<string, readonly [string, string]> = {
+            "prepare-test-copy": ["Prepare test copy", "Prepare test copy"],
+            report: ["Report finding for task", "Report finding"],
+            submit: ["Submit findings", "Submit findings"],
+            disposition: ["Record retest", "Record retest"],
+            accept: ["Accept candidate", "Accept candidate"],
+          };
+          const selected = titles[suffix];
+          if (selected === undefined) throw Error("unadmitted rendered QA command");
+          const [trigger, title] = selected;
+          await workspace.getByRole("button", {name: trigger, exact: true}).click();
+          const dialog = qaPage.getByRole("dialog", {name: title, exact: true});
+          await dialog.waitFor({state: "visible"});
+          const fill = (label: string, value: unknown) => dialog.getByLabel(label).fill(z.string().parse(value));
+          const multi = async (label: string, value: string) => {
+            await dialog.getByRole("button", {name: label, exact: true}).click();
+            await qaPage.getByRole("option", {name: value, exact: true}).click();
+            await qaPage.keyboard.press("Escape");
+          };
+          const findingText = "Operator requests independent reproduction of a suspected incorrect export";
+          if (suffix === "report") {
+            await multi("Acceptance criteria", z.array(z.string()).length(1).parse(body.acceptanceRefs)[0]!);
+            await fill("Expected behavior", body.expected);
+            await fill("Observed behavior", body.observed);
+            await fill("Reproduction", body.reproduction);
+            await fill("Impact", body.impact);
+          } else if (suffix === "submit") {
+            await dialog.getByRole("combobox", {name: /^Task\b/}).click();
+            await qaPage.getByRole("option", {name: task.objective + " · Verified candidate", exact: true}).click();
+            await multi("Findings", findingText);
+          } else if (suffix === "disposition") {
+            await dialog.getByRole("combobox", {name: /^Finding\b/}).click();
+            await qaPage.getByRole("option", {name: findingText, exact: true}).click();
+            await dialog.getByText("Correction confirmed", {exact: true}).click();
+            await fill("Rationale", body.rationale);
+          }
+          const button = dialog.getByRole("button", {name: title, exact: true});
+          if (suffix !== "prepare-test-copy") await fill("Your name", body.actor);
+          if (suffix === "accept") {
+            assert(await button.isDisabled(), "acceptance admitted without affirmation");
+            await dialog.getByText("I confirm", {exact: true}).click();
+          }
+          const [response] = await Promise.all([
+            qaPage.waitForResponse(res => res.request().method() === "POST" && new URL(res.url()).pathname === path),
+            button.click(),
+          ]);
+          assert(response.status() === 200, "rendered QA refused: " + path + " " + await response.text());
+          const actual: unknown = response.request().postDataJSON();
+          assert(canonicalJson(actual) === canonicalJson(body), "rendered QA submitted wrong identity: " + path);
+          qaCommands.push({path, status: response.status(), body: actual});
+          const result: unknown = await response.json();
+          if (suffix === "prepare-test-copy") {
+            await dialog.getByText(z.string().parse(result), {exact: true}).waitFor({state: "visible"});
+            await dialog.getByRole("button", {name: "Close", exact: true}).click();
+          }
+          return result;
+        };
+        const copy = await qaPost("prepare-test-copy", {
           ...qaExpected,
           taskId: task.id,
           candidateEventId: member.id,
@@ -7020,7 +7102,7 @@ CREATE TABLE candidateReviewEvents (
         );
         const actor = "certification operator";
         const report = CandidateReviewEventSchema.parse(
-          await json("POST", qaBase + "/qa/report", {
+          await qaPost("report", {
             ...qaExpected,
             actor,
             taskId: task.id,
@@ -7034,6 +7116,12 @@ CREATE TABLE candidateReviewEvents (
             evidence: [],
           }),
         );
+        if (qaPage !== null) {
+          const workspace = qaPage.getByTestId("workflow-step-workspace");
+          await workspace.getByRole("button", {name: "Submit findings", exact: true}).waitFor({state: "visible"});
+          assert(await workspace.getByRole("button", {name: "Accept candidate", exact: true}).count() === 0,
+            "unresolved finding exposed rendered acceptance");
+        }
         const premature = await request("POST", qaBase + "/qa/accept", {
           ...qaExpected,
           expectedReviewSequence: report.sequence,
@@ -7050,7 +7138,7 @@ CREATE TABLE candidateReviewEvents (
         });
         assert(staleSubmit.status >= 400, "stale QA sequence was admitted");
         const submitted = CandidateReviewEventSchema.parse(
-          await json("POST", qaBase + "/qa/submit", {
+          await qaPost("submit", {
             ...qaExpected,
             expectedReviewSequence: report.sequence,
             actor,
@@ -7086,7 +7174,7 @@ CREATE TABLE candidateReviewEvents (
         )
           throw new Error("Missing exact completed QA round");
         const resolved = CandidateReviewEventSchema.parse(
-          await json("POST", qaBase + "/qa/disposition", {
+          await qaPost("disposition", {
             expectedCandidateHash: round.event.candidateHash,
             expectedReviewSequence: round.sequence,
             actor,
@@ -7098,7 +7186,7 @@ CREATE TABLE candidateReviewEvents (
           }),
         );
         const accepted = CandidateReviewEventSchema.parse(
-          await json("POST", qaBase + "/qa/accept", {
+          await qaPost("accept", {
             expectedCandidateHash: round.event.candidateHash,
             expectedReviewSequence: resolved.sequence,
             actor,
@@ -7144,6 +7232,32 @@ CREATE TABLE candidateReviewEvents (
             .filter((run) => run.executionTaskId === task.id)
             .map(async (run) => ({ run, events: await events(run) })),
         );
+        const renderedQa = qaPage === null ? undefined : await (async () => {
+          await wait("rendered QA Complete", async () =>
+            (await qaPage.getByTestId("workflow-rail").getByRole("button", {name: "Complete", exact: true}).getAttribute("aria-current")) === "step" ? true : null);
+          const result = qaPage.getByTestId("candidate-result-material");
+          await result.getByText("Accepted by " + actor, {exact: false}).waitFor({state: "visible"});
+          const expectedMutations = ["prepare-test-copy", "report", "submit", "disposition", "accept"].map(suffix => "POST " + qaBase + "/qa/" + suffix);
+          assert(canonicalJson(qaMutations) === canonicalJson(expectedMutations), "rendered QA emitted unadmitted mutation");
+          assert(qaErrors.length === 0, "rendered QA page errors: " + canonicalJson(qaErrors));
+          const negative = async (suffix: string, body: unknown) => {
+            const response = await request("POST", qaBase + "/qa/" + suffix, body);
+            const diagnostic = z.object({code: z.string(), message: z.string()}).parse(await response.json());
+            return {status: response.status, ...diagnostic};
+          };
+          const retestGuard = await negative("retest-failed", {
+            ...qaExpected, expectedReviewSequence: finalQaSequence, actor, findingId: report.id,
+            observed: "Stale retest", rationale: "Stale sequence", evidence: [],
+          });
+          const reanalysisGuard = await negative("reanalysis", {
+            ...qaExpected, expectedReviewSequence: finalQaSequence, actor, reason: "NO_OP_CHALLENGE",
+            findingIds: [report.id], owner: "PLAN", rationale: "Stale sequence",
+          });
+          assert(canonicalJson(await qaHistory()) === canonicalJson(finalQaHistory), "QA negatives changed final history");
+          return {workItemId: work.id, approvalId: approval.id, candidateEventId: member.id, commands: qaCommands,
+            mutations: qaMutations, finalText: await result.innerText(), retestGuard, reanalysisGuard,
+            staleQaObservation: staleQaObservation.status};
+        })();
         const executionPayload = {
           firstTick,
           qaTick,
@@ -7158,7 +7272,12 @@ CREATE TABLE candidateReviewEvents (
           duplicateAcceptStatus: duplicateAccept.status,
           copyValue: readFileSync(join(copy, "src/value.ts"), "utf8"),
           targetValue: readFileSync(join(target, "src/value.ts"), "utf8"),
+          ...(renderedQa === undefined ? {} : {renderedQa}),
         };
+        if (caseId === "PV-QA") stopAt("execution", {
+          candidate, readiness, setupExit, ignoredStillExists: existsSync(join(target, ignored)),
+          execution: executionPayload,
+        });
         stopAt("execution", {
           candidate,
           readiness,
@@ -7199,6 +7318,9 @@ CREATE TABLE candidateReviewEvents (
           staleQaObservation,
           staleSubmit,
         };
+        } finally {
+          if (qaBrowser !== null) await qaBrowser.close();
+        }
       }
       if (executionEvidence !== undefined) {
         ({

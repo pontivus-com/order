@@ -164,7 +164,7 @@ export const caseEvidenceScope: Readonly<Record<string, RequiredCaseScope>> = {
   "F06-READONLY": "model",
   "F06-CONCURRENT": "model",
   "PV-INTAKE": "full",
-  "PV-QA": "full",
+  "PV-QA": "execution",
   "PV-TASK": "full",
   "PV-STAGE": "full",
   "PV-RUN": "full",
@@ -251,6 +251,7 @@ export const evidenceScopeFields: Readonly<
 export const caseEvidenceFields: Readonly<Record<string, readonly string[]>> = {
   "PV-PROPOSAL": [...baseEvidenceFields, "browserProposal"],
   "PV-APPROVAL": [...baseEvidenceFields, "approval", "approvalProof"],
+  "PV-QA": [...baseEvidenceFields, "execution"],
   "F06-SELECT": [...baseEvidenceFields, "modelSelectionProof"],
   "F06-RETAIN": [...baseEvidenceFields, "modelRetentionProof"],
   "F06-ADMIT": [...baseEvidenceFields, "modelAdmissionProof"],
@@ -318,7 +319,7 @@ const nonProviderMandatoryIds = new Set([
   "OC-64",
   "PV-RUNNER",
 ]);
-const browserMandatoryIds = new Set(["PV-UI", "PV-PROPOSAL", "PV-APPROVAL"]);
+const browserMandatoryIds = new Set(["PV-UI", "PV-PROPOSAL", "PV-APPROVAL", "PV-QA"]);
 function mandatoryPrerequisites(
   id: string,
 ): readonly RequiredCasePrerequisite[] {
