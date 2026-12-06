@@ -2799,7 +2799,11 @@ describe(mandatoryTitle, () => {
       result.activeMutationProof.sourceBeforeActive,
     );
     for (const { adopted } of result.stageResults) {
-      expect(result.currentDocuments).toContainEqual(adopted);
+      expect(result.currentDocuments).toContainEqual(expect.objectContaining({
+        workItemId: adopted.workItemId,
+        ...currentArtifactIdentity(adopted),
+        gitCommit: result.approval.baselineCommit,
+      }));
       expect(result.allDocuments).toContainEqual(adopted);
     }
   });

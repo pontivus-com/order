@@ -6681,9 +6681,11 @@ CREATE TABLE candidateReviewEvents (
       );
       for (const { adopted } of stageResults) {
         assert(
-          currentDocuments.some((row) => row.id === adopted.id) &&
+          currentDocuments.some((row) => row.workItemId === adopted.workItemId &&
+            canonicalJson(currentArtifactIdentity(row)) === canonicalJson(currentArtifactIdentity(adopted)) &&
+            row.gitCommit === approval.baselineCommit && closure.some(signed => signed.id === row.id)) &&
             allDocuments.some((row) => row.id === adopted.id),
-          "adopted lifecycle document missing from canonical observations",
+          "signed current lifecycle material or retained adopted history missing: " + JSON.stringify({adopted, currentDocuments}),
         );
         const content = await request(
           "GET",
