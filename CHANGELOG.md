@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Complete proposal-approval automation design: deterministic admission before actionable review, exact human adoption settlement and safe nonmutating dismissal of malformed retained pending proposals; distinguish later conformance failure from approved document content. Documentation only; patch target `release/v0.6.0`.
+
 - Integrate December 6 UAT Activity/Dialogue/Approval/Execution/Acceptance continuity, workflow Settings and reviewed skill library, and stage-specific lifecycle proposal output correction into the existing targeted implementation/verification track; retain canonical proposal admission and historical evidence. Documentation and exact scope-sensor alignment only; patch target `release/v0.6.0`.
 
 - Define the unified, filterable Run Activity chronology and compact event-specific presentation across Dialogue and Implementation; preserve exact event/inspection identity, live reading continuity and canonical event contracts. Documentation only; patch target `release/v0.6.0`.
