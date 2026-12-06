@@ -3565,7 +3565,7 @@ describe(mandatoryTitle, () => {
       expect.objectContaining({
         event: expect.objectContaining({
           tag: "PROVIDER_FAILED",
-          detail: expect.stringMatching(/model is unavailable|model binding/i),
+          detail: expect.stringContaining("configured OpenCode model is unavailable: simulation/order-sim-model"),
         }),
       }),
     );

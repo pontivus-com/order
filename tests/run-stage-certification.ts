@@ -6368,7 +6368,7 @@ CREATE TABLE candidateReviewEvents (
           failed.events.some(
             (event) =>
               event.event.tag === "PROVIDER_FAILED" &&
-              /model is unavailable|model binding/i.test(event.event.detail),
+              event.event.detail.includes(`configured OpenCode model is unavailable: ${model.providerID}/${model.id}`),
           ),
           "model binding origin not preserved: " + JSON.stringify(failed.events.filter(event => event.event.tag === "PROVIDER_FAILED")) +
             "\nFixture stderr: " + (existsSync(join(dir, "binding-stderr.log")) ? readFileSync(join(dir, "binding-stderr.log"), "utf8") : "<not captured>"),
