@@ -152,6 +152,7 @@ if [[ "${1:-}" == "serve" ]]; then
   # model catalogue no longer contains the model Order tries to bind. Order
   # must classify this as a provider-origin failure before any model turn.
   if [[ -f "${root}/binding-failure" ]]; then
+    exec 2> >(tee "${root}/binding-stderr.log" >&2)
     echo "Certification: productive model binding fault" >&2
     export OPENCODE_CONFIG_CONTENT="$(bun -e '
       const base = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");

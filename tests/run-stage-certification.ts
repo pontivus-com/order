@@ -6370,7 +6370,8 @@ CREATE TABLE candidateReviewEvents (
               event.event.tag === "PROVIDER_FAILED" &&
               /model is unavailable|model binding/i.test(event.event.detail),
           ),
-          "model binding origin not preserved: " + JSON.stringify(failed.events.filter(event => event.event.tag === "PROVIDER_FAILED")),
+          "model binding origin not preserved: " + JSON.stringify(failed.events.filter(event => event.event.tag === "PROVIDER_FAILED")) +
+            "\nFixture stderr: " + (existsSync(join(dir, "binding-stderr.log")) ? readFileSync(join(dir, "binding-stderr.log"), "utf8") : "<not captured>"),
         );
         providerFailures["OC-42"] = failed;
         rmSync(join(harness, "active-case"));
