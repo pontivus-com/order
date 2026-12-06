@@ -6083,8 +6083,8 @@ CREATE TABLE candidateReviewEvents (
       work.stage === "IDEA" && existsSync(join(target, work.sourcePath)),
       "intake did not create canonical source",
     );
-    // Run isolated failure-origin probes before the happy chain: a failed
-    // downstream stage must not masquerade as successful baseline reproduction.
+    // Provider failure cases own their own probes. Downstream positive cases
+    // must not execute unrelated negative scenarios as setup.
     const providerFailures: Record<
       string,
       {
@@ -6321,11 +6321,11 @@ CREATE TABLE candidateReviewEvents (
         const stall = await exerciseTransportFault("stall");
         providerFailures["OC-44"] = stall;
       }
-      if (process.env.ORDER_SKIP_DISCONNECT !== "1") {
+      if ((caseScope === "full" || caseId === "OC-43") && process.env.ORDER_SKIP_DISCONNECT !== "1") {
         const disconnect = await exerciseTransportFault("disconnect");
         providerFailures["OC-43"] = disconnect;
       }
-      {
+      if (caseScope === "full" || caseId === "OC-41") {
         const item = await create("Productive process startup failure");
         const name = "case-" + crypto.randomUUID(),
           dir = join(harness, name);
@@ -6345,7 +6345,7 @@ CREATE TABLE candidateReviewEvents (
         providerFailures["OC-41"] = failed;
         rmSync(join(harness, "active-case"));
       }
-      {
+      if (caseScope === "full" || caseId === "OC-42") {
         // Model-binding fault: the real provider becomes ready but the model Order
         // attempts to bind has been removed from the configured catalogue.
         const item = await create("Productive model binding failure");
@@ -6370,12 +6370,12 @@ CREATE TABLE candidateReviewEvents (
               event.event.tag === "PROVIDER_FAILED" &&
               /model is unavailable|model binding/i.test(event.event.detail),
           ),
-          "model binding origin not preserved",
+          "model binding origin not preserved: " + JSON.stringify(failed.events.filter(event => event.event.tag === "PROVIDER_FAILED")),
         );
         providerFailures["OC-42"] = failed;
         rmSync(join(harness, "active-case"));
       }
-      {
+      if (caseScope === "full" || caseId === "OC-45") {
         const item = await create("Exhausted provider format repair");
         const scenario = launch({
           prompt: "Order lifecycle stage: R1",

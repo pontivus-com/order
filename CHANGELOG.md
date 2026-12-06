@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Isolate provider-origin failure probes to their selected certification identities or the existing full evidence scope; retain each negative assertion and report exact model-binding failure evidence. Release impact: patch; target: `release/v0.6.0`.
+
 - Correct document-root migration and exact source recovery so reconciliation consumes its already-held root-wide claim rather than rejecting itself; admit coherent isolated roots only through exact recovery while retaining ordinary mutation and competing-claim refusal, and recover missing lifecycle draft snapshots without repeating settled source transitions. Report the actual post-commit failure and proved root. Release impact: patch; target: `release/v0.6.0`.
 
 - Exercise positive exact-package Approval sign-off through the real rendered form in the existing PV-APPROVAL certification; verify the actual submitted package/operator and canonical returned Approval, with case-local browser provisioning and confirmed HTTP drainage. Release impact: patch; target: `release/v0.6.0`.
