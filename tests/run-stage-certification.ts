@@ -82,7 +82,7 @@ import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
 import { captureCandidate, resolveHeadCommit } from "../src/shell/repository.ts";
 import { renderInstructionMethod, resolveInstructionMethod } from "../src/core/agent-instructions.ts";
-import { canonicalJson } from "../src/core/canonical.ts";
+import { canonicalJson, currentArtifactIdentity } from "../src/core/canonical.ts";
 import { chromium } from "@playwright/test";
 import {
   consoleModel,
@@ -6550,6 +6550,18 @@ CREATE TABLE candidateReviewEvents (
       );
       let renderedSignoff: {path: string; expectedPackageHash: string; approvedBy: string; status: number} | undefined;
       const approval = caseId === "PV-APPROVAL" ? await (async () => {
+        // P05 ends at the signed, idle EXECUTION boundary. Pause the actual
+        // fixture scheduler (not the sign-off or mutation guard) so this case
+        // does not dispatch P06/P07 work. Other selected cases prove admission.
+        const coordinator: typeof import("../src/daemon/coordinator.ts") =
+          await import(installed("src/daemon/coordinator.ts"));
+        await wait("idle Approval fixture scheduler", async () => {
+          try { coordinator.pauseCoordinatorScheduler(daemon.coordinator); return true; }
+          catch (error) {
+            if (error instanceof TypeError && error.message === "TICK_ALREADY_ACTIVE") return null;
+            throw error;
+          }
+        });
         const browser = await chromium.launch({headless: true, executablePath: chromium.executablePath()});
         try {
           const page = await browser.newPage({viewport: {width: 1400, height: 1000}});
@@ -6638,23 +6650,28 @@ CREATE TABLE candidateReviewEvents (
         "GET",
         approvalPath + "?taskId=" + task.id,
       );
-      const identity = (rows: readonly { id: string }[]) =>
-        rows
-          .map((row) => row.id)
-          .sort()
-          .join("\n");
+      // Prospective reads retain conformed snapshots. Sign-off materializes
+      // immutable committed snapshots; identical material is not identical IDs.
+      const identity = (rows: readonly ArtifactRef[]) => rows.map(row =>
+        canonicalJson({workItemId: row.workItemId, ...currentArtifactIdentity(row)})).sort();
       assert(
         currentApproval.id === approval.id &&
           approvalHistory.length === 1 &&
           approvalHistory[0]!.id === approval.id &&
-          identity(closure) === identity(prospective) &&
+          canonicalJson(identity(closure)) === canonicalJson(identity(prospective)) &&
+          closure.every(row => row.orderSource !== undefined ? row.gitCommit !== null : row.gitCommit === approval.baselineCommit) &&
+          closure.some(row => row.id === approval.planArtifactRefId && row.role === "PLAN") &&
+          closure.some(row => row.id === approval.r3ArtifactRefId && row.role === "R3") &&
           criteria.length === 1 &&
           criteria[0]!.repositoryPath === "docs/product.md" &&
           closure.some((row) => row.id === criteria[0]!.id) &&
           [invalidCriterion, foreignApproval, incompleteQuery].every(
             (response) => response.status >= 400,
           ),
-        "signed closure/criterion identity or denial failed",
+        "signed closure/criterion identity or denial failed: " + JSON.stringify({
+          approval, currentApproval, approvalHistory, closure, prospective, criteria,
+          invalidCriterion: invalidCriterion.status, foreignApproval: foreignApproval.status, incompleteQuery: incompleteQuery.status,
+        }),
       );
       const currentDocuments = ArtifactRefSchema.array().parse(
         await json("GET", workPath(work.id) + "/lifecycle-artifacts"),
@@ -6684,6 +6701,10 @@ CREATE TABLE candidateReviewEvents (
       if (caseId === "PV-APPROVAL") {
         const signedDocument = stageResults.at(-1)!.adopted;
         const before = await runs(work);
+        const signedWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+        assert(signedWork.stage === "EXECUTION" && before.every(run => !["RUNNING", "WAITING_FOR_INPUT"].includes(run.status)) &&
+          tasks.every(task => task.state === "TODO") && daemon.coordinator.executionDrives.size === 0,
+          "signed lifecycle refusal requires the actual idle EXECUTION boundary");
         const bytes = readFileSync(join(work.repositoryRoot, signedDocument.repositoryPath), "utf8");
         const denied = await request("PUT", "/api/artifacts/" + signedDocument.id + "/content",
           {expectedSha256: signedDocument.sha256, markdown: "Forbidden signed lifecycle edit"});
@@ -6708,6 +6729,10 @@ CREATE TABLE candidateReviewEvents (
         foreignApproval: foreignApproval.status,
         incompleteQuery: incompleteQuery.status,
       };
+      if (caseId === "PV-APPROVAL") stopAt("git", {
+        candidate, readiness, setupExit, ignoredStillExists: existsSync(join(target, ignored)),
+        approval, approvalProof,
+      });
       stopAt("git", {
         candidate,
         readiness,

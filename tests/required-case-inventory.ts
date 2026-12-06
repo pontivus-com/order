@@ -144,7 +144,7 @@ export const caseEvidenceScope: Readonly<Record<string, RequiredCaseScope>> = {
   "OC-71": "active",
   "PV-SETTINGS": "active",
   "PV-SOURCE": "active",
-  "PV-APPROVAL": "execution",
+  "PV-APPROVAL": "git",
   "PV-V0": "execution",
   "PV-V1": "execution",
   "PV-V2": "execution",
@@ -246,11 +246,11 @@ export const evidenceScopeFields: Readonly<
   ],
 };
 
-// These identities deliberately do not inherit the omnibus model scope. Each
-// selected proposition admits exactly one producer field, so a report cannot
-// satisfy one case with evidence produced for a different model journey.
+// These identities use their own exact evidence projection rather than the
+// scope's omnibus payload. No other case's evidence can satisfy that selection.
 export const caseEvidenceFields: Readonly<Record<string, readonly string[]>> = {
   "PV-PROPOSAL": [...baseEvidenceFields, "browserProposal"],
+  "PV-APPROVAL": [...baseEvidenceFields, "approval", "approvalProof"],
   "F06-SELECT": [...baseEvidenceFields, "modelSelectionProof"],
   "F06-RETAIN": [...baseEvidenceFields, "modelRetentionProof"],
   "F06-ADMIT": [...baseEvidenceFields, "modelAdmissionProof"],
@@ -265,7 +265,8 @@ export const caseEvidenceFields: Readonly<Record<string, readonly string[]>> = {
 for (const [id, fields] of Object.entries(caseEvidenceFields)) {
   if (
     new Set(fields).size !== fields.length ||
-    fields.length !== (scopeForCase(id) === "matched-control" ? 1 : baseEvidenceFields.length + 1)
+    fields.length !== (scopeForCase(id) === "matched-control" ? 1 :
+      baseEvidenceFields.length + (id === "PV-APPROVAL" ? 2 : 1))
   ) {
     throw new Error("Invalid case-local evidence declaration: " + id);
   }

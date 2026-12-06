@@ -57,6 +57,7 @@ import {
 } from "./required-report.ts";
 import { z } from "zod";
 import { qualificationArmsForCase } from "./packaged-candidate.ts";
+import { canonicalJson, currentArtifactIdentity } from "../src/core/canonical.ts";
 import {
   ArtifactRefSchema,
   ExecutionTaskSchema,
@@ -2833,9 +2834,11 @@ describe(mandatoryTitle, () => {
       approvedBy: result.approval.approvedBy,
       status: 200,
     });
-    expect(proof.closure.map((row) => row.id).sort()).toEqual(
-      proof.prospective.map((row) => row.id).sort(),
-    );
+    const material = (rows: typeof proof.closure) => rows.map(row =>
+      canonicalJson({workItemId: row.workItemId, ...currentArtifactIdentity(row)})).sort();
+    expect(material(proof.closure)).toEqual(material(proof.prospective));
+    expect(proof.closure.every(row => row.orderSource !== undefined
+      ? row.gitCommit !== null : row.gitCommit === result.approval.baselineCommit)).toBe(true);
     expect(proof.closure.map((row) => row.id)).toEqual(
       expect.arrayContaining([
         result.approval.planArtifactRefId,
@@ -2858,7 +2861,6 @@ describe(mandatoryTitle, () => {
       proof.invalidCriterion,
       proof.foreignApproval,
       proof.incompleteQuery,
-      result.staleQaObservation,
     ])
       expect(status).toBeGreaterThanOrEqual(400);
   });
@@ -4341,9 +4343,11 @@ describe(mandatoryTitle, () => {
       proof = result.approvalProof;
     expect(proof.currentApproval).toEqual(result.approval);
     expect(proof.approvalHistory).toEqual([result.approval]);
-    expect(proof.closure.map((row) => row.id).sort()).toEqual(
-      proof.prospective.map((row) => row.id).sort(),
-    );
+    const material = (rows: typeof proof.closure) => rows.map(row =>
+      canonicalJson({workItemId: row.workItemId, ...currentArtifactIdentity(row)})).sort();
+    expect(material(proof.closure)).toEqual(material(proof.prospective));
+    expect(proof.closure.every(row => row.orderSource !== undefined
+      ? row.gitCommit !== null : row.gitCommit === result.approval.baselineCommit)).toBe(true);
     expect(proof.criteria).toHaveLength(1);
     expect(proof.closure).toContainEqual(proof.criteria[0]);
     for (const status of [
