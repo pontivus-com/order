@@ -2,7 +2,7 @@
 
 # Minimum-delta solution design — integrated F01–F06
 
-**Status:** F01–F06 technical design retained for integrated implementation under the Work request. Research E01–E40 is revision-bound evidence; D05.7's exact resource payload remains unchanged.
+**Status:** F01–F06 technical design retained for integrated implementation under the Work request. Research E01–E40 is revision-bound evidence; D05.7 defines the corrected library target, not an implementation claim.
 
 ## Requirement-to-solution map
 
@@ -115,14 +115,14 @@ F05 adds exactly two independent configuration responsibilities to existing Orde
 
 #### D05.1 — Ownership and one-way references
 
-- **Skills:** one stable application-owned skill ID, display name and exact nonempty Markdown method per independently managed discipline resource. No workflow/category, assignment, reverse relation or executable scripts/tool declarations in the skill. IDs and shipped inventory are fixed for initial scope; editable text only. Do not build creation/deletion/import, a marketplace, nested skill dependencies, version-management UI or native skill installer.
+- **Skills:** stable application-owned ID, display name and complete effective Markdown; origin distinguishes curated source-backed and local authored methods. D05.7 owns provenance and selection. Library exposes available reviewed/adopted resources, content, purpose and derived usage; controlled adoption adds reviewed stable IDs, local edits retain source identity. Only adopted IDs may be assigned. No silent replacement or removal of referenced resources, arbitrary remote fetch, native installer, executable scripts, autonomous dependencies or marketplace. Derive usage from assignments; no persisted reverse registry.
 - **Step prompts:** one stable prompt ID, display name and exact nonempty Markdown instruction body describing how to interpret the workflow inputs and perform the decision responsibility. Shared stage/role defaults can reference the same prompt ID. Editing a shared resource explicitly shows its affected category/steps; do not clone identical prose, add implicit override chains or introduce a separate custom-prompt creation feature.
 - **Workflow assignments:** unique existing kind/stage/role/QA key, with schema-admitted steps and independent prompt and skill references per key. Required references are unconditional; conditional selectors are exact (skillId, projectId, concernId) with OR across matching rows, using existing canonical branded ProjectId/ConcernId and manifest membership. D05.2 owns selection and D05.2a owns selector lifecycle; D05.3a owns structural validation. No new runtime classification or role (including QA/document work), regex/DSL, inferred mapping, task field or reverse assignment.
 - Skills and step prompts are separate resource definitions in one small application instruction configuration; workflow assignment references identities only. Physical storage in one atomic document does not transfer semantic ownership. Pure resolution consumes immutable typed data and exact existing context facts; effectful reads/writes/rendering stay at existing shell/daemon boundaries. No DTO layer or shadow lifecycle/authority model.
 
 #### D05.2 — Initial default coverage and selection
 
-D05.7 is the sole exact initial inventory, instruction text and assignment payload. Stage/role prompts define responsibility and interpretation of supplied inputs; skills own methodology. R1 variants are kind-specific; later CHANGE/DEFECT prompts may share a resource, with independent category assignments. No prompt for unavailable stages, human sign-off/Acceptance, deterministic gates, cancellation or other non-LLM operations. Qualify original authored content under D05.6; no generic persona-only text or unrelated prescribed architecture.
+D05.7 owns source-backed library and seed disposition. Step prompts define responsibility and input interpretation; skills own substantive reusable methodology. R1 variants are kind-specific; later CHANGE/DEFECT prompts may share resources with independent category assignments. No prompts for deterministic or human-only steps. Keep 13 prompt IDs and 22 assignment keys; preserve existing prompts unless a specific deficiency requires correction. D05.6 owns qualification.
 
 Specialist methods require explicit required or conditional assignment; D05.7 owns the initial exact Order concern pairs. At admission resolve required refs in declared order, then matching conditional refs sorted by skill ID, deduplicating first occurrence (required wins). Use exact WorkItem or signed task concern membership; include no unrelated or recursive methods. D05.2a owns applicability and stale selector lifecycle; D05.3a owns structural validation on every load/save and admission. PLAN/R3 flag materially required but unconfigured methodology through existing semantic review, without assuming a global concern taxonomy.
 
@@ -132,7 +132,7 @@ At Save, new/changed conditional rows must select a currently configured READY p
 
 #### D05.3 — Configuration, editing, activation and custody
 
-Use the tracked default resource in D05.7 and one optional saved complete document `agent-instructions.json` under stateRoot, distinct from OrderConfig v4. Existing package/archive includes the shipped resource. If saved content is absent, validate and use shipped bytes without auto-write; otherwise validate the saved complete document, never layer or merge it with defaults. Upgrade preserves valid saved edits; incompatible/corrupt content blocks new admissions through the existing Settings error boundary without invalidating valid bound chains. Future incompatible resource formats require an actual owner decision. Existing shell config/state-root owner performs atomic temp-write/rename/fsync with private non-symlink protections; existing Settings daemon uses a short document mutation exclusion, not beginSettingsMutation's active-Run/runtime-replacement path. Concurrent admission observes one complete old or new snapshot. D05.3a owns the exact configuration contract, command and editor behavior. Existing authentication/browser mutation-origin law applies. No arbitrary paths, historical edits, server template evaluation, SQLite table or second persistence system.
+Use reviewed packaged defaults and D05.7 source records, and one optional saved complete `agent-instructions.json` under stateRoot. With no saved bytes validate/use shipped defaults without auto-write. Valid saved v1/later bytes remain authoritative until explicit Save; no silent merge/overwrite. Adoption previews reviewed additions, proposed references and existing customized resources; apply additions and operator-selected changes together under loaded hash. Preserve other IDs/text/model choices/references. Source updates never silently replace edits. Corrupt content follows existing Settings/precondition law; retained chains unaffected. Reuse shell atomic private non-symlink publication and Settings short mutation exclusion, existing auth/origin rules; concurrent admission sees complete old or new snapshot. D05.3a owns contracts; no second store or history edits.
 
 An **independent new STAGE admission** binds its one resolved step prompt, applicable skill bytes and effective model (D06) at existing stage admission. Interactive reply and format repair retain that binding; a linked Continue/Retry under P6 §18 retains the predecessor's proven method bytes, configuration hash and effective model even when it creates a new Run/root with fresh material. SD06/07 owns the exact linked lineage and historical model-origin realization. A **new signed task's first admitted Run** binds the resolved method resources and effective models (D06) for all applicable existing Builder/Reviewer/Remediator and linked QA variants of that task, selected against immutable signed concern facts; only the current role's selected text is rendered at each turn. Keep those exact bytes/identities for the whole task causal chain, including retries, Resume, between-role gaps, later QA correction and restart. Never re-resolve retained v2 chain selections; D06 owns model-only compatibility for v1 roots. A new task with no admitted Run uses the then-current valid configuration. An unfinished stage attempt without provable method binding refuses linked admission; only an independent explicit Start may bind current configuration, without revising earlier verdicts or manufacturing historical method/model. Method revisions do not themselves change canonical authority/contextHash or signed package; existing material authority changes still trigger existing freshness/return/reapproval. Keep D02 context identity separate; add method binding digest to invocation provenance, not reinterpret retained legacy context hashes. Do not call method text canonical authority. Preserve old Runs with their actual recorded method binding or absence thereof; no fabricated historical prompt or automatic migration. Unbound legacy boundary: an exact legacy signed Approval is identified by retained pre-D02 new-version pins and absence of a governed method-binding event. A completed legacy candidate remains valid under existing authority/proof. The first new QA REVIEWER for an exact human SUBMIT against that legacy candidate binds current methods (all task role variants) under its new Run, explicitly records legacy predecessor/member event and submission, and leaves previous evidence unmodified; subsequent QA review/remediation uses that binding. An eligible legacy TODO task with no binding (including an ordinary explicit Resume) may bind at the new Builder admission, recording any prior legacy attempt. An unfinished unbound legacy RUNNING task recovered on upgrade must first take existing interruption/precondition block, never automatic rebinding; exact operator Resume uses existing freshness and budget checks, and ordinary TODO start binds as above. For linked QA Resume of that legacy task, admit the exact existing continuation Run with new binding in the Resume/admission transaction before driving it (same role/trigger, no budget reset). New-version governed task missing required binding is corruption, not legacy; old-version chain with any governed binding event must use it and fail on missing/corrupt evidence. No task/history migration or fabricated historical method. Existing eligible explicit QA SUBMIT or Resume is the authorization boundary, not a new command. Preserve historical legacy context interpretation even when a new method binding is attached.
 
@@ -140,13 +140,13 @@ Missing, ambiguous or corrupt governed bindings fail closed under existing preco
 
 ##### D05.3a — Exact retained binding and editor contract (G10/G11)
 
-Use closed canonical P6 schemas at core/contracts for the configuration and exact Order-written evidence; not DTO projections. Configuration v1 exact fields are D05.7 (skill/prompt {id,name,markdown}, assignment {kind,stage,role,qa,promptId,required,conditional}; conditional {skillId,projectId,concernId}), with the optional closed modelSelection field defined in D06; names/IDs/key coverage are fixed, markdown valid nonblank UTF-8/no NUL, strict unknown-field rejection, exact unique required IDs/conditional triples. Canonical GET state is {configuration,sha256} over exact effective file bytes; PUT is {configuration,expectedSha256} → same state or existing 409 stale current state; server computes readback SHA. Use one current-resource owner and one Save transaction, no runtime replacement: parse the proposed document, atomically check competing Settings/account mutation and admission decision guards and acquire the existing short Settings mutation exclusion before reading the current effective document and account/runtime identity, compare expectedSha256, validate fixed inventory/references, D05.2a and D06 changed selections under that captured context, recheck current runtime/account and expected hash at commit, then atomically write and release in finally. Reject stale context through the existing conflict/recovery boundary without writing. All new stage/task/legacy admissions and runtime/account mutations respect the same exclusion at their existing commit boundaries; a racing admission binds one complete old or new assignment/default snapshot. Do not drain already admitted chains or hold the guard over their provider turns. Preserve existing failure/cleanup and wake behavior. Serialize document using existing canonicalJson or exact deterministic JSON writer (shipped source D05.7 is byte-exact; saved state identity hashes actual stored bytes). Existing MarkdownEditor receives selected text plus **loaded whole configuration SHA** (not just text hash) as sha256 and captured resource key; onSave(expectedSha256, markdown) changes only that selected resource in the exact loaded configuration snapshot, submits full proposed config with captured hash, maps UPDATED/STALE to existing ExpectedHashWriteResult with exact selected text and new/current config hash. Never splice onto silently refreshed data or merge a stale buffer. Assignment edits use same captured full snapshot/hash and one atomic save; prompt+assignment edit in Workflows uses one dirty owner and one save (MarkdownEditor toolbarAccessory/owning composition where needed), cancel restores loaded snapshot, switching resource/category/destination uses existing dirty-navigation confirmation. Shared prompt edit affects all referencing keys visibly; assignment edit affects only selected key. On 409 preserve attempted buffer and show conflict/current source; reload/discard explicitly before retry, no automatic overwrite. No second editor or independent per-resource revision store.
+Use closed canonical schemas in core/contracts. Retain legacy v1 configuration parsing with existing exact fields. Minimum successor v2 retains existing prompt, assignment, conditional and modelSelection fields; skills add closed origin `{kind:LOCAL}` or `{kind:CURATED,sourceId}` referring to packaged D05.7 immutable provenance, preserving id/name/markdown. Effective Markdown includes admitted supporting text; compare its hash with reviewed seed to identify local edits. Existing v1 skills are LOCAL unless exact provenance is proved. Explicit v2 Save converts loaded v1 losslessly with original expected SHA. Keep 13 prompt IDs and 22 assignment keys; unique skill IDs, strict fields, nonblank UTF-8/no NUL, unique required/conditional refs, reference integrity. Replace fixed skill-set check with preservation of existing IDs, unique and valid curated identities; new curated additions must match reviewed packaged seed. Canonical GET state is {configuration,sha256} over exact effective file bytes; PUT is {configuration,expectedSha256} → same state or existing 409 stale current state; server computes readback SHA. Use one current-resource owner and one Save transaction, no runtime replacement: parse the proposed document, atomically check competing Settings/account mutation and admission decision guards and acquire the existing short Settings mutation exclusion before reading the current effective document and account/runtime identity, compare expectedSha256, validate prompt/assignment inventory, skill identity/origin and references, D05.2a and D06 changed selections under that captured context, recheck current runtime/account and expected hash at commit, then atomically write and release in finally. Reject stale context through the existing conflict/recovery boundary without writing. All new stage/task/legacy admissions and runtime/account mutations respect the same exclusion at their existing commit boundaries; a racing admission binds one complete old or new assignment/default snapshot. Do not drain already admitted chains or hold the guard over their provider turns. Preserve existing failure/cleanup and wake behavior. Serialize document using existing canonicalJson or exact deterministic JSON writer (shipped source D05.7 is byte-exact; saved state identity hashes actual stored bytes). Existing MarkdownEditor receives selected text plus **loaded whole configuration SHA** (not just text hash) as sha256 and captured resource key; onSave(expectedSha256, markdown) changes only that selected resource in the exact loaded configuration snapshot, submits full proposed config with captured hash, maps UPDATED/STALE to existing ExpectedHashWriteResult with exact selected text and new/current config hash. Never splice onto silently refreshed data or merge a stale buffer. Assignment/adoption edits use the captured full snapshot/hash and one atomic Save; prompt+assignment edits use one dirty owner and page-level Save without requiring Markdown edit mode, cancel restores loaded snapshot, switching resource/category/destination uses existing dirty-navigation confirmation. Shared prompt edit affects all referencing keys visibly; assignment edit affects only selected key. On 409 preserve attempted buffer and show conflict/current source; reload/discard explicitly before retry, no automatic overwrite. No second editor or independent per-resource revision store.
 
 First new Run admission writes a model-aware v2 root (D06) to `instructions/binding.json` under exact Run evidence before linking it using existing Order-only PROVIDER_DIAGNOSTICS_RECORDED within the same SQLite transaction as Run creation/controlling state. Retained v1 root shape (read-only compatibility; D06 owns v2): {version:1,workItemId,approvalId:null|ApprovalId,executionTaskId:null|ExecutionTaskId,runId,baselineCommit,configurationSha256,origin:"NEW_STAGE"|"NEW_TASK"|"LEGACY_FIRST_ADMISSION",legacyPredecessorRunId:null|RunId,legacyTriggerEventId:null|RunEventId,methods:[{kind,stage,role,qa,prompt:{id,sha256,markdown},skills:[{id,sha256,markdown,selection:"REQUIRED"|"CONDITIONAL",matches:[{projectId,concernId}]}]}]}. Exact source text SHA is sha256Text(markdown); binding evidence SHA from writeRunEvidence. Stage binds one method; task binds five ordinary/linked role variants selected for signed facts (Builder, Reviewer, Remediator, QA Reviewer, QA Remediator). Deduplicate same skill by ID; required wins reason, matches sorted exact; no whole unrelated catalog retained. Origin/legacy fields consistent with exact existing history, require non-null predecessor for legacy prior work, exact trigger where present. Existing Run.contextHash remains authority identity; the referenced evidence SHA identifies the retained admission binding (method-only for v1, including model for v2). Method text identities remain independent. A subsequent Run writes `instructions/binding-reference.json` using D06's version rule; the common v1 shape is {version:1,runId,workItemId,approvalId,executionTaskId,rootRunId,binding:EvidenceRef,kind,stage,role,qa}; validate reference to unique root evidence event and exact WorkItem/Approval/task/baseline/method key via readEvidenceRef; never read path supplied by agent or fallback to current defaults. Root Run itself uses its exact method key. For stage human reply retain same root. Use same transaction for new Run + linked evidence event; if filesystem write succeeds but transaction rolls back, orphan bytes are unreferenced and never used; if evidence write/link fails, roll back admission before effect. Existing same-Run event read restriction remains; UI opens root evidence using its exact root Run ID or current Run's reference, not a widened arbitrary file read. If a failure occurs after admission and before dispatch, existing interruption/precondition recovery validates retained evidence before any new turn. No new SQLite schema/table. For legacy QA/Resume use D05.3 exact admission and reference chain rules; no silent historical repair. Existing provider-emittable event allowlist must continue excluding Order-generated diagnostic events.
 
 #### D05.4 — Existing LLM invocation integration
 
-Retain stage.ts stagePrompt and execution.ts executionPrompt as respective assembly owners, run.ts renderArtifacts for canonical context, existing providerOutputContract, scope/permission and RunEvent validation. Keep stageDecisionText's mandatory authority bounds and stageConformanceQuestions' mandatory review predicates code-owned; move only editable professional approach prose into D05.7. Preserve mandatory role and QA constraints, no-op/checkpoint and reviewer output semantics; delete only demonstrated duplicate non-governing method text. Add D01.2 mandatory conformance checks independently of edited prompts/skills. Mechanical decision bounds, exact output bindings, signed-task schema, mandatory conformance predicates, allowed outcomes, no-op/checkpoint and QA assessment contracts remain generated from existing canonical owners and not editable. Do not duplicate these constraints inside skills. On new invocation: (1) resolve exact existing context using D02; (2) resolve the exact retained method binding (legacy admission only under D05.3/D06), render step prompt and selected Markdown method text once as separately labelled non-authority instructions; (3) existing exact work/role/evidence payload and resolved canonical material; (4) shell appends existing machine output contract and sends through existing runOpenCodeTurn. No arbitrary template interpolation or prompt DSL, autonomous agent dispatch, new tools, scripts or network fetch. D05.7 contains independently authored Markdown methodology, not installed native tools or imported upstream skills. Existing Console Library and MCP permissions remain unchanged; expose actual observed native IDs separately if available, never label them as assigned/used managed methods or claim hidden provider system prompts. This is the narrow F05 interpretation; native skill registration/import is explicitly excluded from this release addendum unless separately requested and proved necessary.
+Retain stage.ts stagePrompt and execution.ts executionPrompt as respective assembly owners, run.ts renderArtifacts for canonical context, existing providerOutputContract, scope/permission and RunEvent validation. Keep stageDecisionText's mandatory authority bounds and stageConformanceQuestions' mandatory review predicates code-owned; move only editable professional approach prose into D05.7. Preserve mandatory role and QA constraints, no-op/checkpoint and reviewer output semantics; delete only demonstrated duplicate non-governing method text. Add D01.2 mandatory conformance checks independently of edited prompts/skills. Mechanical decision bounds, exact output bindings, signed-task schema, mandatory conformance predicates, allowed outcomes, no-op/checkpoint and QA assessment contracts remain generated from existing canonical owners and not editable. Do not duplicate these constraints inside skills. On new invocation: (1) resolve exact existing context using D02; (2) resolve the exact retained method binding (legacy admission only under D05.3/D06), render step prompt and selected Markdown method text once as separately labelled non-authority instructions; (3) existing exact work/role/evidence payload and resolved canonical material; (4) shell appends existing machine output contract and sends through existing runOpenCodeTurn. No arbitrary template interpolation or prompt DSL, autonomous agent dispatch, new tools, scripts or network fetch. D05.7 contains reviewed source-backed effective Markdown and distinct local authored resources. Bind complete applicable method bytes including admitted supporting text, not a stub, link or later lookup. Managed text grants no native tool permission. Existing Console Library and MCP permissions remain unchanged; expose actual observed native IDs separately if available, never label them as assigned/used managed methods or claim hidden provider system prompts. This is the narrow F05 interpretation; native skill registration/import is explicitly excluded from this release addendum unless separately requested and proved necessary.
 
 Checkpoint turn, human reply, operational retry and format-repair use existing exact causal input and current role binding. For new session render selected method material once; same-session continuation retains existing method context and does not repeat method bytes unless existing context reconstruction requires full prompt (then render the same bound material, never new defaults). Preserve actual mandatory context and output rules; do not redesign stage conversation history/compaction. Checkpoint and format-only repair are mechanical, not separately editable steps. D05.4a owns actual outgoing request capture, transport reconciliation and historical evidence; never reconstruct actual submitted text after the fact.
 
@@ -154,994 +154,58 @@ Checkpoint turn, human reply, operational retry and format-repair use existing e
 
 Extend the existing shell `runOpenCodeTurn` → `runPromptToText` → `promptWithReconciliation` call path with one typed awaited Order-owned capture callback, using existing onDiagnostics/onActivity integration style; no new provider API/harness. Capture at the final `session.prompt({sessionID,id,text})` boundary for productive and format repair separately, using existing openCodePromptId and formatRepairPromptId. Before first transport call persist exact UTF-8 text at `provider/<promptId>/request.txt` and strict `prepared.json` (v2 for new captures under D06; retained v1 base shape) {version:1,runId,triggeringRunEventId,providerSessionId,promptId,kind:"PRODUCTIVE"|"FORMAT_REPAIR",rootRunId,bindingSha256,request:EvidenceRef}; link both in Order-only diagnostic event and await successful custody before network. On acknowledged client.session.prompt success write `submitted.json` with {version:1,runId,promptId,status:"CONFIRMED",preparedSha256}; link event once. If both existing transport attempts throw, link `submission-unconfirmed.json` with same fields/status:"UNCONFIRMED"; never assert non-submission or fabricate confirmation. Retry uses exact same promptId/text and existing prepared evidence (verify SHA, no overwrite). If observed exact final context contains admitted user message ID and identical text, may append existing confirmation evidence if not already recorded; if only ID is observable, report acknowledgment separately, not exact provider text verification. After a crash, a prepared record without a terminal marker means submission is unconfirmed; do not resend on startup except existing exact transport reconciliation in the live invocation. No invented new provider query. On evidence write failure before send, existing invocation precondition failure prevents effect; after send, preserve prepared and classify actual uncertainty through existing failure/recovery, never advance candidate on missing required evidence. Currentness fence at existing Run owner before controlling mutation; late evidence may document actual historical attempt only and cannot resurrect task or authorize output. Existing provider diagnostics path `provider/<promptId>/diagnostic.json` remains unchanged and separate. Existing EvidenceRef retrieval verifies linked bytes. No copy to logs, no hidden provider system prompt claim; actual sent Order text and exact observed native IDs only. Use existing access protections, do not capture credentials/headers/environment; any redacted/unavailable text is explicitly labelled rather than claimed exact. Native capability IDs are observed from admitted server binding where available, distinct from managed Markdown. Historical unrecorded prompts remain unavailable.
 
-#### D05.5 — Two Settings destinations and existing Run inspection
+#### D05.5 — Configuration experiences and Run inspection
 
-| Surface | Exact minimum interaction and state |
+Direct Workflows and Skill library destinations in existing Settings; global model remains Model & runtime. No intermediate menu or extra mandatory tab; assignment and skill definition are distinct editing subjects.
+
+| Experience | Information and operations |
 |---|---|
-| Settings → Skills | Existing Settings navigation/layout; shipped skill list by name/discipline, select exact skill, existing Markdown editor Edit/Preview/Split as width allows, Save/Cancel, current content identity and saved/error/conflict. No assignment editing, reverse mapping, new-skill creation/deletion/import or arbitrary repository editing. |
-| Settings → Workflows | Existing category list from schema catalog, admitted step/role list only, exact selected prompt editor and referenced skill list. Required/conditional add/remove reference from shipped catalog; conditional uses exact configured project and manifest concern selector (show unavailable/stale reference explicitly). Shared prompt edit indicates other referencing steps before save. Save/Cancel same expected-hash boundary; no lifecycle sequence, graph, permissions or runtime settings edit. |
-| Existing selected Run Technical Context/Evidence | Show step/category/role, bound method identity and selected skill IDs/digests/reasons; distinguish managed text from observed native capabilities. Open exact binding and actual prepared/confirmed/unconfirmed submitted turn bytes by existing EvidenceViewer, read-only. Exact Run/turn selection and historical/unrecorded states; no edit in evidence; optional navigate to current default in Settings, not historical rewrite. |
+| Workflow navigation | One category/step/role navigator from existing keys: Change, Defect, Investigation, Audit. Change/Defect: Research, Requirements, Design, Plan, Readiness review, Execution with Builder, Reviewer, Remediator, QA Reviewer and QA Remediator. Investigation/Audit: Research only. Group by category, do not repeat category labels or expose composite keys as primary labels. Preserve selection on return. |
+| Selected assignment | Header identifies category/step/role; immediately below effective model and inherit/override/reset, then bound prompt and required/conditional references. Add/remove required references from adopted library; add/edit/remove conditional refs with exact project/concern and stale recovery. Link skill detail, no skill-definition editing here. Separate full-width prompt editor; Edit affects text only, not model/reference controls. Shared prompt usage visible before edit/Save; no arbitrary prompt rebinding/cloning. One page-level Save/Cancel, pending/conflict and affected-work feedback via D05.3a/D06.4. |
+| Library navigation/inspection | List/search reviewed available and adopted resources by name, discipline/purpose and status. Selected detail displays full method/supporting guidance, source/revision/license, local-vs-reviewed status and derived assignment uses with links. Local authored resources explicitly labeled. Reviewed available resources expose Adopt with preview, no auto-assignment. |
+| Library editing | Edit local Markdown using existing editor, provenance read-only and affected uses visible. Adoption preserves existing edits; assignment changes require explicit consent. No prompt/model editing here. |
+| Run Technical Context/Evidence | Inspect exact selected category/step/role, retained method and skill IDs/digests/reasons, prepared/confirmed/unconfirmed submitted turn through existing EvidenceViewer. Distinguish managed and native capabilities; never replace history with current library. |
 
-Reuse SettingsWorkspace/SettingsSection, WorkbenchSettingsLayout, WorkbenchMasterDetail where geometry fits, MarkdownEditor/MarkdownSourceEditor, WorkItemContext, EvidenceViewer and existing query/dirty-navigation/keyboard/theme/responsive owners. D05.3a owns editor/save semantics. Confirm actual rendered state, route and selector bindings against accepted UAT components. Limit editing to application method resources; do not widen signed WorkItem Markdown authorization.
+Reuse existing SettingsWorkspace, WorkbenchSettingsLayout, WorkbenchSection/Form, Selector, MarkdownEditor/MarkdownSourceEditor. One grouped navigation and selected detail owner. First desktop viewport exposes selected identity/model; narrow layouts preserve task order in one reachable scroll flow. No fractional-height clipping or nested configuration scrolling; usable editor canvas, reachable Save, keyboard navigation. Verify actual visual reachability, not DOM presence or automation auto-scroll. Preserve dirty navigation and one loaded SHA/draft/Save per subject. No new editor/store/component system or signed-document rights.
 
 #### D05.6 — Qualification, boundaries and readiness
 
-Use research shortlist as prior art only. D05.7 supplies exact independently authored initial texts and assignments for DESIGN source review/adoption before sign-off; no copying or third-party dependency. Actual qualification follows integrated PLAN §§4–5; no separate predecessor execution prerequisite. Existing verification owners test every category/step/role variant; actual productive prompt, deterministic reference selection, no duplicate injection, exact fresh/default/edit/conflict, current/retained binding across concurrent roles/retry/QA/restart, fail-closed corruption, exact submitted evidence and existing mechanical boundaries. Use existing productive certification and D02.2 matched comparisons for representative research, requirements, architecture, planning, engineering, backend, UX/UI, DevOps, documentation and QA/QC. Compare the enriched D05.7 methods with the prior shipped resource at `d9e192d559ccf2859e873d040fb1bd91444976c0` on matched representative cases through D02.2, holding authority, task, provider/model, available capabilities and environment constant; vary only the controlled effective method configuration. Judge against the same authority-derived criteria and independent review: correct outcomes, substantive defect detection, assertion/counterexample quality, evidence attribution, minimum change, forbidden effects, method bytes, elapsed time and actual usage where observable. Report regressions, inconclusive evidence and limitations rather than assume improvement. Qualify exact foundation/verification selection and unrelated-project omission; preserve operator-saved configurations and existing bound chains. Qualify every category/role/QA variant and negative applicability case. No new benchmark engine. Validate package resource inclusion, upgrade retention, typed configuration/auth and rendered two Settings views/selected Run. Original F01–F04 unchanged; F03 performance proof includes method bytes, not just authority material. No expanded requirements, runtime/provider model or generic infrastructure. Source adoption and exact accepted-source integration are admission prerequisites; actual method quality, pinned-runtime and rendered proof are final acceptance obligations. Material incompatibility or needed content change returns to DESIGN, with affected PLAN/R3 renewed before correction; no speculative additions.
+D05.7 distinguishes recorded selected sources from screened prior art. Verify each source/revision, license/notices, supporting material, retained procedures and adaptations against original content before adoption. No executable upstream dependency. Actual qualification follows integrated PLAN §§4–5; no separate predecessor execution prerequisite. Existing verification owners test every category/step/role variant; actual productive prompt, deterministic reference selection, no duplicate injection, exact fresh/default/edit/conflict, current/retained binding across concurrent roles/retry/QA/restart, fail-closed corruption, exact submitted evidence and existing mechanical boundaries. Use existing productive certification and D02.2 matched comparisons for representative research, requirements, architecture, planning, engineering, backend, UX/UI, DevOps, documentation and QA/QC. Compare corrected D05.7 methods with the historical generic shipped resource at `93b5b4e4c7b9413d52029a353e53edcf1ad428e1` on matched representative cases through D02.2, holding authority, task, provider/model, available capabilities and environment constant; vary only the controlled effective method configuration. Judge against the same authority-derived criteria and independent review: correct outcomes, substantive defect detection, assertion/counterexample quality, evidence attribution, minimum change, forbidden effects, method bytes, elapsed time and actual usage where observable. Report regressions, inconclusive evidence and limitations rather than assume improvement. Qualify exact foundation/verification selection and unrelated-project omission; preserve operator-saved configurations and existing bound chains. Qualify every category/role/QA variant and negative applicability case. No new benchmark engine. Validate package resource inclusion, upgrade retention, typed configuration/auth and rendered category/step navigation, directly reachable model selector, both reference types, library adoption/inspection/edit and selected Run. Original F01–F04 unchanged; F03 performance proof includes method bytes, not just authority material. No expanded requirements, runtime/provider model or generic infrastructure. Source adoption and exact accepted-source integration are admission prerequisites; actual method quality, pinned-runtime and rendered proof are final acceptance obligations. Material incompatibility or needed content change returns to DESIGN, with affected PLAN/R3 renewed before correction; no speculative additions.
 
-#### D05.7 — Exact initial authored resource (G07)
+#### D05.7 — Governed library and initial defaults
 
-The following JSON is the sole exact change-specific default-content payload, to be realized byte-for-byte (UTF-8, LF, final LF) as the shipped `resources/agent-instructions.json`; retain the existing byte-exact resource and verify it under integrated PLAN T07/P08. It contains 12 independently authored method skills, 13 shared or kind-specific prompt resources, and 22 independent category/step/role/QA assignments. No external skill text, code, scripts or unlicensed adaptation is included; the [R1 prior-art and source disposition record](research.md#default-content-selection-and-qualification) identifies the exact inspected Moka sources and their contributions to the independently authored methods. No external dependency is required. The exact text is a proposed DESIGN decision ready for review and qualification, not evidence of measured best-practice quality or admitted P3/P4/P6 authority. Changes required by final qualification must be adopted here and independently reviewed before corrective implementation, never invented by the worker. The existing canonical mandatory decision rules, conformance questions, task/event contract, permissions and output protocol remain separate and unchanged except for approved F01/F02 changes. IDs, names and assignment keys are fixed in v1; operator may edit Markdown and assignment references, including required/conditional selection; no new resource creation. The seed assignments use exact Order manifest pairs: existing UI/daemon/shell methods, foundation-specific delivery/document methods where relevant to the step, and verification-specific QC for research (unless already required). Core invariants and verification engineering/plan/review are covered by the required methods; no redundant specialist injection or inferred project taxonomy. Other projects retain general defaults and deliberate assignments.
+The historical [resource at 93b5b4e4](https://github.com/pontivus-com/order/blob/93b5b4e4c7b9413d52029a353e53edcf1ad428e1/resources/agent-instructions.json), blob `d20310b2ef077f9a6efcde64b515252051200bad`, is retained as the 12-skill/13-prompt/22-assignment predecessor for comparison/compatibility, not the adequate target. Retain prompt IDs, assignment keys and local discipline IDs; do not label generic paragraphs as source-backed skills.
 
-```json
-{
-  "version": 1,
-  "skills": [
-    {
-      "id": "research",
-      "name": "Research",
-      "markdown": "# Research\n\nRead the actual subject and governing sources. Identify the expected outcome, observed divergence and exact conditions; follow the causal path to its earliest responsible boundary. Compare alternative causes against discriminating evidence, including counterexamples and relevant baseline behavior. Rank unknowns by impact; request only missing material facts. Record revision-bound observations, inference, uncertainty and reproduction limitations separately. A report or current behavior is not authority; do not turn investigation into a fix.\n"
-    },
-    {
-      "id": "requirements",
-      "name": "Requirements engineering",
-      "markdown": "# Requirements engineering\n\nDefine the initiating problem and minimum observable outcome. Compare the delta with governing requirements; identify exclusions and acceptance propositions in both directions. Challenge each material decision with boundary, negative, ambiguous and conflicting cases; resolve questions from sources first, then ask the responsible owner only for consequential unresolved choices, with alternatives and recommendation. Do not invent expected behavior from existing code or prescribe realization.\n"
-    },
-    {
-      "id": "architecture",
-      "name": "Solution architecture",
-      "markdown": "# Solution architecture\n\nInspect actual owners, interfaces, state, dependencies, effects and proof. Compare no change, reuse, correction and minimum extension; justify any new responsibility. Derive invariants from requirements and map them to identity, atomic operations, asynchronous gaps, failure, compatibility and downstream consumers. Where state can interleave, repeat or arrive late, enumerate admissible sequences and challenge guards with counterexamples; distinguish a model assumption from a real constraint. Specify focused proof for each material invariant, including what the analysis cannot establish. Preserve required pure/effect boundaries; do not prescribe tools or patterns without justification.\n"
-    },
-    {
-      "id": "planning",
-      "name": "Implementation planning",
-      "markdown": "# Implementation planning\n\nTranslate resolved design into minimum cohesive units with objective, scope/exclusions, owner, expected production/test changes, dependencies and completion evidence. Challenge each dependency against the actual starting baseline and semantic/effect overlap; keep genuinely coupled changes together. Allocate each invariant and negative path to an independently executable proof, with exact prerequisites, case-local state and an accountable owner. Separate authoring from execution under the admitted cadence; no unnecessary full-suite diagnosis. Trace outcomes to work or no-change disposition; return unresolved design upstream rather than duplicate authority.\n"
-    },
-    {
-      "id": "engineering",
-      "name": "Engineering",
-      "markdown": "# Engineering\n\nInspect the assigned task, authority and baseline; establish whether change is necessary. Extend the existing owner minimally, preserving contracts, types, dependencies and unaffected behavior. For required tests derive expectations independently from the governing rule, select boundary and invalid inputs, and use round-trip, independent oracle, invariant or state-sequence checks where meaningful. Preserve reproducible counterexamples; design assertions that would fail if the relevant guard or decision were wrong. Use existing tools, exact case selection and admitted execution cadence; do not install tools, weaken tests or fix upstream ambiguity locally. Inspect the diff and report evidence and limitations.\n"
-    },
-    {
-      "id": "backend",
-      "name": "Backend engineering",
-      "markdown": "# Backend engineering\n\nTrace canonical identity, invariants and ownership from input to output. Locate transaction boundaries and check/act gaps, including asynchronous calls; reason through competing admission, duplicate or reordered delivery, retry, cancellation, stale effects and crash recovery. Check validation, idempotence, resource lifetime, permissions and isolation at the owning effect. Identify a concrete counterexample sequence and focused proof for each material race or failure. Reuse existing mechanisms; distinguish modeled sequences from observed runtime evidence.\n"
-    },
-    {
-      "id": "ux-design",
-      "name": "UX/UI design",
-      "markdown": "# UX/UI design\n\nIdentify the user task, decision and information needed at each point. Inspect actual screens, component patterns and design authority before designing changes. Preserve established navigation and visual hierarchy; define meaningful empty, loading, error, disabled, current and historical states. Consider keyboard/focus, accessibility, responsive layout and feedback. Prefer the smallest coherent interaction extension and verify the rendered user journey.\n"
-    },
-    {
-      "id": "ui-engineering",
-      "name": "UI implementation",
-      "markdown": "# UI implementation\n\nTrace the exact domain state, query identity, selected resource and permitted actions to the existing component owner. Reuse primitives, theme, interaction patterns and existing data/cache behavior. Handle pending, stale, conflict, error and historical observations without optimistic false authority or retargeted actions. Verify actual rendering, keyboard/focus, responsive behavior and event wiring; do not duplicate domain decisions in UI state.\n"
-    },
-    {
-      "id": "devops",
-      "name": "DevOps",
-      "markdown": "# DevOps\n\nIdentify exact environment, build inputs, pins, configuration and deployment boundary. Where relevant trace untrusted input, access to confidential data and possible external outputs through actual tools, connectors, mounted state and automatic delivery; prefer removing unnecessary access or egress to prompt-only mitigation. Check isolation, secret handling, startup/shutdown, health, rollback and recovery with reproducible admitted procedures. Scope prerequisites and reports to the actual invocation. Do not infer authority to probe external systems, install tools, publish, deploy or modify credentials.\n"
-    },
-    {
-      "id": "documentation",
-      "name": "Technical documentation",
-      "markdown": "# Technical documentation\n\nWhere the assigned decision or change concerns documentation, inspect exact governing text and dependent references. Locate each proposition's single owner; when authorized to edit, revise that owner, retain only local consequences elsewhere, remove superseded meaning and preserve terminology, scope, versioned identities and history. Distinguish requirements from evidence and unknowns. For procedures specify the decision, inputs, action, observable completion and failure boundary; keep mechanical checks at existing executable owners rather than repeat them as prose. Check downstream readers and references; omit instructions that add no decision value.\n"
-    },
-    {
-      "id": "qa",
-      "name": "Quality assurance",
-      "markdown": "# Quality assurance\n\nTrace each acceptance outcome to its governing criterion and exact admitted candidate. Challenge normal behavior with relevant boundaries, invalid inputs, stale state, reordered actions and recovery; retain a minimal reproducible example and actual versus expected evidence when available. Classify each finding as verified, non-reproduced, upstream or unresolved under existing dispositions; distinguish reasoned risk from executed proof and name missing decisions. Do not infer acceptance from green checks or make human dispositions.\n"
-    },
-    {
-      "id": "qc",
-      "name": "Quality control",
-      "markdown": "# Quality control\n\nIndependently inspect the exact candidate, governing intent, scope and evidence. Map actual changes to obligations; challenge assumptions, omitted behavior, boundary values, races and negative paths. Inspect whether assertions would detect the wrong outcome independently of implementation-derived expectations; identify specific guard or invariant weaknesses rather than chase coverage scores. Attribute defects to the earliest owner and distinguish introduced regressions, pre-existing defects and unresolved authority. Separate executed proof from reasoned findings and state evidence gaps. Do not edit, self-certify, broaden scope or manufacture a verdict.\n"
-    }
-  ],
-  "prompts": [
-    {
-      "id": "change-r1",
-      "name": "Change research",
-      "markdown": "# Change research\n\nUse the WorkItem source, current research draft, resolved authority and observed repository evidence to establish the problem, existing reusable capability and material gaps. Identify unresolved facts and the applicable existing R1 outcome. Do not decide product behavior, architecture or implementation.\n"
-    },
-    {
-      "id": "defect-r1",
-      "name": "Defect research",
-      "markdown": "# Defect research\n\nUse the reported expected and observed behavior, failure evidence and resolved authority to establish the causal defect and its earliest responsible owner. Explain reproduction, affected boundaries and gaps; report the applicable R1 outcome without implementing a correction.\n"
-    },
-    {
-      "id": "investigation-r1",
-      "name": "Investigation research",
-      "markdown": "# Investigation research\n\nAnswer the exact investigation question using admitted sources and direct evidence. State the supported findings, limits and unresolved facts, and produce the existing R1 result; do not turn an investigation into a delivery plan.\n"
-    },
-    {
-      "id": "audit-r1",
-      "name": "Audit research",
-      "markdown": "# Audit research\n\nEvaluate the specified subject against the admitted governing criteria. Record exact compliant and noncompliant evidence, material omissions and uncertainty, and use the existing audit outcome. Do not change the subject or invent new criteria.\n"
-    },
-    {
-      "id": "r2",
-      "name": "Functional requirements",
-      "markdown": "# Functional requirements\n\nUse admitted WorkItem intent, R1 findings and resolved product authority to produce the existing R2 artifact, including its mandatory authority dispositions. Return unresolved product decisions to their owner; technical design is outside this step.\n"
-    },
-    {
-      "id": "design",
-      "name": "Solution design",
-      "markdown": "# Solution design\n\nUse accepted R2, research and governing technical sources to produce the existing DESIGN artifact and required integration decisions. Return conflicting functional intent to R2; implementation is outside this step.\n"
-    },
-    {
-      "id": "plan",
-      "name": "Implementation planning",
-      "markdown": "# Implementation planning\n\nUse admitted R2/DESIGN, governing sources and project verification to produce the existing PLAN and exact order-tasks block. Answer the mandatory PLAN questions; unresolved design returns upstream. The assigned planning methodology supports decomposition, not a replacement for signed scope or conformance.\n"
-    },
-    {
-      "id": "r3",
-      "name": "Readiness review",
-      "markdown": "# Readiness review\n\nUse the exact current lifecycle package, task definitions and resolved authority to answer the mandatory R3 questions and emit the existing readiness verdict or exact return. Do not rewrite the package or infer readiness from a prior claim.\n"
-    },
-    {
-      "id": "builder",
-      "name": "Implementation",
-      "markdown": "# Implementation\n\nUse the exact signed task, admitted baseline, selected authority and causal checkpoint inputs. Apply the existing no-op, checkpoint, evidence and terminal output rules; implementation may not redesign the task.\n"
-    },
-    {
-      "id": "reviewer",
-      "name": "Implementation review",
-      "markdown": "# Implementation review\n\nUse the exact replayed candidate, signed task, admitted forecast, applicable authority and validation evidence. Assess actual forecast deviation and emit the existing independent review outcome and required evidence; do not edit.\n"
-    },
-    {
-      "id": "remediator",
-      "name": "Remediation",
-      "markdown": "# Remediation\n\nUse the exact triggering failure, replayed candidate and signed task. Repair only the established repairable failure and report the required evidence or exact upstream blocker; do not redesign.\n"
-    },
-    {
-      "id": "qa-reviewer",
-      "name": "QA review",
-      "markdown": "# QA review\n\nUse the exact linked QA submission, reported findings, replayed member candidate, task criteria and verified evidence. Independently assess each finding and the ordinary review obligations. Preserve exact lineage and use the existing QA assessment and review outcome; do not edit or make a human decision.\n"
-    },
-    {
-      "id": "qa-remediator",
-      "name": "QA remediation",
-      "markdown": "# QA remediation\n\nUse the exact linked QA failure trigger, immutable submitted findings, replayed candidate and signed task. Correct only the proven repairable failure; retain finding-specific evidence and return upstream when required. Do not issue reviewer assessments or human dispositions.\n"
-    }
-  ],
-  "assignments": [
-    {
-      "kind": "CHANGE",
-      "stage": "R1",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "change-r1",
-      "required": [
-        "research"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "qc",
-          "projectId": "order",
-          "concernId": "verification"
-        }
-      ]
-    },
-    {
-      "kind": "CHANGE",
-      "stage": "R2",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "r2",
-      "required": [
-        "requirements"
-      ],
-      "conditional": [
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        }
-      ]
-    },
-    {
-      "kind": "CHANGE",
-      "stage": "DESIGN",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "design",
-      "required": [
-        "architecture"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "CHANGE",
-      "stage": "PLAN",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "plan",
-      "required": [
-        "planning"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "CHANGE",
-      "stage": "R3",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "r3",
-      "required": [
-        "planning",
-        "qc"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "CHANGE",
-      "stage": "EXECUTION",
-      "role": "BUILDER",
-      "qa": false,
-      "promptId": "builder",
-      "required": [
-        "engineering"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "CHANGE",
-      "stage": "EXECUTION",
-      "role": "REVIEWER",
-      "qa": false,
-      "promptId": "reviewer",
-      "required": [
-        "qc"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "CHANGE",
-      "stage": "EXECUTION",
-      "role": "REMEDIATOR",
-      "qa": false,
-      "promptId": "remediator",
-      "required": [
-        "engineering"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "CHANGE",
-      "stage": "EXECUTION",
-      "role": "REVIEWER",
-      "qa": true,
-      "promptId": "qa-reviewer",
-      "required": [
-        "qa",
-        "qc"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "CHANGE",
-      "stage": "EXECUTION",
-      "role": "REMEDIATOR",
-      "qa": true,
-      "promptId": "qa-remediator",
-      "required": [
-        "engineering",
-        "qa"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "DEFECT",
-      "stage": "R1",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "defect-r1",
-      "required": [
-        "research"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "qc",
-          "projectId": "order",
-          "concernId": "verification"
-        }
-      ]
-    },
-    {
-      "kind": "DEFECT",
-      "stage": "R2",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "r2",
-      "required": [
-        "requirements"
-      ],
-      "conditional": [
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        }
-      ]
-    },
-    {
-      "kind": "DEFECT",
-      "stage": "DESIGN",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "design",
-      "required": [
-        "architecture"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "DEFECT",
-      "stage": "PLAN",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "plan",
-      "required": [
-        "planning"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "DEFECT",
-      "stage": "R3",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "r3",
-      "required": [
-        "planning",
-        "qc"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "DEFECT",
-      "stage": "EXECUTION",
-      "role": "BUILDER",
-      "qa": false,
-      "promptId": "builder",
-      "required": [
-        "engineering"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "DEFECT",
-      "stage": "EXECUTION",
-      "role": "REVIEWER",
-      "qa": false,
-      "promptId": "reviewer",
-      "required": [
-        "qc"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "DEFECT",
-      "stage": "EXECUTION",
-      "role": "REMEDIATOR",
-      "qa": false,
-      "promptId": "remediator",
-      "required": [
-        "engineering"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "DEFECT",
-      "stage": "EXECUTION",
-      "role": "REVIEWER",
-      "qa": true,
-      "promptId": "qa-reviewer",
-      "required": [
-        "qa",
-        "qc"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "DEFECT",
-      "stage": "EXECUTION",
-      "role": "REMEDIATOR",
-      "qa": true,
-      "promptId": "qa-remediator",
-      "required": [
-        "engineering",
-        "qa"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    },
-    {
-      "kind": "INVESTIGATION",
-      "stage": "R1",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "investigation-r1",
-      "required": [
-        "research"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "qc",
-          "projectId": "order",
-          "concernId": "verification"
-        }
-      ]
-    },
-    {
-      "kind": "AUDIT",
-      "stage": "R1",
-      "role": "STAGE",
-      "qa": false,
-      "promptId": "audit-r1",
-      "required": [
-        "research",
-        "qc"
-      ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
-    }
-  ]
-}
-```
+The [R1 recorded selection](research.md#default-content-selection-and-qualification) identifies ten positively selected Moka methodologies at `dmoka/skills@d1006e14b02b3aa8ea2c4e7532eeeb6db1b41ede`, license blob `219949c630b79f4eebf08ecbe3fa81f747ba8a08`. Realize each as a separately inspectable/assignable curated skill (stable ID `moka/<name>`, original `skills/<name>/SKILL.md`), preserving applicable procedure and supporting guidance rather than collapsing to a discipline paragraph. Bounded-model-check and pr-triage remain excluded.
+
+| Selected skill | Original Git blob | Recorded applicability and boundary |
+|---|---|---|
+| adversarial-tester | 2c9fd247225c6d6f783116071f810cd45e6dd3f1 | QA/QC independent challenge; no reviewer edit or external verdict |
+| agent-safety-audit | ac995b9d513342b3f0a384e7c8409e04f0f600be | DevOps/security; no external probes or permission grants |
+| bug-triage | c1761bdbec2dff79ae56a0f311d18346801dee3c | Research causal/reproduction method; no autonomous fix |
+| grill-me | 7675025a3d6b6e969ddd477f9ebfa7b74c6ce187 | Requirements decision challenge, evidence before material questions |
+| legacy-testing | 1a24b311acfba6e37c45e52a55427dcc5546c789 | Planning existing-code proof, no blanket refactor/full suite |
+| model-check-design | 88cba9a47e298ca4b622351435db04a7c5809fdd | Architecture/backend/planning invariants/interleavings; tooling only if admitted |
+| mutation-testing | 710b4ad899883d463c5abbe7466bcea0a41e9323 | Engineering/QC assertion sensitivity; no unauthorized mutation |
+| pr-tour | 44e19e377636c855df86a499696ea105c39c7abf | QC actual change/intent/evidence; no HTML viewer or alternate review workflow |
+| property-testing | aee078ec10afe671eac1902c91ba9b38c115ff3f | Engineering/planning/QC/QA properties, generators, negatives/counterexamples |
+| write-great-skill | 3b38c2dfe741c56500e8ca4448b4bfaabd44bec1 | Documentation procedural/decision/failure boundaries; no script loader |
+
+**Realization contract.** Inspect exact originals and referenced supporting files, retain applicable notices/license and record repository/commit, original and included reference path/blob IDs, omitted content/reason, effective Markdown hash, purpose/discipline in packaged immutable source records. Preserve complete applicable steps, hard rules, counterexamples and reference prose. Exclude executable scripts/vendor assets and incompatible operational actions; substitute existing Order authority/evidence boundaries without removing the underlying methodology. No mutable fetch or native capability grant. Package effective text locally, bind exact selected bytes under D05.3–4.
+
+**Seed disposition.** Preserve local authored discipline IDs and customized saved content. For fresh defaults, map general selected methods at the recorded discipline boundaries: bug-triage on Defect R1, grill-me on R2, adversarial-tester on QA/QC review, pr-tour on ordinary QC review. Specialist methods use explicit existing Order project/concern selectors: agent-safety-audit for foundation/DevOps, model-check-design for applicable architecture/backend/planning on core/daemon/shell, legacy-testing for planning/verification, mutation-testing and property-testing for applicable engineering/planning/QA/QC on verification, write-great-skill for documentation/foundation. Preserve general applicability without project setup, avoid redundant injection. These are realization allocations, not new roles. Preview reviewed additions and proposed reference changes on upgrade under D05.3.
+
+**Remaining source coverage.** R1 screened Superpowers, Spec Kit, wshobson, Anthropic, Vercel, Trail of Bits and methodology references, but does not establish approved immutable adoption identities for all those candidates. In particular UX/UI and UI implementation paragraphs remained unchanged. Preserve R1 dispositions including frontend-design, React and web-design guidance; recover/review exact selected sources, notices and effective content before claiming full best-practice coverage. Do not manufacture historical selection. The remaining content-adoption evidence is explicitly unresolved.
+
+**Exit.** Materialize reviewed source records, actual effective content and exact seed references in existing packaged resource boundary; verify source fidelity, explicit existing-install adoption without data loss, fresh defaults and exact productive request bytes. This design is not evidence that materialization or qualification has occurred.
 
 ### D06 — Independent per-assignment model selection (F06)
 
-F06 uses the existing instruction configuration, method binding, provider admission and Run inspection owners. R1 E37–E40 supply the revision-bound factual basis; D05.7 remains the byte-exact initial inventory (12 skills / 13 prompts / 22 assignments).
+F06 uses the existing instruction configuration, method binding, provider admission and Run inspection owners. R1 E37–E40 supply the revision-bound factual basis; D05.7 owns corrected library/defaults; 13 prompt IDs and 22 assignment keys remain fixed, not the skill count.
 
 #### D06.1 — Exact model selection and atomic Save
 
-Preserve the existing whole-document optional closed `modelSelection.assignmentModels` array of `{kind,stage,role,qa,model:OpenCodeModelRef}` entries as the candidate compatibility shape, subject to the S0 minimum-change disposition. It is only an optional mapping within the existing saved document, not a second assignment inventory or independent owner. Retaining the already-written shape avoids an otherwise unnecessary saved-config conversion; no parallel inline model field is permitted. Exact unique keys must name existing assignments; missing entries inherit `OrderConfig.model`, reset removes the entry. Preserve strict shape, reference integrity, exact-byte hashing and D05.7 shipped bytes. No migration of previously valid model-free documents.
+Preserve the existing whole-document optional closed `modelSelection.assignmentModels` array of `{kind,stage,role,qa,model:OpenCodeModelRef}` entries as the candidate compatibility shape, subject to the S0 minimum-change disposition. It is only an optional mapping within the existing saved document, not a second assignment inventory or independent owner. Retaining the already-written shape avoids an otherwise unnecessary saved-config conversion; no parallel inline model field is permitted. Exact unique keys must name existing assignments; missing entries inherit `OrderConfig.model`, reset removes the entry. Preserve strict shape, reference integrity and exact-byte hashing. D05.3/3a own explicit adoption/version compatibility; absent model selection remains inheritance.
 
 **Save and availability.** D05.3a owns the whole-document expected-hash Save and exclusion. Compare proposed explicit selections with the captured current assignment by exact key and model tuple; observe the existing enabled catalog once only if a new/changed explicit selection requires validation. Reject unavailable selections or catalog observation failure without writing; unchanged unavailable choices do not prevent unrelated edits or reset. The existing Settings HTTP command delegates this validation and commit to its Settings owner; no model-only endpoint, account switching or runtime restart.
 
@@ -1157,11 +221,11 @@ Replace global model reads in stage.ts runStageTurn and execution.ts startProvid
 
 **Affected-work readiness.** Preserve default existence and valid-model proof for installation/guided bootstrap, and common account/runtime/repository/authority readiness for productive work. In settings.ts separate common blockers from configured-default availability: installationReadiness retains default recovery; affectedProductiveBlockers, requireStageRunReadiness, requireExecutionReadiness, executionReadyRepositoryRoots and runReadyCoordinatorTick must not remove ready work solely because an existing default or unrelated explicit choice is unavailable. Existing server/CLI/manual/automatic/Resume/QA ingress and coordinator preserve atomic Run admission and check the retained model at the existing provider preflight before the exact current invocation's first prompt in its actual provider workspace; do not preflight every future bound role. Missing default remains bootstrap recovery; unavailable effective model follows existing environment/precondition failure law at the affected stage/task/role with existing block/Resume and independent refill. Preserve all common blockers and the no-substitution rule. Existing Queue/Settings readiness consumers (including app.tsx and workbench-presentation.ts) must distinguish missing default (bootstrap blocker) from configured-but-unavailable default (affects inherited work, not all productive work), using the existing configuration/readiness facts; common blockers retain their existing meaning. Show affected failure through existing Run/task controls. No new readiness store, endpoint or blocker taxonomy.
 
-**Frontend.** Extend the existing Workflows selected assignment detail with Execution model, reusing Model & runtime picker/catalog identity and smallest shared presentation logic. Show inherited current default or explicit tuple, loading/error and stale unavailable choices; allow reset. Model-only and combined edits use the D05.3a draft/Save/Cancel/conflict/dirty-navigation owner. Default editing remains in Model & runtime. Extend existing WorkItemContext/workbench-presentation/EvidenceViewer readers and presentation for exact selected Run/role/QA/turn, versioned binding/reference and prepared evidence, showing retained effective selection/source and separately observed session model (for a continued v1 Run, label the newly established evidence as legacy, not a historical selection record); no inference from current config, no fabricated history. Preserve the existing read-only affected admitted/pending-work projection from the exact selected assignment and retained Run facts; edits neither mutate nor replay admitted work. No additional Settings destination or model-management subsystem.
+**Frontend.** Place Execution model at the beginning of D05.5 selected assignment detail, reusing Model & runtime picker/catalog identity. Select/reset without prompt editing, secondary inspection or scrolling past skill rows. Show inherited current default or explicit tuple, loading/error and stale unavailable choices; allow reset. Model-only and combined edits use the D05.3a draft/Save/Cancel/conflict/dirty-navigation owner. Default editing remains in Model & runtime. Extend existing WorkItemContext/workbench-presentation/EvidenceViewer readers and presentation for exact selected Run/role/QA/turn, versioned binding/reference and prepared evidence, showing retained effective selection/source and separately observed session model (for a continued v1 Run, label the newly established evidence as legacy, not a historical selection record); no inference from current config, no fabricated history. Preserve the existing read-only affected admitted/pending-work projection from the exact selected assignment and retained Run facts; edits neither mutate nor replay admitted work. No additional Settings destination or model-management subsystem.
 
 **Proof.** R2 F06 owns acceptance; integrated PLAN §5 owns execution and maps the cases to existing unit/daemon/browser/productive/installed owners: exact key and inheritance/reset, old saved bytes/hash, model-only and shared-prompt edits, unavailable and stale Save, forced Save/account/runtime/admission interleavings, v1/v2 lineage and conflicting/missing legacy evidence (including crash before prepared and restart after prepared), role/QA/retry/repair continuity, concurrent different-model session identity, task-local unavailable selection and truthful Queue/Settings/Run inspection. Controlled pinned-provider cases establish exact protocol/model read-back and negative isolation, not remote entitlement or quality. The existing installed-product verification must separately record actual productive execution using two distinct enabled model references and the tested account/environment on the exact candidate; unavailable access is an unresolved F06 proof obligation, not simulation PASS. Hold effective model identities constant in D02.2/D05.6 matched comparisons. No new dependency, benchmark engine or verification framework.
 
-F06 traces to D06.1–D06.4. Only these bounded corrections are proposed; D01–D05 behavior and the D05.7 payload are unchanged.
+F06 traces to D06.1–D06.4; D05.5 owns presentation. D05.7 changes do not change model resolution or retained binding semantics.
 
 ## Contracts/state/data-flow changes
 
@@ -1188,7 +252,7 @@ Current signed PLAN -> existing materialized tasks -> existing eligibility -> bo
 | I15 | Existing components/theme/reference atlas | REUSE existing Astryx slots/wrappers and safe Markdown; T05.1/T06.1–2 address measured containment/composition only; P09, no atlas rewrite. |
 | I16 | Existing required productive certification | EXTEND existing T07.1 case-local actual request/settlement, exact Drive correlation and proof allocation under PLAN §§4–5; preserve existing runner/identities and live qualification at T10. |
 | I17 | Canonical refs/catalog/installation/delivery | REUSE existing catalog/package/installer and delivery route; T04.5 coordinates retained V3/current V4 pins, T04.7 exact physical-custody handoff using existing installer; T07/T10 verify retained/catalog/package and actual isolated installed proof. P06/P08/P10. |
-| I18 | Existing prompt/skill/model assignments, admission, editing and exact turn evidence | REUSE existing exact D05.7 resource (d20310b2ef077f9a6efcde64b515252051200bad at audited e15f75b), core/agent-instructions.ts and shell/agent-instructions-config.ts; T04.1/3–4/7/T06.2 correct only retained method/model, transport, admission and editing gaps in SD06/07. P01/P03/P08/P10 and T10 actual D05.6/D06 proof. |
+| I18 | Existing prompt/skill/model assignments, admission, editing and exact turn evidence | REUSE existing core/agent-instructions.ts and shell/agent-instructions-config.ts; D05.7 library realization, D05.3/3a adoption/compatibility, D05.5 configuration experience; SD02/07 local integration and retained custody. Historical resource pinned for comparison, not sufficient realization. P08/P09 and T10 proof. |
 
 The integrated PLAN §3 confirms these allocations against actual producers, carriers, consumers, effects and negative paths at T01/T08. REUSE is a preservation obligation, not a runtime PASS; EXTEND is limited to the cited admitted defect. Any demonstrated additional deficiency returns to its existing governing owner before dependent source; no inferred rewrite of an unlisted surface.
 
