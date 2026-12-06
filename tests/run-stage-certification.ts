@@ -2350,29 +2350,23 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
         disposition.event.adoptedArtifactRefId === adopted.id,
       "wrong adoption lineage",
     );
-    // Adoption changed project material; the old session must not silently
-    // continue. Close it through the actual stale/precondition reaction.
+    // Adoption changes the session's material, not the stage's authority.
+    // Ordinary input must refuse without effect; only exact linked Continue
+    // may retire the old session and establish the new context.
+    await wait("adopted stage turn settled", async () =>
+      !daemon.coordinator.stageTurnTasks.has(proposing.id) &&
+      !daemon.coordinator.activeProviderDrains.has(proposing.id) ? true : null);
     if (stage === "R1" && keys === undefined) {
-      await input(proposing, "Continue after canonical adoption.", null);
-      const failed = await waitRun(work, proposing, "FAILED");
-      assert(
-        failed.terminalClassification === "PRECONDITION_FAILED",
-        "adoption did not invalidate old STAGE session",
-      );
-      assert(
-        (await events(proposing)).some(
-          (event) => event.event.tag === "PRODUCTIVE_INVOCATION_FAILED",
-        ),
-        "stale continuation lacks durable cause",
-      );
-    } else {
-      const cancelled = RunSchema.parse(
-        await json("POST", "/api/runs/" + proposing.id + "/cancel", {}),
-      );
-      assert(
-        cancelled.status === "CANCELLED",
-        "proposal session was not explicitly closed",
-      );
+      const before = await currentRun(work, proposing);
+      const beforeEvents = await events(proposing);
+      const refused = await request("POST", "/api/runs/" + proposing.id + "/input", {
+        text: "Continue after canonical adoption.", requestEventId: null,
+      });
+      const refusal = z.object({code:z.string(),message:z.string()}).parse(await refused.json());
+      assert(refused.status === 409 && refusal.code === "STAGE_CONTINUATION_REQUIRED" &&
+        canonicalJson(await currentRun(work, proposing)) === canonicalJson(before) &&
+        canonicalJson(await events(proposing)) === canonicalJson(beforeEvents),
+        "post-adoption input did not refuse without effect");
     }
     work = WorkItemSchema.parse(await json("GET", workPath(work.id)));
     const completion = StageCompletionSchema.parse({
@@ -2390,17 +2384,23 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
       forbiddenContext: [dependencyMarker],
       steps: [],
       completion: { completion, path, sha256: adopted.sha256 },
-      finalEvents: [{ tag: "AGENT_MESSAGE_FINAL", text: "Exact adopted output " + path + " at " + adopted.sha256 + " resolves the selected stage and prior feedback. Each declared task is independent on the committed baseline.", evidence: [] }],
+      finalEvents: [{ tag: "AGENT_MESSAGE_FINAL", text: "Exact adopted output " + path + " at " + adopted.sha256 + " resolves the selected stage and prior feedback. " +
+        (stage === "R1" && keys === undefined ? "Confirm export value 2. " : "") +
+        "Each declared task is independent on the committed baseline.", evidence: [] }],
     };
     const completeCase = keys === undefined ? launch(completionScenario) : launchRegistered(completionScenario);
-    await wait("terminal stage predecessor drained", async () => !daemon.coordinator.stageTurnTasks.has(proposing.id) &&
-      !daemon.coordinator.activeProviders.has(proposing.id) && !daemon.coordinator.activeProviderDrains.has(proposing.id) ? true : null);
-    const completing = await begin(work, { mode: "INTERACTIVE", expectedTerminalRunId: proposing.id });
+    const completing = await begin(work, { mode: "INTERACTIVE", continueFromRunId: proposing.id, expectedAdoptedArtifactRefId: adopted.id });
     if ("register" in completeCase) await completeCase.register(completing);
     const completed = await waitRun(work, completing, "COMPLETED");
     const completionTrace = await settle(completeCase);
     await waitForStageRunDrain(completing);
     const history = await events(completing);
+    const retired = await currentRun(work, proposing);
+    assert(retired.status === "CANCELLED" && retired.providerSessionId === null &&
+      !daemon.coordinator.activeProviders.has(proposing.id) &&
+      !daemon.coordinator.activeProviderDrains.has(proposing.id) &&
+      history.some(event => event.event.tag === "STAGE_STARTED" && event.event.continuedFromRunId === proposing.id),
+      "linked Continue did not retire the exact predecessor and preserve lineage");
     assert(
       completed.providerSessionId !== null &&
         completed.providerSessionId !== current.providerSessionId,
