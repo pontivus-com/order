@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Close the December 6 post-UAT dispatch-readiness review: align exact affected-candidate handoff criteria, retained verification status, bounded Skill library source qualification and historical coordinator handoff with the focused implementation plan. Documentation only; patch target `release/v0.6.0`.
+
 - Align December 6 UAT requirements, solution design, implementation ownership and focused verification; reconcile canonical proposal and context-bound provider admission, retained request proof and reviewed Skill library packaging. Documentation only; patch target `release/v0.6.0`.
 
 - Govern lifecycle-wide deterministic admission and human-decision continuity through PLAN/R3, Approval, Builder/checkpoints, independent review/remediation and Acceptance; align focused verification with complete-batch and exact evidence admission. Documentation only; patch target `release/v0.6.0`.
