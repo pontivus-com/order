@@ -317,7 +317,7 @@ const nonProviderMandatoryIds = new Set([
   "OC-64",
   "PV-RUNNER",
 ]);
-const browserMandatoryIds = new Set(["PV-UI", "PV-PROPOSAL"]);
+const browserMandatoryIds = new Set(["PV-UI", "PV-PROPOSAL", "PV-APPROVAL"]);
 function mandatoryPrerequisites(
   id: string,
 ): readonly RequiredCasePrerequisite[] {

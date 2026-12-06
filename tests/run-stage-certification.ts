@@ -6527,12 +6527,51 @@ CREATE TABLE candidateReviewEvents (
           ).length === 0,
         "stale signoff package produced an Approval",
       );
-      const approval = ApprovalSchema.parse(
+      let renderedSignoff: {path: string; expectedPackageHash: string; approvedBy: string; status: number} | undefined;
+      const approval = caseId === "PV-APPROVAL" ? await (async () => {
+        const browser = await chromium.launch({headless: true, executablePath: chromium.executablePath()});
+        try {
+          const page = await browser.newPage({viewport: {width: 1400, height: 1000}});
+          const pageErrors: string[] = [];
+          page.on("pageerror", error => pageErrors.push(error.message));
+          const connect = await request("POST", "/api/auth/connect-token", {}, {Authorization: "Bearer " + token});
+          assert(connect.status === 200, "rendered Approval browser bootstrap refused");
+          const connectToken = z.object({token: z.string()}).parse(await connect.json()).token;
+          await page.goto(base + "/connect?token=" + encodeURIComponent(connectToken));
+          await page.goto(base + "/?workItem=" + work.id);
+          const workspace = page.getByTestId("review-workspace");
+          const approvedBy = workspace.getByLabel("Approved by", {exact: true});
+          const authorize = workspace.getByRole("button", {name: "Sign off exact package", exact: true});
+          await approvedBy.fill("certification operator");
+          const path = workPath(work.id) + "/signoff";
+          const [response] = await Promise.all([
+            page.waitForResponse(response => response.request().method() === "POST" &&
+              new URL(response.url()).pathname === path),
+            authorize.click(),
+          ]);
+          if (response.status() !== 200) throw new Error("rendered exact sign-off refused: " + await response.text());
+          const submitted = z.strictObject({expectedPackageHash: Sha256Schema, approvedBy: z.string()})
+            .parse(response.request().postDataJSON());
+          assert(submitted.expectedPackageHash === signoff.packageHash && submitted.approvedBy === "certification operator",
+            "rendered sign-off submitted foreign package or operator identity");
+          const accepted = ApprovalSchema.parse(await response.json());
+          assert(accepted.workItemId === work.id && accepted.packageHash === signoff.packageHash &&
+            accepted.baselineCommit === signoff.baselineCommit && accepted.approvedBy === submitted.approvedBy,
+            "rendered sign-off returned a foreign Approval");
+          assert(pageErrors.length === 0, "rendered Approval page errors: " + JSON.stringify(pageErrors));
+          renderedSignoff = {path, ...submitted, status: response.status()};
+          return accepted;
+        } finally {
+          await browser.close();
+        }
+      })() : ApprovalSchema.parse(
         await json("POST", workPath(work.id) + "/signoff", {
           expectedPackageHash: signoff.packageHash,
           approvedBy: "certification operator",
         }),
       );
+      if (caseId === "PV-APPROVAL") await wait("rendered Approval HTTP operations drained",
+        async () => daemon.http.server.pendingRequests === 0 ? true : null, 180_000);
       const tasks = ExecutionTaskSchema.array().parse(
         await json("GET", workPath(work.id) + "/tasks"),
       );
@@ -6636,6 +6675,7 @@ CREATE TABLE candidateReviewEvents (
       }
       const approvalProof = {
         ...(signedContentGuard === undefined ? {} : {signedContentGuard}),
+        ...(renderedSignoff === undefined ? {} : {renderedSignoff}),
         currentApproval,
         approvalHistory,
         prospective,

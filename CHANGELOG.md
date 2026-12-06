@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Exercise positive exact-package Approval sign-off through the real rendered form in the existing PV-APPROVAL certification; verify the actual submitted package/operator and canonical returned Approval, with case-local browser provisioning and confirmed HTTP drainage. Release impact: patch; target: `release/v0.6.0`.
+
 - Keep a coherent current proposal primary during ancillary observation convergence without relaxing mutation eligibility; retain exact stage, Run, proposal and rendered-state evidence on failed proposal certification. Release impact: patch; target: `release/v0.6.0`.
 
 - Direct the T09-qualified 0.6.0 candidate to the existing development installation for T10 validation; remove the separate isolated-installation handoff prerequisite while retaining automated proof and final acceptance obligations. Documentation only; target: `release/v0.6.0`.

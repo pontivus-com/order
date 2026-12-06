@@ -888,6 +888,12 @@ const stageEvidenceSchema = z
       foreignApproval: z.number(),
       incompleteQuery: z.number(),
       signedContentGuard: guardSchema.optional(),
+      renderedSignoff: z.strictObject({
+        path: z.string(),
+        expectedPackageHash: Sha256Schema,
+        approvedBy: z.string(),
+        status: z.literal(200),
+      }).optional(),
     }),
     staleQaObservation: z.number(),
     settingsProof: z.object({
@@ -2821,6 +2827,12 @@ describe(mandatoryTitle, () => {
       proof = result.approvalProof;
     expect(proof.currentApproval).toEqual(result.approval);
     expect(proof.approvalHistory).toEqual([result.approval]);
+    expect(proof.renderedSignoff).toEqual({
+      path: "/api/work-items/" + result.approval.workItemId + "/signoff",
+      expectedPackageHash: result.approval.packageHash,
+      approvedBy: result.approval.approvedBy,
+      status: 200,
+    });
     expect(proof.closure.map((row) => row.id).sort()).toEqual(
       proof.prospective.map((row) => row.id).sort(),
     );
