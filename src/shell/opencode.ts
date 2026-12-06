@@ -31,6 +31,7 @@ import {
   type Run,
   type RunEventId,
   type RunEventPayload,
+  RunEventPayloadSchema,
   type RunEventPayloadJsonSchemaOptions,
   type RunEventPayloadTag,
   type RunRole,
@@ -2057,8 +2058,10 @@ export type ProviderOutputProjection = Readonly<{
   context: RunEventPayloadJsonSchemaOptions;
   tags: readonly RunEventPayloadTag[];
   schemaText: string;
-  /** Canonical role-tag parse only. No admittedProposalTuples/qaFindingIds:
-   * a malformed canonical encoding may take the one deny-all repair turn. */
+  /** Role-agnostic canonical payload parse only: the canonical union, with no
+   * role projection and no admittedProposalTuples/qaFindingIds. Only a value
+   * that fails canonical encoding may take the one deny-all repair turn; a
+   * valid-shaped forbidden-role event is left to contextual admission. */
   canonicalParseEvent: (value: unknown) => RunEventPayload;
   /** Contextual admission parse: foreign tuples/findings fail here, after the
    * repair boundary, as a distinct admission refusal with no repair turn. */
@@ -2082,7 +2085,7 @@ export const providerOutputProjectionForRole = (
     tags: providerTagsForRole(role),
     schemaText: providerEventJsonSchemaTextForRole(role, context),
     canonicalParseEvent: (value: unknown): RunEventPayload =>
-      providerEventSchemaForRole(role).parse(value),
+      RunEventPayloadSchema.parse(value),
     parseEvent: (value: unknown): RunEventPayload =>
       providerEventSchemaForRole(role, context).parse(value),
   });
