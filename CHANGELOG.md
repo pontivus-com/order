@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Streamline post-UAT coordination: delegate exact-case dispatch to the verification lead, reuse unchanged proof and remove per-case approvals and duplicate handoff/review obligations. Documentation only; patch target `release/v0.6.0`.
+
 - Define exclusive parallel post-UAT coordinator lanes, shared-file handoffs and independently selectable focused test allocations; restrict execution to IC/VL-controlled exact cases. Documentation only; patch target `release/v0.6.0`.
 
 - Complete targeted December 6 post-UAT documentation corrections: correlated proposal identity, read-only adoption eligibility and nonmutating rejection, retained feedback proof, role-aware Activity, exact initial Skill references and competency-based qualification. Documentation only; patch target `release/v0.6.0`.
