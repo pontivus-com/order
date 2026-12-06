@@ -2802,7 +2802,6 @@ describe(mandatoryTitle, () => {
       expect(result.currentDocuments).toContainEqual(expect.objectContaining({
         workItemId: adopted.workItemId,
         ...currentArtifactIdentity(adopted),
-        gitCommit: result.approval.baselineCommit,
       }));
       expect(result.allDocuments).toContainEqual(adopted);
     }

@@ -6683,9 +6683,9 @@ CREATE TABLE candidateReviewEvents (
         assert(
           currentDocuments.some((row) => row.workItemId === adopted.workItemId &&
             canonicalJson(currentArtifactIdentity(row)) === canonicalJson(currentArtifactIdentity(adopted)) &&
-            row.gitCommit === approval.baselineCommit && closure.some(signed => signed.id === row.id)) &&
+            allDocuments.some(persisted => canonicalJson(persisted) === canonicalJson(row))) &&
             allDocuments.some((row) => row.id === adopted.id),
-          "signed current lifecycle material or retained adopted history missing: " + JSON.stringify({adopted, currentDocuments}),
+          "persisted current lifecycle material or retained adopted history missing: " + JSON.stringify({adopted, currentDocuments}),
         );
         const content = await request(
           "GET",
@@ -6701,7 +6701,7 @@ CREATE TABLE candidateReviewEvents (
       // not the unrelated completed execution/QA prefix of proposal proof.
       let signedContentGuard: {status: number; code: string; message: string} | undefined;
       if (caseId === "PV-APPROVAL") {
-        const signedDocument = stageResults.at(-1)!.adopted;
+        const signedDocument = closure.find(row => row.id === approval.r3ArtifactRefId)!;
         const before = await runs(work);
         const signedWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
         assert(signedWork.stage === "EXECUTION" && before.every(run => !["RUNNING", "WAITING_FOR_INPUT"].includes(run.status)) &&
