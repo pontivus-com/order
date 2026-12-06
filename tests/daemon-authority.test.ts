@@ -3745,12 +3745,14 @@ describe("daemon control plane", () => {
     changeSelection?: boolean;
     foreignCapture?: boolean;
     wrongRoleCompletion?: boolean;
+    staleTargetAfterStart?: boolean;
     stalePlanAfterStart?: boolean;
   }>;
 
   type ReadinessApprovalTurnOutput = {
     firstStatus: string;
-    status: string;
+    startError: string | null;
+    status: string | null;
     classification: string | null;
     stage: string;
     conformance: {
@@ -3762,6 +3764,7 @@ describe("daemon control plane", () => {
     completed: { stage: string; outcome: string } | null;
     productive: { classification: string; detail: string } | null;
     providerFailed: number;
+    providerDetail: string | null;
     adoptedSha: string | null;
     planAfterSha: string;
     firstTags: string[];
@@ -3792,6 +3795,17 @@ describe("daemon control plane", () => {
       useAnchor,
       `      const orderedOutputs = readOrderedOutputs();
       if (Array.isArray(orderedOutputs)) {`,
+    );
+    const delayAnchor = "      const now = Date.now();";
+    if (source.split(delayAnchor).length !== 2)
+      throw new Error("readiness provider delay anchor changed");
+    source = source.replace(
+      delayAnchor,
+      `      if (existsSync(join(own, "readiness-gate")) && output.includes('"STAGE_COMPLETED"')) {
+        writeFileSync(join(own, "readiness-prompt-started"), "started");
+        while (!existsSync(join(own, "readiness-release"))) await Bun.sleep(10);
+      }
+      const now = Date.now();`,
     );
     writeFileSync(binary, source);
     return binary;
@@ -3827,7 +3841,10 @@ describe("daemon control plane", () => {
       for (const stage of ["R1", "R2", "DESIGN", "PLAN", "R3"]) {
         const dest = canonicalPath(stage);
         fs.mkdirSync(path.join(repositoryRoot, path.dirname(dest)), {recursive: true});
-        fs.copyFileSync(path.join(repositoryRoot, stagePaths[stage]), path.join(repositoryRoot, dest));
+        if (stage === "PLAN" && cfg.stage === "R3")
+          fs.writeFileSync(path.join(repositoryRoot, dest), cfg.finalPlan);
+        else
+          fs.copyFileSync(path.join(repositoryRoot, stagePaths[stage]), path.join(repositoryRoot, dest));
         canonical[stage] = await authority.currentFileArtifact(
           runtime, coord.getWorkItem(runtime, work), dest, stage, null);
       }
@@ -3944,7 +3961,8 @@ describe("daemon control plane", () => {
 
       if (cfg.foreignCapture) {
         runStore.appendRunEvent(runtime, first.id, {
-          tag: "HUMAN_INPUT_RECEIVED", requestEventId: "evt_foreign_readiness_capture",
+          tag: "HUMAN_INPUT_RECEIVED",
+          requestEventId: "event_00000000-0000-4000-8000-000000000000",
           text: "fabricated foreign readiness answer",
         });
       }
@@ -3957,40 +3975,61 @@ describe("daemon control plane", () => {
         {tag: "STAGE_COMPLETED", completion: {stage: cfg.stage, outcome: cfg.outcome},
           artifactRefIds: [completionArtifactId]},
       ]);
-      const second = await coord.startStageRun(runtime, work, {
-        mode: "INTERACTIVE", continueFromRunId: first.id,
-        expectedAdoptedArtifactRefId: adopted.id,
-      });
-      if (cfg.stalePlanAfterStart) {
-        fs.writeFileSync(path.join(repositoryRoot, canonicalPath("PLAN")), "# displaced upstream PLAN material\\n");
+      if (cfg.staleTargetAfterStart)
+        fs.writeFileSync(path.join(providerRoot, "readiness-gate"), "gate");
+      let second = null;
+      let startError = null;
+      try {
+        second = await coord.startStageRun(runtime, work, {
+          mode: "INTERACTIVE", continueFromRunId: first.id,
+          expectedAdoptedArtifactRefId: adopted.id,
+        });
+      } catch (error) {
+        startError = error instanceof Error ? error.message : String(error);
       }
-      await waitTurns();
-
-      const final = coord.getRun(runtime, second.id);
-      const events = coord.listRunEvents(runtime, second.id);
-      const conformance = events.find(event => event.event.tag === "CONFORMANCE_FAILED");
-      const conformed = events.find(event => event.event.tag === "CONFORMANCE_PASSED");
-      const completed = events.find(event => event.event.tag === "STAGE_COMPLETED");
-      const productive = events.find(event => event.event.tag === "PRODUCTIVE_INVOCATION_FAILED");
-      const firstConformance = conformed !== undefined
-        ? runStore.readStageConformanceFeedback(runtime, final, conformed)
-        : null;
+      let final = null, events = [], conformance = null, conformed = null;
+      let completed = null, productive = null, firstConformance = null;
+      if (second !== null) {
+        if (cfg.stalePlanAfterStart) {
+          fs.writeFileSync(path.join(repositoryRoot, canonicalPath("PLAN")), "# displaced upstream PLAN material\\n");
+        }
+        if (cfg.staleTargetAfterStart) {
+          const started = path.join(providerRoot, "readiness-prompt-started");
+          for (let attempt = 0; attempt < 3000 && !fs.existsSync(started); attempt += 1)
+            await Bun.sleep(10);
+          if (!fs.existsSync(started)) throw Error("readiness gated completion prompt did not start");
+          fs.writeFileSync(path.join(repositoryRoot, targetPath), "# defective R3 output after adoption\\n");
+          fs.writeFileSync(path.join(providerRoot, "readiness-release"), "release");
+        }
+        await waitTurns();
+        final = coord.getRun(runtime, second.id);
+        events = coord.listRunEvents(runtime, second.id);
+        conformance = events.find(event => event.event.tag === "CONFORMANCE_FAILED");
+        conformed = events.find(event => event.event.tag === "CONFORMANCE_PASSED");
+        completed = events.find(event => event.event.tag === "STAGE_COMPLETED");
+        productive = events.find(event => event.event.tag === "PRODUCTIVE_INVOCATION_FAILED");
+        firstConformance = conformed !== undefined
+          ? runStore.readStageConformanceFeedback(runtime, final, conformed)
+          : null;
+      }
       console.log(JSON.stringify({
         firstStatus: coord.getRun(runtime, first.id).status,
-        status: final.status, classification: final.terminalClassification,
+        startError,
+        status: final?.status ?? null, classification: final?.terminalClassification ?? null,
         stage: coord.getWorkItem(runtime, work).stage,
         conformance: conformance ? {
           stage: conformance.event.stage,
           defectiveLayer: conformance.event.defectiveLayer,
           summary: conformance.event.summary,
         } : null,
-        conformed: conformed !== undefined,
+        conformed: conformed !== undefined && conformed !== null,
         completed: completed?.event.tag === "STAGE_COMPLETED" ? completed.event.completion : null,
         productive: productive ? {
           classification: productive.event.classification,
           detail: productive.event.detail,
         } : null,
         providerFailed: events.filter(event => event.event.tag === "PROVIDER_FAILED").length,
+        providerDetail: events.find(event => event.event.tag === "PROVIDER_FAILED")?.event.detail ?? null,
         adoptedSha: adopted.sha256,
         planAfterSha: rt.sha256(fs.readFileSync(path.join(repositoryRoot, canonicalPath("PLAN")))),
         firstTags: firstEvents.map(event => event.event.tag),
@@ -4074,12 +4113,14 @@ describe("daemon control plane", () => {
       outcome: "READY_FOR_SIGNOFF",
       humanDecision: true,
       changeSelection: true,
-      wrongRoleCompletion: true,
+      staleTargetAfterStart: true,
     });
     expect(defectiveOutput.providerFailed).toBe(0);
     expect(defectiveOutput.selectionChanged).toBe(true);
     expect(defectiveOutput.conformed).toBe(false);
-    expect(defectiveOutput.completed).toBeNull();
+    expect(defectiveOutput.completed).toEqual({
+      stage: "R3", outcome: "READY_FOR_SIGNOFF",
+    });
     expect(defectiveOutput.status).toBe("BLOCKED");
     expect(defectiveOutput.stage).toBe("R3");
     expect(defectiveOutput.conformance).toMatchObject({
@@ -4087,7 +4128,7 @@ describe("daemon control plane", () => {
       defectiveLayer: null,
     });
     expect(defectiveOutput.conformance?.summary).toContain(
-      "stage output role PLAN does not match R3",
+      "stage completion references stale output bytes",
     );
     // The adopted upstream bytes and the captured human decision survive the
     // defective R3 output; no fabricated READY_FOR_SIGNOFF conformance.
@@ -4107,7 +4148,9 @@ describe("daemon control plane", () => {
     });
     expect(upstreamDefect.providerFailed).toBe(0);
     expect(upstreamDefect.conformed).toBe(false);
-    expect(upstreamDefect.completed).toBeNull();
+    expect(upstreamDefect.completed).toEqual({
+      stage: "R3", outcome: "READY_FOR_SIGNOFF",
+    });
     expect(upstreamDefect.status).toBe("BLOCKED");
     expect(upstreamDefect.stage).toBe("PLAN");
     expect(upstreamDefect.conformance).toMatchObject({
@@ -4156,9 +4199,8 @@ describe("daemon control plane", () => {
     });
     expect(foreign.conformed).toBe(false);
     expect(foreign.completed).toBeNull();
-    expect(foreign.productive).not.toBeNull();
-    expect(foreign.productive?.detail).toContain(
-      "STAGE completion lacks rationale for the exact selected decision input",
+    expect(foreign.startError).toContain(
+      "human input response must bind the exact current required request",
     );
 
     // Missing and corrupt captures fail the same closed predicate at the core
