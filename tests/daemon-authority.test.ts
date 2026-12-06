@@ -3791,13 +3791,7 @@ describe("daemon control plane", () => {
     source = source.replace(
       useAnchor,
       `      const orderedOutputs = readOrderedOutputs();
-      writeFileSync(join(own, "last-output"), String(output));
       if (Array.isArray(orderedOutputs)) {`,
-    );
-    source = source.replace(
-      `        if (typeof replacement === "string") output = replacement;`,
-      `        if (typeof replacement === "string") output = replacement;
-        writeFileSync(join(own, "last-injected"), String(output));`,
     );
     writeFileSync(binary, source);
     return binary;
@@ -3943,17 +3937,7 @@ describe("daemon control plane", () => {
           .find(ref => ref.relativePath.endsWith("order-stage-batch-admission.json"));
         const admission = admissionRef === undefined ? ""
           : new TextDecoder().decode(runStore.readEvidenceRef(runtime, first.id, admissionRef));
-        const diagnosticRef = firstEvents.flatMap(e => e.event.evidence ?? [])
-          .find(ref => ref.relativePath.endsWith("/diagnostic.json"));
-        const diagnostic = diagnosticRef === undefined ? ""
-          : new TextDecoder().decode(runStore.readEvidenceRef(runtime, first.id, diagnosticRef));
-        const marker = (name: string) => fs.existsSync(path.join(providerRoot, name))
-          ? fs.readFileSync(path.join(providerRoot, name), "utf8") : "<absent>";
-        const requestRef = firstEvents.flatMap(e => e.event.evidence ?? [])
-          .find(ref => ref.relativePath.endsWith("/request.txt"));
-        const requestText = requestRef === undefined ? ""
-          : new TextDecoder().decode(runStore.readEvidenceRef(runtime, first.id, requestRef));
-        throw Error("readiness turn 1 emitted no proposal: " + admission + " :: PROMPT=" + requestText.slice(0, 12000) + " :: EVENTS=" + JSON.stringify(firstEvents.map(e => e.event)));
+        throw Error("readiness turn 1 emitted no proposal: " + admission + " :: " + JSON.stringify(firstEvents.map(e => e.event)));
       }
       const adopted = await coord.adoptArtifactProposal(runtime, proposed.id);
 
