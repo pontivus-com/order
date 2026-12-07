@@ -7,9 +7,13 @@ on:
 permissions:
   contents: read
 jobs:
-  red:
+  evidence:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [origin, stage, late-builder, late-reviewer, builder, reviewer, remediation, qa-linked, controls, contract, qa, architecture]
     env:
       CI: "1"
     steps:
@@ -50,7 +54,37 @@ jobs:
 
       - name: Install locked dependencies
         run: bun ci
-      - name: Baseline failure-origin regressions
+      - name: Focused regression
+        if: matrix.lane != 'architecture'
+        shell: bash
         run: |
           set -euo pipefail
-          node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'EV-T05 preserves local R1'
+          case "${{ matrix.lane }}" in
+            origin) files='tests/daemon-http-recovery.test.ts'; pattern='EV-T05 preserves local R1' ;;
+            stage) files='tests/daemon-http-recovery.test.ts'; pattern='EV-T02/03/04/05/06|records causal admission evidence' ;;
+            late-builder) files='tests/daemon-execution.test.ts'; pattern='EV-T04/06 proves late BUILDER' ;;
+            late-reviewer) files='tests/daemon-execution.test.ts'; pattern='EV-T04/06 proves late REVIEWER' ;;
+            builder) files='tests/daemon-execution.test.ts'; pattern='EV-T03/05.*BUILDER' ;;
+            reviewer) files='tests/daemon-execution.test.ts'; pattern='EV-T03/05.*REVIEWER-(pass|fail)' ;;
+            remediation) files='tests/daemon-execution.test.ts'; pattern='EV-T03/05.*REMEDIATOR' ;;
+            qa-linked) files='tests/daemon-execution.test.ts'; pattern='EV-T03/05.*REVIEWER-qa' ;;
+            controls) files='tests/daemon-execution.test.ts'; pattern='executes signed BUILDER checkpoints|executes sign-off through BUILDER|rejects an unsigned BUILDER checkpoint' ;;
+            contract) files='tests/core.test.ts tests/opencode.test.ts tests/workbench-presentation.test.ts'; pattern='EV-T0' ;;
+            qa) files='tests/daemon-native-qa.test.ts'; pattern='validates nested review evidence before persistence' ;;
+          esac
+          node node_modules/vitest/vitest.mjs run $files -t "$pattern"
+      - name: Typecheck
+        if: matrix.lane == 'architecture'
+        run: bun run tsc --noEmit
+      - name: Architecture on the exact cleanup tree
+        if: matrix.lane == 'architecture'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rm .github/workflows/evidence-regression-temporary.yml
+          git -c user.name='CI' -c user.email='ci@invalid.example' commit -m 'Remove temporary CI scaffolding from candidate'
+          echo "Verified production tree: $(git rev-parse HEAD^{tree})"
+          node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
+      - name: Build
+        if: matrix.lane == 'architecture'
+        run: node node_modules/vite/bin/vite.js build

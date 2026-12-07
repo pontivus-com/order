@@ -234,12 +234,22 @@ export const readEvidenceRef = (
   runId: RunId,
   ref: EvidenceRef,
 ): Uint8Array => {
-  const bytes = observeRunEvidenceBytes(
-    runtime.stateRoot,
-    runId,
-    EvidencePathSchema.parse(ref.relativePath),
-  );
-  const identity = `${runId}/${JSON.stringify(ref.relativePath.slice(0, 160))} (${ref.sha256})`;
+  const path = EvidencePathSchema.parse(ref.relativePath);
+  const identity = `${runId}/${JSON.stringify(path.slice(0, 160))} (${ref.sha256})`;
+  let bytes: Uint8Array | null;
+  try {
+    bytes = observeRunEvidenceBytes(runtime.stateRoot, runId, path);
+  } catch (error) {
+    // Distinguish observed absence from a rejected target or operational
+    // read failure, preserving the cause without leaking absolute paths.
+    const code = error instanceof Error && "code" in error &&
+      typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,40}$/.test(error.code)
+      ? error.code : null;
+    const detail = code !== null ? `cannot read evidence (${code})` :
+      error instanceof TypeError ? error.message : "cannot read evidence";
+    throw productiveInvocationFailure("PRECONDITION_FAILED",
+      new TypeError(`Required Run evidence: ${detail}: ${identity}`, { cause: error }));
+  }
   if (bytes === null) throw productiveInvocationFailure("PRECONDITION_FAILED",
     new TypeError(`Required Run evidence: referenced evidence does not exist: ${identity}`));
   if (sha256(bytes) !== ref.sha256) {
@@ -376,15 +386,17 @@ const evidenceRefAtPath = (
   runtime: CoordinatorRuntime,
   runId: RunId,
   relativePath: string,
+  currentProof = false,
 ): EvidenceRef | null => {
   let found: EvidenceRef | null = null;
   for (const event of listRunEvents(runtime, runId)) {
     for (const ref of evidenceRefsInPayload(event.event)) {
       if (ref.relativePath !== relativePath) continue;
       if (found !== null && canonicalJson(found) !== canonicalJson(ref)) {
-        throw new TypeError(
+        const error = new TypeError(
           `ambiguous persisted evidence path for Run ${runId}: ${relativePath}`,
         );
+        throw currentProof ? productiveInvocationFailure("PRECONDITION_FAILED", error) : error;
       }
       found = ref;
     }
@@ -1029,6 +1041,7 @@ const providerCaptureAtPath = (
   run: Run,
   history: readonly RunEvent[],
   path: string,
+  currentProof = false,
 ) => {
   const matches = history.flatMap((event) =>
     event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
@@ -1037,15 +1050,14 @@ const providerCaptureAtPath = (
           .map((ref) => ({ event, ref }))
       : [],
   );
-  const linked = evidenceRefAtPath(runtime, run.id, path);
+  const linked = evidenceRefAtPath(runtime, run.id, path, currentProof);
   if (
     matches.length !== 1 ||
     linked === null ||
     canonicalJson(linked) !== canonicalJson(matches[0]!.ref)
   ) {
-    throw new TypeError(
-      "missing or ambiguous causal provider capture: " + path,
-    );
+    const error = new TypeError("missing or ambiguous causal provider capture: " + path);
+    throw currentProof ? productiveInvocationFailure("PRECONDITION_FAILED", error) : error;
   }
   return matches[0]!;
 };
@@ -1747,13 +1759,7 @@ export const readConfirmedProviderTurnEvidence = (
   const sessionId = current.providerSessionId;
   const history = listRunEvents(runtime, run.id);
   const captured = (path: string) => {
-    let match: ReturnType<typeof providerCaptureAtPath>;
-    try {
-      match = providerCaptureAtPath(runtime, run, history, path);
-    } catch (error) {
-      if (currentProjection === null) throw error;
-      throw productiveInvocationFailure("PRECONDITION_FAILED", error);
-    }
+    const match = providerCaptureAtPath(runtime, run, history, path, currentProjection !== null);
     if (match.event.sequence <= trigger.sequence) {
       throw new TypeError(
         "provider capture precedes its exact trigger: " + path,

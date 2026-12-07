@@ -860,6 +860,10 @@ describe("daemon control plane", () => {
           .map((event) => "gateId" in event.event ? event.event.gateId : null),
         diagnosticSessions: diagnostics.map((record) => record.providerSessionId),
         diagnosticPrompts: diagnostics.map((record) => record.promptId),
+        returnedEvidence: events.filter(event=>event.event.tag==="AGENT_MESSAGE_FINAL").flatMap(event=>event.event.evidence),
+        checkpointEvidence: events.filter(event=>event.event.tag==="GATE_PASSED").flatMap(event=>event.event.evidence),
+        evidenceReadback: events.filter(event=>event.event.tag==="AGENT_MESSAGE_FINAL").flatMap(event=>event.event.evidence)
+          .every(ref=>rt.sha256(runStore.readEvidenceRef(runtime,builder.id,ref))===ref.sha256),
       }));
       database.close();
     `, providerEnvironment(binary, state)) as {
@@ -869,6 +873,9 @@ describe("daemon control plane", () => {
       checkpointGateIds: Array<string | null>;
       diagnosticSessions: string[];
       diagnosticPrompts: string[];
+      returnedEvidence: unknown[];
+      checkpointEvidence: unknown[];
+      evidenceReadback: boolean;
     };
 
     expect(output.workItem).toMatchObject({
@@ -886,6 +893,9 @@ describe("daemon control plane", () => {
     expect(output.diagnosticSessions).toHaveLength(2);
     expect(new Set(output.diagnosticSessions).size).toBe(1);
     expect(new Set(output.diagnosticPrompts).size).toBe(2);
+    expect(output.returnedEvidence).toHaveLength(1);
+    expect(output.checkpointEvidence).toContainEqual(output.returnedEvidence[0]);
+    expect(output.evidenceReadback).toBe(true);
   });
 
   it.each([
@@ -934,13 +944,18 @@ describe("daemon control plane", () => {
             "REVIEW_PASSED","REVIEW_FAILED","CANDIDATE_RECORDED","CANDIDATE_STATE_RECORDED"].includes(e.event.tag)
             ||(e.event.tag==="OBSERVATION_RECORDED"&&e.event.title==="unoffered")).map(e=>e.event.tag)};
       });
-      console.log(JSON.stringify(results));
+      console.log(JSON.stringify({results,task:(await coord.listExecutionTasks(runtime,work))[0].state,
+        work:coord.getWorkItem(runtime,work),active:runtime.activeProviders.size+runtime.activeProviderDrains.size}));
       database.close();
-    `, providerEnvironment(binary,state)) as Array<{
-      status:string;classification:string;failure:{detail:string};diagnostic:unknown;effects:string[];
-    }>;
-    expect(output.length).toBeGreaterThan(0);
-    for (const run of output) {
+    `, providerEnvironment(binary,state)) as {
+      results:Array<{status:string;classification:string;failure:{detail:string};diagnostic:unknown;effects:string[]}>;
+      task:string;work:{stage:string;status:string};active:number;
+    };
+    expect(output.results.length).toBeGreaterThan(0);
+    expect(output.task).toBe("BLOCKED");
+    expect(output.work).toMatchObject({stage:"EXECUTION",status:"BLOCKED"});
+    expect(output.active).toBe(0);
+    for (const run of output.results) {
       expect(run.status).toBe("FAILED");
       expect(run.classification).toBe("PROVIDER_FAILURE");
       expect(run.failure.detail).toContain("not offered");

@@ -1370,7 +1370,7 @@ export const productiveInvocationFailure = (
   error: unknown,
 ): ProductiveInvocationError =>
   Object.assign(
-    new TypeError(error instanceof Error ? error.message : String(error)),
+    new TypeError(error instanceof Error ? error.message : String(error), { cause: error }),
     { productiveInvocationClassification: classification } as const,
   );
 
@@ -2791,7 +2791,8 @@ export const runOpenCodeTurn = async (
   await onDiagnostics(diagnostic, server.diagnosticStderr.snapshot());
 
   if (failureDetail !== null) {
-    if (localFailure !== null) throw productiveInvocationFailure(localFailure, new TypeError(safeFailureMessage ?? "required local evidence unavailable"));
+    if (localFailure !== null) throw productiveInvocationFailure(localFailure,
+      new TypeError(safeFailureMessage ?? "required local evidence unavailable", { cause: failure?.providerCause }));
     throw Object.assign(
       new TypeError(
         safeFailureMessage === null || safeFailureMessage.length === 0

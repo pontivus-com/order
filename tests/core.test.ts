@@ -4689,8 +4689,21 @@ describe("EV-T01/07 exact productive evidence contract", () => {
     ["BUILDER", "EXECUTION"], ["REMEDIATOR", "EXECUTION"], ["REVIEWER", "EXECUTION"],
   ] as const)("admits only captured evidence for %s/%s", (role, stage) => {
     const payload = (refs: readonly typeof ref[]) => role === "REVIEWER" ? review([], refs) : message(refs);
+    const completion = stage === "R1" ? {stage:"R1",outcome:"CONFIRMED"} as const :
+      stage === "R2" ? {stage:"R2",outcome:"ACCEPTED"} as const :
+      stage === "DESIGN" ? {stage:"DESIGN",outcome:"ACCEPTED"} as const :
+      stage === "PLAN" ? {stage:"PLAN",outcome:"ACCEPTED"} as const :
+      stage === "R3" ? {stage:"R3",outcome:"READY_FOR_SIGNOFF"} as const : null;
     const context = { admittedEvidenceRefs: [ref], stageBlockedOwningStage: stage,
+      ...(role === "STAGE" && completion !== null ? {
+        stageCompletion: {stage:completion.stage,outcomes:[completion.outcome],offeredArtifactRefIds:[]},
+      } : {}),
       ...(role === "REVIEWER" ? { qaFindingIds: [findingId] } : {}) };
+    if (role === "STAGE" && completion !== null) {
+      const control = RunEventPayloadSchema.parse({tag:"STAGE_COMPLETED",completion,artifactRefIds:[]});
+      expect([payload([ref]),control].every(event=>providerEventIsAdmitted(role,event,context))).toBe(true);
+      expect([payload([absent]),control].every(event=>providerEventIsAdmitted(role,event,context))).toBe(false);
+    }
     const empty = { ...context, admittedEvidenceRefs: [] };
     expect(providerEventIsAdmitted(role, payload([ref]), context)).toBe(true);
     expect(providerEventIsAdmitted(role, payload([]), empty)).toBe(true);

@@ -435,6 +435,18 @@ const server = Bun.serve({
         output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"ok","evidence":[]}]';
       }
 
+      if (mode === "checkpoint" && text.includes("Coordinator checkpoint result:")) {
+        const prefix = "Canonical role-specific RunEventPayload JSON Schema: ";
+        const schemaLine = text.split("\\n").find(line=>line.startsWith(prefix));
+        const schema = JSON.parse(schemaLine.slice(prefix.length));
+        const branch = schema.anyOf.find(item=>item.properties?.tag?.const==="AGENT_MESSAGE_FINAL");
+        const offered = branch.properties.evidence.items?.anyOf?.[0]?.properties;
+        if (!offered) throw new Error("checkpoint continuation lacks an exact offered reference");
+        output = JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:"checkpoint evidence consumed",evidence:[{
+          relativePath:offered.relativePath.const,sha256:offered.sha256.const,mediaType:offered.mediaType.const,
+        }]}]);
+      }
+
       if (Array.isArray(orderedOutputs)) {
         const replacement = orderedOutputs[outputTurn];
         outputTurn += 1;
