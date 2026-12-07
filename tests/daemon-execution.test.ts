@@ -902,7 +902,11 @@ describe("daemon control plane", () => {
         await coord.runCoordinatorTick(runtime);
         await coord.waitForExecutionDrains(runtime);
       }
-      const selected = coord.listRuns(runtime,work).filter(run=>run.role===role&&!earlier.has(run.id));
+      const allRuns = coord.listRuns(runtime,work);
+      const selected = allRuns.filter(run=>run.role===role&&!earlier.has(run.id));
+      if (selected.length === 0) throw new Error("Expected execution role was not reached: " + JSON.stringify(
+        allRuns.filter(run=>run.executionTaskId!==null).map(run=>({role:run.role,status:run.status,classification:run.terminalClassification,
+          events:coord.listRunEvents(runtime,run.id).map(event=>event.event)}))));
       const results = selected.map(run=>{
         const events = coord.listRunEvents(runtime,run.id);
         const failure = events.findLast(e=>e.event.tag==="PROVIDER_FAILED")?.event;

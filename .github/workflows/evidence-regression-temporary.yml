@@ -53,14 +53,5 @@ jobs:
 
       - name: Install locked dependencies
         run: bun ci
-      - name: Architecture on the exact cleanup tree
-        shell: bash
-        run: |
-          set -euo pipefail
-          git rm .github/workflows/evidence-regression-temporary.yml
-          git -c user.name='CI' -c user.email='ci@invalid.example' commit -m 'Remove temporary CI scaffolding from candidate'
-          echo "Verified production tree: $(git rev-parse HEAD^{tree})"
-          node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
-      - name: Build
-        if: always()
-        run: node node_modules/vite/bin/vite.js build
+      - name: Diagnose the first unreached execution role
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts -t 'EV-T03/05: refuses unoffered evidence before REVIEWER-pass effects'
