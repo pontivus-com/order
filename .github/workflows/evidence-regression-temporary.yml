@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [origin, stage, late-builder, late-reviewer, builder, reviewer, remediation, qa-linked, controls, contract, qa, architecture]
+        lane: [completion, late-builder, late-remediator, contract, controls, architecture]
     env:
       CI: "1"
     steps:
@@ -60,7 +60,8 @@ jobs:
         run: |
           set -euo pipefail
           case "${{ matrix.lane }}" in
-            origin) files='tests/daemon-http-recovery.test.ts'; pattern='EV-T05 preserves local R1' ;;
+            completion) files='tests/daemon-lifecycle.test.ts'; pattern='EV-T03 promotes exact R1 completion' ;;
+            late-remediator) files='tests/daemon-execution.test.ts'; pattern='EV-T04/06 proves late REMEDIATOR' ;;
             stage) files='tests/daemon-http-recovery.test.ts'; pattern='EV-T02/03/04/05/06|records causal admission evidence' ;;
             late-builder) files='tests/daemon-execution.test.ts'; pattern='EV-T04/06 proves late BUILDER' ;;
             late-reviewer) files='tests/daemon-execution.test.ts'; pattern='EV-T04/06 proves late REVIEWER' ;;

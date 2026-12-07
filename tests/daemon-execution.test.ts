@@ -968,11 +968,12 @@ describe("daemon control plane", () => {
     ["BUILDER", "checkpoint", "missing"],
     ["BUILDER", "noop", "corrupt"],
     ["REVIEWER", "fix", "missing"],
-    ["REVIEWER", "missing-evidence-REVIEWER-pass", "nonregular"],
+    ["REVIEWER", "evidence-review-pass", "nonregular"],
+    ["REMEDIATOR", "evidence-remediator-block", "missing"],
   ] as const)("EV-T04/06 proves late %s/%s %s settlement", (role,mode,kind) => {
     const repository=createRepository();
     const state=tempDir("order-daemon-late-evidence-");
-    const binary=createFakeOpenCode(mode==="missing-evidence-REVIEWER-pass"?"evidence-review-pass":mode);
+    const binary=createFakeOpenCode(mode);
     const output=bunEval(`
       ${seedSignoffScript(repository,state)}
       ${evidenceConfirmationFault(role,kind,5)}
@@ -983,14 +984,31 @@ describe("daemon control plane", () => {
       const events=coord.listRunEvents(runtime,failed.id);
       const failure=events.findLast(e=>e.event.tag==="PRODUCTIVE_INVOCATION_FAILED"||e.event.tag==="PROVIDER_FAILED")?.event;
       const task=(await coord.listExecutionTasks(runtime,work))[0];
-      console.log(JSON.stringify({injected:evidenceFaultObserved,run:failed,task,work:coord.getWorkItem(runtime,work),
+      const result={injected:evidenceFaultObserved,run:failed,task,work:coord.getWorkItem(runtime,work),
         failure:failure??null,active:runtime.activeProviders.has(failed.id)||runtime.activeProviderDrains.has(failed.id),
         effects:events.filter(e=>["AGENT_MESSAGE_FINAL","GATE_CHECKPOINT_REQUESTED","TASK_ALREADY_SATISFIED","REVIEW_PASSED",
-          "REVIEW_FAILED","CANDIDATE_STATE_RECORDED","CANDIDATE_RECORDED","STAGE_BLOCKED"].includes(e.event.tag)).map(e=>e.event.tag)}));
+          "REVIEW_FAILED","CANDIDATE_STATE_RECORDED","CANDIDATE_RECORDED","STAGE_BLOCKED"].includes(e.event.tag)).map(e=>e.event.tag)};
+      let recovery=null;
+      if (${JSON.stringify(mode)}==="noop") {
+        // Restore the exact bytes removed by the fixture, then use the real
+        // eligibility and Resume commands; the failed Run is never replayed.
+        evidenceFaultFs.writeFileSync(evidenceFaultOriginal.path,evidenceFaultOriginal.bytes);
+        const eligible=await coord.observeExecutionTaskActionEligibility(runtime,work,task.id,"RESUME",approval.id,failed.id,0);
+        await coord.resumeWorkItem(runtime,work,task.id,{approvalId:approval.id,runId:failed.id});
+        await driveExecutionFixture();
+        const latest=coord.listRuns(runtime,work).filter(run=>run.executionTaskId===task.id).at(-1);
+        const later=coord.listRunEvents(runtime,latest.id);
+        recovery={eligible:eligible.id===task.id,newRun:latest.id!==failed.id,classification:latest.terminalClassification,
+          task:(await coord.listExecutionTasks(runtime,work))[0].state,work:coord.getWorkItem(runtime,work),
+          preserved:JSON.stringify(events)===JSON.stringify(coord.listRunEvents(runtime,failed.id)),
+          noops:later.filter(event=>event.event.tag==="TASK_ALREADY_SATISFIED").length};
+      }
+      console.log(JSON.stringify({...result,recovery}));
       database.close();
     `,providerEnvironment(binary,state)) as {
       injected:unknown;run:{status:string;terminalClassification:string};task:{state:string};work:{stage:string;status:string};
       failure:{tag:string;detail:string}|null;active:boolean;effects:string[];
+      recovery:unknown;
     };
     expect(output.injected).toMatchObject({lookup:5,kind,outcome:"SUCCEEDED"});
     expect(output.run).toMatchObject({status:"FAILED",terminalClassification:"PRECONDITION_FAILED"});
@@ -999,6 +1017,10 @@ describe("daemon control plane", () => {
     expect(output.work).toMatchObject({stage:"EXECUTION",status:"BLOCKED"});
     expect(output.active).toBe(false);
     expect(output.effects).toEqual([]);
+    if (mode==="noop") expect(output.recovery).toMatchObject({
+      eligible:true,newRun:true,classification:"ALREADY_SATISFIED",task:"ALREADY_SATISFIED",
+      work:{stage:"COMPLETE"},preserved:true,noops:1,
+    });
   });
 
   it("rejects an unsigned BUILDER checkpoint before executing the gate", () => {

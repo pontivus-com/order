@@ -361,7 +361,9 @@ const server = Bun.serve({
         } else if (mode === "bloat") {
           rmSync(join(process.cwd(), "src", "extra.ts"), { force: true });
         }
-        output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"repair attempted","evidence":[]}]';
+        output = mode === "evidence-remediator-block"
+          ? '[{"tag":"STAGE_BLOCKED","reason":"fixture terminal block","owningStage":"EXECUTION"}]'
+          : '[{"tag":"AGENT_MESSAGE_FINAL","text":"repair attempted","evidence":[]}]';
       } else if (text.includes("Order execution role: REVIEWER")) {
         const target = readFileSync(join(process.cwd(), "src", "target.ts"), "utf8");
         const hasV4Inputs =
@@ -562,6 +564,7 @@ export const evidenceConfirmationFault = (
   const originalEvidenceQuery = database.query.bind(database);
   let evidenceFaultCount = 0;
   let evidenceFaultObserved = null;
+  let evidenceFaultOriginal = null;
   Error.stackTraceLimit = 40;
   database.query = (statement) => {
     const query = originalEvidenceQuery(statement);
@@ -585,6 +588,7 @@ export const evidenceConfirmationFault = (
         throw new Error("Fault fixture did not reach a successful un-repaired turn");
       const prepared = diagnosticPath.replace(/diagnostic\\.json$/, "prepared.json");
       evidenceFaultObserved = {runId:args[0],lookup:evidenceFaultCount,kind:${JSON.stringify(kind)},outcome:record.outcome};
+      evidenceFaultOriginal = {path:prepared,bytes:evidenceFaultFs.readFileSync(prepared)};
       switch (${JSON.stringify(kind)}) {
         case "sqlite": throw Object.assign(new Error("injected evidence database read"),{name:"SQLiteError",code:"SQLITE_IOERR"});
         case "missing": evidenceFaultFs.unlinkSync(prepared); break;

@@ -461,12 +461,10 @@ describe("daemon control plane", () => {
     });
   });
 
-  it("promotes only when completion binds the exact current lifecycle artifact", () => {
+  it.each([false,true])("EV-T03 promotes exact R1 completion only with admitted evidence (unoffered=%s)", (unoffered) => {
     const repository = createRepository();
     const state = tempDir("order-daemon-bound-r1-");
-    const binary = addStageCompletionRationale(
-      createFakeOpenCode("stage-bound-r1"),
-    );
+    const binary = createFakeOpenCode("stage-bound-r1");
 
     const output = bunEval(
       `
@@ -517,6 +515,11 @@ describe("daemon control plane", () => {
         path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN), "binding-id"),
         artifact.id,
       );
+      fs.writeFileSync(path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN),"ordered-outputs.json"),
+        JSON.stringify([JSON.stringify([
+          {tag:"AGENT_MESSAGE_FINAL",text:"stage completion prepared",evidence:${JSON.stringify(unoffered ? [{relativePath:"src/target.ts",sha256:"sha256:"+"a".repeat(64),mediaType:"text/plain"}] : [])}},
+          {tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:[artifact.id]},
+        ])]));
       const priorRun = runStore.insertRun(runtime, {
         id: rt.newRunId(),
         workItemId: workItem.id,
@@ -564,6 +567,9 @@ describe("daemon control plane", () => {
             ? conformance.event.outputArtifactRefIds
             : [],
         expectedArtifact: artifact.id,
+        terminalClassification:settled.terminalClassification,
+        providerEffects:events.filter(event=>["AGENT_MESSAGE_FINAL","STAGE_COMPLETED","CONFORMANCE_PASSED"].includes(event.event.tag)).map(event=>event.event.tag),
+        failure:events.findLast(event=>event.event.tag==="PROVIDER_FAILED")?.event??null,
       }));
       database.close();
     `,
@@ -573,11 +579,24 @@ describe("daemon control plane", () => {
       stage: string;
       conformanceOutput: string[];
       expectedArtifact: string;
+      terminalClassification:string|null;
+      providerEffects:string[];
+      failure:{detail:string}|null;
     };
 
-    expect(output.runStatus).toBe("COMPLETED");
-    expect(output.stage).toBe("R2");
-    expect(output.conformanceOutput).toEqual([output.expectedArtifact]);
+    if (unoffered) {
+      expect(output.runStatus).toBe("FAILED");
+      expect(output.stage).toBe("R1");
+      expect(output.terminalClassification).toBe("PROVIDER_FAILURE");
+      expect(output.failure?.detail).toContain("not offered");
+      expect(output.providerEffects).toEqual([]);
+      expect(output.conformanceOutput).toEqual([]);
+    } else {
+      expect(output.runStatus).toBe("COMPLETED");
+      expect(output.stage).toBe("R2");
+      expect(output.conformanceOutput).toEqual([output.expectedArtifact]);
+      expect(output.providerEffects).toContain("STAGE_COMPLETED");
+    }
   });
 
   it("keeps sign-off package inspection read-only when current Markdown diverges", () => {

@@ -4694,13 +4694,14 @@ describe("EV-T01/07 exact productive evidence contract", () => {
       stage === "DESIGN" ? {stage:"DESIGN",outcome:"ACCEPTED"} as const :
       stage === "PLAN" ? {stage:"PLAN",outcome:"ACCEPTED"} as const :
       stage === "R3" ? {stage:"R3",outcome:"READY_FOR_SIGNOFF"} as const : null;
+    const artifact = `artifact_${uuidA}` as ArtifactRefId;
     const context = { admittedEvidenceRefs: [ref], stageBlockedOwningStage: stage,
       ...(role === "STAGE" && completion !== null ? {
-        stageCompletion: {stage:completion.stage,outcomes:[completion.outcome],offeredArtifactRefIds:[]},
+        stageCompletion: {stage:completion.stage,outcomes:[completion.outcome],offeredArtifactRefIds:[artifact]},
       } : {}),
       ...(role === "REVIEWER" ? { qaFindingIds: [findingId] } : {}) };
     if (role === "STAGE" && completion !== null) {
-      const control = RunEventPayloadSchema.parse({tag:"STAGE_COMPLETED",completion,artifactRefIds:[]});
+      const control = RunEventPayloadSchema.parse({tag:"STAGE_COMPLETED",completion,artifactRefIds:[artifact]});
       expect([payload([ref]),control].every(event=>providerEventIsAdmitted(role,event,context))).toBe(true);
       expect([payload([absent]),control].every(event=>providerEventIsAdmitted(role,event,context))).toBe(false);
     }
