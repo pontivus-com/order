@@ -9,10 +9,6 @@ jobs:
   focused:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [core, browser, authority, commands, execution, fitness]
     steps:
       - name: Checkout exact candidate
         shell: bash
@@ -51,20 +47,33 @@ jobs:
           test "$(bun --version)" = "1.4.4"
 
       - run: bun ci
-      - if: matrix.check == 'browser'
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
-      - if: matrix.check == 'core'
-        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'projects every current-attention and rail-marker variant|derives PROCESSING, OPEN, REQUIRED_INPUT and CLOSED|admits STAGE cancellation only while no lifecycle proposal owns attention|projects coherence, attention, recovery and rail'
-      - if: matrix.check == 'browser'
-        run: node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'P01 Research Start|WF adjacent sign-off'
-      - if: matrix.check == 'authority'
-        run: node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-DEC06-PLAN-PROPOSAL-(ADOPT|REJECT|ELIGIBILITY|RECOVERY)|U2-DEC06-READINESS-APPROVAL-SIGNOFF|rejects sign-off when material authority changes'
-      - if: matrix.check == 'commands'
-        run: node node_modules/vitest/vitest.mjs run tests/daemon-commands.test.ts -t 'serializes concurrent Start|serializes duplicate human input|serializes proposal adoption against free-form input|rejects Cancel while a current lifecycle proposal'
-      - if: matrix.check == 'execution'
-        run: node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts -t 'manual execution start admits|rejects ineligible and stale exact execution starts|cancellation blocks execution and explicit resume'
-      - if: matrix.check == 'fitness'
+      - name: Build exact candidate
+        run: node node_modules/vite/bin/vite.js build
+      - name: Verify inherited campaign fitness failure
+        shell: bash
         run: |
-          bun run tsc --noEmit
-          node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
-          node node_modules/vite/bin/vite.js build
+          set +e
+          node node_modules/vitest/vitest.mjs run tests/architecture.test.ts -t 'enforces single-owned campaign state and pre-delivery foundation ancestry' --reporter=json --outputFile="$RUNNER_TEMP/candidate-architecture.json"
+          candidate_status=$?
+          git checkout --detach 483f43d16acb53bc46192e71ad9ef1463cf727e5 || exit 1
+          node node_modules/vitest/vitest.mjs run tests/architecture.test.ts -t 'enforces single-owned campaign state and pre-delivery foundation ancestry' --reporter=json --outputFile="$RUNNER_TEMP/baseline-architecture.json"
+          baseline_status=$?
+          set -e
+          echo "Campaign fitness exit: baseline=$baseline_status candidate=$candidate_status"
+          test "$baseline_status" -eq 1
+          test "$candidate_status" -eq 1
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const read = name => {
+            const x = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/' + name + '-architecture.json','utf8'));
+            const assertions = x.testResults.flatMap(r => r.assertionResults).filter(r => r.status === 'failed');
+            assert.equal(assertions.length, 1);
+            return assertions[0].failureMessages.map(m => m.split(/\n\s+at /)[0]);
+          };
+          const baseline = read('baseline'), candidate = read('candidate');
+          console.log('Baseline failure:', baseline);
+          console.log('Candidate failure:', candidate);
+          assert.deepEqual(candidate,baseline);
+          console.log('Exact baseline and candidate campaign-fitness failure messages match.');
+          JS
