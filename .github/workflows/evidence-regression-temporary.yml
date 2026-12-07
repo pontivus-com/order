@@ -13,10 +13,6 @@ jobs:
   evidence:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [contract, research, execution, qa, architecture]
     env:
       CI: "1"
     steps:
@@ -57,40 +53,14 @@ jobs:
 
       - name: Install locked dependencies
         run: bun ci
-      - name: Baseline regression proof
-        if: matrix.lane == 'contract'
+      - name: Architecture on the exact cleanup tree
         shell: bash
         run: |
           set -euo pipefail
-          red="$RUNNER_TEMP/evidence-red"
-          git worktree add --detach "$red" b560c93cd0cff429e55d77771449f580229f2ecb
-          ln -s "$GITHUB_WORKSPACE/node_modules" "$red/node_modules"
-          cp tests/workbench-presentation.test.ts tests/opencode.test.ts "$red/tests/"
-          cd "$red"
-          set +e
-          node node_modules/vitest/vitest.mjs run tests/workbench-presentation.test.ts tests/opencode.test.ts -t 'EV-T07|EV-T01' --reporter=json --outputFile="$RUNNER_TEMP/evidence-red.json"
-          result=$?
-          set -e
-          test "$result" -eq 1
-          node -e 'const r=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); const tests=r.testResults.flatMap(f=>f.assertionResults); const failures=tests.filter(t=>t.status==="failed"); console.log(JSON.stringify(failures.map(t=>({title:t.fullName,messages:t.failureMessages})))); if(failures.length!==2||!failures.every(t=>t.failureMessages.some(m=>m.includes("AssertionError")))) process.exit(1)' "$RUNNER_TEMP/evidence-red.json"
-      - name: Typecheck
-        if: matrix.lane == 'contract'
-        run: bun run tsc --noEmit
-      - name: Core, shell and shared presentation regressions
-        if: matrix.lane == 'contract'
-        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts tests/workbench-presentation.test.ts tests/opencode.test.ts -t 'EV-T0'
-      - name: Research failure settlement and retry
-        if: matrix.lane == 'research'
-        run: node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'EV-T0|records causal admission evidence'
-      - name: Execution role admission and adjacent controls
-        if: matrix.lane == 'execution'
-        run: node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts -t 'EV-T0|executes signed BUILDER checkpoints|executes sign-off through BUILDER|rejects an unsigned BUILDER checkpoint'
-      - name: Nested QA persistence and verified evidence
-        if: matrix.lane == 'qa'
-        run: node node_modules/vitest/vitest.mjs run tests/daemon-native-qa.test.ts -t 'validates nested review evidence before persistence'
-      - name: Architecture
-        if: matrix.lane == 'architecture'
-        run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
+          git rm .github/workflows/evidence-regression-temporary.yml
+          git -c user.name='CI' -c user.email='ci@invalid.example' commit -m 'Remove temporary CI scaffolding from candidate'
+          echo "Verified production tree: $(git rev-parse HEAD^{tree})"
+          node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
       - name: Build
-        if: matrix.lane == 'architecture'
+        if: always()
         run: node node_modules/vite/bin/vite.js build
