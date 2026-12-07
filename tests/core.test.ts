@@ -4708,7 +4708,15 @@ describe("EV-T01/07 exact productive evidence contract", () => {
         }) } : {}),
       }) })]),
     });
-    expect(JSON.parse(providerEventJsonSchemaTextForRole(role, context))).toEqual(schemaHasConstraint({ items: { enum: [ref] } }));
+    expect(JSON.parse(providerEventJsonSchemaTextForRole(role, context))).toEqual(schemaHasConstraint({
+      items: expect.objectContaining({ anyOf: [expect.objectContaining({
+        properties: expect.objectContaining({
+          relativePath: expect.objectContaining({ const: ref.relativePath }),
+          sha256: expect.objectContaining({ const: ref.sha256 }),
+          mediaType: expect.objectContaining({ const: ref.mediaType }),
+        }),
+      })] }),
+    }));
     expect(JSON.parse(providerEventJsonSchemaTextForRole(role, empty))).toEqual(schemaHasConstraint({ maxItems: 0 }));
     // Persisted history is not decoded under the new contextual offer.
     expect(RunEventPayloadSchema.safeParse(payload([absent])).success).toBe(true);

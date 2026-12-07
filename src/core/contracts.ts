@@ -1657,9 +1657,22 @@ const projectRunEventPayloadJsonSchema = (
       if (!isJsonSchemaObject(schema)) throw new TypeError("canonical provider evidence array is missing");
       const refs = options.admittedEvidenceRefs;
       if (refs === undefined) return schema;
-      return refs.length === 0
-        ? { ...schema, maxItems: 0 }
-        : { ...schema, items: { enum: refs.map(ref => ({ ...ref })) } };
+      if (refs.length === 0) return { ...schema, maxItems: 0 };
+      const item = schema.items;
+      if (!isJsonSchemaObject(item)) throw new TypeError("canonical provider evidence item is missing");
+      const fields = narrowJsonProperties(item.properties ?? {});
+      return {
+        ...schema,
+        items: { anyOf: refs.map(ref => ({
+          ...item,
+          properties: {
+            ...fields,
+            relativePath: constField(fields.relativePath, ref.relativePath, "evidence.relativePath"),
+            sha256: constField(fields.sha256, ref.sha256, "evidence.sha256"),
+            mediaType: constField(fields.mediaType, ref.mediaType, "evidence.mediaType"),
+          },
+        })) },
+      };
     };
     if (options.admittedEvidenceRefs !== undefined && properties.evidence !== undefined) {
       projectedProperties.evidence = constrainEvidence(properties.evidence);
