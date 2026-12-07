@@ -906,9 +906,10 @@ const SettingsDiagnostics = ({
   });
 
   const instructionState = agentInstructionsQuery.data;
-  const selectedSkill = section === "skills" ? instructionState?.configuration.skills.find(item => item.id === selectedSubject) : undefined;
-  const sourceId = selectedSkill && "origin" in selectedSkill && selectedSkill.origin?.kind === "CURATED"
-    ? selectedSkill.origin.sourceId : selectedSubject;
+  const configuration = instructionState?.configuration;
+  const selectedSkill = section === "skills" && configuration?.version === 2
+    ? configuration.skills.find(item => item.id === selectedSubject) : undefined;
+  const sourceId = selectedSkill?.origin.kind === "CURATED" ? selectedSkill.origin.sourceId : selectedSubject;
   const selectedSource = section === "skills" ? SkillLibrarySourceCatalogSchema.parse(skillSourceCatalog).records.find(item => item.sourceId === sourceId) : undefined;
   const selectedAssignment = section === "workflows" ? instructionState?.configuration.assignments.find(item => assignmentModelKeyOf(item) === selectedSubject) : undefined;
   const retained = selectedAssignment === undefined ? [] :
