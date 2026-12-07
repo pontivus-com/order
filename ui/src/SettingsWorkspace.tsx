@@ -13,8 +13,10 @@ import {
   GitIdentityValueSchema,
   type OpenCodeModelRef,
   type Sha256,
+  SkillLibrarySourceCatalogSchema,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
+import skillSourceCatalog from "../../resources/agent-skill-library.json";
 import {
   SkillsSettings,
   WorkflowsSettings,
@@ -24,6 +26,9 @@ import { workbenchQueryKeys } from "./query-keys.ts";
 import {
   installationReadinessBlockerText,
   settingsDestinationForReadinessBlocker,
+  assignmentModelKeyOf,
+  affectedRetainedModelChains,
+  modelRefLabel,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
@@ -881,8 +886,8 @@ const ModelRuntimeSettings = ({
 };
 
 const SettingsDiagnostics = ({
-  section,
-}: Readonly<{ section: SettingsSection }>) => {
+  section, selectedSubject,
+}: Readonly<{ section: SettingsSection; selectedSubject: string | null }>) => {
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
     queryFn: api.getOrderConfigState,
@@ -900,6 +905,14 @@ const SettingsDiagnostics = ({
     queryFn: api.getAgentInstructionsState,
   });
 
+  const instructionState = agentInstructionsQuery.data;
+  const selectedSkill = section === "skills" ? instructionState?.configuration.skills.find(item => item.id === selectedSubject) : undefined;
+  const sourceId = selectedSkill && "origin" in selectedSkill && selectedSkill.origin?.kind === "CURATED"
+    ? selectedSkill.origin.sourceId : selectedSubject;
+  const selectedSource = section === "skills" ? SkillLibrarySourceCatalogSchema.parse(skillSourceCatalog).records.find(item => item.sourceId === sourceId) : undefined;
+  const selectedAssignment = section === "workflows" ? instructionState?.configuration.assignments.find(item => assignmentModelKeyOf(item) === selectedSubject) : undefined;
+  const retained = selectedAssignment === undefined ? [] :
+    affectedRetainedModelChains(instructionState?.modelReadiness?.retainedChains ?? [], selectedAssignment);
   return section === "repositories" ? (
     <>
       {configQuery.data ? <WorkbenchFacts items={[
@@ -948,6 +961,21 @@ const SettingsDiagnostics = ({
           ].join(" / "),
         },
       ] : []),
+      ...(selectedSubject === null ? [] : [{ id: "selected", label: "Selected identity", value: <code>{selectedSubject}</code> }]),
+      ...(selectedSource === undefined ? [] : [
+        { id: "source", label: "Reviewed source", value: <code>{selectedSource.repository + "@" + selectedSource.commit}</code> },
+        { id: "original", label: "Original", value: <code>{selectedSource.originalPath}</code> },
+        { id: "license", label: "License", value: selectedSource.license },
+        { id: "notices", label: "Notices", value: selectedSource.notices.join(" · ") },
+        { id: "effective", label: "Effective Markdown SHA-256", value: <code>{selectedSource.sha256}</code> },
+        { id: "references", label: "Included references", value: selectedSource.includedReferences.map(item => item.path).join(", ") || "None" },
+        { id: "omitted", label: "Excluded material", value: selectedSource.omissions.map(item => item.path).join(", ") || "None" },
+      ]),
+      ...(selectedAssignment === undefined ? [] : [
+        { id: "prompt", label: "Selected prompt", value: selectedAssignment.promptId },
+        { id: "retained-status", label: "Retained work", value: instructionState?.modelReadiness === undefined ? "Readiness unavailable" : retained.length === 0 ? "None for this assignment" : "Existing chains retain their admitted model." },
+        ...retained.map(chain => ({ id: chain.rootRunId, label: chain.workItemId + " · " + chain.status, value: chain.rootRunId + " · " + modelRefLabel(chain.selectedModel) })),
+      ]),
       { id: "boundary", label: "Write boundary", value: "One atomic hash-checked agent-instructions document." },
     ]} />
   ) : (
@@ -963,12 +991,18 @@ export const SettingsWorkspace = ({
   onNavigate,
   hrefForSection,
   onDirtyChange,
+  onPendingChange,
 }: Readonly<{
   section: SettingsSection;
   onNavigate: (section: SettingsSection) => void;
   hrefForSection: (section: SettingsSection) => string;
   onDirtyChange?: (dirty: boolean) => void;
+  onPendingChange?: (pending: boolean) => void;
 }>) => {
+  const pendingRef = useRef(false);
+  const [selectedSubject, setSelectedSubject] = useState<string | null>(null);
+  const changePending = (pending: boolean): void => { pendingRef.current = pending; onPendingChange?.(pending); };
+  const navigate = (destination: SettingsSection): void => { if (!pendingRef.current) onNavigate(destination); };
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const readinessQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsReadiness,
@@ -1010,7 +1044,7 @@ export const SettingsWorkspace = ({
                 isStandalone
                 onClick={(event) => {
                   event.preventDefault();
-                  onNavigate(
+                  navigate(
                     settingsDestinationForReadinessBlocker(blocker),
                   );
                 }}
@@ -1030,9 +1064,9 @@ export const SettingsWorkspace = ({
     ) : section === "opencode" ? (
       <OpenCodeAccountSettings />
     ) : section === "skills" ? (
-      <SkillsSettings onDirtyChange={onDirtyChange} />
+      <SkillsSettings onDirtyChange={onDirtyChange} onPendingChange={changePending} onSelectionChange={setSelectedSubject} />
     ) : section === "workflows" ? (
-      <WorkflowsSettings onDirtyChange={onDirtyChange} />
+      <WorkflowsSettings onDirtyChange={onDirtyChange} onPendingChange={changePending} onSelectionChange={setSelectedSubject} />
     ) : (
       <ModelRuntimeSettings onDirtyChange={onDirtyChange} />
     );
@@ -1048,7 +1082,7 @@ export const SettingsWorkspace = ({
           <SettingsNavigation
             hrefForSection={hrefForSection}
             section={section}
-            onNavigate={onNavigate}
+            onNavigate={navigate}
           />
         }
         content={
@@ -1073,7 +1107,7 @@ export const SettingsWorkspace = ({
                 }
                 content={diagnosticsOpen ? (
                   <div data-testid="settings-diagnostics">
-                    <SettingsDiagnostics section={section} />
+                    <SettingsDiagnostics section={section} selectedSubject={selectedSubject} />
                   </div>
                 ) : null}
               />

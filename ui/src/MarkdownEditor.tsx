@@ -49,6 +49,8 @@ export type MarkdownEditorProps = Readonly<{
    */
   externalSubmit?: boolean;
   submitRequest?: number;
+  cancelRequest?: number;
+  onPendingChange?: (pending: boolean) => void;
   externalDraftEntersEditor?: boolean;
 }>;
 
@@ -111,12 +113,19 @@ export const MarkdownEditor = ({
   toolbarAccessory,
   externalSubmit = false,
   submitRequest,
+  cancelRequest,
+  onPendingChange,
   externalDraftEntersEditor = true,
 }: MarkdownEditorProps) => {
   const sourceEditorRef = useRef<MarkdownSourceEditorHandle | null>(null);
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
   const lastSubmitRequest = useRef(submitRequest ?? 0);
+  const lastCancelRequest = useRef(cancelRequest ?? 0);
+  const inFlight = useRef(false);
+  const pendingCallback = useRef(onPendingChange);
+  pendingCallback.current = onPendingChange;
+  const releasePending = useRef(false);
   const [loadedSha256, setLoadedSha256] = useState(sha256);
   const [loadedMarkdown, setLoadedMarkdown] = useState(markdown);
   const [buffer, setBuffer] = useState(markdown);
@@ -125,10 +134,10 @@ export const MarkdownEditor = ({
   const [submittedMutation, setSubmittedMutation] = useState<SubmittedMutation | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
-  const editablePresentationMode = useRef<MarkdownPresentationMode>("SPLIT");
+  const [editing, setEditing] = useState(externalSubmit && !readOnly);
+  const editablePresentationMode = useRef<MarkdownPresentationMode>(externalSubmit ? "EDIT" : "SPLIT");
   const [presentationMode, setPresentationMode] =
-    useState<MarkdownPresentationMode>("SPLIT");
+    useState<MarkdownPresentationMode>(editablePresentationMode.current);
 
   const textDirty = buffer !== loadedMarkdown;
   const dirty = textDirty || externalDirty;
@@ -142,14 +151,21 @@ export const MarkdownEditor = ({
   useLayoutEffect(() => {
     onDirtyChangeRef.current?.(dirty, loadedSha256);
   }, [dirty, loadedSha256]);
+  useLayoutEffect(() => {
+    if (!saving && releasePending.current) {
+      releasePending.current = false;
+      inFlight.current = false;
+      pendingCallback.current?.(false);
+    }
+  }, [saving]);
   useEffect(() => {
-    if (externalDirty && !readOnly && externalDraftEntersEditor) setEditing(true);
-  }, [externalDirty, externalDraftEntersEditor, readOnly]);
+    if (!readOnly && (externalSubmit || (externalDirty && externalDraftEntersEditor))) setEditing(true);
+  }, [externalSubmit, externalDirty, externalDraftEntersEditor, readOnly]);
   useEffect(() => () => onDirtyChangeRef.current?.(false), []);
 
   useEffect(() => {
-    if ((readOnly || currentReadbackUnavailable) && !dirty && !hasConflict && !saving) setEditing(false);
-  }, [readOnly, currentReadbackUnavailable, dirty, hasConflict, saving]);
+    if ((readOnly || (!externalSubmit && currentReadbackUnavailable)) && !dirty && !hasConflict && !saving) setEditing(false);
+  }, [externalSubmit, readOnly, currentReadbackUnavailable, dirty, hasConflict, saving]);
 
   useEffect(() => {
     setPresentationMode(editablePresentationMode.current);
@@ -201,12 +217,23 @@ export const MarkdownEditor = ({
   };
 
   const cancel = (): void => {
+    if (inFlight.current || currentReadbackUnavailable) return;
     reloadCurrent();
-    setEditing(false);
+    setEditing(externalSubmit && !readOnly);
+    if (externalSubmit) {
+      editablePresentationMode.current = "EDIT";
+      setPresentationMode("EDIT");
+    }
   };
 
   const submitDraft = async (): Promise<void> => {
-    if (readOnly || saveDisabled || currentReadbackUnavailable || !dirty || hasConflict || saving) return;
+    if (inFlight.current) return;
+    if (readOnly || saveDisabled || currentReadbackUnavailable || !dirty || hasConflict || saving) {
+      if (externalSubmit) pendingCallback.current?.(false);
+      return;
+    }
+    inFlight.current = true;
+    if (externalSubmit) pendingCallback.current?.(true);
     const submitted = {
       baseSha256: loadedSha256,
       markdown: buffer,
@@ -225,18 +252,31 @@ export const MarkdownEditor = ({
         });
         return;
       }
-      setSubmittedMutation((current) => current === null ? null : {
-        ...current,
-        resultSha256: result.sha256,
-      });
+      if (externalSubmit) {
+        // Configuration PUT has already returned the parsed, accepted snapshot.
+        setLoadedSha256(result.sha256);
+        setLoadedMarkdown(submitted.markdown);
+        setSubmittedMutation(null);
+        setConflicted(false);
+        setSettlementRequired(false);
+        editablePresentationMode.current = "EDIT";
+        setPresentationMode("EDIT");
+      } else {
+        setSubmittedMutation((current) => current === null ? null : {
+          ...current,
+          resultSha256: result.sha256,
+        });
+      }
     } catch (error) {
       // Lane F's typed source-settlement diagnostic is the only signal that
       // locks this buffer into replay-guard state. A busy mutation guard is
       // not a conflict and does not clear the submitted replay identity.
       if (sourceSettlementDiagnostic(error) !== null) setSettlementRequired(true);
-      else if (isCurrentStateConflict(error)) setSubmittedMutation(null);
+      else if (externalSubmit || isCurrentStateConflict(error)) setSubmittedMutation(null);
       setSaveError(error instanceof Error ? error.message : String(error));
     } finally {
+      if (externalSubmit) releasePending.current = true;
+      else inFlight.current = false;
       setSaving(false);
     }
   };
@@ -251,6 +291,12 @@ export const MarkdownEditor = ({
     lastSubmitRequest.current = submitRequest;
     void submitDraft();
   }, [externalSubmit, submitDraft, submitRequest]);
+
+  useEffect(() => {
+    if (!externalSubmit || cancelRequest === undefined || cancelRequest === lastCancelRequest.current) return;
+    lastCancelRequest.current = cancelRequest;
+    cancel();
+  }, [externalSubmit, cancelRequest, cancel]);
 
   const format = (command: MarkdownFormatCommand): void => {
     sourceEditorRef.current?.format(command);
@@ -358,9 +404,8 @@ export const MarkdownEditor = ({
     );
   }
 
-  return (
-    <form className="order-markdown-editor" onSubmit={(event) => void submit(event)}
-      data-loaded-sha256={loadedSha256} data-current-sha256={sha256}>
+  const editor = (
+    <>
       <div className="order-markdown-editor-controls" data-testid="markdown-editor-controls">
         {presentation}
         {formatting}
@@ -401,7 +446,7 @@ export const MarkdownEditor = ({
             tone="danger"
             title={settlementRequired ? "Source settlement required" : "Canonical document changed"}
             description={settlementRequired ? "The submitted buffer is retained. Reconcile the source before retrying, or explicitly discard the buffer and reload." : "The canonical file changed while this buffer was open. The local buffer was not rebased or overwritten."}
-            action={<WorkbenchAction label="Reload current" disabled={currentReadbackUnavailable} onClick={reloadCurrent} />}
+            action={<WorkbenchAction label="Reload current" disabled={currentReadbackUnavailable || saving} onClick={reloadCurrent} />}
           />
         ) : null}
         {saveError ? (
@@ -435,6 +480,16 @@ export const MarkdownEditor = ({
           </div>
         ) : null}
       </div>
+    </>
+  );
+  return externalSubmit ? (
+    <div className="order-markdown-editor" data-loaded-sha256={loadedSha256} data-current-sha256={sha256}>
+      {editor}
+    </div>
+  ) : (
+    <form className="order-markdown-editor" onSubmit={submit}
+      data-loaded-sha256={loadedSha256} data-current-sha256={sha256}>
+      {editor}
     </form>
   );
 };

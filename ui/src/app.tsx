@@ -150,6 +150,7 @@ export const App = () => {
   const [concernIds, setConcernIds] = useState<readonly string[]>([]);
   const [derivedFromWorkItemId, setDerivedFromWorkItemId] = useState<WorkItemId | null>(null);
   const [workspaceDirty, setWorkspaceDirty] = useState(false);
+  const workspacePending = useRef(false);
   const [pendingDestination, setPendingDestination] = useState<PendingDestination | undefined>(undefined);
   const originatingRowId = useRef<WorkItemId | null>(null);
   const historyIndex = useRef(readHistoryIndex() ?? 0);
@@ -309,7 +310,7 @@ export const App = () => {
       if (restoringHistory.current !== null && index === historyIndex.current) {
         const pending = restoringHistory.current;
         restoringHistory.current = null;
-        setPendingDestination(pending);
+        if (!workspacePending.current) setPendingDestination(pending);
         return;
       }
       if (index !== null && index === approvedHistoryIndex.current) {
@@ -317,7 +318,7 @@ export const App = () => {
         commitDestination(next, index);
         return;
       }
-      if (workspaceDirty) {
+      if (workspaceDirty || workspacePending.current) {
         if (index !== null && index !== historyIndex.current) {
           restoringHistory.current = { destination: next, historyIndex: index };
           window.history.go(historyIndex.current - index);
@@ -325,7 +326,7 @@ export const App = () => {
           // An entry not created by this application has no reliable relative
           // position. Preserve the dirty route and request an ordinary guarded push.
           updateDestinationUrl(applicationRoute, "replace", historyIndex.current);
-          setPendingDestination({ destination: next });
+          if (!workspacePending.current) setPendingDestination({ destination: next });
         }
         return;
       }
@@ -339,7 +340,7 @@ export const App = () => {
   }, [applicationRoute, commitDestination, workspaceDirty]);
 
   const requestDestination = (destination: ApplicationDestination): void => {
-    if (destinationHref(destination) === destinationHref(applicationRoute)) return;
+    if (workspacePending.current || destinationHref(destination) === destinationHref(applicationRoute)) return;
     if (workspaceDirty) setPendingDestination({ destination });
     else commitDestination(destination);
   };
@@ -572,6 +573,7 @@ export const App = () => {
         onNavigate={navigateSettings}
         hrefForSection={(section) => destinationHref(settingsDestination(section))}
         onDirtyChange={setWorkspaceDirty}
+        onPendingChange={pending => { workspacePending.current = pending; }}
       />
     </Suspense>
   ) : selectedWorkItem ? (
@@ -740,6 +742,7 @@ export const App = () => {
         confirmLabel="Discard unsaved changes"
         pending={false}
         onConfirm={() => {
+          if (workspacePending.current) return;
           const next = pendingDestination;
           setPendingDestination(undefined);
           if (next === undefined) return;
