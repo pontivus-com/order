@@ -43,7 +43,7 @@ import {
   runStatusLabel,
   runTerminalClassificationLabel,
   type EvidenceSelection,
-  type RunEventDetailSelection,
+  type ActivityTimelineViewState, type RunEventDetailSelection,
   type WorkflowMaterial,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -265,6 +265,7 @@ export const ExecutionWorkspace = ({
   onSelectMaterial,
   onOpenEvidence,
   onOpenEventDetail,
+  timelineView, onTimelineViewChange,
   onReturnFromEvidence,
   onReturnToAcceptance,
   reviewEvents = [],
@@ -289,6 +290,8 @@ export const ExecutionWorkspace = ({
   onSelectMaterial: (material: WorkflowMaterial) => void;
   onOpenEvidence: (selection: EvidenceSelection) => void;
   onOpenEventDetail?: (selection: RunEventDetailSelection) => void;
+  timelineView: ActivityTimelineViewState | null;
+  onTimelineViewChange: (next: ActivityTimelineViewState) => void;
   onReturnFromEvidence: () => void;
   onReturnToAcceptance?: () => void;
   reviewEvents?: readonly CandidateReviewEvent[];
@@ -705,6 +708,7 @@ export const ExecutionWorkspace = ({
                 events={events}
                 onOpenEvidence={onOpenEvidence}
                 onOpenEventDetail={onOpenEventDetail}
+                timelineView={timelineView} onTimelineViewChange={onTimelineViewChange}
               />
             )}
           </>} />

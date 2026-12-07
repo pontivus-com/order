@@ -1,9 +1,9 @@
 import type { Run, RunEvent } from "../../src/core/contracts.ts";
-import { useEffect, useState } from "react";
+import { useLayoutEffect } from "react";
 import {
   chronologyRunEvents, eventEvidence, runEventDisposition,
   runEventPresentation, runRoleLabel,
-  type ActivityViewFilter, type EvidenceSelection, type ProposalSelection,
+  type ActivityViewFilter, type ActivityTimelineViewState, type EvidenceSelection, type ProposalSelection,
   type RunEventDetailSelection,
 } from "./workbench-presentation.ts";
 import type { WorkbenchCommand, WorkbenchControlledChoice } from "./primitives/WorkbenchForm.tsx";
@@ -28,7 +28,7 @@ const day = new Intl.DateTimeFormat(undefined, {
 });
 
 export const RunEventTimeline = ({
-  run, events, onOpenEvidence, onOpenProposalReview, onOpenEventDetail,
+  run, events, onOpenEvidence, onOpenProposalReview, onOpenEventDetail, timelineView, onTimelineViewChange,
 }: Readonly<{
   run: Run;
   /** The complete exact selected-Run event collection, in canonical order. */
@@ -37,15 +37,19 @@ export const RunEventTimeline = ({
   onOpenProposalReview?: (selection: ProposalSelection) => void;
   /** Existing Context/Evidence inspection of exact event text and evidence. */
   onOpenEventDetail?: (selection: RunEventDetailSelection) => void;
+  timelineView: ActivityTimelineViewState | null;
+  onTimelineViewChange: (next: ActivityTimelineViewState) => void;
 }>) => {
-  const [view, setView] = useState<RunEventTimelineView>("ALL");
-  const [order, setOrder] = useState<RunEventTimelineOrder>("newest");
-
-  // Filter and sort are local view state for the selected attempt only.
-  useEffect(() => {
-    setView("ALL");
-    setOrder("newest");
-  }, [run.id]);
+  // Keep only the selected Run's local view at the existing workspace
+  // selection owner, which survives transient proposal/evidence inspection.
+  const current: ActivityTimelineViewState = timelineView?.runId === run.id
+    ? timelineView : { runId: run.id, view: "ALL", order: "newest" };
+  const { view, order } = current;
+  useLayoutEffect(() => {
+    if (timelineView?.runId !== run.id) onTimelineViewChange({ runId: run.id, view: "ALL", order: "newest" });
+  }, [timelineView?.runId, run.id, onTimelineViewChange]);
+  const setView = (next: RunEventTimelineView): void => onTimelineViewChange({ ...current, view: next });
+  const setOrder = (next: RunEventTimelineOrder): void => onTimelineViewChange({ ...current, order: next });
 
   const setViewFromControl = (value: string): void => {
     if (value === "ALL" || value === "WORKFLOW" || value === "AGENT" ||

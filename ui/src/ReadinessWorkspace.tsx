@@ -33,7 +33,7 @@ import {
   type ActivityDraftUpdate,
   type EvidenceSelection,
   type ProposalSelection,
-  type RunEventDetailSelection,
+  type ActivityTimelineViewState, type RunEventDetailSelection,
   type WorkflowMaterial,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -105,6 +105,7 @@ export const ReadinessWorkspace = ({
   onOpenEvidence,
   onOpenProposalReview,
   onOpenEventDetail,
+  timelineView, onTimelineViewChange,
   onReturnFromTransient,
   onContextDocumentChange,
   onMutationRefresh,
@@ -133,6 +134,8 @@ export const ReadinessWorkspace = ({
   onOpenEvidence: (selection: EvidenceSelection) => void;
   onOpenProposalReview: (selection: ProposalSelection) => void;
   onOpenEventDetail?: (selection: RunEventDetailSelection) => void;
+  timelineView: ActivityTimelineViewState | null;
+  onTimelineViewChange: (next: ActivityTimelineViewState) => void;
   onReturnFromTransient: () => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null) => void;
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
@@ -368,6 +371,7 @@ export const ReadinessWorkspace = ({
             onOpenEvidence={onOpenEvidence}
             onOpenProposalReview={onOpenProposalReview}
             onOpenEventDetail={onOpenEventDetail}
+            timelineView={timelineView} onTimelineViewChange={onTimelineViewChange}
             onMutationRefresh={onMutationRefresh}
             onMutationError={onMutationError}
           />

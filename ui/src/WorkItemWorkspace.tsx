@@ -44,7 +44,7 @@ import {
   type ActivityDraft,
   type EvidenceSelection,
   type ProposalSelection,
-  type RunEventDetailSelection,
+  type ActivityTimelineViewState, type RunEventDetailSelection,
   type WorkflowMaterial,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -146,6 +146,7 @@ export const WorkItemWorkspace = ({
   const [pendingReturnSelection, setPendingReturnSelection] =
     useState<WorkspaceSelection | null>(null);
   const [returnSelection, setReturnSelection] = useState<WorkspaceSelection | null>(null);
+  const [timelineView, setTimelineView] = useState<ActivityTimelineViewState | null>(null);
   const [returnFocusName, setReturnFocusName] = useState<string | null>(null);
   const returnFocusCleanup = useRef<(() => void) | null>(null);
   const priorContext = useRef({ workItemId: workItem.id, open: contextOpen });
@@ -1805,6 +1806,7 @@ export const WorkItemWorkspace = ({
             onOpenEvidence={openEvidence}
             onOpenProposalReview={openProposalReview}
             onOpenEventDetail={openEventDetail}
+            timelineView={timelineView} onTimelineViewChange={setTimelineView}
             onOpenSupportingMaterial={openSupportingMaterial}
             onReturnFromTransient={returnFromTransient}
             onProposalDecisionSettled={followCurrentMaterial}
@@ -1842,6 +1844,7 @@ export const WorkItemWorkspace = ({
             onOpenEvidence={openEvidence}
             onOpenProposalReview={openProposalReview}
             onOpenEventDetail={openEventDetail}
+            timelineView={timelineView} onTimelineViewChange={setTimelineView}
             onReturnFromTransient={returnFromTransient}
             onContextDocumentChange={onContextDocumentChange}
             onMutationRefresh={refreshWorkbenchMutation}
@@ -1926,6 +1929,7 @@ export const WorkItemWorkspace = ({
               }, returnSelection?.step === "AWAITING_ACCEPTANCE" ? returnSelection : null)}
             onOpenEvidence={openEvidence}
             onOpenEventDetail={openEventDetail}
+            timelineView={timelineView} onTimelineViewChange={setTimelineView}
             onReturnFromEvidence={returnFromTransient}
             onReturnToAcceptance={returnSelection?.step==="AWAITING_ACCEPTANCE"?returnFromTransient:undefined}
             reviewEvents={allReviewEvents}

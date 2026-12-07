@@ -1172,6 +1172,9 @@ export const pendingProposalForEvents = (
 // labels are presentation facts derived from canonical payload tags and the
 // selected Run.role — never from prose, browser state or a persisted category.
 export type ActivityViewFilter = "ALL" | "WORKFLOW" | "AGENT" | "CHECKS" | "ISSUES";
+export type ActivityTimelineViewState = Readonly<{
+  runId: Run["id"]; view: ActivityViewFilter; order: "newest" | "oldest";
+}>;
 
 export type RunEventDisposition = Readonly<{
   plane: "CONVERSATION" | "CHRONOLOGY" | "TECHNICAL";

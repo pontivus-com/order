@@ -12,7 +12,7 @@ import { ProposalReview } from "./ProposalReview.tsx";
 import {
   lifecycleArtifactLabel, materialPresentationStateLabel, runStatusLabel,
   type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection,
-  type RunEventDetailSelection, type WorkflowMaterial,
+  type ActivityTimelineViewState, type RunEventDetailSelection, type WorkflowMaterial,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
@@ -46,7 +46,7 @@ export const PreSignoffStageWorkspace = ({
   activityDraft, onActivityDraftChange,
   mutationsDisabled=false, authoringMutationsDisabled=false, authoringBlockedReason, onRequiredInputFocused,
   onSelectMaterial, onDirtyChange, onOpenArtifactEvidence, onOpenEvidence,
-  onOpenProposalReview, onOpenEventDetail, onOpenSupportingMaterial, onReturnFromTransient, onProposalDecisionSettled,
+  onOpenProposalReview, onOpenEventDetail, timelineView, onTimelineViewChange, onOpenSupportingMaterial, onReturnFromTransient, onProposalDecisionSettled,
   onContextDocumentChange, onMutationRefresh, onMutationError,
 }: Readonly<{
   workItem: WorkItem; stage: SharedPreSignoffStage; runs: readonly Run[];
@@ -66,6 +66,8 @@ export const PreSignoffStageWorkspace = ({
   onOpenEvidence:(selection:EvidenceSelection)=>void;
   onOpenProposalReview:(selection:ProposalSelection)=>void;
   onOpenEventDetail?:(selection:RunEventDetailSelection)=>void;
+  timelineView: ActivityTimelineViewState | null;
+  onTimelineViewChange: (next: ActivityTimelineViewState) => void;
   onOpenSupportingMaterial:(material:WorkflowMaterial)=>void; onReturnFromTransient:()=>void;
   onProposalDecisionSettled:()=>void;
   onContextDocumentChange:(path:string|null,sha256:Sha256|null)=>void;
@@ -158,6 +160,7 @@ export const PreSignoffStageWorkspace = ({
         onSelectedRunChange={(runId)=>onSelectMaterial({kind:"STAGE_RUN",runId})}
         onOpenEvidence={onOpenEvidence} onOpenProposalReview={onOpenProposalReview}
         onOpenEventDetail={onOpenEventDetail}
+        timelineView={timelineView} onTimelineViewChange={onTimelineViewChange}
         onMutationRefresh={onMutationRefresh} onMutationError={onMutationError} />;
       case "STAGE_DOCUMENT": {
         const artifact = artifacts.find((candidate) => candidate.id === material.artifactId);

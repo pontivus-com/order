@@ -12,7 +12,7 @@ import {
   activityDraftCanRebind, conversationRunEvents, runIsActive, runStatusLabel,
   selectedRunObservation, workflowPresentation,
   type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection,
-  type RunEventDetailSelection,
+  type ActivityTimelineViewState, type RunEventDetailSelection,
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import {
@@ -72,7 +72,7 @@ export const StageRunMaterial = ({
   currentInteraction, currentAttention, focusedRequiredInputEventId,
   stateNotice, stateAction, activityDraft, onActivityDraftChange,
   mutationsDisabled = false, onRequiredInputFocused, onSelectedRunChange,
-  onOpenEvidence, onOpenProposalReview, onOpenEventDetail, onMutationRefresh, onMutationError,
+  onOpenEvidence, onOpenProposalReview, onOpenEventDetail, timelineView, onTimelineViewChange, onMutationRefresh, onMutationError,
 }: Readonly<{
   stage: PreSignoffStage; runs: readonly Run[]; runEvents: readonly RunEvent[];
   companion?: ReactNode; selectedRunId: Run["id"] | null; currentRunId: Run["id"] | null;
@@ -85,6 +85,8 @@ export const StageRunMaterial = ({
   onOpenEvidence: (selection: EvidenceSelection) => void;
   onOpenProposalReview?: (selection: ProposalSelection) => void;
   onOpenEventDetail?: (selection: RunEventDetailSelection) => void;
+  timelineView: ActivityTimelineViewState | null;
+  onTimelineViewChange: (next: ActivityTimelineViewState) => void;
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
   onMutationError?: (error: unknown) => void;
 }>) => {
@@ -171,6 +173,7 @@ export const StageRunMaterial = ({
     onOpenEvidence={onOpenEvidence}
     onOpenProposalReview={onOpenProposalReview}
     onOpenEventDetail={onOpenEventDetail}
+    timelineView={timelineView} onTimelineViewChange={onTimelineViewChange}
   />;
 
   const actionError=inputError ?? cancel.error;
