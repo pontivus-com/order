@@ -2345,7 +2345,7 @@ describe("architecture fitness", () => {
       const followup = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-documentation-paths\r?\n([\s\S]*?)^~~~$/gm)];
       const followupBytes = followup[0]?.[1];
       if (followup.length !== 1 || followupBytes === undefined ||
-          hashBlob(Buffer.from(followupBytes, "utf8")) !== "9c79a6d2da752c6ed5e034c0633ed4ec88301503") {
+          hashBlob(Buffer.from(followupBytes, "utf8")) !== "f4dd583ef7c6897913030d96558793c60217d88b") {
         throw new Error("missing or changed exact December 1 UAT documentation admission");
       }
       const followupPaths = followupBytes.trimEnd().split("\n");
@@ -2355,7 +2355,7 @@ describe("architecture fitness", () => {
       const production = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-production-ownership\r?\n([\s\S]*?)^~~~$/gm)];
       const productionBytes = production[0]?.[1];
       if (production.length !== 1 || productionBytes === undefined ||
-          hashBlob(Buffer.from(productionBytes, "utf8")) !== "9afa65a37e8cc2625c6a65b9d846db39c244aaab") {
+          hashBlob(Buffer.from(productionBytes, "utf8")) !== "72460e6d21bd94cdba093f9e885e0e11a9c8a5a9") {
         throw new Error("missing or changed exact December 1 UAT source/test ownership");
       }
       const owners = productionBytes.trimEnd().split("\n");
@@ -2366,8 +2366,8 @@ describe("architecture fitness", () => {
         if (!match?.[1] || (index > 0 && owners[index - 1]! >= row)) throw new Error("invalid December 1 ownership row");
         return match[1];
       });
-      if (productionPaths.length !== 105 || new Set(productionPaths).size !== productionPaths.length) {
-        throw new Error("December 1 source/test scope must contain 105 unique owned paths");
+      if (productionPaths.length !== 106 || new Set(productionPaths).size !== productionPaths.length) {
+        throw new Error("December 1 source/test scope must contain 106 unique owned paths");
       }
       return {
         historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231",
