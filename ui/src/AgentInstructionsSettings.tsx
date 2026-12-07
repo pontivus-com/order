@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Selector } from "@astryxdesign/core/Selector";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   type AgentInstructionsConfig,
   type AgentInstructionsConfigV2,
+  type AgentInstructionsState,
   AgentInstructionsConfigSchema,
   AgentInstructionsPutSchema,
   type ExpectedHashWriteResult,
@@ -13,6 +14,7 @@ import {
   type Sha256,
   SkillLibrarySourceCatalogSchema,
 } from "../../src/core/contracts.ts";
+import { serializeAgentInstructionsConfig } from "../../src/core/agent-instructions.ts";
 import skillSourceCatalog from "../../resources/agent-skill-library.json";
 import shippedInstructions from "../../resources/agent-instructions.json";
 import {
@@ -156,6 +158,10 @@ const saveConfiguration = async (
     }
     throw error;
   }
+  if (serializeAgentInstructionsConfig(updated.configuration) !== serializeAgentInstructionsConfig(input.configuration)) {
+    onUncertain();
+    throw new Error("The returned configuration does not match the submitted configuration. Reload to reconcile the write.");
+  }
   await queryClient.cancelQueries({ queryKey });
   queryClient.setQueryData(queryKey, updated);
   return { tag: "UPDATED", sha256: updated.sha256 };
@@ -170,6 +176,7 @@ export const SkillsSettings = ({
     queryFn: api.getAgentInstructionsState,
   });
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [reviewSelectedId, setReviewSelectedId] = useState<string | null>(null);
   const [requestedId, setRequestedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [reviewLibrary, setReviewLibrary] = useState(false);
@@ -187,9 +194,11 @@ export const SkillsSettings = ({
   const [adoptError, setAdoptError] = useState<string | null>(null);
   const [adoptionBase, setAdoptionBase] = useState<typeof stateQuery.data>(undefined);
 
-  const state = stateQuery.data;
+  // The observer may notify after the accepted PUT is installed. Render from
+  // that same query-cache identity, including during the settlement render.
+  const state = queryClient.getQueryData<AgentInstructionsState>(workbenchQueryKeys.settingsAgentInstructions) ?? stateQuery.data;
   const skills = (draftBase ?? state)?.configuration.skills ?? [];
-  const activeId = selectedId ?? skills[0]?.id ?? null;
+  const activeId = reviewLibrary ? reviewSelectedId : selectedId ?? skills[0]?.id ?? null;
   const skill = skills.find(item => item.id === activeId);
   const source = reviewedSkillRecords.find(item => item.sourceId === activeId);
   const shipped = shippedConfig.skills.find(item => item.id === activeId);
@@ -205,18 +214,20 @@ export const SkillsSettings = ({
   });
   const items = (reviewLibrary ? [
     ...reviewedSkillRecords.map(item => ({
-      id: item.sourceId, label: item.name, detail: item.purpose,
+      id: item.sourceId, label: item.name,
+      detail: (skills.some(skill => skill.id === item.sourceId) ? "Reviewed adopted" : "Available for adoption") + " · " + item.purpose,
     })),
     ...availableUpdates.map(item => ({
       id: item.id, label: item.name, detail: "Shipped content update",
     })),
   ] : skills.map(item => ({
     id: item.id, label: item.name,
-    detail: localSkillOrigin(item).kind === "CURATED" ? "Reviewed" : "Local",
+    detail: (localSkillOrigin(item).kind === "CURATED" ? "Reviewed adopted" : "Local") +
+      (reviewedSkillRecords.find(record => record.sourceId === item.id)?.purpose ? " · " + reviewedSkillRecords.find(record => record.sourceId === item.id)?.purpose : ""),
   }))).filter(item => (item.label + " " + item.id + " " + item.detail).toLowerCase().includes(search.toLowerCase()));
 
-  useEffect(() => { onDirtyChange?.(editorDirty || pending || adoptionBase !== undefined || uncertain); },
-    [editorDirty, pending, adoptionBase, uncertain, onDirtyChange]);
+  useLayoutEffect(() => { onDirtyChange?.(editorDirty || pending || adoptionBase !== undefined || uncertain || conflict); },
+    [editorDirty, pending, adoptionBase, uncertain, conflict, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => { onSelectionChange?.(activeId); }, [activeId, onSelectionChange]);
 
@@ -248,23 +259,26 @@ export const SkillsSettings = ({
     setEditorVersion(version => version + 1);
   };
   const requestSkill = (id: string): void => {
-    if (pendingRef.current || uncertain || id === activeId) return;
+    if (pendingRef.current || uncertain || adoptionBase !== undefined || id === activeId) return;
     if (editorDirty || conflict) { setRequestedId(id); return; }
-    setSelectedId(id);
+    if (reviewLibrary) setReviewSelectedId(id);
+    else setSelectedId(id);
     resetBuffer();
   };
   const switchLibrary = (): void => {
     if (pendingRef.current || uncertain || conflict || editorDirty) return;
+    if (!reviewLibrary && reviewSelectedId === null) setReviewSelectedId(reviewedSkillRecords[0]?.sourceId ?? availableUpdates[0]?.id ?? null);
     setReviewLibrary(value => !value);
     setSearch("");
     resetBuffer();
   };
   const onSave = async (expectedSha256: Sha256, markdown: string): Promise<ExpectedHashWriteResult> => {
+    const current = queryClient.getQueryData<AgentInstructionsState>(workbenchQueryKeys.settingsAgentInstructions);
     const loaded = draftBase ?? state;
     if (loaded === undefined || skill === undefined || preview) throw new Error("A loaded skill is required.");
-    if (state !== undefined && state.sha256 !== expectedSha256) {
+    if (current !== undefined && current.sha256 !== expectedSha256) {
       setConflict(true);
-      return { tag: "STALE", currentSha256: state.sha256 };
+      return { tag: "STALE", currentSha256: current.sha256 };
     }
     if (loaded.sha256 !== expectedSha256) throw new Error("The loaded configuration identity does not match the editor.");
     const configuration = AgentInstructionsConfigSchema.parse({
@@ -292,7 +306,7 @@ export const SkillsSettings = ({
               origin: { kind: "CURATED", sourceId: source.sourceId } }]
           : base.skills.map(item => item.id === activeId ? { ...item, markdown: previewMarkdown } : item),
       });
-      const result = await saveConfiguration(queryClient, configuration, loaded.sha256, () => setUncertain(true));
+      const result = await saveConfiguration(queryClient, configuration, loaded.sha256, () => { setDraftBase(loaded); setUncertain(true); });
       if (result.tag === "STALE") setConflict(true);
       else {
         setReviewLibrary(false);
@@ -306,11 +320,15 @@ export const SkillsSettings = ({
   };
   const reload = async (): Promise<void> => {
     if (pendingRef.current) return;
-    const observed = await stateQuery.refetch();
-    if (observed.isSuccess) resetBuffer();
+    changePending(true);
+    try {
+      const observed = await stateQuery.refetch();
+      if (observed.isSuccess) resetBuffer();
+    } finally { changePending(false); }
   };
 
   const content = state === undefined ? <WorkbenchState kind="loading" title="Loading agent instructions…" />
+    : reviewLibrary && !preview ? <WorkbenchState kind="empty" title="Select reviewed or shipped content" />
     : preview && previewMarkdown !== undefined ? (
       <MarkdownEditor key={"review:" + activeId + ":" + editorVersion}
         sourceLabel={previewName ?? "Reviewed skill"} sha256={state.sha256} markdown={previewMarkdown}
@@ -327,27 +345,27 @@ export const SkillsSettings = ({
       <WorkbenchForm
         peerSelection={{
           label: reviewLibrary ? "Reviewed library" : "Skill library",
-          value: activeId, items, onChange: requestSkill, disabled: pending || uncertain,
+          value: activeId, items, onChange: requestSkill, disabled: pending || uncertain || adoptionBase !== undefined,
           identity: activeId === null ? null : {
             id: activeId, title: preview ? previewName ?? activeId : skill?.name ?? activeId,
             description: preview ? source?.purpose ?? "Review shipped content before replacing the saved definition."
               : skill === undefined ? undefined : localSkillOrigin(skill).kind === "CURATED" ? "Reviewed skill" : "Local skill",
           },
-          search: { label: "Search skills", value: search, onChange: setSearch },
+          search: { label: "Search skills", value: search, onChange: setSearch, disabled: pending || adoptionBase !== undefined },
           command: { id: "review-library", label: reviewLibrary ? "Back to saved skills" : "Add from reviewed library",
             onInvoke: switchLibrary, disabled: blocked || editorDirty },
         }}
         content={content}
         onSubmit={event => {
           event.preventDefault();
-          if (pendingRef.current || blocked || preview || !editorDirty || skill === undefined) return;
+          if (pendingRef.current || blocked || reviewLibrary || !editorDirty || skill === undefined) return;
           changePending(true);
           setSubmitRequest(value => value + 1);
         }}
         actions={<>
-          {preview ? <WorkbenchAction label={skill === undefined ? "Adopt reviewed skill" : "Replace selected content"}
-            tone="primary" disabled={blocked || state === undefined || previewMarkdown === undefined || skill?.markdown === previewMarkdown}
-            onClick={() => setAdoptionBase(state)} /> : <>
+          {reviewLibrary ? <WorkbenchAction label={skill === undefined ? "Adopt reviewed skill" : "Replace selected content"}
+            tone="primary" disabled={blocked || adoptionBase !== undefined || state === undefined || !preview || previewMarkdown === undefined || skill?.markdown === previewMarkdown}
+            onClick={() => { if (!pendingRef.current && state !== undefined) setAdoptionBase(state); }} /> : <>
             <WorkbenchAction type="submit" label="Save skill" tone="primary" loading={pending}
               disabled={blocked || !editorDirty || skill === undefined} />
             <WorkbenchAction label="Cancel" disabled={pending || uncertain || !editorDirty}
@@ -372,7 +390,7 @@ export const SkillsSettings = ({
           if (pendingRef.current || uncertain) return;
           const id = requestedId;
           setRequestedId(null);
-          if (id !== null) { setSelectedId(id); resetBuffer(); }
+          if (id !== null) { if (reviewLibrary) setReviewSelectedId(id); else setSelectedId(id); resetBuffer(); }
         }} />
       <WorkbenchConfirmation kind="safety" open={adoptionBase !== undefined}
         onOpenChange={open => { if (!open && !pendingRef.current) setAdoptionBase(undefined); }}
@@ -413,6 +431,7 @@ export const WorkflowsSettings = ({
     queryFn: api.listProjects,
   });
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const selectedByCategory = useRef<Partial<Record<InstructionAssignment["kind"], string>>>({});
   const [requestedKey, setRequestedKey] = useState<string | null>(null);
   const [draft, setDraft] = useState<AgentInstructionsConfig | null>(null);
   const [draftBase, setDraftBase] = useState<Readonly<{
@@ -436,7 +455,7 @@ export const WorkflowsSettings = ({
   const [cancelRequest, setCancelRequest] = useState(0);
   const [conditionalEdit, setConditionalEdit] = useState<Readonly<{ index: number; reference: ConditionalReference }> | null>(null);
 
-  const state = stateQuery.data ?? null;
+  const state = queryClient.getQueryData<AgentInstructionsState>(workbenchQueryKeys.settingsAgentInstructions) ?? stateQuery.data ?? null;
   const config = draft ?? draftBase?.configuration ?? state?.configuration ?? null;
   const conflict = saveConflict || (!saving && draftBase !== null && state?.sha256 !== draftBase.sha256);
   const assignments = config?.assignments ?? [];
@@ -447,7 +466,9 @@ export const WorkflowsSettings = ({
   const prompt = activeAssignment === null
     ? null
     : config?.prompts.find((item) => item.id === activeAssignment.promptId) ?? null;
-  const dirty = editorDirty || draft !== null || conditionalEdit !== null;
+  const pendingAdd = requiredSkillChoice !== "" || skillChoice !== "" || projectChoice !== "" || concernChoice !== "";
+  const committableDirty = editorDirty || draft !== null;
+  const dirty = committableDirty || conditionalEdit !== null || pendingAdd;
   const blocked = saving || conflict || uncertain;
 
   const centralizedDefault: OpenCodeModelRef | null = configStateQuery.data?.config.model ?? null;
@@ -461,7 +482,7 @@ export const WorkflowsSettings = ({
     ? null
     : resolveAssignmentModel(modelSelection, centralizedDefault, activeAssignment);
   const modelOptions = useMemo(() => {
-    const options = [
+    const options: { value: string; label: string; disabled?: boolean }[] = [
       { value: "", label: "Inherit centralized default" },
       ...availableModels.map((model) => ({
         value: modelRefKey(model),
@@ -472,7 +493,8 @@ export const WorkflowsSettings = ({
       !availableModels.some((model) => modelRefKey(model) === modelRefKey(activeModelEntry.model))) {
       options.push({
         value: modelRefKey(activeModelEntry.model),
-        label: `${activeModelEntry.model.providerID} / ${activeModelEntry.model.id} (configured)`,
+        label: `${activeModelEntry.model.providerID} / ${activeModelEntry.model.id} (unavailable)`,
+        disabled: true,
       });
     }
     return options;
@@ -525,12 +547,15 @@ export const WorkflowsSettings = ({
     !readyProjectIds.includes(reference.projectId) ||
     !concernsFor(reference.projectId).includes(reference.concernId);
 
-  useEffect(() => {
-    onDirtyChange?.(dirty || saving || uncertain);
-  }, [dirty, saving, uncertain, onDirtyChange]);
+  useLayoutEffect(() => {
+    onDirtyChange?.(dirty || saving || uncertain || conflict);
+  }, [dirty, saving, uncertain, conflict, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
-  useEffect(() => { onSelectionChange?.(activeKey); }, [activeKey, onSelectionChange]);
+  useEffect(() => {
+    if (activeAssignment !== null && activeKey !== null) selectedByCategory.current[activeAssignment.kind] = activeKey;
+    onSelectionChange?.(activeKey);
+  }, [activeKey, activeAssignment?.kind, onSelectionChange]);
   const changePending = (value: boolean): void => {
     pendingRef.current = value;
     setSaving(value);
@@ -548,7 +573,7 @@ export const WorkflowsSettings = ({
           setDraftBase({ configuration: state.configuration, sha256: state.sha256 });
         }
       }
-    } else if (draft === null && conditionalEdit === null) {
+    } else if (draft === null && conditionalEdit === null && !pendingAdd) {
       setDraftBase(null);
     }
   };
@@ -599,9 +624,9 @@ export const WorkflowsSettings = ({
   // than replaced by a copied default reference. Other assignments' entries
   // are preserved in the same staged whole configuration.
   const updateAssignmentModel = (value: string): void => {
-    if (config === null || activeAssignment === null || !beginReferenceEdit()) return;
+    if (config === null || activeAssignment === null) return;
     const model = value === "" ? null : availableModels.find(item => modelRefKey(item) === value);
-    if (model === undefined) return;
+    if (model === undefined || !beginReferenceEdit()) return;
     const entries = (modelSelection?.assignmentModels ?? [])
       .filter((entry) => assignmentModelKeyOf(entry) !== assignmentKey(activeAssignment))
       .slice();
@@ -640,7 +665,7 @@ export const WorkflowsSettings = ({
     updateAssignment({ ...activeAssignment, conditional: activeAssignment.conditional.filter((_, position) => position !== index) });
   };
   const addRequired = (): void => {
-    if (activeAssignment === null || !skillOptions.some(item => item.value === requiredSkillChoice)) return;
+    if (activeAssignment === null || !skillOptions.some(item => item.value === requiredSkillChoice) || !beginReferenceEdit()) return;
     if (activeAssignment.required.includes(requiredSkillChoice)) return;
     updateAssignment({
       ...activeAssignment,
@@ -660,7 +685,7 @@ export const WorkflowsSettings = ({
   const addProject = projectChoice;
   const addConcern = concernChoice;
   const addConditional = (): void => {
-    if (activeAssignment === null || !beginReferenceEdit()) return;
+    if (activeAssignment === null || conditionalEdit !== null || !beginReferenceEdit()) return;
     const reference: ConditionalReference = {
       skillId: skillChoice,
       projectId: addProject,
@@ -677,9 +702,9 @@ export const WorkflowsSettings = ({
   };
 
   const onSave = async (expectedSha256: Sha256, markdown: string): Promise<ExpectedHashWriteResult> => {
-    const loaded = stateQuery.data;
+    const loaded = queryClient.getQueryData<AgentInstructionsState>(workbenchQueryKeys.settingsAgentInstructions);
     const active = activeAssignment;
-    if (loaded === undefined || active === null || config === null || conditionalEdit !== null) throw new Error("A loaded assignment and complete references are required.");
+    if (loaded === undefined || active === null || config === null || conditionalEdit !== null || pendingAdd) throw new Error("A loaded assignment and complete references are required.");
     const baseSha256 = draftBase?.sha256 ?? expectedSha256;
     if (loaded.sha256 !== baseSha256) { setConflict(true); return { tag: "STALE", currentSha256: loaded.sha256 }; }
     if (conflict || expectedSha256 !== baseSha256) throw new Error("The loaded configuration identity does not match the editor.");
@@ -696,8 +721,11 @@ export const WorkflowsSettings = ({
   };
   const reload = async (): Promise<void> => {
     if (pendingRef.current) return;
-    const observed = await stateQuery.refetch();
-    if (observed.isSuccess) resetBuffer();
+    changePending(true);
+    try {
+      const observed = await stateQuery.refetch();
+      if (observed.isSuccess) resetBuffer();
+    } finally { changePending(false); }
   };
   const categories = Object.keys(categoryLabels).filter((key): key is keyof typeof categoryLabels => key in categoryLabels);
   const category = activeAssignment?.kind ?? null;
@@ -717,7 +745,7 @@ export const WorkflowsSettings = ({
         detail: unknownSkillIds.has(id) ? "Unavailable reference" : undefined, fields: [],
         commands: [{ id: "remove", label: "Remove required skill", onInvoke: () => removeRequired(index), disabled: blocked }] })),
       addFields: [{ id: "skill", control: <Selector label="Skill to require" options={[{ value: "", label: "Select a saved skill" }, ...skillOptions]}
-        value={requiredSkillChoice} onChange={setRequiredSkillChoice} isDisabled={blocked} /> }],
+        value={requiredSkillChoice} onChange={value => { if (beginReferenceEdit()) setRequiredSkillChoice(value); }} isDisabled={blocked} /> }],
       commands: [{ id: "add", label: "Add required skill", onInvoke: addRequired,
         disabled: blocked || !skillOptions.some(item => item.value === requiredSkillChoice) || activeAssignment.required.includes(requiredSkillChoice) },
         ...missingRequired.map(id => ({ id: "default:" + id, label: "Add shipped default: " + (skillOptions.find(item => item.value === id)?.label ?? id),
@@ -738,9 +766,9 @@ export const WorkflowsSettings = ({
           ], commands: [{ id: "remove", label: "Remove conditional skill", disabled, onInvoke: () => removeConditional(index) }] };
       }),
       addFields: [
-        { id: "skill", control: <Selector label="Skill to bind" options={[{ value: "", label: "Select a skill" }, ...skillOptions]} value={skillChoice} onChange={setSkillChoice} isDisabled={blocked} /> },
-        { id: "project", control: <Selector label="Project" options={projectOptions} value={addProject} onChange={value => { setProjectChoice(value); setConcernChoice(""); }} isDisabled={blocked} /> },
-        { id: "concern", control: <Selector label="Concern" options={concernOptions(addProject)} value={addConcern} onChange={setConcernChoice} isDisabled={blocked || addProject === ""} /> },
+        { id: "skill", control: <Selector label="Skill to bind" options={[{ value: "", label: "Select a skill" }, ...skillOptions]} value={skillChoice} onChange={value => { if (beginReferenceEdit()) setSkillChoice(value); }} isDisabled={blocked} /> },
+        { id: "project", control: <Selector label="Project" options={projectOptions} value={addProject} onChange={value => { if (beginReferenceEdit()) { setProjectChoice(value); setConcernChoice(""); } }} isDisabled={blocked} /> },
+        { id: "concern", control: <Selector label="Concern" options={concernOptions(addProject)} value={addConcern} onChange={value => { if (beginReferenceEdit()) setConcernChoice(value); }} isDisabled={blocked || addProject === ""} /> },
       ], commands: [{ id: "add", label: "Add conditional skill", onInvoke: addConditional,
         disabled: blocked || conditionalEdit !== null || !validReference({ skillId: skillChoice, projectId: addProject, concernId: addConcern }) ||
           activeAssignment.conditional.some(item => sameReference(item, { skillId: skillChoice, projectId: addProject, concernId: addConcern })) },
@@ -752,7 +780,7 @@ export const WorkflowsSettings = ({
     : <MarkdownEditor key={activeKey + ":" + editorVersion} sourceLabel={prompt.name} sha256={state.sha256} markdown={prompt.markdown} readOnly={false}
         externalSubmit submitRequest={saveRequest} cancelRequest={cancelRequest} onPendingChange={changePending}
         onDirtyChange={handleDirtyChange} onSave={onSave} externalDirty={draft !== null}
-        externalConflict={conflict} currentReadbackUnavailable={uncertain} saveDisabled={conditionalEdit !== null} onDiscardExternal={resetBuffer} />;
+        externalConflict={conflict} currentReadbackUnavailable={uncertain} onDiscardExternal={resetBuffer} />;
   return (
     <section className="order-settings-pane" data-testid="settings-workflows">
       <WorkbenchForm peerSelection={{
@@ -761,14 +789,18 @@ export const WorkflowsSettings = ({
           onChange: requestAssignment,
           category: { label: "Category", value: category, disabled: saving || uncertain,
             items: categories.filter(kind => assignments.some(item => item.kind === kind)).map(kind => ({ id: kind, label: categoryLabels[kind] })),
-            onChange: kind => { const first = assignments.find(item => item.kind === kind); if (first !== undefined) requestAssignment(assignmentKey(first)); } },
+            onChange: kind => {
+              const candidates = assignments.filter(item => item.kind === kind);
+              const selected = candidates.find(item => assignmentKey(item) === selectedByCategory.current[item.kind]) ?? candidates[0];
+              if (selected !== undefined) requestAssignment(assignmentKey(selected));
+            } },
           identity: activeAssignment === null ? null : { id: assignmentKey(activeAssignment), title: categoryLabels[activeAssignment.kind] + " · " + stepLabel(activeAssignment),
             description: otherPromptAssignments.length === 0 ? prompt?.name : "Shared prompt: edits also affect " + otherPromptAssignments.map(assignmentLabel).join(", ") },
         }} fieldGroups={groups} content={content}
-        onSubmit={event => { event.preventDefault(); if (pendingRef.current || blocked || !dirty || conditionalEdit !== null || activeAssignment === null || prompt === null) return;
+        onSubmit={event => { event.preventDefault(); if (pendingRef.current || blocked || !committableDirty || pendingAdd || conditionalEdit !== null || activeAssignment === null || prompt === null) return;
           changePending(true); setSaveRequest(value => value + 1); }}
         actions={<>
-          <WorkbenchAction label="Save workflow" type="submit" tone="primary" loading={saving} disabled={blocked || !dirty || conditionalEdit !== null || state === null || activeAssignment === null || prompt === null} />
+          <WorkbenchAction label="Save workflow" type="submit" tone="primary" loading={saving} disabled={blocked || !committableDirty || pendingAdd || conditionalEdit !== null || state === null || activeAssignment === null || prompt === null} />
           <WorkbenchAction label="Cancel" disabled={saving || uncertain || !dirty} onClick={() => setCancelRequest(value => value + 1)} />
         </>}
         feedback={<>
@@ -777,6 +809,7 @@ export const WorkflowsSettings = ({
           {conflict || uncertain ? <WorkbenchNotice tone="danger" title={uncertain ? "Configuration write not confirmed" : "Agent instructions changed elsewhere"}
             description="The attempted draft is retained. Reload and discard explicitly before editing again."
             action={<WorkbenchAction label="Reload canonical and discard" disabled={saving} onClick={() => { void reload(); }} />} /> : null}
+          {pendingAdd || conditionalEdit !== null ? <WorkbenchNotice tone="info" title="Complete or cancel reference changes" description="Add the selected reference explicitly or clear the pending selection before saving." /> : null}
           {saveError !== null ? <WorkbenchNotice tone="danger" title="Workflow save failed" description={saveError} /> : null}
           {saved && !dirty ? <WorkbenchStatus tone="success" label="Workflow saved" /> : null}
         </>} />

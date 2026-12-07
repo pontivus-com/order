@@ -71,7 +71,7 @@ export const RunEventTimeline = ({
   ];
 
   const items: readonly WorkbenchTimelineItem[] = visibleEvents.map((event): WorkbenchTimelineItem => {
-    const presentation = runEventPresentation(event, run.role, selectedEvents);
+    const presentation = runEventPresentation(event, run.role, selectedEvents, run);
     const occurred = new Date(event.occurredAt);
     const proposalId = event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? event.id
       : event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" || event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
@@ -79,12 +79,12 @@ export const RunEventTimeline = ({
     const evidence = eventEvidence(event);
     const actions: WorkbenchCommand[] = [];
     if (proposalId !== null && onOpenProposalReview !== undefined) {
-      actions.push({ id: "proposal", label: "Inspect proposed document change",
+      actions.push({ id: "proposal", label: "Inspect proposed document change", icon: "document", iconOnly: true,
         testId: "inspect-proposed-document-change",
         onInvoke: () => onOpenProposalReview({ runId: run.id, eventId: proposalId }) });
     }
     if (onOpenEventDetail !== undefined) {
-      actions.push({ id: "detail", label: "Inspect event detail", testId: "inspect-run-event-detail",
+      actions.push({ id: "detail", label: "Inspect event detail", icon: "context", iconOnly: true, testId: "inspect-run-event-detail",
         onInvoke: () => onOpenEventDetail({ runId: run.id, eventId: event.id }) });
     }
     evidence.forEach((reference, index) => {
@@ -95,7 +95,7 @@ export const RunEventTimeline = ({
     const tone = presentation.tone === "error" ? "danger" : presentation.tone;
     return {
       id: event.id, group: day.format(occurred), heading: presentation.label, tone,
-      icon: tone === "danger" ? "failure" : tone === "warning" ? "warning" : tone === "success" ? "success" : undefined,
+      icon: tone === "danger" ? "failure" : tone === "warning" ? "warning" : tone === "success" ? "success" : proposalId !== null ? "document" : event.event.tag === "STAGE_STARTED" ? "dialogue" : undefined,
       timestamp: { iso: event.occurredAt, label: clock.format(occurred), detail: occurred.toLocaleString() },
       subject: presentation.subject, summary: presentation.detail || undefined, actions,
     };

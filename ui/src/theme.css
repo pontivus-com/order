@@ -1010,7 +1010,7 @@
 .order-workbench-form-peer-editor { min-height: 0; height: 100%; grid-template-rows: minmax(0, 1fr); grid-auto-rows: auto; }
 .order-workbench-form-body { min-width: 0; min-height: 0; overflow: auto; display: grid; align-items: start; grid-template-columns: minmax(0, var(--order-master-width)) minmax(0, 1fr); gap: var(--spacing-4); }
 .order-workbench-form-peers, .order-workbench-form-group { min-width: 0; display: grid; align-content: start; gap: var(--spacing-2); }
-.order-workbench-form-peers { padding-inline-end: var(--spacing-3); border-inline-end: 1px solid var(--color-border-emphasized); }
+.order-workbench-form-peers { position: sticky; inset-block-start: 0; max-height: 100%; min-height: 0; overflow: auto; padding-inline-end: var(--spacing-3); border-inline-end: 1px solid var(--color-border-emphasized); }
 .order-workbench-form-peer-label { overflow-wrap: break-word; }
 .order-workbench-form-row { min-width: 0; display: flex; align-items: end; flex-wrap: wrap; gap: var(--spacing-2); }
 .order-workbench-form-row-identity { min-width: 0; flex: 1 1 0; display: grid; gap: var(--spacing-1); }
@@ -1841,9 +1841,10 @@
   }
   .order-workbench-dialogue-conversation { padding: var(--spacing-3) var(--spacing-4); }
   .order-workbench-form-body { grid-template-columns: minmax(0, 1fr); }
-  .order-workbench-form-peers { padding-inline-end: 0; padding-block-end: var(--spacing-3); border-inline-end: 0; border-bottom: 1px solid var(--color-border-emphasized); }
+  .order-workbench-form-peers { position: static; max-height: none; overflow: visible; padding-inline-end: 0; padding-block-end: var(--spacing-3); border-inline-end: 0; border-bottom: 1px solid var(--color-border-emphasized); }
   .order-workbench-form-row { display: grid; grid-template-columns: minmax(0, 1fr); }
   .order-workbench-dialogue-activity { border-inline-start: 0; border-top: 1px solid var(--color-border-emphasized); }
+  .order-workbench-timeline-header { position: static; }
   /* The scrollport's optimal viewing region keeps native keyboard focus
      from stopping on a clipped stage. This changes neither cell geometry
      nor the initial or manually scrolled rail position. */

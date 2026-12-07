@@ -1363,16 +1363,9 @@ export const WorkItemWorkspace = ({
       return;
     }
     setUnavailableEventDetail(null);
-    const reference = eventEvidence(event)[0];
-    if (reference !== undefined) {
-      openEvidence({
-        kind: "EVIDENCE", runId: selection.runId, relativePath: reference.relativePath,
-      });
-      return;
-    }
     const run = runs.find(candidate => candidate.id === selection.runId);
-    if (run === undefined) return;
-    onContextSelectionChange(run.stage, { kind: "STAGE_RUN", runId: run.id });
+    if (run === undefined) { setUnavailableEventDetail(selection); return; }
+    onContextSelectionChange(run.stage, { kind: "STAGE_RUN", runId: run.id, eventId: event.id });
     onContextOpenChange(true);
   };
 

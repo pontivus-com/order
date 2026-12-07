@@ -30,10 +30,18 @@ export const WorkbenchTimeline = ({
   liveEdge?: WorkbenchTimelineLiveEdge;
 }>) => {
   const scrollport = useRef<HTMLElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const visibleTop = (node: HTMLElement): number => {
+    const top = node.getBoundingClientRect().top;
+    const header = headerRef.current;
+    return header !== null && getComputedStyle(header).position === "sticky"
+      ? Math.max(top, header.getBoundingClientRect().bottom) : top;
+  };
   const scrollTop = useRef(0);
   const anchor = useRef<ScrollAnchor | null>(null);
   const atLiveEdge = useRef(true);
   const previousIds = useRef<string | null>(null);
+  const previousSelection = useRef<string | null>(null);
   const previousIdentity = useRef<string | undefined>(identity?.id);
   const previousEdge = useRef(liveEdge);
   const [rowsChangedAwayFromEdge, setRowsChangedAwayFromEdge] = useState(false);
@@ -42,7 +50,7 @@ export const WorkbenchTimeline = ({
   // reading position cannot shift what the operator is reading.
   const captureScroll = (node: HTMLElement): void => {
     scrollTop.current = node.scrollTop;
-    const portTop = node.getBoundingClientRect().top;
+    const portTop = visibleTop(node);
     for (const row of node.querySelectorAll<HTMLElement>("[data-timeline-item-id]")) {
       const rect = row.getBoundingClientRect();
       if (rect.bottom <= portTop + 1) continue;
@@ -65,7 +73,9 @@ export const WorkbenchTimeline = ({
   useLayoutEffect(() => {
     const node = scrollport.current;
     if (node === null) return;
-    if (previousIdentity.current !== identity?.id || previousEdge.current !== liveEdge) {
+    const selection = JSON.stringify(selectionControls?.map(control => control.value) ?? []);
+    if (previousIdentity.current !== identity?.id || previousEdge.current !== liveEdge || previousSelection.current !== selection) {
+      previousSelection.current = selection;
       previousIdentity.current = identity?.id;
       previousEdge.current = liveEdge;
       previousIds.current = null;
@@ -85,7 +95,7 @@ export const WorkbenchTimeline = ({
       for (const row of node.querySelectorAll<HTMLElement>("[data-timeline-item-id]")) {
         if (row.dataset.timelineItemId !== saved.id) continue;
         const delta = row.getBoundingClientRect().top
-          - node.getBoundingClientRect().top - saved.offset;
+          - visibleTop(node) - saved.offset;
         node.scrollTop += delta;
         restored = true;
         break;
@@ -94,7 +104,7 @@ export const WorkbenchTimeline = ({
     if (!restored) node.scrollTop = scrollTop.current;
     scrollTop.current = node.scrollTop;
     setRowsChangedAwayFromEdge(true);
-  }, [items, liveEdge, identity?.id]);
+  }, [items, liveEdge, identity?.id, selectionControls]);
 
   const handleScroll = (): void => {
     const node = scrollport.current;
@@ -108,13 +118,8 @@ export const WorkbenchTimeline = ({
   };
 
   return (
-    <section
-      className="order-workbench-timeline"
-      aria-label={label}
-      ref={scrollport}
-      onScroll={handleScroll}
-    >
-      <header className="order-workbench-timeline-header">
+    <section className="order-workbench-timeline" aria-label={label} ref={scrollport} onScroll={handleScroll}>
+      <header className="order-workbench-timeline-header" ref={headerRef}>
         <h2>{label}</h2>
         {identity === undefined ? null : (
           <div className="order-workbench-timeline-attempt">

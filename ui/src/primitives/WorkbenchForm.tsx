@@ -93,12 +93,13 @@ const PeerSelection = ({ selection }: Readonly<{ selection: WorkbenchPeerSelecti
         <TextInput label={selection.search.label} type="search" value={selection.search.value}
           isDisabled={selection.search.disabled} onChange={selection.search.onChange} />
       )}
-      {constrained ? <WorkbenchChoiceField {...selection} /> : (
+      {constrained ? <WorkbenchChoiceField {...selection} items={selection.identity !== null && !selection.items.some(item => item.id === selection.value) && selection.identity.id === selection.value
+        ? [{ id: selection.identity.id, label: selection.identity.title }, ...selection.items] : selection.items} /> : (
         <List header={selection.label} density="compact" hasDividers edge="flush">
           {selection.items.map(item => (
             <ListItem key={item.id} itemKey={item.id}
               label={<span className="order-workbench-form-peer-label">{item.label}</span>}
-              description={item.detail} isSelected={selection.value === item.id}
+              description={item.detail} isSelected={selection.value === item.id} aria-current={selection.value === item.id ? "true" : undefined}
               isDisabled={selection.disabled || item.disabled}
               onClick={() => { if (!selection.disabled && !item.disabled) selection.onChange(item.id); }}
             />

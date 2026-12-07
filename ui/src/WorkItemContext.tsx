@@ -6,6 +6,7 @@ import { workbenchQueryKeys } from "./query-keys.ts";
 import {
   runRoleLabel,
   runStatusLabel,
+  eventEvidence,
   workflowMaterialLabel,
   workflowMaterialRunId,
   workflowPresentation,
@@ -195,6 +196,8 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
   const instructionEvents=instructionRunId===null?[]
     :instructionRunId===proposalRunId?proposalEventsQuery.data??[]
     :instructionEventsQuery.data??[];
+  const selectedEventId=material.kind==="STAGE_RUN"?material.eventId:undefined;
+  const selectedEvent=selectedEventId===undefined?undefined:instructionEvents.find(event=>event.id===selectedEventId&&event.runId===selectedRunId);
   const instructionEvidence=runInstructionEvidence(instructionEvents);
   const referencePath=instructionEvidence.bindingReference?.relativePath??instructionBindingReferencePath;
   const referenceQuery=useQuery({
@@ -372,6 +375,29 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
         </div>
       }
     />,
+    ...(selectedEventId===undefined?[]:[
+      <WorkbenchSection key="selected-run-event" title="Selected event"
+        content={selectedEvent===undefined?(
+          <WorkbenchNotice tone={instructionEventsQuery.isPending&&selectedRun!==null?"info":"warning"}
+            title={instructionEventsQuery.isPending&&selectedRun!==null?"Resolving exact event":"Selected event unavailable"}
+            description={selectedEventId}/>
+        ):(
+          <div className="order-workflow-event-technical">
+            <WorkbenchFacts items={[
+              {id:"event",label:"Event",value:<code>{selectedEvent.id}</code>},
+              {id:"sequence",label:"Sequence",value:selectedEvent.sequence},
+              {id:"occurred",label:"Occurred",value:new Date(selectedEvent.occurredAt).toLocaleString()},
+              ...eventEvidence(selectedEvent).map((reference,index)=>({
+                id:"event-evidence-"+index,label:"Evidence "+(index+1),
+                value:onOpenEvidence===undefined?<code>{reference.relativePath}</code>:
+                  <WorkbenchAction label={"Open "+reference.relativePath}
+                    onClick={()=>onOpenEvidence({kind:"EVIDENCE",runId:selectedEvent.runId,relativePath:reference.relativePath})}/>
+              })),
+            ]}/>
+            <pre>{JSON.stringify(selectedEvent.event,null,2)}</pre>
+          </div>
+        )}/>
+    ]),
     ...(selectedRun!==null?[
       <WorkbenchSection
         key="run-instruction-binding"

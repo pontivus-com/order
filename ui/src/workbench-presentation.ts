@@ -237,7 +237,7 @@ export type WorkflowStepState = "CURRENT" | "HISTORICAL" | "UNREACHED";
 
 export type WorkflowMaterial =
   | Readonly<{ kind: "SOURCE_DOCUMENT" }>
-  | Readonly<{ kind: "STAGE_RUN"; runId: Run["id"] }>
+  | Readonly<{ kind: "STAGE_RUN"; runId: Run["id"]; eventId?: RunEventId }>
   | Readonly<{ kind: "STAGE_DOCUMENT"; artifactId: ArtifactRef["id"] }>
   | Readonly<{ kind: "SUPPORTING_DOCUMENT"; artifactId: ArtifactRef["id"] }>
   | Readonly<{ kind: "PROPOSAL"; runId: Run["id"]; eventId: RunEventId }>
@@ -1357,19 +1357,21 @@ const activityBasename = (path: string): string => path.split("/").at(-1) ?? pat
 const activityClassification = (value: string): string => value.toLowerCase().replaceAll("_", " ");
 
 export const runEventPresentation = (
-  event: RunEvent, role: RunRole = "STAGE", events: readonly RunEvent[] = [],
+  event: RunEvent, role: RunRole = "STAGE", events: readonly RunEvent[] = [], selectedRun?: Run,
 ): RunEventPresentation => {
   const payload = event.event;
+  const selectedAttempt = selectedRun?.id === event.runId ? runRoleLabel(selectedRun.role) + " · Attempt " + selectedRun.attempt : undefined;
   const proposalSubject = (id: RunEvent["id"]): string | undefined => {
     const original = events.find(candidate => candidate.runId === event.runId && candidate.id === id);
-    return original?.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? activityBasename(original.event.targetPath) : undefined;
+    return original?.event.tag === "ARTIFACT_PROPOSAL_CREATED"
+      ? lifecycleArtifactLabel(original.event.role) + " · " + activityBasename(original.event.targetPath) : undefined;
   };
   switch (payload.tag) {
     case "STAGE_STARTED":
       return {
         label: "Workflow step started",
         subject: workflowPresentation(payload.stage).label,
-        detail: "",
+        detail: payload.continuedFromRunId === undefined ? "" : "Continued attempt",
         tone: "neutral",
       };
     case "AGENT_MESSAGE_FINAL":
@@ -1390,14 +1392,14 @@ export const runEventPresentation = (
         tone: payload.category === "RETRYING" ? "warning" : "neutral",
       };
     case "ARTIFACT_PROPOSAL_CREATED":
-      return { label: "Document change proposed", subject: activityBasename(payload.targetPath),
+      return { label: "Document change proposed", subject: lifecycleArtifactLabel(payload.role) + " · " + activityBasename(payload.targetPath),
         detail: [payload.rationale.replaceAll(payload.targetPath, activityBasename(payload.targetPath)),
           (() => {
             const disposition = proposalDispositionFor(events.filter(candidate => candidate.runId === event.runId), event.id);
             return disposition === "ADOPTED" ? "Adopted" : disposition === "REJECTED" ? "Rejected" : "Pending review";
           })()].filter(Boolean).join(" · "), tone: "neutral" };
     case "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED":
-      return { label: "Document adoption requested", subject: proposalSubject(payload.proposalEventId), detail: "Awaiting settlement", tone: "neutral" };
+      return { label: "Document adoption requested", subject: proposalSubject(payload.proposalEventId), detail: "", tone: "neutral" };
     case "ARTIFACT_PROPOSAL_DISPOSITIONED":
       return {
         label: payload.disposition === "ADOPTED" ? "Document change adopted" : "Document change rejected",
@@ -1408,13 +1410,15 @@ export const runEventPresentation = (
     case "STAGE_COMPLETED":
       return {
         label: "Workflow step completed",
+        subject: workflowPresentation(payload.completion.stage).label,
         detail: stageCompletionProductLabel(payload.completion),
-        tone: "success",
+        tone: payload.completion.stage === "R3" && payload.completion.outcome !== "READY_FOR_SIGNOFF" ? "warning"
+          : payload.completion.stage === "R1" && (payload.completion.outcome === "DISPROVEN" || payload.completion.outcome === "DUPLICATE") ? "neutral" : "success",
       };
     case "STAGE_BLOCKED":
       return { label: "Work is blocked", subject: workflowPresentation(payload.owningStage).label, detail: payload.reason, tone: "error" };
     case "TASK_ALREADY_SATISFIED":
-      return { label: "No change required", detail: payload.summary, tone: "success" };
+      return { label: "No change required", subject: selectedAttempt, detail: payload.summary, tone: "success" };
     case "CONFORMANCE_PASSED":
       return { label: "Conformance passed", subject: workflowPresentation(payload.stage).label, detail: "", tone: "success" };
     case "CONFORMANCE_FAILED":
@@ -1440,12 +1444,13 @@ export const runEventPresentation = (
       const adverse = (payload.qaAssessments ?? []).filter(item => item.verdict === "FAIL_REPAIRABLE" || item.verdict === "UPSTREAM");
       return { label: payload.minimumChange === "CHANGE_BLOAT" ? "Review requires change reduction"
         : adverse.length > 0 ? "Review recorded adverse findings" : "Independent review passed",
+        subject: selectedAttempt,
         detail: [payload.minimumChangeSummary, ...adverse.map(item => item.rationale)].filter(Boolean).join(" · "),
         tone: payload.minimumChange === "CHANGE_BLOAT" || adverse.length > 0 ? "warning" : "success" };
     }
     case "REVIEW_FAILED":
       return { label: payload.classification === "BLOCKED_FOR_REANALYSIS" ? "Reanalysis required" : "Independent review failed",
-        subject: payload.classification === "BLOCKED_FOR_REANALYSIS" ? workflowPresentation(payload.returnTo).label : undefined,
+        subject: payload.classification === "BLOCKED_FOR_REANALYSIS" ? workflowPresentation(payload.returnTo).label : selectedAttempt,
         detail: payload.summary, tone: "error" };
     case "VALIDATION_PASSED":
       return { label: "Validation passed", subject: activityClassification(payload.stage), detail: "", tone: "success" };
@@ -1454,11 +1459,12 @@ export const runEventPresentation = (
     case "CANDIDATE_STATE_RECORDED":
       return {
         label: "Candidate state recorded",
+        subject: selectedAttempt,
         detail: `${payload.changedPaths.length} changed ${payload.changedPaths.length === 1 ? "path" : "paths"}`,
         tone: "neutral",
       };
     case "CANDIDATE_RECORDED":
-      return { label: "Verified candidate recorded", detail: "The verified candidate and its validation chain were recorded.", tone: "success" };
+      return { label: "Verified candidate recorded", subject: selectedAttempt, detail: "Exact validation chain recorded", tone: "success" };
     case "AUTHORITY_CHANGED":
       return { label: "Approved authority changed", detail: "The approved authority changed and the current execution must be reconciled.", tone: "warning" };
     case "REPOSITORY_DRIFTED":

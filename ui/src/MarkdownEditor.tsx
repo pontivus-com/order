@@ -26,6 +26,7 @@ import {
 } from "./primitives/WorkbenchIcon.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
+import { useWorkbenchResponsiveClass } from "./primitives/workbench-responsive.ts";
 
 export type MarkdownEditorProps = Readonly<{
   sourceLabel: string;
@@ -117,6 +118,7 @@ export const MarkdownEditor = ({
   onPendingChange,
   externalDraftEntersEditor = true,
 }: MarkdownEditorProps) => {
+  const constrained = useWorkbenchResponsiveClass() !== "wide";
   const sourceEditorRef = useRef<MarkdownSourceEditorHandle | null>(null);
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
@@ -144,7 +146,7 @@ export const MarkdownEditor = ({
   const hasConflict = conflicted || externalConflict || settlementRequired ||
     (dirty && sha256 !== loadedSha256 && !currentReadbackUnavailable);
   const sourceVisible = editing && presentationMode !== "PREVIEW";
-  const formattingDisabled = readOnly || saveDisabled || hasConflict || saving || !sourceVisible;
+  const formattingDisabled = readOnly || saveDisabled || currentReadbackUnavailable || hasConflict || saving || !sourceVisible;
 
   // Keep the owning navigation guard in sync with the rendered dirty state
   // before the browser can act on a newly clean editor.
@@ -168,8 +170,11 @@ export const MarkdownEditor = ({
   }, [externalSubmit, readOnly, currentReadbackUnavailable, dirty, hasConflict, saving]);
 
   useEffect(() => {
+    if (externalSubmit && constrained && editablePresentationMode.current === "SPLIT") {
+      editablePresentationMode.current = "EDIT";
+    }
     setPresentationMode(editablePresentationMode.current);
-  }, [readOnly]);
+  }, [externalSubmit, constrained, readOnly]);
 
   useEffect(() => {
     if (saving || currentReadbackUnavailable) return;
@@ -205,6 +210,7 @@ export const MarkdownEditor = ({
   }, [currentReadbackUnavailable, dirty, hasConflict, loadedSha256, markdown, saving, sha256, submittedMutation]);
 
   const reloadCurrent = (): void => {
+    if (inFlight.current || currentReadbackUnavailable) return;
     setLoadedSha256(sha256);
     setLoadedMarkdown(markdown);
     setBuffer(markdown);
@@ -286,13 +292,13 @@ export const MarkdownEditor = ({
     void submitDraft();
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!externalSubmit || submitRequest === undefined || submitRequest === lastSubmitRequest.current) return;
     lastSubmitRequest.current = submitRequest;
     void submitDraft();
   }, [externalSubmit, submitDraft, submitRequest]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!externalSubmit || cancelRequest === undefined || cancelRequest === lastCancelRequest.current) return;
     lastCancelRequest.current = cancelRequest;
     cancel();
@@ -327,7 +333,7 @@ export const MarkdownEditor = ({
     >
       <SegmentedControlItem value="EDIT" label="Edit" />
       <SegmentedControlItem value="PREVIEW" label="Preview" />
-      <SegmentedControlItem value="SPLIT" label="Split" />
+      {externalSubmit && constrained ? null : <SegmentedControlItem value="SPLIT" label="Split" />}
     </SegmentedControl>
   );
 
@@ -446,7 +452,7 @@ export const MarkdownEditor = ({
             tone="danger"
             title={settlementRequired ? "Source settlement required" : "Canonical document changed"}
             description={settlementRequired ? "The submitted buffer is retained. Reconcile the source before retrying, or explicitly discard the buffer and reload." : "The canonical file changed while this buffer was open. The local buffer was not rebased or overwritten."}
-            action={<WorkbenchAction label="Reload current" disabled={currentReadbackUnavailable || saving} onClick={reloadCurrent} />}
+            action={externalSubmit ? undefined : <WorkbenchAction label="Reload current" disabled={currentReadbackUnavailable || saving} onClick={reloadCurrent} />}
           />
         ) : null}
         {saveError ? (
@@ -469,7 +475,7 @@ export const MarkdownEditor = ({
           <MarkdownSourceEditor
             ref={sourceEditorRef}
             value={buffer}
-            disabled={readOnly || saveDisabled || hasConflict || saving}
+            disabled={readOnly || saveDisabled || currentReadbackUnavailable || hasConflict || saving}
             ariaLabel={sourceLabel + " Markdown source"}
             onChange={setBuffer}
           />
