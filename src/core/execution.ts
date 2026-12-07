@@ -166,15 +166,18 @@ const providerEventSchemaOptionsForRole = (
   stageBlockedOwningStage: context.stageBlockedOwningStage,
   stageCompletion: context.stageCompletion,
   admittedProposalTuples: context.admittedProposalTuples,
+  admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
 } : role === "REVIEWER" ? {
   requireReviewerMinimumChange: true,
   qaFindingIds: context.qaFindingIds,
   forbidQaAssessments: context.qaFindingIds === undefined,
+  admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
 } : {
   // BUILDER/REMEDIATOR are execution roles: their only admitted block owner is
   // EXECUTION and their only admitted checkpoint gates are signed task gateIds.
   stageBlockedOwningStage: "EXECUTION" as const,
   admittedGateIds: context.admittedGateIds,
+  admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
 };
 
 /**

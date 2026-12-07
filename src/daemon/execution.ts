@@ -124,6 +124,8 @@ import {
   nextAttempt,
   originalInstructionApprovalId,
   persistProviderEvents,
+  confirmProviderResultEvidence,
+  offeredProviderEvidence,
   readConfirmedProviderTurnEvidence,
   readEvidenceRef,
   readRequiredTextEvidence,
@@ -883,17 +885,20 @@ export const executeMutatingRun = async (
       stageBlockedOwningStage: "EXECUTION" as const,
       admittedGateIds: task.gateIds,
     };
-    const projection: ProviderOutputProjection = providerOutputProjectionForRole(run.role, mutatingContext);
-
     while (true) {
       if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
       providerPhase = true;
       const triggerId = triggeringEvent.id;
       const turnPrompt = prompt;
-      // The same exact admitted context drives transport and same-turn
-      // confirmation on every turn of this Run; no role-only fallback.
-      const confirmTurn = () => readConfirmedProviderTurnEvidence(
-        runtime, run, approval.id, triggerId, binding, selectedModel, turnPrompt, projection);
+      // Signed gate membership stays fixed; only explicitly supplied evidence
+      // may be offered for the current productive turn (including checkpoint results).
+      const projection: ProviderOutputProjection = providerOutputProjectionForRole(run.role, {
+        ...mutatingContext,
+        admittedEvidenceRefs: offeredProviderEvidence(runtime, run, triggeringEvent.id === trigger.id ? causalEvents : [triggeringEvent]),
+      });
+      const confirmTurn = (): readonly EvidenceRef[] => confirmProviderResultEvidence(runtime, run, payloads,
+        () => readConfirmedProviderTurnEvidence(
+          runtime, run, approval.id, triggerId, binding, selectedModel, turnPrompt, projection));
       const payloads = await runOpenCodeTurn(
         active.server,
         active.sessionId,
@@ -989,8 +994,8 @@ export const executeMutatingRun = async (
     await stopActiveProvider(runtime, run.id);
     // A failed gate, database mutation or authority proof is not a provider
     // failure. Let the owning recovery path preserve the unproved settlement.
-    if (!providerPhase) throw error;
     const classification = productiveInvocationFailureClassification(error);
+    if (!providerPhase && classification === null) throw error;
     await settleExecutionRunFailure(runtime, run, approval, task, classification, error, diagnosticEvidence);
     return;
   } finally {
@@ -999,62 +1004,68 @@ export const executeMutatingRun = async (
 
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
 
-  if (terminalOutcome === "BLOCK") {
-    const plan = await signedPlanBytes(runtime, approval);
-    withTransaction(runtime.database, () => {
-      if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
-      if (confirmTerminalTurn === null) throw new TypeError("blocked execution result has no confirmed turn");
-      confirmTerminalTurn();
-      persistProviderEvents(runtime, getRun(runtime, run.id), terminalBatch);
-      updateRun(runtime, run.id, {
-        status: "BLOCKED",
-        terminalClassification: "PRECONDITION_FAILED",
-        endedAt: nowIsoDateTime(),
+  try {
+    if (terminalOutcome === "BLOCK") {
+      const plan = await signedPlanBytes(runtime, approval);
+      withTransaction(runtime.database, () => {
+        if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
+        if (confirmTerminalTurn === null) throw new TypeError("blocked execution result has no confirmed turn");
+        confirmTerminalTurn();
+        persistProviderEvents(runtime, getRun(runtime, run.id), terminalBatch);
+        updateRun(runtime, run.id, {
+          status: "BLOCKED",
+          terminalClassification: "PRECONDITION_FAILED",
+          endedAt: nowIsoDateTime(),
+        });
+        markTaskState(runtime, task.id, "BLOCKED");
+        applyExecutionBlockDecision(runtime, approval, plan);
       });
-      markTaskState(runtime, task.id, "BLOCKED");
-      applyExecutionBlockDecision(runtime, approval, plan);
-    });
-    return;
-  }
+      return;
+    }
 
-  if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
-  const capture = await captureCandidate(workspace);
-  if (terminalOutcome === "NO_OP") {
-    if (run.role !== "BUILDER" || capture.changedPaths.length !== 0) {
-      await settleExecutionRunFailure(runtime, run, approval, task, null,
-        new TypeError("TASK_ALREADY_SATISFIED requires a zero-diff BUILDER Run"), diagnosticEvidence);
-      return;
-    }
-    if (!(await executionAuthorityIsFreshForSuccess(runtime, run, approval, task))) {
-      return;
-    }
-    const plan = await signedPlanBytes(runtime,approval);
-    const finalized = withTransaction(runtime.database, () => {
-      if (!runAcceptsFinalization(runtime, run.id, approval.id)) return false;
-      if (confirmTerminalTurn === null) throw new TypeError("no-op execution result has no confirmed turn");
-      confirmTerminalTurn();
-      persistProviderEvents(runtime, getRun(runtime, run.id), terminalBatch);
-      updateRun(runtime, run.id, {
-        status: "COMPLETED",
-        terminalClassification: "ALREADY_SATISFIED",
-        endedAt: nowIsoDateTime(),
+    if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
+    const capture = await captureCandidate(workspace);
+    if (terminalOutcome === "NO_OP") {
+      if (run.role !== "BUILDER" || capture.changedPaths.length !== 0) {
+        await settleExecutionRunFailure(runtime, run, approval, task, null,
+          new TypeError("TASK_ALREADY_SATISFIED requires a zero-diff BUILDER Run"), diagnosticEvidence);
+        return;
+      }
+      if (!(await executionAuthorityIsFreshForSuccess(runtime, run, approval, task))) {
+        return;
+      }
+      const plan = await signedPlanBytes(runtime,approval);
+      const finalized = withTransaction(runtime.database, () => {
+        if (!runAcceptsFinalization(runtime, run.id, approval.id)) return false;
+        if (confirmTerminalTurn === null) throw new TypeError("no-op execution result has no confirmed turn");
+        confirmTerminalTurn();
+        persistProviderEvents(runtime, getRun(runtime, run.id), terminalBatch);
+        updateRun(runtime, run.id, {
+          status: "COMPLETED",
+          terminalClassification: "ALREADY_SATISFIED",
+          endedAt: nowIsoDateTime(),
+        });
+        markTaskState(runtime, task.id, "ALREADY_SATISFIED");
+        completeExecutionAggregate(runtime,approval,plan,getRun(runtime,run.id));
+        return true;
       });
-      markTaskState(runtime, task.id, "ALREADY_SATISFIED");
-      completeExecutionAggregate(runtime,approval,plan,getRun(runtime,run.id));
-      return true;
-    });
-    if (!finalized) return;
-    return;
+      if (!finalized) return;
+      return;
+    }
+    if (run.role === "BUILDER" && capture.changedPaths.length === 0) {
+      const failureEvidence = latestProviderDiagnosticEvidence(runtime, run.id) ?? diagnosticEvidence;
+      await settleExecutionRunFailure(runtime, run, approval, task, null,
+        new TypeError("zero-diff BUILDER Run did not explicitly classify the task as already satisfied"),
+        failureEvidence);
+      return;
+    }
+    if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
+    publishCandidate(runtime, getRun(runtime, run.id), capture);
+  } catch (error) {
+    const classification = productiveInvocationFailureClassification(error);
+    if (classification === null) throw error;
+    await settleExecutionRunFailure(runtime, run, approval, task, classification, error, diagnosticEvidence);
   }
-  if (run.role === "BUILDER" && capture.changedPaths.length === 0) {
-    const failureEvidence = latestProviderDiagnosticEvidence(runtime, run.id) ?? diagnosticEvidence;
-    await settleExecutionRunFailure(runtime, run, approval, task, null,
-      new TypeError("zero-diff BUILDER Run did not explicitly classify the task as already satisfied"),
-      failureEvidence);
-    return;
-  }
-  if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
-  publishCandidate(runtime, getRun(runtime, run.id), capture);
 };
 export const reviewFailureReaction = async (
   runtime: CoordinatorRuntime,
@@ -1234,14 +1245,14 @@ export const executeReviewerRun = async (
   let confirmReviewTurn: () => readonly EvidenceRef[];
   let reviewOutcome: "PASS" | "FAIL" | null = null;
   let diagnosticEvidence: readonly EvidenceRef[] = [];
-  const prompt = await executionPrompt(
-    workItem, "REVIEWER", task, context, undefined,
-    [reviewerInputs(runtime, candidateEvent, capture, [...preflight, v2, v3]),
-      renderRequiredQaEvidence(runtime, context.qa?.events ?? [])].filter(Boolean).join("\n\n"),
-    runtime.stateRoot, boundMethodForExecutionRun(runtime, run, workItem, task, context),
-  );
-  if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
   try {
+    const prompt = await executionPrompt(
+      workItem, "REVIEWER", task, context, undefined,
+      [reviewerInputs(runtime, candidateEvent, capture, [...preflight, v2, v3]),
+        renderRequiredQaEvidence(runtime, context.qa?.events ?? [])].filter(Boolean).join("\n\n"),
+      runtime.stateRoot, boundMethodForExecutionRun(runtime, run, workItem, task, context),
+    );
+    if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
     const active = await startProviderForExecutionRun(
       runtime,
       run,
@@ -1262,9 +1273,12 @@ export const executeReviewerRun = async (
     // QA-linked REVIEWER binds the exact submitted finding IDs in the one
     // projection used for both transport schema and same-turn confirmation.
     const projection: ProviderOutputProjection = providerOutputProjectionForRole(
-      "REVIEWER", submitted === null ? {} : { qaFindingIds: submitted });
-    confirmReviewTurn = () => readConfirmedProviderTurnEvidence(
-      runtime, run, approval.id, v3.id, binding, selectedModel, prompt, projection);
+      "REVIEWER", {
+        ...(submitted === null ? {} : { qaFindingIds: submitted }),
+        admittedEvidenceRefs: offeredProviderEvidence(runtime, run, [...preflight, v2, v3]),
+      });
+    confirmReviewTurn = () => confirmProviderResultEvidence(runtime, run, payloads,
+      () => readConfirmedProviderTurnEvidence(runtime, run, approval.id, v3.id, binding, selectedModel, prompt, projection));
     const payloads = await runOpenCodeTurn(
       active.server,
       active.sessionId,
@@ -1321,7 +1335,13 @@ export const executeReviewerRun = async (
       throw new TypeError("admitted REVIEW_FAILED payload missing from review batch");
     }
     const failure = validationFailure("V4", reviewFailure.classification, reviewFailure.summary, reviewFailure.evidence);
-    await reviewFailureReaction(runtime, run, approval, task, failure, reviewPayloads, confirmReviewTurn);
+    try {
+      await reviewFailureReaction(runtime, run, approval, task, failure, reviewPayloads, confirmReviewTurn);
+    } catch (error) {
+      const classification = productiveInvocationFailureClassification(error);
+      if (classification === null) throw error;
+      await settleExecutionRunFailure(runtime, run, approval, task, classification, error, diagnosticEvidence);
+    }
     return;
   }
   const reviewPass = reviewPayloads.find((event) => event.tag === "REVIEW_PASSED");
@@ -1332,12 +1352,20 @@ export const executeReviewerRun = async (
     return;
   }
   const reviewEvidence = reviewPass.evidence;
-  const v4 = withTransaction(runtime.database, () => {
-    if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
-    confirmReviewTurn();
-    persistProviderEvents(runtime, getRun(runtime, run.id), reviewPayloads);
-    return appendValidationPassed(runtime, run.id, "V4", reviewEvidence);
-  });
+  let v4: RunEvent | null;
+  try {
+    v4 = withTransaction(runtime.database, () => {
+      if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
+      confirmReviewTurn();
+      persistProviderEvents(runtime, getRun(runtime, run.id), reviewPayloads);
+      return appendValidationPassed(runtime, run.id, "V4", reviewEvidence);
+    });
+  } catch (error) {
+    const classification = productiveInvocationFailureClassification(error);
+    if (classification === null) throw error;
+    await settleExecutionRunFailure(runtime, run, approval, task, classification, error, diagnosticEvidence);
+    return;
+  }
   if (v4 === null) return;
 
   const authorityPaths = new Set(protectedPaths);

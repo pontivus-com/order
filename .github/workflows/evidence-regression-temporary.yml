@@ -1,0 +1,78 @@
+name: Focused evidence-reference regression
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths:
+      - '.github/workflows/evidence-regression-temporary.yml'
+      - 'src/**'
+      - 'tests/**'
+      - 'ui/src/**'
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout exact candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0" "+refs/heads/master:refs/remotes/origin/master"
+          git checkout --detach "${GITHUB_SHA}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: Install locked dependencies
+        run: bun ci
+      - name: Baseline regression proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          red="$RUNNER_TEMP/evidence-red"
+          git worktree add --detach "$red" b560c93cd0cff429e55d77771449f580229f2ecb
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$red/node_modules"
+          cp tests/workbench-presentation.test.ts tests/opencode.test.ts "$red/tests/"
+          cd "$red"
+          set +e
+          node node_modules/vitest/vitest.mjs run tests/workbench-presentation.test.ts tests/opencode.test.ts -t 'EV-T07|EV-T01' --reporter=json --outputFile="$RUNNER_TEMP/evidence-red.json"
+          result=$?
+          set -e
+          test "$result" -eq 1
+          node -e 'const r=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); const tests=r.testResults.flatMap(f=>f.assertionResults); const failures=tests.filter(t=>t.status==="failed"); console.log(JSON.stringify(failures.map(t=>({title:t.fullName,messages:t.failureMessages})))); if(failures.length!==2||!failures.every(t=>t.failureMessages.some(m=>m.includes("AssertionError")))) process.exit(1)' "$RUNNER_TEMP/evidence-red.json"
+      - name: Typecheck
+        run: bun run tsc --noEmit
+      - name: Focused evidence regression and adjacent positive controls
+        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts tests/workbench-presentation.test.ts tests/opencode.test.ts tests/daemon-http-recovery.test.ts tests/daemon-execution.test.ts tests/daemon-native-qa.test.ts -t 'EV-T0|validates nested review evidence before persistence|records causal admission evidence|executes signed BUILDER checkpoints|executes sign-off through BUILDER|rejects an unsigned BUILDER checkpoint' --maxWorkers=2
+      - name: Architecture
+        run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
+      - name: Build
+        run: node node_modules/vite/bin/vite.js build

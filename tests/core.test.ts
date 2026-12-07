@@ -12,6 +12,7 @@ import {
   QaReanalysisCommandSchema,
   ArtifactRefSchema,
   EvidencePathSchema,
+  evidenceRefsInPayload,
   ExecutionTaskSchema,
   OrderHttpErrorSchema,
   OrderConfigSchema,
@@ -145,6 +146,7 @@ import {
   materializeExecutionTasks,
   parseSignedTaskBlockFromPlan,
   providerEventIsAdmitted,
+  providerEventJsonSchemaTextForRole,
   qaReviewAssessmentsAreAdmitted,
   remediatorProviderTags,
   reviewerProviderTags,
@@ -4669,5 +4671,57 @@ describe("source-aware material purpose and legacy identity", () => {
     expect(()=>selectSignedAuthorityMember("SHARED",undefined,[],[order,order])).toThrow("exact authority ArtifactRef");
     expect(()=>selectSignedAuthorityMember("MISSING",undefined,[],[project,order])).toThrow("unresolved explicit AuthorityRef");
     expect(selectSignedAuthorityMember("LEGACY",project.repositoryPath,["P3"],[project])).toBe(project);
+  });
+});
+
+describe("EV-T01/07 exact productive evidence contract", () => {
+  const ref = { relativePath: "validation/test.txt", sha256: "sha256:" + "a".repeat(64), mediaType: "text/plain" };
+  const absent = { ...ref, relativePath: "src/target.ts" };
+  const message = (evidence: readonly typeof ref[]) => RunEventPayloadSchema.parse({ tag: "AGENT_MESSAGE_FINAL", text: "src/target.ts:1", evidence });
+  const findingId = CandidateReviewEventIdSchema.parse("review_00000000-0000-4000-8000-000000000001");
+  const review = (evidence: readonly typeof ref[], nested: readonly typeof ref[]) => RunEventPayloadSchema.parse({
+    tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, evidence,
+    qaAssessments: [{ findingId, verdict: "SATISFIED", rationale: "independent inspection", evidence: nested }],
+  });
+
+  it.each([
+    ["STAGE", "R1"], ["STAGE", "R2"], ["STAGE", "DESIGN"], ["STAGE", "PLAN"], ["STAGE", "R3"],
+    ["BUILDER", "EXECUTION"], ["REMEDIATOR", "EXECUTION"], ["REVIEWER", "EXECUTION"],
+  ] as const)("admits only captured evidence for %s/%s", (role, stage) => {
+    const payload = (refs: readonly typeof ref[]) => role === "REVIEWER" ? review([], refs) : message(refs);
+    const context = { admittedEvidenceRefs: [ref], stageBlockedOwningStage: stage,
+      ...(role === "REVIEWER" ? { qaFindingIds: [findingId] } : {}) };
+    const empty = { ...context, admittedEvidenceRefs: [] };
+    expect(providerEventIsAdmitted(role, payload([ref]), context)).toBe(true);
+    expect(providerEventIsAdmitted(role, payload([]), empty)).toBe(true);
+    expect(providerEventIsAdmitted(role, payload([ref]), empty)).toBe(false);
+    for (const invalid of [absent, { ...ref, sha256: "sha256:" + "b".repeat(64) }, { ...ref, mediaType: "application/json" }]) {
+      expect(providerEventIsAdmitted(role, payload([invalid]), context)).toBe(false);
+    }
+    const branchTag = role === "REVIEWER" ? "REVIEW_PASSED" : "AGENT_MESSAGE_FINAL";
+    const schemaHasConstraint = (array: object) => expect.objectContaining({
+      anyOf: expect.arrayContaining([expect.objectContaining({ properties: expect.objectContaining({
+        tag: expect.objectContaining({ const: branchTag }),
+        evidence: expect.objectContaining(array),
+        ...(role === "REVIEWER" ? { qaAssessments: expect.objectContaining({
+          items: expect.objectContaining({ properties: expect.objectContaining({ evidence: expect.objectContaining(array) }) }),
+        }) } : {}),
+      }) })]),
+    });
+    expect(JSON.parse(providerEventJsonSchemaTextForRole(role, context))).toEqual(schemaHasConstraint({ items: { enum: [ref] } }));
+    expect(JSON.parse(providerEventJsonSchemaTextForRole(role, empty))).toEqual(schemaHasConstraint({ maxItems: 0 }));
+    // Persisted history is not decoded under the new contextual offer.
+    expect(RunEventPayloadSchema.safeParse(payload([absent])).success).toBe(true);
+  });
+
+  it("extracts canonical evidence including nested review evidence and candidate patches", () => {
+    const payloads = [
+      [message([ref]), [ref]], [message([]), []], [review([ref], [absent]), [ref, absent]],
+      [review([], [absent]), [absent]],
+      [RunEventPayloadSchema.parse({ tag: "REVIEW_FAILED", classification: "REVIEW_FAILURE", summary: "failed", evidence: [ref], qaAssessments: [{ findingId, verdict: "FAIL_REPAIRABLE", rationale: "observed", evidence: [absent] }] }), [ref, absent]],
+      [RunEventPayloadSchema.parse({ tag: "CANDIDATE_STATE_RECORDED", patch: ref, changedPaths: [] }), [ref]],
+      [RunEventPayloadSchema.parse({ tag: "TASK_ALREADY_SATISFIED", summary: "no change" }), []],
+    ] as const;
+    for (const [payload, expected] of payloads) expect(evidenceRefsInPayload(payload)).toEqual(expected);
   });
 });

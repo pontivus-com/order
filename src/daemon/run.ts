@@ -5,6 +5,7 @@ import {
   type CandidateReviewEvent,
   type ArtifactRef,
   EvidencePathSchema,
+  evidenceRefsInPayload,
   type EvidenceRef,
   type ExecutionTaskId,
   type InstructionBinding,
@@ -57,6 +58,8 @@ import {
   formatRepairPromptId,
   openCodePromptId,
   productiveRequestText,
+  productiveInvocationFailure,
+  productiveInvocationFailureClassification,
   providerFailureDetailText,
   stopOpenCodeServer,
   type ProviderInvocationCapture,
@@ -66,7 +69,7 @@ import {
 import {
   newRunEventId,
   nowIsoDateTime,
-  readRunEvidenceBytes,
+  observeRunEvidenceBytes,
   sha256,
   writeRunEvidenceBytes,
 } from "../shell/runtime.ts";
@@ -226,37 +229,22 @@ export const writeRunEvidence = (
   return { relativePath: path, sha256: digest, mediaType };
 };
 
-export const evidenceRefsInPayload = (
-  event: RunEventPayload,
-): readonly EvidenceRef[] => {
-  if (event.tag === "REVIEW_PASSED" || event.tag === "REVIEW_FAILED") {
-    return [
-      ...event.evidence,
-      ...(event.qaAssessments ?? []).flatMap(
-        (assessment) => assessment.evidence,
-      ),
-    ];
-  }
-  if ("evidence" in event && Array.isArray(event.evidence))
-    return event.evidence;
-  if (event.tag === "CANDIDATE_STATE_RECORDED") return [event.patch];
-  return [];
-};
-
 export const readEvidenceRef = (
   runtime: CoordinatorRuntime,
   runId: RunId,
   ref: EvidenceRef,
 ): Uint8Array => {
-  const bytes = readRunEvidenceBytes(
+  const bytes = observeRunEvidenceBytes(
     runtime.stateRoot,
     runId,
     EvidencePathSchema.parse(ref.relativePath),
   );
+  const identity = `${runId}/${JSON.stringify(ref.relativePath.slice(0, 160))} (${ref.sha256})`;
+  if (bytes === null) throw productiveInvocationFailure("PRECONDITION_FAILED",
+    new TypeError(`Required Run evidence: referenced evidence does not exist: ${identity}`));
   if (sha256(bytes) !== ref.sha256) {
-    throw new TypeError(
-      "referenced evidence hash does not match persisted bytes",
-    );
+    throw productiveInvocationFailure("PRECONDITION_FAILED",
+      new TypeError(`Required Run evidence: referenced evidence hash does not match persisted bytes: ${identity}`));
   }
   return bytes;
 };
@@ -328,6 +316,18 @@ export const renderRequiredQaEvidence = (
     })
     .join("\n\n");
 
+/** Offer only verified references from same-Run events actually supplied as causal input. */
+export const offeredProviderEvidence = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  events: readonly RunEvent[],
+): readonly EvidenceRef[] => {
+  const refs = events.filter(event => event.runId === run.id).flatMap(event => evidenceRefsInPayload(event.event));
+  const exact = [...new Map(refs.map(ref => [canonicalJson(ref), ref] as const)).values()];
+  for (const ref of exact) readEvidenceRef(runtime, run.id, ref);
+  return exact;
+};
+
 export const validatePayloadEvidence = (
   runtime: CoordinatorRuntime,
   runId: RunId,
@@ -336,6 +336,18 @@ export const validatePayloadEvidence = (
   for (const ref of evidenceRefsInPayload(payload)) {
     readEvidenceRef(runtime, runId, ref);
   }
+};
+
+/** Before any controlling effect, prove the exact turn and all returned evidence. */
+export const confirmProviderResultEvidence = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  payloads: readonly RunEventPayload[],
+  confirmTurn: () => readonly EvidenceRef[],
+): readonly EvidenceRef[] => {
+  const proof = confirmTurn();
+  for (const payload of payloads) validatePayloadEvidence(runtime, run.id, payload);
+  return proof;
 };
 
 export const readReferencedEvidence = (
@@ -1735,7 +1747,13 @@ export const readConfirmedProviderTurnEvidence = (
   const sessionId = current.providerSessionId;
   const history = listRunEvents(runtime, run.id);
   const captured = (path: string) => {
-    const match = providerCaptureAtPath(runtime, run, history, path);
+    let match: ReturnType<typeof providerCaptureAtPath>;
+    try {
+      match = providerCaptureAtPath(runtime, run, history, path);
+    } catch (error) {
+      if (currentProjection === null) throw error;
+      throw productiveInvocationFailure("PRECONDITION_FAILED", error);
+    }
     if (match.event.sequence <= trigger.sequence) {
       throw new TypeError(
         "provider capture precedes its exact trigger: " + path,
@@ -2188,9 +2206,9 @@ export const persistProviderEvents = (
   run: Run,
   events: readonly RunEventPayload[],
 ): readonly RunEvent[] => {
+  for (const payload of events) validatePayloadEvidence(runtime, run.id, payload);
   const persisted: RunEvent[] = [];
   for (const payload of events) {
-    validatePayloadEvidence(runtime, run.id, payload);
     persisted.push(appendRunEvent(runtime, run.id, payload));
   }
   return persisted;
@@ -2345,10 +2363,25 @@ export const persistRunFailure = (
     payload.tag === "PROVIDER_FAILED"
       ? latestProviderDiagnosticEvidence(runtime, runId)
       : null;
-  const persistedPayload =
-    diagnosticEvidence !== null && payload.evidence.length === 0
-      ? { ...payload, evidence: diagnosticEvidence }
-      : payload;
+  const candidate = diagnosticEvidence !== null && payload.evidence.length === 0
+    ? { ...payload, evidence: diagnosticEvidence } : payload;
+  const verified: EvidenceRef[] = [];
+  const unavailable: string[] = [];
+  for (const ref of candidate.evidence) {
+    try {
+      readEvidenceRef(runtime, runId, ref);
+      verified.push(ref);
+    } catch (error) {
+      if (productiveInvocationFailureClassification(error) !== "PRECONDITION_FAILED") throw error;
+      unavailable.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+  // Keep historical diagnostic events immutable. Never attach a known-broken
+  // reference to a new failure event or hide the reason it cannot be attached.
+  const persistedPayload: RunFailurePayload = unavailable.length === 0 ? candidate : {
+    ...candidate, evidence: verified,
+    detail: boundedRunFailureDetail([candidate.detail, ...unavailable].join("\n")),
+  };
   validatePayloadEvidence(runtime, runId, persistedPayload);
   appendRunEvent(runtime, runId, persistedPayload);
   return updateRun(runtime, runId, {

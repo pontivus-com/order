@@ -4,6 +4,7 @@ import {
   type AuthorityLayer,
   ArtifactRefSchema,
   type EvidenceRef,
+  evidenceRefsInPayload,
   type InstructionMethod,
   type Run,
   type RunEvent,
@@ -125,7 +126,8 @@ import {
   appendRunEvent,
   createAgentActivityRecorder,
   createInvocationEvidenceSink,
-  evidenceRefsInPayload,
+  confirmProviderResultEvidence,
+  offeredProviderEvidence,
   failRunForProductiveInvocation,
   failRunForProvider,
   getRun,
@@ -146,7 +148,6 @@ import {
   stageDecisionEvidence,
   renderStageFeedbackEvidence,
   readConfirmedProviderTurnEvidence,
-  validatePayloadEvidence,
   renderArtifacts,
   stopActiveProvider,
   updateRun,
@@ -981,10 +982,6 @@ const persistAndReactStageBatch = async (
       );
     }
   }
-  for (const payload of payloads) {
-    validatePayloadEvidence(runtime, currentRun.id, payload);
-  }
-
   const completion = payloads.find(
     (payload): payload is Extract<
       RunEventPayload,
@@ -1016,6 +1013,7 @@ const persistAndReactStageBatch = async (
     }
 
     assertOwner();
+    confirmTurn();
     const persisted = persistProviderEvents(runtime, recheckedRun, payloads);
     const requested = persisted.findLast(
       (event) => event.event.tag === "HUMAN_INPUT_REQUESTED",
@@ -1215,6 +1213,7 @@ export const runStageTurn = async (
       // A pre-signoff STAGE Run owns no signed ExecutionTask gates; no gate
       // checkpoint branch is admitted in its productive/repair projection.
       admittedGateIds: [],
+      admittedEvidenceRefs: offeredProviderEvidence(runtime, run, [...causalFeedback, ...decisionEvidence]),
     };
     // One projection for the prompt contract, the productive/repair parser and
     // the confirmed-byte reconstruction. Lane A owns the canonical projection;
@@ -1246,10 +1245,10 @@ export const runStageTurn = async (
           canonicalJson([causalFeedback, decisionEvidence])) {
         throw new TypeError("stage feedback changed after productive prompt assembly");
       }
-      return readConfirmedProviderTurnEvidence(
+      return confirmProviderResultEvidence(runtime, run, events, () => readConfirmedProviderTurnEvidence(
         runtime, run, null, triggeringEventId, binding, retainedModel, prompt,
         projection,
-      );
+      ));
     };
     const events = await runOpenCodeTurn(
       active.server,
@@ -1317,6 +1316,7 @@ export const runStageTurn = async (
         [...diagnosticEvidence, ...admissionEvidence],
       );
     }
+    confirmTurn();
     const reaction = await persistAndReactStageBatch(
       runtime,
       run,

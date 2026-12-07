@@ -1912,6 +1912,24 @@ describe("OpenCode shell", () => {
     expect(promptRecord.count).toBe(2);
   };
 
+  it("EV-T01 uses the same evidence offer for productive and format-repair contracts", () => {
+    const output = bunEval(`
+      const o=await import("./src/shell/opencode.ts");
+      const ref={relativePath:"validation/test.txt",sha256:"sha256:"+"a".repeat(64),mediaType:"text/plain"};
+      const projection=o.providerOutputProjectionForRole("STAGE",{admittedEvidenceRefs:[ref]});
+      const payload={tag:"AGENT_MESSAGE_FINAL",text:"src/target.ts:1",evidence:[ref]};
+      const accepts=(value)=>{try{projection.parseEvent(value);return true;}catch{return false;}};
+      const foreign={...payload,evidence:[{...ref,relativePath:"src/target.ts"}]};
+      const readSchema=text=>JSON.parse(text.split("Canonical role-specific RunEventPayload JSON Schema: ")[1]);
+      const productive=readSchema(o.productiveRequestText(projection,"Research"));
+      const repair=readSchema(o.formatRepairPrompt(projection));
+      console.log(JSON.stringify({same:JSON.stringify(productive)===JSON.stringify(repair),
+        admitted:accepts(payload),refused:!accepts(foreign),
+        historical:projection.canonicalParseEvent(foreign).tag==="AGENT_MESSAGE_FINAL"}));
+    `);
+    expect(output).toEqual({same:true,admitted:true,refused:true,historical:true});
+  });
+
   it("U2-DEC06-PROPOSAL-PRODUCTIVE-REPAIR-STAGE", () => {
     const output = bunEval(
       `

@@ -871,6 +871,64 @@ describe("daemon control plane", () => {
     expect(new Set(output.diagnosticPrompts).size).toBe(2);
   });
 
+  it.each([
+    "BUILDER-checkpoint", "BUILDER-noop", "REVIEWER-pass", "REVIEWER-fail", "REMEDIATOR", "REVIEWER-qa",
+  ])("EV-T03/05: refuses unoffered evidence before %s effects", (scenario) => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-execution-evidence-");
+    const binary = createFakeOpenCode("missing-evidence-" + scenario);
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const scenario = ${JSON.stringify(scenario)};
+      const role = scenario.split("-")[0];
+      await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
+      let earlier = new Set();
+      if (scenario === "REVIEWER-qa") {
+        const initial = coord.listRuns(runtime, work);
+        earlier = new Set(initial.map(run=>run.id));
+        const history = await coord.observeCandidateReviewEvents(runtime,work,approval.id,1);
+        const hash = history[0].event.candidateHash;
+        const tasks = await coord.listExecutionTasks(runtime,work);
+        const candidate = initial.flatMap(run=>coord.listRunEvents(runtime,run.id))
+          .findLast(event=>event.event.tag==="CANDIDATE_RECORDED");
+        const report = await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,1,"human",{
+          tag:"REPORT",candidateHash:hash,taskId:tasks[0].id,candidateEventId:candidate.id,
+          acceptanceRefs:[],expected:"correct",observed:"concern",reproduction:"inspect",impact:"functional",evidence:[],
+        });
+        await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,2,"human",{
+          tag:"SUBMIT",candidateHash:hash,findingIds:[report.id],
+        });
+        await coord.runCoordinatorTick(runtime);
+        await coord.waitForExecutionDrains(runtime);
+      }
+      const selected = coord.listRuns(runtime,work).filter(run=>run.role===role&&!earlier.has(run.id));
+      const results = selected.map(run=>{
+        const events = coord.listRunEvents(runtime,run.id);
+        const failure = events.findLast(e=>e.event.tag==="PROVIDER_FAILED")?.event;
+        const diag = events.flatMap(e=>e.event.tag==="PROVIDER_DIAGNOSTICS_RECORDED"?e.event.evidence:[])
+          .findLast(ref=>ref.relativePath.endsWith("/diagnostic.json"));
+        const diagnostic = diag?JSON.parse(new TextDecoder().decode(runStore.readEvidenceRef(runtime,run.id,diag))):null;
+        return {status:run.status,classification:run.terminalClassification,failure,diagnostic,
+          effects:events.filter(e=>["AGENT_MESSAGE_FINAL","GATE_CHECKPOINT_REQUESTED","TASK_ALREADY_SATISFIED",
+            "REVIEW_PASSED","REVIEW_FAILED","CANDIDATE_RECORDED","CANDIDATE_STATE_RECORDED"].includes(e.event.tag)
+            ||(e.event.tag==="OBSERVATION_RECORDED"&&e.event.title==="unoffered")).map(e=>e.event.tag)};
+      });
+      console.log(JSON.stringify(results));
+      database.close();
+    `, providerEnvironment(binary,state)) as Array<{
+      status:string;classification:string;failure:{detail:string};diagnostic:unknown;effects:string[];
+    }>;
+    expect(output.length).toBeGreaterThan(0);
+    for (const run of output) {
+      expect(run.status).toBe("FAILED");
+      expect(run.classification).toBe("PROVIDER_FAILURE");
+      expect(run.failure.detail).toContain("not offered");
+      expect(run.diagnostic).toMatchObject({outcome:"INVALID_OUTPUT",failurePhase:"ADMISSION",formatRepairAttempted:false});
+      expect(run.effects).toEqual([]);
+    }
+  });
+
   it("rejects an unsigned BUILDER checkpoint before executing the gate", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-checkpoint-unsigned-");

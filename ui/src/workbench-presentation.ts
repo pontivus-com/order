@@ -7,6 +7,7 @@ import {
   type Approval,
   type CandidateReviewEvent,
   canonicalEvidenceRefsAreRenderable,
+  evidenceRefsInPayload,
   type EvidenceRef,
   type Sha256,
   type ArtifactRef,
@@ -1515,10 +1516,7 @@ export const verifiedCandidateProofEvents = (
 export const eventEvidence = (
   event: RunEvent,
 ): readonly import("../../src/core/contracts.ts").EvidenceRef[] => {
-  const payload = event.event;
-  if ("evidence" in payload) return payload.evidence;
-  if (payload.tag === "CANDIDATE_STATE_RECORDED") return [payload.patch];
-  return [];
+  return evidenceRefsInPayload(event.event);
 };
 
 export const unresolvedHumanInput = (

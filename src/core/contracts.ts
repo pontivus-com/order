@@ -1537,6 +1537,26 @@ export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((valu
 
 export type RunEventPayloadTag = RunEventPayload["tag"];
 
+export const evidenceRefsInPayload = (
+  event: RunEventPayload,
+): readonly EvidenceRef[] => {
+  if (event.tag === "REVIEW_PASSED" || event.tag === "REVIEW_FAILED") {
+    return [
+      ...event.evidence,
+      ...(event.qaAssessments ?? []).flatMap(
+        (assessment) => assessment.evidence,
+      ),
+    ];
+  }
+  if ("evidence" in event && Array.isArray(event.evidence))
+    return event.evidence;
+  if (event.tag === "CANDIDATE_STATE_RECORDED") return [event.patch];
+  return [];
+};
+
+const evidenceRefMatches = (left: EvidenceRef, right: EvidenceRef): boolean =>
+  left.relativePath === right.relativePath && left.sha256 === right.sha256 && left.mediaType === right.mediaType;
+
 export type RunEventPayloadJsonSchemaOptions = Readonly<{
   stageBlockedOwningStage?: WorkStage;
   requireReviewerMinimumChange?: boolean;
@@ -1553,6 +1573,8 @@ export type RunEventPayloadJsonSchemaOptions = Readonly<{
   }>;
   /** Exact admitted ExecutionTask.gateIds for a mutating Run. */
   admittedGateIds?: readonly GateId[];
+  /** Exact verified same-Run references offered in this productive turn. */
+  admittedEvidenceRefs?: readonly EvidenceRef[];
 }>;
 
 const isJsonSchemaObject = (value: unknown): value is z.core.JSONSchema.JSONSchema =>
@@ -1631,6 +1653,17 @@ const projectRunEventPayloadJsonSchema = (
     }
 
     const projectedProperties = { ...properties };
+    const constrainEvidence = (schema: unknown): z.core.JSONSchema.JSONSchema => {
+      if (!isJsonSchemaObject(schema)) throw new TypeError("canonical provider evidence array is missing");
+      const refs = options.admittedEvidenceRefs;
+      if (refs === undefined) return schema;
+      return refs.length === 0
+        ? { ...schema, maxItems: 0 }
+        : { ...schema, items: { enum: refs.map(ref => ({ ...ref })) } };
+    };
+    if (options.admittedEvidenceRefs !== undefined && properties.evidence !== undefined) {
+      projectedProperties.evidence = constrainEvidence(properties.evidence);
+    }
     if (tag === "STAGE_BLOCKED" && options.stageBlockedOwningStage !== undefined) {
       projectedProperties.owningStage = constField(
         properties.owningStage, options.stageBlockedOwningStage, "owningStage");
@@ -1731,6 +1764,7 @@ const projectRunEventPayloadJsonSchema = (
         properties: {
           ...itemProperties,
           findingId: { type: "string", enum: [...options.qaFindingIds] },
+          ...(options.admittedEvidenceRefs === undefined ? {} : { evidence: constrainEvidence(itemProperties.evidence) }),
         },
         required: ["findingId", "verdict", "rationale", "evidence"],
         additionalProperties: false,
@@ -1805,6 +1839,13 @@ export const runEventPayloadSchemaForTags = (
 ) => RunEventPayloadSchema.superRefine((value, ctx) => {
   if (!allowedTags.includes(value.tag)) {
     ctx.addIssue({ code: "custom", message: `provider event tag ${value.tag} is not admitted` });
+  }
+  const offeredEvidence = options.admittedEvidenceRefs;
+  if (offeredEvidence !== undefined) {
+    const rejected = evidenceRefsInPayload(value).find(ref => !offeredEvidence.some(offered => evidenceRefMatches(ref, offered)));
+    if (rejected !== undefined) {
+      ctx.addIssue({ code: "custom", message: `Run evidence not offered for ${value.tag}: ${JSON.stringify(rejected.relativePath.slice(0, 160))} (${rejected.sha256})` });
+    }
   }
   if (
     options.stageBlockedOwningStage !== undefined &&

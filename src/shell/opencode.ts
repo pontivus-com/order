@@ -2081,7 +2081,7 @@ export const providerOutputProjectionForRole = (
     // The same context drives the rendered schema and the runtime parser, and
     // is carried here so confirmation readers cannot substitute a different
     // (role-only) contract for the admitted turn.
-    context: Object.freeze({ ...context }),
+    context: Object.freeze({ ...context, admittedEvidenceRefs: context.admittedEvidenceRefs ?? [] }),
     tags: providerTagsForRole(role),
     schemaText: providerEventJsonSchemaTextForRole(role, context),
     canonicalParseEvent: (value: unknown): RunEventPayload =>
@@ -2142,6 +2142,7 @@ const providerOutputContract = (projection: ProviderOutputProjection): string =>
     "Return only a JSON array. Every array item must satisfy the canonical RunEventPayload JSON Schema below.",
     `For role ${projection.role}, only these event tags are admitted: ${projection.tags.join(", ")}.`,
     "Do not rename fields, add wrapper keys, or substitute synonyms.",
+    "Evidence references are immutable same-Run identities supplied by Order. Use only exact offered references in the schema (empty arrays when none are offered), including nested QA assessments. Cite repository files, lines and revisions in narrative or artifact content; never invent Run evidence paths or hashes.",
     projection.role === "STAGE"
       ? [
           "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
@@ -2563,6 +2564,7 @@ export const runOpenCodeTurn = async (
 
   let events: readonly RunEventPayload[] | null = null;
   let failure: ProviderTurnFailure | null = null;
+  let localFailure: ProductiveInvocationClassification | null = null;
   let formatRepairAttempted = false;
   let formatRepairSucceeded: boolean | null = null;
 
@@ -2726,9 +2728,10 @@ export const runOpenCodeTurn = async (
     }
     if (formatRepairAttempted) formatRepairSucceeded = true;
   } catch (error) {
+    localFailure = productiveInvocationFailureClassification(error);
     failure = isProviderTurnFailure(error)
       ? error
-      : providerTurnFailure("FAILED", "PROVIDER", error);
+      : providerTurnFailure("FAILED", localFailure === null ? "PROVIDER" : "ADMISSION", error);
   }
 
   const endedAt = nowIsoDateTime();
@@ -2788,6 +2791,7 @@ export const runOpenCodeTurn = async (
   await onDiagnostics(diagnostic, server.diagnosticStderr.snapshot());
 
   if (failureDetail !== null) {
+    if (localFailure !== null) throw productiveInvocationFailure(localFailure, new TypeError(safeFailureMessage ?? "required local evidence unavailable"));
     throw Object.assign(
       new TypeError(
         safeFailureMessage === null || safeFailureMessage.length === 0

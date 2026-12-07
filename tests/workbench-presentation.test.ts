@@ -42,6 +42,7 @@ import {
   agentActivityCategoryLabel,
   chronologyRunEvents,
   runEventPresentation,
+  eventEvidence,
   stageCompletionProductLabel,
   workflowMaterialIdentity,
   bindProspectiveApprovalSelection,
@@ -2466,4 +2467,14 @@ describe("Run instruction inspection", () => {
     expect(providerSubmissionLabel("UNCONFIRMED")).toBe("Unconfirmed");
     expect(providerSubmissionLabel("CONFIRMED")).toBe("Confirmed");
   });
+});
+
+it("EV-T07 exposes nested-only QA evidence through the shared event projection", () => {
+  const ref = { relativePath: "qa/assessment.txt", sha256: hash, mediaType: "text/plain" };
+  const event = RunEventSchema.parse({
+    id: "event_" + uuidA, runId: "run_" + uuidB, sequence: 1, occurredAt: stamp,
+    event: { tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, evidence: [],
+      qaAssessments: [{ findingId: "review_" + uuidC, verdict: "SATISFIED", rationale: "verified", evidence: [ref] }] },
+  });
+  expect(eventEvidence(event)).toEqual([ref]);
 });

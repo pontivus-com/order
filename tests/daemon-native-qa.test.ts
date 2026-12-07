@@ -31,8 +31,9 @@ describe("native QA assessment evidence", () => {
       const bad = {...review,qaAssessments:[{...review.qaAssessments[0],evidence:[{...evidence,sha256:"sha256:"+"0".repeat(64)}]}]};
       const missing = {...review,qaAssessments:[{...review.qaAssessments[0],evidence:[{...evidence,relativePath:"qa/missing.txt"}]}]};
       const before = runStore.listRunEvents(runtime,run.id).length;
-      const badRejected = rejected(()=>runStore.persistProviderEvents(runtime,run,[bad]));
-      const missingRejected = rejected(()=>runStore.persistProviderEvents(runtime,run,[missing]));
+      const first = {tag:"OBSERVATION_RECORDED",title:"before invalid reference",detail:"must not be persisted",evidence:[]};
+      const badRejected = rejected(()=>runStore.persistProviderEvents(runtime,run,[first,bad]));
+      const missingRejected = rejected(()=>runStore.persistProviderEvents(runtime,run,[first,missing]));
       const unchanged = runStore.listRunEvents(runtime,run.id).length===before;
       runStore.persistProviderEvents(runtime,run,[review]);
       const read = new TextDecoder().decode(runStore.readReferencedEvidence(runtime,run.id,"qa/assessment.txt"));
@@ -43,11 +44,22 @@ describe("native QA assessment evidence", () => {
       const unsupportedRejected=rejected(()=>runStore.readRequiredTextEvidence(runtime,run.id,binary));
       const malformedRejected=rejected(()=>runStore.readRequiredTextEvidence(runtime,run.id,malformed));
       const nestedRendered=rendered.includes(stored.id)&&rendered.includes(evidence.sha256)&&rendered.split("independent evidence").length===2;
-      console.log(JSON.stringify({badRejected,missingRejected,unchanged,read,refs:runStore.evidenceRefsInPayload(review),evidence,unsupportedRejected,malformedRejected,nestedRendered}));
+      const fs=await import("node:fs");
+      const evidencePath=rt.statePaths(runtime.stateRoot).evidence+"/"+run.id+"/qa/assessment.txt";
+      const errorDetail=fn=>{try{fn();return "";}catch(error){return error.message;}};
+      fs.writeFileSync(evidencePath,"corrupted");
+      const hashFailure=errorDetail(()=>runStore.readEvidenceRef(runtime,run.id,evidence));
+      fs.unlinkSync(evidencePath);
+      const missingFailure=errorDetail(()=>runStore.readEvidenceRef(runtime,run.id,evidence));
+      console.log(JSON.stringify({badRejected,missingRejected,unchanged,read,refs:(await import("./src/core/contracts.ts")).evidenceRefsInPayload(review),evidence,unsupportedRejected,malformedRejected,nestedRendered,hashFailure,missingFailure}));
       database.close();
-    `) as {badRejected:boolean;missingRejected:boolean;unchanged:boolean;read:string;refs:unknown[];evidence:unknown};
+    `) as {badRejected:boolean;missingRejected:boolean;unchanged:boolean;read:string;refs:unknown[];evidence:unknown;hashFailure:string;missingFailure:string};
     expect(output).toMatchObject({badRejected:true,missingRejected:true,unchanged:true,read:"independent evidence",unsupportedRejected:true,malformedRejected:true,nestedRendered:true});
     expect(output.refs).toEqual([output.evidence]);
+    expect(output.hashFailure).toContain("hash does not match");
+    expect(output.hashFailure).toContain("qa/assessment.txt");
+    expect(output.missingFailure).toContain("referenced evidence does not exist");
+    expect(output.missingFailure).toContain("qa/assessment.txt");
   });
 });
 

@@ -1,9 +1,11 @@
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
   bunEval,
   createFakeOpenCode,
+  createFakeOpenCodeWithOutputs,
   createRepository,
   ensureFixtureDist,
   providerEnvironment,
@@ -431,6 +433,82 @@ describe("daemon control plane", () => {
       startedEvent: "STAGE_STARTED",
     });
   });
+
+  it.each(["unoffered", "stage-missing-proof", "stage-corrupt-proof"])(
+    "EV-T02/03/04/05/06: settles R1 %s evidence failures and allows a valid retry",
+    (mode) => {
+      const repository = createRepository();
+      const state = tempDir("order-daemon-stage-evidence-");
+      const message = { tag: "AGENT_MESSAGE_FINAL", text: "Observed src/target.ts:1", evidence: [] };
+      const binary = createFakeOpenCodeWithOutputs([JSON.stringify([mode === "unoffered"
+        ? { ...message, evidence: [{ relativePath: "src/target.ts", sha256: "sha256:" + "a".repeat(64), mediaType: "text/plain" }] }
+        : message])], mode);
+      if (mode !== "unoffered") writeFileSync(join(binary, "../evidence-root"), join(state, "evidence"));
+      const output = bunEval(`
+        const sql = await import("./src/shell/sqlite.ts");
+        const rt = await import("./src/shell/runtime.ts");
+        const coord = await import("./src/daemon/coordinator.ts");
+        const runStore = await import("./src/daemon/run.ts");
+        const source = await import("./src/core/work-item-source.ts");
+        const fs = await import("node:fs");
+        const repository = ${JSON.stringify(repository)};
+        const database = sql.openOrderDatabase(${JSON.stringify(state)});
+        const runtime = coord.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, {
+          version: 4, model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          repositoryRoots: [repository], referenceRoots: [],
+        });
+        const created = await coord.createWorkItem(runtime, {
+          projectId:"fixture", schemaId:"change-v2", title:"Evidence reference research", concernIds:["shell"],
+        });
+        const drain = async () => { await Promise.all([...runtime.stageTurnTasks.values()]); };
+        const first = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+        await drain();
+        const failed = coord.getRun(runtime, first.id);
+        const before = coord.listRunEvents(runtime, first.id);
+        const failure = before.findLast(e=>e.event.tag==="PROVIDER_FAILED"||e.event.tag==="PRODUCTIVE_INVOCATION_FAILED")?.event;
+        const diag = before.flatMap(e=>e.event.tag==="PROVIDER_DIAGNOSTICS_RECORDED"?e.event.evidence:[])
+          .findLast(ref=>ref.relativePath.endsWith("/diagnostic.json"));
+        const diagnostic = diag ? JSON.parse(new TextDecoder().decode(runStore.readEvidenceRef(runtime, first.id, diag))) : null;
+        const path = source.workItemDocumentPath("docs/order/work-items", created.id, "R1");
+        const old = fs.existsSync(repository+"/"+path) ? fs.readFileSync(repository+"/"+path,"utf8") : null;
+        const lines = old === null ? [] : old.replace(/\\n$/, "").split("\\n");
+        const patch = old === null
+          ? ["diff --git a/"+path+" b/"+path,"new file mode 100644","--- /dev/null","+++ b/"+path,"@@ -0,0 +1,2 @@","+# Research","+Observed src/target.ts:1",""].join("\\n")
+          : ["diff --git a/"+path+" b/"+path,"--- a/"+path,"+++ b/"+path,"@@ -1,"+lines.length+" +1,"+(lines.length+1)+" @@",...lines.map(line=>" "+line),"+Observed src/target.ts:1",""].join("\\n");
+        fs.writeFileSync(${JSON.stringify(join(binary, "../ordered-outputs.json"))}, JSON.stringify([JSON.stringify([
+          ${JSON.stringify(message)},
+          {tag:"ARTIFACT_PROPOSAL_CREATED",role:"R1",authorityLayer:null,targetPath:path,baseSha256:old===null?null:rt.sha256(new TextEncoder().encode(old)),unifiedDiff:patch,rationale:"Record repository research"},
+        ])]));
+        const retry = await coord.startStageRun(runtime, created.id, {mode:"INTERACTIVE",expectedTerminalRunId:first.id});
+        await drain();
+        const later = coord.listRunEvents(runtime,retry.id);
+        console.log(JSON.stringify({
+          status:failed.status, classification:failed.terminalClassification, failure, diagnostic,
+          rejectedEffects:before.filter(e=>e.event.tag==="AGENT_MESSAGE_FINAL"||e.event.tag==="ARTIFACT_PROPOSAL_CREATED").length,
+          preserved:JSON.stringify(before)===JSON.stringify(coord.listRunEvents(runtime,first.id)),
+          retryTags:later.map(e=>e.event.tag), retryStatus:coord.getRun(runtime,retry.id).status,
+        }));
+        await runStore.stopActiveProvider(runtime,retry.id);
+        database.close();
+      `, providerEnvironment(binary,state)) as {
+        status:string; classification:string; failure:{tag:string;detail:string};
+        diagnostic:{outcome:string;failurePhase:string;formatRepairAttempted:boolean};
+        rejectedEffects:number; preserved:boolean; retryTags:string[]; retryStatus:string;
+      };
+      expect(output.status).toBe("FAILED");
+      expect(output.classification).toBe(mode==="unoffered"?"PROVIDER_FAILURE":"PRECONDITION_FAILED");
+      expect(output.failure.tag).toBe(mode==="unoffered"?"PROVIDER_FAILED":"PRODUCTIVE_INVOCATION_FAILED");
+      expect(output.failure.detail).toContain(mode==="unoffered"?"not offered":mode==="stage-missing-proof"?"does not exist":"hash does not match");
+      expect(output.diagnostic).toMatchObject(mode==="unoffered"
+        ? {outcome:"INVALID_OUTPUT",failurePhase:"ADMISSION",formatRepairAttempted:false}
+        : {outcome:"SUCCEEDED",formatRepairAttempted:false});
+      expect(output.rejectedEffects).toBe(0);
+      expect(output.preserved).toBe(true);
+      expect(output.retryTags).toContain("AGENT_MESSAGE_FINAL");
+      expect(output.retryTags).toContain("ARTIFACT_PROPOSAL_CREATED");
+      expect(output.retryStatus).not.toBe("FAILED");
+    },
+  );
 
   it("records causal admission evidence and applies no effects for a provider-success invalid STAGE batch", () => {
     const repository = createRepository();

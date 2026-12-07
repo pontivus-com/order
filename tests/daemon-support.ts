@@ -173,7 +173,7 @@ export const createRepository = (projectId = "fixture"): string => {
 };
 
 export const fakeOpenCode = `#!/usr/bin/env bun
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -330,16 +330,19 @@ const server = Bun.serve({
         }
       }
       if (text.includes("Order execution role: BUILDER")) {
-        if (mode === "noop" || mode === "noop-delay") {
+        if (mode === "noop" || mode === "noop-delay" || mode === "missing-evidence-BUILDER-noop") {
           output = '[{"tag":"TASK_ALREADY_SATISFIED","summary":"baseline already satisfies the signed task"}]';
         } else if (mode === "empty") {
           output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"no candidate produced","evidence":[]}]';
-        } else if (mode === "checkpoint" || mode === "checkpoint-fail") {
+        } else if (mode === "checkpoint" || mode === "checkpoint-fail" || mode === "missing-evidence-BUILDER-checkpoint") {
           writeFileSync(join(process.cwd(), "src", "target.ts"), "needs-review\\n");
           output = '[{"tag":"GATE_CHECKPOINT_REQUESTED","gateId":"test"}]';
         } else if (mode === "checkpoint-outside") {
           writeFileSync(join(process.cwd(), "docs", "outside.ts"), "outside\\n");
           output = '[{"tag":"GATE_CHECKPOINT_REQUESTED","gateId":"test"}]';
+        } else if (mode === "missing-evidence-REVIEWER-pass") {
+          writeFileSync(join(process.cwd(), "src", "target.ts"), "fixed\\n");
+          output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"candidate prepared","evidence":[]}]';
         } else if (mode === "bloat") {
           writeFileSync(join(process.cwd(), "src", "target.ts"), "fixed\\n");
           writeFileSync(join(process.cwd(), "src", "extra.ts"), "removable\\n");
@@ -353,7 +356,7 @@ const server = Bun.serve({
       } else if (text.includes("Coordinator checkpoint result:") && mode === "checkpoint-fail") {
         output = '[{"tag":"STAGE_BLOCKED","reason":"signed checkpoint failed","owningStage":"EXECUTION"}]';
       } else if (text.includes("Order execution role: REMEDIATOR")) {
-        if (mode === "fix" || mode === "checkpoint") {
+        if (mode === "fix" || mode === "checkpoint" || mode === "missing-evidence-REVIEWER-qa") {
           writeFileSync(join(process.cwd(), "src", "target.ts"), "fixed\\n");
         } else if (mode === "bloat") {
           rmSync(join(process.cwd(), "src", "extra.ts"), { force: true });
@@ -438,6 +441,20 @@ const server = Bun.serve({
         if (typeof replacement === "string") output = replacement;
       }
 
+      if (mode.startsWith("missing-evidence-")) {
+        const targetRole = mode.split("-")[2];
+        if (text.includes("Order execution role: " + targetRole) &&
+            (mode !== "missing-evidence-REVIEWER-qa" || text.includes("Immutable submitted QA events"))) {
+          const payloads = JSON.parse(output);
+          const evidence = [{relativePath:"src/target.ts",sha256:"sha256:"+"a".repeat(64),mediaType:"text/plain"}];
+          const payload = payloads.find(event => Array.isArray(event.evidence));
+          if (!payload) payloads.unshift({tag:"OBSERVATION_RECORDED",title:"unoffered",detail:"invalid",evidence});
+          else if (payload.qaAssessments?.length) payload.qaAssessments[0].evidence = evidence;
+          else payload.evidence = evidence;
+          output = JSON.stringify(payloads);
+        }
+      }
+
       const now = Date.now();
       session.messages.push({
         id: body.id,
@@ -465,6 +482,23 @@ const server = Bun.serve({
       return json({ data: { id: body.id, type: "user", payload: { text } } });
     }
     if (request.method === "GET" && suffix === "context") {
+      if ((mode === "stage-missing-proof" || mode === "stage-corrupt-proof") &&
+          existsSync(join(own, "evidence-root"))) {
+        const root = readFileSync(join(own, "evidence-root"), "utf8");
+        const prompt = session.messages.findLast(message => message.type === "user");
+        if (prompt && existsSync(root)) {
+          for (const run of readdirSync(root)) {
+            const turn = join(root, run, "provider", prompt.id);
+            const prepared = join(turn, "prepared.json");
+            if (existsSync(join(turn, "submitted.json")) && existsSync(prepared)) {
+              if (mode === "stage-missing-proof") rmSync(prepared);
+              else writeFileSync(prepared, "corrupted");
+              rmSync(join(own, "evidence-root"));
+              break;
+            }
+          }
+        }
+      }
       return json({ data: session.messages });
     }
     if (request.method === "POST" && suffix === "interrupt") {
