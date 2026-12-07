@@ -4154,6 +4154,14 @@ describe("closed Workbench workflow-state kernel", () => {
       },
     ];
 
+    const stale = { tag: "STALE", owner: "R1" } as const;
+    const reconcile = { tag: "RECONCILE_AUTHORITY" } as const;
+    expect(deriveCurrentAttention({ ...baseInput, currentness: stale, recovery: reconcile,
+      proposal: { tag: "PENDING", proposalEventId: requestEventId } })).toBe("PROPOSAL_DECISION");
+    expect(deriveCurrentAttention({ ...baseInput, currentness: stale, recovery: reconcile,
+      proposal: { tag: "ADOPTION_IN_PROGRESS", proposalEventId: requestEventId } })).toBe("PROPOSAL_ADOPTION");
+    expect(deriveCurrentAttention({ ...baseInput, stageInteraction: { tag: "REQUIRED_INPUT", requestEventId },
+      recovery: { tag: "CONTINUE_CURRENT_STAGE" } })).toBe("RECOVERY");
     const reached = deriveReachedStages(active, [], [], [], []);
     for (const item of cases) {
       const attention = deriveCurrentAttention(item.input);

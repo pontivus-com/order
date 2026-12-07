@@ -211,7 +211,21 @@ describe("U2 reported Workbench browser regressions", () => {
       sequence: 1, occurredAt: stamp,
       event: { tag: "STAGE_STARTED", stage: "R1", mode: run.mode, contextHash: run.contextHash },
     });
+    const proposal = RunEventSchema.parse({
+      id: "event_44444444-4444-4444-8444-444444444444", runId: run.id,
+      sequence: 2, occurredAt: stamp,
+      event: { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null,
+        targetPath: "docs/order/work-items/" + workId + "/research.md", baseSha256: null,
+        unifiedDiff: "diff --git a/research.md b/research.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/order/work-items/" + workId + "/research.md\n@@ -0,0 +1 @@\n+# Research\n",
+        rationale: "Proposed Research" },
+    });
+    const final = RunEventSchema.parse({
+      id: "event_55555555-5555-4555-8555-555555555555", runId: run.id,
+      sequence: 3, occurredAt: stamp,
+      event: { tag: "AGENT_MESSAGE_FINAL", text: "Please review the Research proposal.", evidence: [] },
+    });
     let admitted = false, startCount = 0, historyObserved = false, releaseHistory = false;
+    let publishProposal = false, proofObserved = false;
     const itemPath = "/api/work-items/" + workId;
     try {
       await page.route("**/api/**", async route => {
@@ -226,7 +240,18 @@ describe("U2 reported Workbench browser regressions", () => {
           else body = admitted ? [run] : [];
         } else if (path === "/api/runs/" + run.id + "/events") {
           historyObserved = true;
-          body = releaseHistory ? [started] : [];
+          const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
+          body = (releaseHistory ? publishProposal ? [started, proposal, final] : [started] : [])
+            .filter(event => event.sequence > after);
+        } else if (path === "/api/run-events/" + proposal.id + "/proposal-target") {
+          const params = new URL(request.url()).searchParams;
+          if (params.get("view") !== "adoption-eligibility") {
+            await route.fulfill({ body: "", contentType: "application/octet-stream" });
+            return;
+          }
+          expect(params.get("expectedRunEventSequence")).toBe("3");
+          proofObserved = true;
+          body = proposal;
         } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
         await route.fulfill({ json: body });
       });
@@ -245,6 +270,11 @@ describe("U2 reported Workbench browser regressions", () => {
       await cancel.waitFor();
       await expect.poll(() => cancel.isEnabled()).toBe(true);
       expect(await page.getByText("Synchronizing workflow activity", { exact: true }).count()).toBe(0);
+      publishProposal = true;
+      const adopt = page.getByRole("button", { name: "Adopt", exact: true });
+      await adopt.waitFor();
+      await expect.poll(() => proofObserved).toBe(true);
+      await expect.poll(() => adopt.isEnabled()).toBe(true);
       expect(startCount).toBe(1);
       expect(errors).toEqual([]);
     } finally { await page.close(); }
