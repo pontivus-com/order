@@ -15,7 +15,6 @@ import {
   type Sha256,
   SkillLibrarySourceCatalogSchema,
 } from "../../src/core/contracts.ts";
-import { serializeAgentInstructionsConfig } from "../../src/core/agent-instructions.ts";
 import skillSourceCatalog from "../../resources/agent-skill-library.json";
 import shippedInstructions from "../../resources/agent-instructions.json";
 import {
@@ -159,7 +158,10 @@ const saveConfiguration = async (
     }
     throw error;
   }
-  if (serializeAgentInstructionsConfig(updated.configuration) !== serializeAgentInstructionsConfig(input.configuration)) {
+  // Both values pass the same closed schema, which reconstructs every object
+  // in declared field order. Compare the typed values, not persistence bytes.
+  if (JSON.stringify(AgentInstructionsConfigSchema.parse(updated.configuration)) !==
+      JSON.stringify(AgentInstructionsConfigSchema.parse(input.configuration))) {
     onUncertain();
     throw new Error("The returned configuration does not match the submitted configuration. Reload to reconcile the write.");
   }

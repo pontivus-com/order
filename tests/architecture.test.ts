@@ -2345,7 +2345,7 @@ describe("architecture fitness", () => {
       const followup = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-documentation-paths\r?\n([\s\S]*?)^~~~$/gm)];
       const followupBytes = followup[0]?.[1];
       if (followup.length !== 1 || followupBytes === undefined ||
-          hashBlob(Buffer.from(followupBytes, "utf8")) !== "a285ff69d18106fe5528bd140a11c6bd0c304499") {
+          hashBlob(Buffer.from(followupBytes, "utf8")) !== "9c79a6d2da752c6ed5e034c0633ed4ec88301503") {
         throw new Error("missing or changed exact December 1 UAT documentation admission");
       }
       const followupPaths = followupBytes.trimEnd().split("\n");
@@ -2355,19 +2355,19 @@ describe("architecture fitness", () => {
       const production = [...sourceText(followupPath).matchAll(/^~~~uat-2026-12-01-production-ownership\r?\n([\s\S]*?)^~~~$/gm)];
       const productionBytes = production[0]?.[1];
       if (production.length !== 1 || productionBytes === undefined ||
-          hashBlob(Buffer.from(productionBytes, "utf8")) !== "cdd853e06b5eb2a681095dd15bd1e9b95f6bda4c") {
+          hashBlob(Buffer.from(productionBytes, "utf8")) !== "9afa65a37e8cc2625c6a65b9d846db39c244aaab") {
         throw new Error("missing or changed exact December 1 UAT source/test ownership");
       }
       const owners = productionBytes.trimEnd().split("\n");
       const productionPaths = owners.map((row, index) => {
-        const match = row.match(/^T0[3-7]\t((?:(?:\.github\/workflows\/ci\.yml|bun\.lock|docs\/architecture\/opencode-integration\.md|package\.json)|src\/|ui\/src\/|tests\/)[^\t\r\n]*)$/) ??
+        const match = row.match(/^T0[3-7]\t((?:(?:\.github\/workflows\/(?:ci|release)\.yml|bun\.lock|docs\/architecture\/opencode-integration\.md|package\.json|scripts\/package-release\.ts|tsconfig\.json)|src\/|ui\/src\/|tests\/)[^\t\r\n]*)$/) ??
           row.match(/^T07\t(playwright\.config\.ts)$/) ??
           row.match(/^T04\t(resources\/agent-(?:instructions|skill-library)\.json)$/);
         if (!match?.[1] || (index > 0 && owners[index - 1]! >= row)) throw new Error("invalid December 1 ownership row");
         return match[1];
       });
-      if (productionPaths.length !== 99 || new Set(productionPaths).size !== productionPaths.length) {
-        throw new Error("December 1 source/test scope must contain 99 unique owned paths");
+      if (productionPaths.length !== 105 || new Set(productionPaths).size !== productionPaths.length) {
+        throw new Error("December 1 source/test scope must contain 105 unique owned paths");
       }
       return {
         historicalCandidate: "7c686470756d35a52ea5f13ffaeaef872f63b231",
@@ -4084,8 +4084,8 @@ describe("architecture fitness", () => {
         }
 
         for (const required of [
-          "WorkbenchDialogue({ transcript, activity?, composer?, state? })",
-          "-> WorkbenchDialogue(transcript, activity?, composer?, state?)",
+          "WorkbenchDialogue({ transcript, activity?, relatedMaterial?, composer?, state? })",
+          "-> WorkbenchDialogue(transcript, activity?, relatedMaterial?, composer?, state?)",
           "no outer WorkbenchSurface / WorkbenchAttention wrapper",
           "no generic header/technical-detail slots",
           "WorkbenchReviewVerdict",

@@ -14,6 +14,7 @@ Resolve GW-DOC-SPECIFICATION-STANDARD-V2, GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1, 
 **Implementation route:** the [F01–F06 Work request](../../work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/work-request.md#integrated-implementation-and-release-boundary) owns the December 2 operator decision. This PLAN alone controls the integrated source ownership, execution and verification. The [December 5 coordinator handoff](unified-remediation-coordinator-mandate.md) is historical provenance only. The exact documentation envelope below permits current-owner reconciliation, including the five unsigned earlier addendum documents; preserve original signed artifacts, historical pins and both previous scope envelopes. Immediate permanent-owner reconciliation covers the admitted E42/E44/E12/E17/E18/E34/E46, M02 exact adoption, M04 linked command, M05 physical custody and dependent installer/Workbench/currentness/host-fact passages, including the current source-settlement diagnostic and the archive-admission reference in GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM §14.2; SD §2 distinguishes current law from remaining realization; SD07's coordinated V4 activation (including R3 and U2-F05 conformance) belongs to T04.5. Immediate owner alignment for December 6 is GW-DOC-CANONICAL-CONTRACTS §§10/25 (contextual producer/admission parity); SD03/06/07 own its implementation delta. No other permanent consolidation is required to dispatch this focused track. Resolve material design defects at the existing owner under §3.2. Investigation owns evidence, not normative behavior or status.
 
 ~~~uat-2026-12-01-documentation-paths
+README.md
 docs/architecture/execution-control-plane.md
 docs/architecture/technical-architecture.md
 docs/architecture/workbench.md
@@ -24,6 +25,7 @@ docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-2026-12-01/i
 docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-2026-12-01/requirements.md
 docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-2026-12-01/solution-design.md
 docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-2026-12-01/unified-remediation-coordinator-mandate.md
+docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-remediation-specification.md
 docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/implementation-plan.md
 docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/requirements.md
 docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/research.md
@@ -64,11 +66,13 @@ Exact admitted source/test scope envelope (each row is task TAB path; historical
 T03	src/shell/file-write.ts
 T03	src/shell/repository.ts
 T04	.github/workflows/ci.yml
+T04	.github/workflows/release.yml
 T04	bun.lock
 T04	docs/architecture/opencode-integration.md
 T04	package.json
 T04	resources/agent-instructions.json
 T04	resources/agent-skill-library.json
+T04	scripts/package-release.ts
 T04	src/cli.ts
 T04	src/core/agent-instructions.ts
 T04	src/core/authority-selection.ts
@@ -123,9 +127,11 @@ T06	ui/src/primitives/WorkbenchMasterDetail.tsx
 T06	ui/src/primitives/WorkbenchSettingsLayout.tsx
 T06	ui/src/primitives/WorkbenchTimeline.tsx
 T06	ui/src/theme.css
+T07	playwright.config.ts
 T07	tests/agent-instructions.test.ts
 T07	tests/architecture.test.ts
 T07	tests/browser-fixture.ts
+T07	tests/browser.spec.ts
 T07	tests/certification.test.ts
 T07	tests/console-protocol-fixture.ts
 T07	tests/core.test.ts
@@ -159,10 +165,12 @@ T07	tests/run-required-gate.ts
 T07	tests/run-required-verification.ts
 T07	tests/run-stage-certification.ts
 T07	tests/sqlite.test.ts
+T07	tests/workbench-browser.test.ts
 T07	tests/workbench-presentation.test.ts
+T07	tsconfig.json
 ~~~
 
-Package D scope reconciliation: T04.3 owns the exact OpenCode 2.4.4 dependency, integration-documentation and CI/manifest realization under `GW-DOC-EXTERNAL-FACTS-V1-2026-12-04` and `GW-DOC-OPENCODE-INTEGRATION-V1`; T07 retains existing protocol/runner paths subject to the controlling defect-driven policy. These are the minimum existing-owner changes required to realize the current pinned contract and its evidence boundary. The retained OpenCode 2.2.6 material remains historical evidence; no alternate runner, product dependency or semantic owner is admitted. Historical provider/certification results retain their original identities; separate public delivery gates remain governed by their existing owners.
+Package D scope reconciliation: T04.3 owns the exact OpenCode 2.4.4 dependency, integration-documentation and CI/manifest realization under `GW-DOC-EXTERNAL-FACTS-V1-2026-12-04` and `GW-DOC-OPENCODE-INTEGRATION-V1`; T07 retains existing protocol/runner paths subject to the controlling defect-driven policy. The earlier standalone browser-suite retirement (`4992154`) is admitted only as its exact deletions (`tests/browser.spec.ts`, `playwright.config.ts`, existing browser fixture/server) and the directly consequent removal of the retired invocation from release workflow, packager, README and TypeScript configuration. The existing UAT-remediation specification's batch/level register reconciliation is admitted at its owner; neither historical envelope nor signed campaign evidence is rebound. P01/P08/P09 require the new defect-local `tests/workbench-browser.test.ts` owner, not restoration of the retired suite. These are the minimum existing-owner changes required to realize the current pinned contract and its evidence boundary. The retained OpenCode 2.2.6 material remains historical evidence; no alternate runner, product dependency or semantic owner is admitted. Historical provider/certification results retain their original identities; separate public delivery gates remain governed by their existing owners.
 
 T04 owns shared stage/contract/recovery files and the existing shell/work-item-source.ts source/marker effect owner (E46). The §2.1 source allocations subdivide this package's existing paths among exclusive workers without transferring canonical semantic ownership; T05 owns ActivityWorkspace including SD01/03 presentation and retained unsent input, and TerminalResult for E47 (the existing omitted result owner; exact-path sensor reconciled with this allocation); T06 owns theme, existing Settings/editor composition and historical Context presentation. T05 freezes exact retained observation interfaces before T06 consumes them. Preserve the shared Markdown parser, raw EvidenceViewer and MarkdownSourceEditor. The December 6 scope adds only the existing instruction schema/selection/config resource owners, SignoffReview and shared Dialogue/Timeline wrappers plus one immutable packaged skill catalog; exact scope sensor remains binding. Correct the specified owners, not a new component system. Use D05.3a/D05.7 for instruction configuration and source records; preserve existing selection semantics and retained bytes. T07 owns admitted test changes under §4. T04.1 freezes shared contract interfaces (including T03.1's exact committed-tree entry facts) before T03 supplies its implementation; T04.2 integrates the T03.1 shared publication capability before T04.3–5 (no cyclic package-completion dependency). The single implementation coordinator designated in §2.1 controls all dispatch, exclusive write assignments, integration and qualification under §2.1. No competing edits or remote branches. Apply GW-DOC-SPECIFICATION-STANDARD-V2 S8/S9, GW-DOC-TECHNICAL-ARCHITECTURE §7 and GW-DOC-MINIMUM-CHANGE-V1: the exact forecast must not prevent mandatory minimal same-layer decomposition. Before editing an unlisted production path for that necessity, the owning package identifies the existing responsibility/effect boundary, source evidence, minimal moved behavior and unchanged semantic owner, public contract, state meaning, effects, dependency direction, dependencies and authorized behavior; record these in the existing §2.1 operation and its affected behavioral obligation. The package owner adds only the necessary sorted exact path/owner row to §2; independently check the variance against those governing rules; reconcile existing exact-path and module/dependency sensor registration only when the actual necessary production change requires it, without weakening the sensor. Publish the allocation, sensor and physical split coherently; retain both historical envelopes and all protected evidence unchanged. This is an architecture-preserving implementation necessity, not a new design decision or separate task. If any required proposition is unproved or changes, or a different unlisted path is necessary, stop the affected operation and obtain the owning DESIGN/PLAN scope disposition before editing. Never weaken or conditionally bypass a sensor. T08 reviews actual changed paths and any necessary scope variance against this iteration's envelope.
 
@@ -311,14 +319,14 @@ P01–P10 identify substantive UAT behavior. Audit §§3.3–3.4 and [the preced
 
 | UAT area | Actual behavior to exercise as applicable in normal use |
 |---|---|
-| P01 — Stage/refinement | Required question, repeated feedback, current proposal and exact adopted artifact, causal continuation, owning-stage conformance and lawful upstream return. Include the R1 Start observation regression: RUNNING Run first, missing/invalid STAGE_STARTED history must render without an uncaught exception or admitted command; exact linked history restores lawful actions. Exercise the actual StageRunMaterial renderer and preserve the core invariant. |
+| P01 — Stage/refinement | Required question, repeated feedback, current proposal and exact adopted artifact, causal continuation, owning-stage conformance and lawful upstream return. Include the R1 Start observation regression: RUNNING Run first, missing/invalid STAGE_STARTED history must render without an uncaught exception or admitted command; exact linked history restores lawful actions. Exercise the actual StageRunMaterial renderer and the application Start action with an intentionally delayed Run-history response in the focused browser regression; preserve the core invariant. |
 | P02 — Proposal admission | Exact role/layer/target/base and Git applicability; refusal of malformed/stale proposal without effect. |
 | P03 — Proposal settlement | Actual Reject, Adopt, intent retry/recovery, exact readback and legitimate successor; preserve history and no duplicate publication. |
 | P04 — End-to-end | Create WorkItem, normal authoring through independent Readiness, sign-off, Implementation, Acceptance and Complete. |
 | P05 — Authority | Current Approval, valid PLAN/R3, signed membership, exact selected history and stale/blocked recovery. |
 | P06 — Execution | Actual enabled provider, role/task/gate/checkpoint admission, candidate/terminal settlement, concurrency, recovery and safe custody; preserve V0–V7 and prior Approval/history. |
 | P07 — QA | Report, submit, independent review, correction, retest and explicit acceptance; exact candidate/evidence and no fabricated decision. |
-| P08 — Settings | Edit/adopt skill definitions in Skill library without changing any assignment; select each applicable workflow category/step/role and edit prompt/model/required and conditional references using only available skills, without mutating definitions or unrelated assignments. Exercise local skill creation and subsequent independent assignment, existing-install content and reference changes in their respective destinations, actual typed Save/readback through SD02 (text-only, model/reference-only and combined edits; duplicate-submit refusal, confirmed stale versus busy versus unproved readback, successful PUT followed by failed reobservation), full-draft Cancel/discard, retained bindings and applicable account/root readiness under D05.3/5; exercise a new independent Run using the saved prompt, applicable skill bytes and effective model, without re-resolving retained work. Record unexercised behavior as such, no new certification matrix. |
+| P08 — Settings | Edit/adopt skill definitions in Skill library without changing any assignment; select each applicable workflow category/step/role and edit prompt/model/required and conditional references using only available skills, without mutating definitions or unrelated assignments. Exercise local skill creation and subsequent independent assignment, existing-install content and reference changes in their respective destinations, actual typed Save/readback through SD02 (text-only, model/reference-only and combined edits; duplicate-submit refusal, confirmed stale versus busy versus unproved readback, successful PUT followed by failed reobservation), full-draft Cancel/discard, retained bindings and applicable account/root readiness under D05.3/5; exercise a new independent Run using the saved prompt, applicable skill bytes and effective model, without re-resolving retained work. Retain the focused browser regression for creation, compact conditional-reference editing and exact activation, with controlled canonical responses; measure bounded Skills editor geometry at the reported desktop and constrained sizes. Record unexercised behavior as such, no new certification matrix. |
 | P09 — Workbench | Flat compact Activity sidebar and shared Execution chronology in canonical theme language (no card stacks, repetitive status/action slabs or redundant containers), readable full view/order labels/options and compact related-material access at actual pane widths; purpose-specific representation of admitted SD01 variants (including all eight operational categories, pending vs result, neutral rejection and failure), exact event/proposal/evidence and material inspection; preserved Activity chronology, current/historical selection, stable review/action/draft/focus, usable editor/scroll/footer, responsive geometry and theme. |
 | P10 — Failure/recovery | Actual local and provider failures, source settlement, stale/foreign/refused action, visible truthful diagnostic and lawful successor without replay or unrelated effects. |
 

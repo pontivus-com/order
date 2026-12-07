@@ -240,7 +240,7 @@ Rules:
 4a. **A failing test burns its timeout budget.** An area sweep containing known failures multiplies the timeout by the failure count and is forbidden.
 5. **Agents receive a file whitelist.** "Run the tests" is a briefing defect.
 5a. **Permitted without instruction — the complete allowlist**: `tests/core.test.ts`, `tests/markdown-proposal.test.ts`, `tests/markdown-source-formatting.test.ts`, `tests/workbench-presentation.test.ts`, `tests/required-report.test.ts`, `tests/architecture.test.ts`, `tests/certification.test.ts`, `tests/process.test.ts`, `tests/shell.test.ts`, `tests/sqlite.test.ts`, `tests/order-migration.test.ts`, plus `bun run tsc --noEmit`.
-5b. **Prohibited without instruction — the complete list**: `tests/daemon.test.ts` (any invocation, filtered or not), `tests/installer.test.ts`, `tests/opencode.test.ts`, `tests/browser.spec.ts`, `tests/productive-certification.test.ts`, `tests/run-required-verification.ts`, `tests/run-required-gate.ts`, `tests/run-stage-certification.ts`, `tests/run-drive-scenario.ts`, any multi-file ordinary-suite invocation, and any `gh workflow run` or push that triggers CI.
+5b. **Prohibited without instruction — the complete list**: `tests/daemon.test.ts` (any invocation, filtered or not), `tests/installer.test.ts`, `tests/opencode.test.ts`, `tests/workbench-browser.test.ts`, `tests/productive-certification.test.ts`, `tests/run-required-verification.ts`, `tests/run-required-gate.ts`, `tests/run-stage-certification.ts`, `tests/run-drive-scenario.ts`, any multi-file ordinary-suite invocation, and any `gh workflow run` or push that triggers CI.
 6. **No whole-suite invocation during implementation.** The ordinary suite in one command exists for candidate verification and for the required runner, not for iteration.
 7. **A new test is registered at its level in this section in the same change.** An unregistered test file, or one registered twice, fails the architecture sensor.
 8. **Level is a property of what the test owns, not of its filename.** A test that must stand up the daemon, an installer transaction or a browser is L2/L3 even if it checks one assertion.
@@ -276,6 +276,7 @@ L2	tests/daemon-source.test.ts
 L2	tests/daemon-task-contract.test.ts
 L3	tests/installer.test.ts
 L3	tests/opencode.test.ts
+L3	tests/workbench-browser.test.ts
 L4	tests/productive-certification.test.ts
 L4	tests/run-required-gate.ts
 L4	tests/run-required-verification.ts

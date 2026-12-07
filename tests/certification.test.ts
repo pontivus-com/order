@@ -119,9 +119,8 @@ describe("Order cross-boundary certification", () => {
       expect(dialogue).toContain(leaf);
     }
     const activity = read("ui/src/ActivityWorkspace.tsx");
-    expect(activity).toContain(
-      "stageRunCancellationIsAdmitted(selectedRun, events)",
-    );
+    expect(activity).not.toContain("stageRunCancellationIsAdmitted");
+    expect(activity).toContain("currentCancellationAdmitted");
 
     const composer = read("ui/src/ActivityComposer.tsx");
     expect(composer).toContain(
@@ -1784,7 +1783,8 @@ describe("Order cross-boundary certification", () => {
 
     const activity = read("ui/src/ActivityWorkspace.tsx");
     expect(activity).toContain("onMutationError?.(error)");
-    expect(activity).toContain("stageRunCancellationIsAdmitted");
+    expect(activity).not.toContain("stageRunCancellationIsAdmitted");
+    expect(activity).toContain("currentCancellationAdmitted");
     for (const competingOwner of [
       "PROPOSAL_DECISION",
       "PROPOSAL_ADOPTION",
