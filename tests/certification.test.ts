@@ -1613,7 +1613,8 @@ describe("Order cross-boundary certification", () => {
     );
     expect(coherencePolicy).toContain("run.stage !== workItem.stage");
     expect(coherencePolicy).toContain('task.state !== "RUNNING"');
-    expect(coherencePolicy).toContain('task.state === "BLOCKED"');
+    expect(coherencePolicy).toContain("deriveExecutionTaskStates(tasks, ownedRuns)");
+    expect(coherencePolicy).toContain('taskStates.some(state => state.tag === "BLOCKED")');
     expect(coherencePolicy).toContain('workItem.status === "BLOCKED"');
     const contracts = read("src/core/contracts.ts");
     expect(contracts).toContain("UpstreamReturnStageSchema");
@@ -1681,8 +1682,10 @@ describe("Order cross-boundary certification", () => {
       'workItem.stage === "EXECUTION" ? coherenceTasks : []',
     );
     expect(workspace).toContain(
-      "deriveObservationCoherence(\n    workItem,\n    runs,\n    allRunEvents,\n    coherenceTasks",
+      "deriveObservationCoherence(workItem, runs, allRunEvents, coherenceTasks)",
     );
+    expect(workspace).toContain('!mutationRefreshPending && semanticCoherence === "COHERENT"');
+    expect(workspace).toContain("stageRunCancellationIsAdmitted(currentStageRun, currentStageEvents)");
     expect(workspace).toContain("executionObservationPending");
     expect(workspace).toContain("executionEventsPending");
     expect(workspace).toContain("currentExecutionObservationRequired");
@@ -1736,14 +1739,14 @@ describe("Order cross-boundary certification", () => {
     expect(workspace).toContain('orderError.code === "STALE_AUTHORITY"');
     expect(workspace).toContain("orderError.staleAuthorityOwner");
     expect(workspace).toContain("api.reconcileWorkItemAuthority");
-    expect(workspace).toContain("onError: invalidate");
+    expect(workspace).toMatch(/onError: async \(error\) => \{\s*reportMutationError\(error\);\s*await invalidate\(\);/);
     expect(workspace).not.toContain(
       'if (selectedStepState === "HISTORICAL") return "Approved"',
     );
     expect(workspace).not.toMatch(
       /message\.(?:match|includes)|parse.*message/i,
     );
-    expect(workspace).toContain("signoffPackageQuery.isFetching");
+    expect(workspace).toContain("packageFetching={selectedApproval === null && signoffPackageQuery.data === undefined && signoffPackageQuery.isPending}");
     expect(workspace).toContain(
       "api.listExecutionTasks(workItem.id, currentApproval.id)",
     );
@@ -1789,10 +1792,12 @@ describe("Order cross-boundary certification", () => {
       "PROPOSAL_DECISION",
       "PROPOSAL_ADOPTION",
       "MUTATION_CONFLICT",
-      "CONVERGING",
     ]) {
       expect(activity).toContain(competingOwner);
     }
+    expect(activity).toContain("mutationsDisabled ||");
+    expect(activity).toContain("!currentCancellationAdmitted || currentInteraction === null");
+    expect(activity).toContain("interaction !== null && interaction.tag !== \"CLOSED\" && currentCancellationAdmitted");
     expect(activity).toContain("currentRunId");
     expect(activity).toContain("currentInteraction");
     expect(activity).toContain("runs: readonly Run[]");
