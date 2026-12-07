@@ -1116,7 +1116,7 @@ WorkbenchSelector({
 `WorkbenchSurface` exposes no selector/start/aside/master/columns/breakpoint props. Its `attention` slot is optional and semantic: when present it contains the one owning `WorkbenchAttention` composition for an interaction class that explicitly owns genuine current attention. It is not a generic heading/top-content/status slot, and absent attention creates no wrapper or geometry. `WorkbenchAttention` receives already-humanized attention meaning; it cannot serialize stage/status/material tuples. `WorkbenchSectionHeader`, document status/action, result headers/status and Evidence identity belong to the owning material composition. `WorkbenchSelector` is only a bounded peer-selection primitive for consumers explicitly allowlisted by P4; it is never generic workflow-material navigation.
 
 ```ts
-WorkbenchDialogue({ transcript, activity?, composer?, state? })
+WorkbenchDialogue({ transcript, activity?, relatedMaterial?, composer?, state? })
 WorkbenchReviewVerdict({ label, description?, tone, currentness? })
 WorkbenchReviewSection({ title, description?, content })
 WorkbenchReview({
@@ -1272,7 +1272,7 @@ Document
      + no generic WorkbenchSelector / WorkbenchDisclosure / outer workflow wrapper
 
 Dialogue
-  -> WorkbenchDialogue(transcript, activity?, composer?, state?)
+  -> WorkbenchDialogue(transcript, activity?, relatedMaterial?, composer?, state?)
      + no outer WorkbenchSurface / WorkbenchAttention wrapper
      + current human input, processing/open continuation and bounded activity remain Dialogue-owned
      + historical current-owner return is an explicit surrounding action treatment only when required by the exact historical-inspection contract
@@ -1485,7 +1485,7 @@ Run/provider plumbing is not a parallel primary information block. The Dialogue 
 2. **Agent activity** — coordinator-owned bounded `AGENT_ACTIVITY_RECORDED` observations, rendered as supporting activity rather than chat;
 3. **Workflow/system** — proposals, conformance, completion/block/failure, evidence and other canonical workflow events.
 
-`WorkbenchDialogue` owns that composition. On wide layouts it keeps a stable conversation region plus a bounded supporting-activity region and an anchored composer. Medium/narrow layouts recompose activity subordinately without creating another navigation rail or hiding the conversation/composer. Provider session id, baseline/context hash and ordinary provider-process status remain inside the selected WorkItem's explicit Context inspection. A provider admission/failure appears in primary only as the canonical human-facing blocker/failure.
+`WorkbenchDialogue` owns that composition. On wide layouts it keeps a stable conversation region plus a bounded supporting-activity region and an anchored composer. The supporting region accepts chronology through `activity` and optional related-resource content through `relatedMaterial`; Dialogue owns their bounded layout and the related-material heading. Medium/narrow layouts recompose activity subordinately without creating another navigation rail or hiding the conversation/composer. Provider session id, baseline/context hash and ordinary provider-process status remain inside the selected WorkItem's explicit Context inspection. A provider admission/failure appears in primary only as the canonical human-facing blocker/failure.
 
 A free-form composer is rendered only for OPEN interaction backed by a visible substantive agent message from that turn. An exact required-input question is itself the reply anchor.
 

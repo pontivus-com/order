@@ -1,15 +1,12 @@
 import type { Run, RunEvent } from "../../src/core/contracts.ts";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import {
-  chronologyRunEvents, eventEvidence, proposalDispositionFor, runEventDisposition,
+  chronologyRunEvents, eventEvidence, runEventDisposition,
   runEventPresentation, runRoleLabel,
   type ActivityViewFilter, type EvidenceSelection, type ProposalSelection,
   type RunEventDetailSelection,
 } from "./workbench-presentation.ts";
-import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
-import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
-import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
+import type { WorkbenchCommand, WorkbenchControlledChoice } from "./primitives/WorkbenchForm.tsx";
 import {
   WorkbenchTimeline, type WorkbenchTimelineItem,
 } from "./primitives/WorkbenchTimeline.tsx";
@@ -68,98 +65,50 @@ export const RunEventTimeline = ({
       ? right.sequence - left.sequence || right.id.localeCompare(left.id)
       : left.sequence - right.sequence || left.id.localeCompare(right.id)));
 
-  const header = <>
-    <div className="order-workbench-timeline-attempt">
-      <strong>Attempt {run.attempt}</strong>
-      <span>{runRoleLabel(run.role)}</span>
-    </div>
-    <div className="order-workbench-timeline-controls">
-      <SegmentedControl
-        label="Activity view" value={view} onChange={setViewFromControl}
-        size="sm"
-      >
-        {VIEWS.map(([value, label]) => (
-          <SegmentedControlItem key={value} value={value} label={label} />
-        ))}
-      </SegmentedControl>
-      <SegmentedControl
-        label="Sequence order" value={order} onChange={setOrderFromControl}
-        size="sm"
-      >
-        <SegmentedControlItem value="newest" label="Newest first" />
-        <SegmentedControlItem value="oldest" label="Oldest first" />
-      </SegmentedControl>
-    </div>
-  </>;
+  const selectionControls: readonly WorkbenchControlledChoice[] = [
+    { label: "Activity view", value: view, items: VIEWS.map(([id, label]) => ({ id, label })), onChange: setViewFromControl },
+    { label: "Sequence order", value: order, items: [{ id: "newest", label: "Newest first" }, { id: "oldest", label: "Oldest first" }], onChange: setOrderFromControl },
+  ];
 
   const items: readonly WorkbenchTimelineItem[] = visibleEvents.map((event): WorkbenchTimelineItem => {
-    const disposition = runEventDisposition(event, run.role);
-    const presentation = runEventPresentation(event, run.role);
+    const presentation = runEventPresentation(event, run.role, selectedEvents);
     const occurred = new Date(event.occurredAt);
-    const proposalState = event.event.tag === "ARTIFACT_PROPOSAL_CREATED"
-      ? proposalDispositionFor(selectedEvents, event.id) : null;
+    const proposalId = event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? event.id
+      : event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" || event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+        ? event.event.proposalEventId : null;
     const evidence = eventEvidence(event);
-    const actions: ReactNode[] = [];
-    if (event.event.tag === "ARTIFACT_PROPOSAL_CREATED" && onOpenProposalReview !== undefined) {
-      actions.push(<WorkbenchAction
-        key="proposal" label="Inspect proposed document change" tone="ghost"
-        testId="inspect-proposed-document-change"
-        onClick={() => onOpenProposalReview({ runId: run.id, eventId: event.id })}
-      />);
+    const actions: WorkbenchCommand[] = [];
+    if (proposalId !== null && onOpenProposalReview !== undefined) {
+      actions.push({ id: "proposal", label: "Inspect proposed document change",
+        testId: "inspect-proposed-document-change",
+        onInvoke: () => onOpenProposalReview({ runId: run.id, eventId: proposalId }) });
     }
     if (onOpenEventDetail !== undefined) {
-      actions.push(<WorkbenchAction
-        key="detail" label="Inspect event detail" tone="ghost"
-        testId="inspect-run-event-detail"
-        onClick={() => onOpenEventDetail({ runId: run.id, eventId: event.id })}
-      />);
+      actions.push({ id: "detail", label: "Inspect event detail", testId: "inspect-run-event-detail",
+        onInvoke: () => onOpenEventDetail({ runId: run.id, eventId: event.id }) });
     }
     evidence.forEach((reference, index) => {
-      actions.push(<WorkbenchAction
-        key={`evidence:${index}`} tone="ghost" iconOnly
-        icon={<WorkbenchIcon name="evidence" />}
-        label={`Open evidence ${index + 1} of ${evidence.length}`}
-        testId="open-run-event-evidence"
-        onClick={() => onOpenEvidence({
-          kind: "EVIDENCE", runId: run.id, relativePath: reference.relativePath,
-        })}
-      />);
+      actions.push({ id: `evidence:${index}`, icon: "evidence", iconOnly: true,
+        label: `Open evidence ${index + 1} of ${evidence.length}`, testId: "open-run-event-evidence",
+        onInvoke: () => onOpenEvidence({ kind: "EVIDENCE", runId: run.id, relativePath: reference.relativePath }) });
     });
+    const tone = presentation.tone === "error" ? "danger" : presentation.tone;
     return {
-      id: event.id,
-      group: day.format(occurred),
-      heading: <WorkbenchStatus
-        tone={presentation.tone === "error" ? "danger" : presentation.tone}
-        label={presentation.label}
-      />,
-      meta: <time dateTime={event.occurredAt} title={occurred.toLocaleString()}>
-        {clock.format(occurred)}
-      </time>,
-      body: <>
-        <span className="order-workbench-timeline-subject">{disposition.subject}</span>
-        <span data-event-id={event.id} data-event-tag={event.event.tag}>
-          {presentation.detail}
-        </span>
-        {proposalState === null
-          ? event.event.tag === "ARTIFACT_PROPOSAL_CREATED"
-            ? <span className="order-workbench-timeline-state"> · Pending review</span>
-            : null
-          : <span className="order-workbench-timeline-state"> · {proposalState}</span>}
-      </>,
-      action: actions.length === 0 ? undefined : <>{actions}</>,
+      id: event.id, group: day.format(occurred), heading: presentation.label, tone,
+      icon: tone === "danger" ? "failure" : tone === "warning" ? "warning" : tone === "success" ? "success" : undefined,
+      timestamp: { iso: event.occurredAt, label: clock.format(occurred), detail: occurred.toLocaleString() },
+      subject: presentation.subject, summary: presentation.detail || undefined, actions,
     };
   });
 
   return (
     <section className="order-workflow-event-history" data-testid="run-event-timeline">
       <WorkbenchTimeline
-        label="Workflow activity"
-        header={header}
+        label="Activity"
+        identity={{ id: run.id, title: "Attempt " + run.attempt, detail: runRoleLabel(run.role) }}
+        selectionControls={selectionControls}
         items={items}
-        empty={<>
-          No events in this view.
-          <WorkbenchAction label="Show all activity" tone="ghost" onClick={() => setView("ALL")} />
-        </>}
+        empty={{ label: "No events in this view.", action: { id: "all", label: "Show all activity", onInvoke: () => setView("ALL") } }}
         liveEdge={order === "newest" ? "start" : "end"}
       />
     </section>

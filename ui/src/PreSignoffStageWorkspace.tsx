@@ -18,6 +18,7 @@ import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
+import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 
 export type SharedPreSignoffStage = "R1" | "R2" | "DESIGN" | "PLAN";
@@ -114,58 +115,35 @@ export const PreSignoffStageWorkspace = ({
       item.id==="document-"+stageArtifact.id
     )
   );
-  const supportingMaterial=supportingResources.length===0 ? undefined : (
-    <WorkbenchSection
-      title="Related material"
-      content={
-        <WorkbenchResourceList
-          items={supportingResources.map((item)=>({
-            id: item.id,
-            label: item.label,
-            detail: [item.description,item.statusLabel].filter(Boolean).join(" · ") || undefined,
-            action: (
-              <WorkbenchAction
-                label={"View "+item.label}
-                icon={<WorkbenchIcon name={item.id.startsWith("run-") ? "dialogue" : "document"} />}
-                iconOnly={material.kind==="STAGE_RUN"}
-                tone="secondary"
-                onClick={item.onSelect}
-              />
-            ),
-          }))}
-        />
-      }
-    />
+  const supportingItems = supportingResources.map((item) => ({
+    id: item.id,
+    label: item.label,
+    detail: [item.description, item.statusLabel].filter(Boolean).join(" · ") || undefined,
+    action: (
+      <WorkbenchAction
+        label={"View " + item.label}
+        icon={<WorkbenchIcon name={item.id.startsWith("run-") ? "dialogue" : "document"} />}
+        iconOnly={material.kind === "STAGE_RUN"}
+        tone={material.kind === "STAGE_RUN" ? "ghost" : "secondary"}
+        onClick={item.onSelect}
+      />
+    ),
+  }));
+  const supportingMaterial = supportingItems.length === 0 ? undefined : (
+    <WorkbenchSection title="Related material" content={<WorkbenchResourceList items={supportingItems} />} />
   );
-
-  const researchMaterial=stage==="R1" && stageArtifact!==null ? (
-    <WorkbenchSection
-      title="Research document"
-      description={
-        materialState===null
-          ? "Current governed Research material"
-          : materialPresentationStateLabel(materialState)
-      }
-      action={
-        <WorkbenchAction
-          label="View Research document"
-          icon={<WorkbenchIcon name="document" />}
-          iconOnly
-          tone="secondary"
-          onClick={()=>onSelectMaterial({kind:"STAGE_DOCUMENT",artifactId:stageArtifact.id})}
-        />
-      }
-      content={null}
-    />
-  ) : undefined;
-
-  const dialogueSupport =
-    researchMaterial === undefined && supportingMaterial === undefined ? undefined : (
-      <>
-        {researchMaterial}
-        {supportingMaterial}
-      </>
-    );
+  const dialogueItems = stage === "R1" && stageArtifact !== null ? [{
+    id: "research-" + stageArtifact.id,
+    label: "Research document",
+    detail: materialState === null ? "Current governed Research material" : materialPresentationStateLabel(materialState),
+    action: <WorkbenchAction label="View Research document"
+      icon={<WorkbenchIcon name="document" />} iconOnly tone="ghost"
+      onClick={() => onSelectMaterial({ kind: "STAGE_DOCUMENT", artifactId: stageArtifact.id })} />,
+  }, ...supportingItems] : supportingItems;
+  const onlyRelated = dialogueItems.length === 1 ? dialogueItems[0] : undefined;
+  const dialogueSupport = dialogueItems.length === 0 ? undefined : onlyRelated !== undefined ? (
+    <WorkbenchSectionHeader title={onlyRelated.label} description={onlyRelated.detail} action={onlyRelated.action} />
+  ) : <WorkbenchResourceList items={dialogueItems} />;
 
   const primary=(()=>{
     switch(material.kind){

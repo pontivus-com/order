@@ -38,6 +38,7 @@ import {
 } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
+import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
@@ -348,19 +349,12 @@ export const ReadinessWorkspace = ({
             stateNotice={currentDialogue ? reviewNotice : undefined}
             stateAction={currentDialogue ? reviewAction : undefined}
             companion={currentDraft === null ? undefined : (
-              <WorkbenchResourceList items={[{
-                id: "readiness-draft-" + currentDraft.id,
-                label: "Governed readiness draft",
-                detail: draftMaterialState === null ? "Adopted — conformance required" : materialPresentationStateLabel(draftMaterialState),
-                action: (
-                  <WorkbenchAction
-                    label="Read readiness review"
-                    icon={<WorkbenchIcon name="document" />}
-                    tone="secondary"
-                    onClick={() => onSelectMaterial({ kind: "SUPPORTING_DOCUMENT", artifactId: currentDraft.id })}
-                  />
-                ),
-              }]} />
+              <WorkbenchSectionHeader title="Governed readiness draft"
+                description={draftMaterialState === null ? "Adopted — conformance required" : materialPresentationStateLabel(draftMaterialState)}
+                action={<WorkbenchAction label="Read readiness review"
+                  icon={<WorkbenchIcon name="document" />} iconOnly tone="ghost"
+                  onClick={() => onSelectMaterial({ kind: "SUPPORTING_DOCUMENT", artifactId: currentDraft.id })} />}
+              />
             )}
             currentRunId={workItem.stage === "R3" ? currentRunId : null}
             currentInteraction={workItem.stage === "R3" ? currentInteraction : null}

@@ -1624,13 +1624,13 @@ describe("Run presentation", () => {
     ]);
     for (const [, presentation] of presentations) {
       expect(presentation.label.length).toBeGreaterThan(0);
-      expect(presentation.detail.length).toBeGreaterThan(0);
+      expect(typeof presentation.detail).toBe("string");
     }
     expect(
       presentations.find(
         ([tag]) => tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
       )?.[1].label,
-    ).toBe("Document adoption in progress");
+    ).toBe("Document adoption requested");
     expect(
       presentations.find(
         ([tag]) => tag === "PROVIDER_DIAGNOSTICS_RECORDED",
@@ -1646,8 +1646,9 @@ describe("Run presentation", () => {
     expect(
       presentations.find(([tag]) => tag === "GATE_CHECKPOINT_REQUESTED")?.[1],
     ).toEqual({
-      label: "Verification checkpoint requested",
-      detail: "test is awaiting coordinator verification.",
+      label: "Verification requested",
+      subject: "test",
+      detail: "",
       tone: "neutral",
     });
   });

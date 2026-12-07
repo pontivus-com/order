@@ -189,12 +189,8 @@ export const StageRunMaterial = ({
     <div className="order-activity-detail" data-testid="activity-detail">
       <WorkbenchDialogue
         transcript={<>{header}{transcript}</>}
-        activity={companion === undefined ? chronology
-          : <div className="order-activity-support">
-              <h2>Activity</h2>
-              {chronology}
-              {companion}
-            </div>}
+        activity={chronology}
+        relatedMaterial={companion}
         state={actionError === null && stateNotice === undefined && stateAction === undefined && !cancelAdmitted
           ? undefined
           : <div className="order-activity-workflow-state">

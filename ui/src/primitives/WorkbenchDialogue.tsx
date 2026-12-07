@@ -39,11 +39,13 @@ export const WorkbenchDialogueMessages = ({
 export const WorkbenchDialogue = ({
   transcript,
   activity,
+  relatedMaterial,
   composer,
   state,
 }: Readonly<{
   transcript: ReactNode;
   activity?: ReactNode;
+  relatedMaterial?: ReactNode;
   composer?: ReactNode;
   state?: ReactNode;
 }>) => {
@@ -79,6 +81,12 @@ export const WorkbenchDialogue = ({
       {activity === undefined ? null : (
         <aside className="order-workbench-dialogue-activity" aria-label="Agent activity">
           {activity}
+          {relatedMaterial === undefined ? null : (
+            <section className="order-workbench-dialogue-related" aria-label="Related material">
+              <h3>Related material</h3>
+              {relatedMaterial}
+            </section>
+          )}
         </aside>
       )}
     </section>
