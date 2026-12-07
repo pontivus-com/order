@@ -8,6 +8,7 @@ import {
   createFakeOpenCodeWithOutputs,
   createRepository,
   ensureFixtureDist,
+  evidenceConfirmationFault,
   providerEnvironment,
   seedSignoffScript,
   tempDir,
@@ -507,6 +508,49 @@ describe("daemon control plane", () => {
       expect(output.retryTags).toContain("AGENT_MESSAGE_FINAL");
       expect(output.retryTags).toContain("ARTIFACT_PROPOSAL_CREATED");
       expect(output.retryStatus).not.toBe("FAILED");
+    },
+  );
+
+  it.each(["sqlite", "nonregular", "unreadable"] as const)(
+    "EV-T05 preserves local R1 %s failure origin at actual confirmation",
+    (kind) => {
+      const repository = createRepository();
+      const state = tempDir("order-daemon-evidence-origin-");
+      const binary = createFakeOpenCode("fix");
+      const output = bunEval(`
+        const sql = await import("./src/shell/sqlite.ts");
+        const rt = await import("./src/shell/runtime.ts");
+        const coord = await import("./src/daemon/coordinator.ts");
+        const database = sql.openOrderDatabase(${JSON.stringify(state)});
+        const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
+          version:4,model:{providerID:"opencode",id:"glm-5.3-flash-free"},repositoryRoots:[${JSON.stringify(repository)}],referenceRoots:[],
+        });
+        const created = await coord.createWorkItem(runtime,{projectId:"fixture",schemaId:"change-v2",title:"Evidence origin",concernIds:["shell"]});
+        ${evidenceConfirmationFault("STAGE",kind,1)}
+        const run = await coord.startStageRun(runtime,created.id,"INTERACTIVE");
+        await Promise.allSettled([...runtime.stageTurnTasks.values()]);
+        const events = coord.listRunEvents(runtime,run.id);
+        const failure = events.findLast(e=>e.event.tag==="PROVIDER_FAILED"||e.event.tag==="PRODUCTIVE_INVOCATION_FAILED")?.event;
+        console.log(JSON.stringify({injected:evidenceFaultObserved,run:coord.getRun(runtime,run.id),
+          work:coord.getWorkItem(runtime,created.id),stopped:runtime.schedulerStopped,
+          infrastructure:runtime.infrastructureFault?.message??null,failure:failure??null,
+          effects:events.filter(e=>["AGENT_MESSAGE_FINAL","ARTIFACT_PROPOSAL_CREATED","STAGE_COMPLETED","CONFORMANCE_PASSED"].includes(e.event.tag)).length}));
+        database.close();
+      `,providerEnvironment(binary,state)) as {
+        injected:unknown;run:{status:string;terminalClassification:string|null};work:{stage:string;status:string};
+        stopped:boolean;infrastructure:string|null;failure:{tag:string;detail:string}|null;effects:number;
+      };
+      expect(output.injected).toMatchObject({lookup:1,kind,outcome:"SUCCEEDED"});
+      expect(output.effects).toBe(0);
+      expect(output.work).toMatchObject({stage:"R1",status:"ACTIVE"});
+      if (kind==="sqlite") {
+        expect(output).toMatchObject({stopped:true,infrastructure:expect.stringContaining("injected evidence database read"),
+          run:{status:"RUNNING",terminalClassification:null},failure:null});
+      } else {
+        expect(output.run).toMatchObject({status:"FAILED",terminalClassification:"PRECONDITION_FAILED"});
+        expect(output.failure).toMatchObject({tag:"PRODUCTIVE_INVOCATION_FAILED",
+          detail:expect.stringContaining(kind==="nonregular"?"not a regular file":"cannot read")});
+      }
     },
   );
 

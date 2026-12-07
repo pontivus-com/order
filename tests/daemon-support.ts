@@ -340,7 +340,7 @@ const server = Bun.serve({
         } else if (mode === "checkpoint-outside") {
           writeFileSync(join(process.cwd(), "docs", "outside.ts"), "outside\\n");
           output = '[{"tag":"GATE_CHECKPOINT_REQUESTED","gateId":"test"}]';
-        } else if (mode === "missing-evidence-REVIEWER-pass") {
+        } else if (mode === "missing-evidence-REVIEWER-pass" || mode === "evidence-review-pass") {
           writeFileSync(join(process.cwd(), "src", "target.ts"), "fixed\\n");
           output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"candidate prepared","evidence":[]}]';
         } else if (mode === "bloat") {
@@ -536,6 +536,54 @@ export const createFakeOpenCodeWithOutputs = (
   );
   return binary;
 };
+
+/** Inject one failure at the existing SQL read during exact provider confirmation.
+ * Four capture lookups complete a no-repair turn's initial confirmation. A
+ * fifth lookup proves entry to its subsequent controlling settlement check.
+ * No production policy, confirmation or persistence function is replaced. */
+export const evidenceConfirmationFault = (
+  role: "STAGE" | "BUILDER" | "REVIEWER" | "REMEDIATOR",
+  kind: "sqlite" | "missing" | "corrupt" | "nonregular" | "unreadable",
+  lookup: 1 | 5,
+): string => `
+  const evidenceFaultFs = await import("node:fs");
+  const originalEvidenceQuery = database.query.bind(database);
+  let evidenceFaultCount = 0;
+  let evidenceFaultObserved = null;
+  Error.stackTraceLimit = 40;
+  database.query = (statement) => {
+    const query = originalEvidenceQuery(statement);
+    if (!statement.startsWith("SELECT id, runId, sequence, occurredAt, eventJson FROM runEvents WHERE runId") ||
+        !new Error().stack.includes("providerCaptureAtPath") ||
+        !new Error().stack.includes("readConfirmedProviderTurnEvidence")) return query;
+    return { all: (...args) => {
+      const rows = query.all(...args);
+      if (evidenceFaultObserved !== null) return rows;
+      const owner = originalEvidenceQuery("SELECT role FROM runs WHERE id=?1").get(args[0]);
+      if (owner?.role !== ${JSON.stringify(role)}) return rows;
+      const diagnostic = rows.map(row=>JSON.parse(row.eventJson)).flatMap(event=>
+        event.tag==="PROVIDER_DIAGNOSTICS_RECORDED" ? event.evidence : [])
+        .findLast(ref=>ref.relativePath.endsWith("/diagnostic.json"));
+      if (!diagnostic) return rows;
+      evidenceFaultCount++;
+      if (evidenceFaultCount !== ${lookup}) return rows;
+      const diagnosticPath = rt.statePaths(runtime.stateRoot).evidence+"/"+args[0]+"/"+diagnostic.relativePath;
+      const record = JSON.parse(evidenceFaultFs.readFileSync(diagnosticPath,"utf8"));
+      if (record.outcome!=="SUCCEEDED"||record.formatRepairAttempted)
+        throw new Error("Fault fixture did not reach a successful un-repaired turn");
+      const prepared = diagnosticPath.replace(/diagnostic\\.json$/, "prepared.json");
+      evidenceFaultObserved = {runId:args[0],lookup:evidenceFaultCount,kind:${JSON.stringify(kind)},outcome:record.outcome};
+      switch (${JSON.stringify(kind)}) {
+        case "sqlite": throw Object.assign(new Error("injected evidence database read"),{name:"SQLiteError",code:"SQLITE_IOERR"});
+        case "missing": evidenceFaultFs.unlinkSync(prepared); break;
+        case "corrupt": evidenceFaultFs.writeFileSync(prepared,"corrupt"); break;
+        case "nonregular": evidenceFaultFs.unlinkSync(prepared); evidenceFaultFs.mkdirSync(prepared); break;
+        case "unreadable": evidenceFaultFs.chmodSync(prepared,0); break;
+      }
+      return rows;
+    }};
+  };
+`;
 
 export const bunEval = (
   code: string,

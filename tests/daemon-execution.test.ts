@@ -11,6 +11,7 @@ import {
   createFakeOpenCodeWithOutputs,
   createRepository,
   fixtureManifest,
+  evidenceConfirmationFault,
   fixturePlan,
   fixtureTask,
   multiTaskPlan,
@@ -946,6 +947,43 @@ describe("daemon control plane", () => {
       expect(run.diagnostic).toMatchObject({outcome:"INVALID_OUTPUT",failurePhase:"ADMISSION",formatRepairAttempted:false});
       expect(run.effects).toEqual([]);
     }
+  });
+
+  it.each([
+    ["BUILDER", "checkpoint", "missing"],
+    ["BUILDER", "noop", "corrupt"],
+    ["REVIEWER", "fix", "missing"],
+    ["REVIEWER", "missing-evidence-REVIEWER-pass", "nonregular"],
+  ] as const)("EV-T04/06 proves late %s/%s %s settlement", (role,mode,kind) => {
+    const repository=createRepository();
+    const state=tempDir("order-daemon-late-evidence-");
+    const binary=createFakeOpenCode(mode==="missing-evidence-REVIEWER-pass"?"evidence-review-pass":mode);
+    const output=bunEval(`
+      ${seedSignoffScript(repository,state)}
+      ${evidenceConfirmationFault(role,kind,5)}
+      ${driveExecutionFixture}
+      await driveExecutionFixture();
+      if (!evidenceFaultObserved) throw new Error("Late evidence injection never reached final confirmation");
+      const failed=coord.getRun(runtime,evidenceFaultObserved.runId);
+      const events=coord.listRunEvents(runtime,failed.id);
+      const failure=events.findLast(e=>e.event.tag==="PRODUCTIVE_INVOCATION_FAILED"||e.event.tag==="PROVIDER_FAILED")?.event;
+      const task=(await coord.listExecutionTasks(runtime,work))[0];
+      console.log(JSON.stringify({injected:evidenceFaultObserved,run:failed,task,work:coord.getWorkItem(runtime,work),
+        failure:failure??null,active:runtime.activeProviders.has(failed.id)||runtime.activeProviderDrains.has(failed.id),
+        effects:events.filter(e=>["AGENT_MESSAGE_FINAL","GATE_CHECKPOINT_REQUESTED","TASK_ALREADY_SATISFIED","REVIEW_PASSED",
+          "REVIEW_FAILED","CANDIDATE_STATE_RECORDED","CANDIDATE_RECORDED","STAGE_BLOCKED"].includes(e.event.tag)).map(e=>e.event.tag)}));
+      database.close();
+    `,providerEnvironment(binary,state)) as {
+      injected:unknown;run:{status:string;terminalClassification:string};task:{state:string};work:{stage:string;status:string};
+      failure:{tag:string;detail:string}|null;active:boolean;effects:string[];
+    };
+    expect(output.injected).toMatchObject({lookup:5,kind,outcome:"SUCCEEDED"});
+    expect(output.run).toMatchObject({status:"FAILED",terminalClassification:"PRECONDITION_FAILED"});
+    expect(output.failure).toMatchObject({tag:"PRODUCTIVE_INVOCATION_FAILED",detail:expect.stringContaining("prepared.json")});
+    expect(output.task.state).toBe("BLOCKED");
+    expect(output.work).toMatchObject({stage:"EXECUTION",status:"BLOCKED"});
+    expect(output.active).toBe(false);
+    expect(output.effects).toEqual([]);
   });
 
   it("rejects an unsigned BUILDER checkpoint before executing the gate", () => {
