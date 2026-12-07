@@ -435,16 +435,19 @@ describe("daemon control plane", () => {
     });
   });
 
-  it.each(["unoffered", "stage-missing-proof", "stage-corrupt-proof"])(
+  it.each(["unoffered", "unoffered-question", "unoffered-block", "stage-missing-proof", "stage-corrupt-proof"])(
     "EV-T02/03/04/05/06: settles R1 %s evidence failures and allows a valid retry",
     (mode) => {
       const repository = createRepository();
       const state = tempDir("order-daemon-stage-evidence-");
       const message = { tag: "AGENT_MESSAGE_FINAL", text: "Observed src/target.ts:1", evidence: [] };
-      const binary = createFakeOpenCodeWithOutputs([JSON.stringify([mode === "unoffered"
-        ? { ...message, evidence: [{ relativePath: "src/target.ts", sha256: "sha256:" + "a".repeat(64), mediaType: "text/plain" }] }
-        : message])], mode);
-      if (mode !== "unoffered") writeFileSync(join(binary, "../evidence-root"), join(state, "evidence"));
+      const unoffered=mode.startsWith("unoffered");
+      const control=mode==="unoffered-question"?{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Clarify the research input?"}:
+        mode==="unoffered-block"?{tag:"STAGE_BLOCKED",reason:"A research input is unavailable",owningStage:"R1"}:null;
+      const batch=[unoffered?{...message,evidence:[{relativePath:"src/target.ts",sha256:"sha256:"+"a".repeat(64),mediaType:"text/plain"}]}:message,
+        ...(control===null?[]:[control])];
+      const binary=createFakeOpenCodeWithOutputs([JSON.stringify(batch)],mode);
+      if (!unoffered) writeFileSync(join(binary, "../evidence-root"), join(state, "evidence"));
       const output = bunEval(`
         const sql = await import("./src/shell/sqlite.ts");
         const rt = await import("./src/shell/runtime.ts");
@@ -476,16 +479,17 @@ describe("daemon control plane", () => {
         const patch = old === null
           ? ["diff --git a/"+path+" b/"+path,"new file mode 100644","--- /dev/null","+++ b/"+path,"@@ -0,0 +1,2 @@","+# Research","+Observed src/target.ts:1",""].join("\\n")
           : ["diff --git a/"+path+" b/"+path,"--- a/"+path,"+++ b/"+path,"@@ -1,"+lines.length+" +1,"+(lines.length+1)+" @@",...lines.map(line=>" "+line),"+Observed src/target.ts:1",""].join("\\n");
+        const control=${JSON.stringify(control)};
         fs.writeFileSync(${JSON.stringify(join(binary, "../ordered-outputs.json"))}, JSON.stringify([JSON.stringify([
           ${JSON.stringify(message)},
-          {tag:"ARTIFACT_PROPOSAL_CREATED",role:"R1",authorityLayer:null,targetPath:path,baseSha256:old===null?null:rt.sha256(new TextEncoder().encode(old)),unifiedDiff:patch,rationale:"Record repository research"},
+          control??{tag:"ARTIFACT_PROPOSAL_CREATED",role:"R1",authorityLayer:null,targetPath:path,baseSha256:old===null?null:rt.sha256(new TextEncoder().encode(old)),unifiedDiff:patch,rationale:"Record repository research"},
         ])]));
         const retry = await coord.startStageRun(runtime, created.id, {mode:"INTERACTIVE",expectedTerminalRunId:first.id});
         await drain();
         const later = coord.listRunEvents(runtime,retry.id);
         console.log(JSON.stringify({
           status:failed.status, classification:failed.terminalClassification, failure, diagnostic,
-          rejectedEffects:before.filter(e=>e.event.tag==="AGENT_MESSAGE_FINAL"||e.event.tag==="ARTIFACT_PROPOSAL_CREATED").length,
+          rejectedEffects:before.filter(e=>["AGENT_MESSAGE_FINAL","ARTIFACT_PROPOSAL_CREATED","HUMAN_INPUT_REQUESTED","STAGE_BLOCKED","STAGE_COMPLETED"].includes(e.event.tag)).length,
           preserved:JSON.stringify(before)===JSON.stringify(coord.listRunEvents(runtime,first.id)),
           retryTags:later.map(e=>e.event.tag), retryStatus:coord.getRun(runtime,retry.id).status,
         }));
@@ -497,17 +501,19 @@ describe("daemon control plane", () => {
         rejectedEffects:number; preserved:boolean; retryTags:string[]; retryStatus:string;
       };
       expect(output.status).toBe("FAILED");
-      expect(output.classification).toBe(mode==="unoffered"?"PROVIDER_FAILURE":"PRECONDITION_FAILED");
-      expect(output.failure.tag).toBe(mode==="unoffered"?"PROVIDER_FAILED":"PRODUCTIVE_INVOCATION_FAILED");
-      expect(output.failure.detail).toContain(mode==="unoffered"?"not offered":mode==="stage-missing-proof"?"does not exist":"hash does not match");
-      expect(output.diagnostic).toMatchObject(mode==="unoffered"
+      expect(output.classification).toBe(unoffered?"PROVIDER_FAILURE":"PRECONDITION_FAILED");
+      expect(output.failure.tag).toBe(unoffered?"PROVIDER_FAILED":"PRODUCTIVE_INVOCATION_FAILED");
+      expect(output.failure.detail).toContain(unoffered?"not offered":mode==="stage-missing-proof"?"does not exist":"hash does not match");
+      expect(output.diagnostic).toMatchObject(unoffered
         ? {outcome:"INVALID_OUTPUT",failurePhase:"ADMISSION",formatRepairAttempted:false}
         : {outcome:"SUCCEEDED",formatRepairAttempted:false});
       expect(output.rejectedEffects).toBe(0);
       expect(output.preserved).toBe(true);
       expect(output.retryTags).toContain("AGENT_MESSAGE_FINAL");
-      expect(output.retryTags).toContain("ARTIFACT_PROPOSAL_CREATED");
+      expect(output.retryTags).toContain(control?.tag??"ARTIFACT_PROPOSAL_CREATED");
       expect(output.retryStatus).not.toBe("FAILED");
+      if(control?.tag==="HUMAN_INPUT_REQUESTED") expect(output.retryStatus).toBe("WAITING_FOR_INPUT");
+      if(control?.tag==="STAGE_BLOCKED") expect(output.retryStatus).toBe("BLOCKED");
     },
   );
 

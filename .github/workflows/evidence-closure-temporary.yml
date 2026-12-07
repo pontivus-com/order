@@ -1,0 +1,95 @@
+name: Evidence closure verification
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths:
+      - '.github/workflows/evidence-closure-temporary.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [nested-valid, nested-late, nested-unoffered, stage-controls, stage-origin, contract, completion, checkpoint, late-builder, late-reviewer, late-remediator, builder, reviewer, remediator, qa-persistence, architecture]
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout exact candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0" "+refs/heads/master:refs/remotes/origin/master"
+          git checkout --detach "${GITHUB_SHA}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: Install locked dependencies
+        run: bun ci
+      - name: Focused behavioral verification
+        if: matrix.lane != 'architecture'
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.lane }}" in
+            nested-valid) files='tests/daemon-execution.test.ts'; pattern='verifies evidence admission and settlement for REVIEWER-qa-valid' ;;
+            nested-late) files='tests/daemon-execution.test.ts'; pattern='verifies evidence admission and settlement for REVIEWER-qa-late' ;;
+            nested-unoffered) files='tests/daemon-execution.test.ts'; pattern='verifies evidence admission and settlement for REVIEWER-qa$' ;;
+            stage-controls) files='tests/daemon-http-recovery.test.ts'; pattern='EV-T02/03/04/05/06|records causal admission evidence' ;;
+            stage-origin) files='tests/daemon-http-recovery.test.ts'; pattern='EV-T05 preserves local R1' ;;
+            contract) files='tests/core.test.ts tests/opencode.test.ts tests/workbench-presentation.test.ts'; pattern='EV-T0' ;;
+            completion) files='tests/daemon-lifecycle.test.ts'; pattern='EV-T03 promotes exact R1 completion' ;;
+            checkpoint) files='tests/daemon-execution.test.ts'; pattern='executes signed BUILDER checkpoints|rejects an unsigned BUILDER checkpoint' ;;
+            late-builder) files='tests/daemon-execution.test.ts'; pattern='EV-T04/06 proves late BUILDER' ;;
+            late-reviewer) files='tests/daemon-execution.test.ts'; pattern='EV-T04/06 proves late REVIEWER' ;;
+            late-remediator) files='tests/daemon-execution.test.ts'; pattern='EV-T04/06 proves late REMEDIATOR' ;;
+            builder) files='tests/daemon-execution.test.ts'; pattern='verifies evidence admission and settlement for BUILDER' ;;
+            reviewer) files='tests/daemon-execution.test.ts'; pattern='verifies evidence admission and settlement for REVIEWER-(pass|fail)' ;;
+            remediator) files='tests/daemon-execution.test.ts'; pattern='verifies evidence admission and settlement for REMEDIATOR|executes sign-off through BUILDER' ;;
+            qa-persistence) files='tests/daemon-native-qa.test.ts'; pattern='validates nested review evidence before persistence' ;;
+          esac
+          echo "Exact invocation: node node_modules/vitest/vitest.mjs run $files -t '$pattern'"
+          node node_modules/vitest/vitest.mjs run $files -t "$pattern"
+      - name: Typecheck
+        if: matrix.lane == 'architecture'
+        run: bun run tsc --noEmit
+      - name: Architecture on exact clean candidate tree
+        if: matrix.lane == 'architecture'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rm .github/workflows/evidence-closure-temporary.yml
+          git -c user.name='CI' -c user.email='ci@invalid.example' commit -m 'Remove temporary verification scaffolding'
+          echo "Verified production tree: $(git rev-parse HEAD^{tree})"
+          node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
+      - name: Build
+        if: matrix.lane == 'architecture'
+        run: node node_modules/vite/bin/vite.js build

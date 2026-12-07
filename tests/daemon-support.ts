@@ -356,7 +356,7 @@ const server = Bun.serve({
       } else if (text.includes("Coordinator checkpoint result:") && mode === "checkpoint-fail") {
         output = '[{"tag":"STAGE_BLOCKED","reason":"signed checkpoint failed","owningStage":"EXECUTION"}]';
       } else if (text.includes("Order execution role: REMEDIATOR")) {
-        if (mode === "fix" || mode === "checkpoint" || mode === "missing-evidence-REVIEWER-qa") {
+        if (mode === "fix" || mode === "checkpoint" || mode === "missing-evidence-REVIEWER-qa" || mode === "evidence-review-qa") {
           writeFileSync(join(process.cwd(), "src", "target.ts"), "fixed\\n");
         } else if (mode === "bloat") {
           rmSync(join(process.cwd(), "src", "extra.ts"), { force: true });
@@ -437,16 +437,24 @@ const server = Bun.serve({
         output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"ok","evidence":[]}]';
       }
 
-      if (mode === "checkpoint" && text.includes("Coordinator checkpoint result:")) {
+      const checkpointEvidence = mode === "checkpoint" && text.includes("Coordinator checkpoint result:");
+      const nestedQaEvidence = mode === "evidence-review-qa" && text.includes("Order execution role: REVIEWER") &&
+        text.includes("Immutable submitted QA events");
+      if (checkpointEvidence || nestedQaEvidence) {
         const prefix = "Canonical role-specific RunEventPayload JSON Schema: ";
         const schemaLine = text.split("\\n").find(line=>line.startsWith(prefix));
         const schema = JSON.parse(schemaLine.slice(prefix.length));
-        const branch = schema.anyOf.find(item=>item.properties?.tag?.const==="AGENT_MESSAGE_FINAL");
-        const offered = branch.properties.evidence.items?.anyOf?.[0]?.properties;
-        if (!offered) throw new Error("checkpoint continuation lacks an exact offered reference");
-        output = JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:"checkpoint evidence consumed",evidence:[{
-          relativePath:offered.relativePath.const,sha256:offered.sha256.const,mediaType:offered.mediaType.const,
-        }]}]);
+        const payload = nestedQaEvidence ? JSON.parse(output)[0] : {tag:"AGENT_MESSAGE_FINAL",text:"checkpoint evidence consumed",evidence:[]};
+        const branch = schema.anyOf.find(item=>item.properties?.tag?.const===payload.tag);
+        const array = nestedQaEvidence ? branch.properties.qaAssessments.items.properties.evidence : branch.properties.evidence;
+        const offered = array.items?.anyOf?.map(item=>item.properties).find(ref=>ref.relativePath.const.startsWith("validation/"));
+        if (!offered) throw new Error("productive fixture lacks an exact offered validation reference");
+        const ref = {relativePath:offered.relativePath.const,sha256:offered.sha256.const,mediaType:offered.mediaType.const};
+        if (nestedQaEvidence) {
+          payload.qaAssessments[0].evidence=[ref];
+          writeFileSync(join(own,"qa-evidence-ref.json"),JSON.stringify({promptId:body.id,ref,findingId:payload.qaAssessments[0].findingId}));
+        } else payload.evidence=[ref];
+        output=JSON.stringify([payload]);
       }
 
       if (Array.isArray(orderedOutputs)) {
@@ -559,8 +567,10 @@ export const evidenceConfirmationFault = (
   role: "STAGE" | "BUILDER" | "REVIEWER" | "REMEDIATOR",
   kind: "sqlite" | "missing" | "corrupt" | "nonregular" | "unreadable",
   lookup: 1 | 5,
+  target: "prepared" | "nested-qa" = "prepared",
 ): string => `
   const evidenceFaultFs = await import("node:fs");
+  const awaitPathForQaEvidence = (await import("node:path")).join((await import("node:path")).dirname(runtime.environment.PONTIVUS_ORDER_OPENCODE_BIN),"qa-evidence-ref.json");
   const originalEvidenceQuery = database.query.bind(database);
   let evidenceFaultCount = 0;
   let evidenceFaultObserved = null;
@@ -586,8 +596,21 @@ export const evidenceConfirmationFault = (
       const record = JSON.parse(evidenceFaultFs.readFileSync(diagnosticPath,"utf8"));
       if (record.outcome!=="SUCCEEDED"||record.formatRepairAttempted)
         throw new Error("Fault fixture did not reach a successful un-repaired turn");
-      const prepared = diagnosticPath.replace(/diagnostic\\.json$/, "prepared.json");
-      evidenceFaultObserved = {runId:args[0],lookup:evidenceFaultCount,kind:${JSON.stringify(kind)},outcome:record.outcome};
+      let prepared = diagnosticPath.replace(/diagnostic\\.json$/, "prepared.json");
+      let nested = null;
+      if (${JSON.stringify(target)} === "nested-qa") {
+        const path = awaitPathForQaEvidence;
+        nested = JSON.parse(evidenceFaultFs.readFileSync(path,"utf8"));
+        if (nested.promptId !== record.promptId || !nested.ref.relativePath.startsWith("validation/"))
+          throw new Error("Nested evidence does not identify the current productive turn");
+        const offered = rows.map(row=>JSON.parse(row.eventJson)).flatMap(event=>event.evidence??[]);
+        if (!offered.some(ref=>ref.relativePath===nested.ref.relativePath&&ref.sha256===nested.ref.sha256&&ref.mediaType===nested.ref.mediaType))
+          throw new Error("Nested evidence is not a coordinator-produced reference");
+        prepared=rt.statePaths(runtime.stateRoot).evidence+"/"+args[0]+"/"+nested.ref.relativePath;
+        if (rt.sha256(evidenceFaultFs.readFileSync(prepared))!==nested.ref.sha256)
+          throw new Error("Nested evidence was not intact at the final confirmation boundary");
+      }
+      evidenceFaultObserved = {runId:args[0],lookup:evidenceFaultCount,kind:${JSON.stringify(kind)},outcome:record.outcome,nested};
       evidenceFaultOriginal = {path:prepared,bytes:evidenceFaultFs.readFileSync(prepared)};
       switch (${JSON.stringify(kind)}) {
         case "sqlite": throw Object.assign(new Error("injected evidence database read"),{name:"SQLiteError",code:"SQLITE_IOERR"});

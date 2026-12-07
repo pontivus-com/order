@@ -1916,18 +1916,29 @@ describe("OpenCode shell", () => {
     const output = bunEval(`
       const o=await import("./src/shell/opencode.ts");
       const ref={relativePath:"validation/test.txt",sha256:"sha256:"+"a".repeat(64),mediaType:"text/plain"};
-      const projection=o.providerOutputProjectionForRole("STAGE",{admittedEvidenceRefs:[ref]});
-      const payload={tag:"AGENT_MESSAGE_FINAL",text:"src/target.ts:1",evidence:[ref]};
-      const accepts=(value)=>{try{projection.parseEvent(value);return true;}catch{return false;}};
-      const foreign={...payload,evidence:[{...ref,relativePath:"src/target.ts"}]};
+      const findingId="review_00000000-0000-4000-8000-000000000001";
       const readSchema=text=>JSON.parse(text.split("Canonical role-specific RunEventPayload JSON Schema: ")[1]);
-      const productive=readSchema(o.productiveRequestText(projection,"Research"));
-      const repair=readSchema(o.formatRepairPrompt(projection));
-      console.log(JSON.stringify({same:JSON.stringify(productive)===JSON.stringify(repair),
-        admitted:accepts(payload),refused:!accepts(foreign),
-        historical:projection.canonicalParseEvent(foreign).tag==="AGENT_MESSAGE_FINAL"}));
+      const results=[];
+      for(const role of ["STAGE","REVIEWER"]) for(const offered of [[],[ref]]) {
+        const context={admittedEvidenceRefs:offered,...(role==="REVIEWER"?{qaFindingIds:[findingId]}:{})};
+        const projection=o.providerOutputProjectionForRole(role,context);
+        const payload=(refs)=>role==="STAGE"?{tag:"AGENT_MESSAGE_FINAL",text:"src/target.ts:1",evidence:refs}:
+          {tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[],
+            qaAssessments:[{findingId,verdict:"SATISFIED",rationale:"inspect",evidence:refs}]};
+        const accepts=(value)=>{try{projection.parseEvent(value);return true;}catch{return false;}};
+        const foreign=payload([{...ref,relativePath:"src/target.ts"}]);
+        const productive=readSchema(o.productiveRequestText(projection,"Research"));
+        const repair=readSchema(o.formatRepairPrompt(projection));
+        results.push({role,offered:offered.length,same:JSON.stringify(productive)===JSON.stringify(repair),
+          admitted:accepts(payload(offered)),empty:accepts(payload([])),exact:accepts(payload([ref]))===Boolean(offered.length),
+          refused:[foreign,payload([{...ref,relativePath:"validation/foreign.txt"}]),payload([{...ref,sha256:"sha256:"+"b".repeat(64)}])].every(value=>!accepts(value)),
+          historical:projection.canonicalParseEvent(foreign).tag===foreign.tag});
+      }
+      console.log(JSON.stringify(results));
     `);
-    expect(output).toEqual({same:true,admitted:true,refused:true,historical:true});
+    expect(output).toEqual(["STAGE","REVIEWER"].flatMap(role=>[0,1].map(offered=>({
+      role,offered,same:true,admitted:true,empty:true,exact:true,refused:true,historical:true,
+    }))));
   });
 
   it("U2-DEC06-PROPOSAL-PRODUCTIVE-REPAIR-STAGE", () => {

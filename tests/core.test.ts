@@ -4702,8 +4702,13 @@ describe("EV-T01/07 exact productive evidence contract", () => {
       ...(role === "REVIEWER" ? { qaFindingIds: [findingId] } : {}) };
     if (role === "STAGE" && completion !== null) {
       const control = RunEventPayloadSchema.parse({tag:"STAGE_COMPLETED",completion,artifactRefIds:[artifact]});
-      expect([payload([ref]),control].every(event=>providerEventIsAdmitted(role,event,context))).toBe(true);
-      expect([payload([absent]),control].every(event=>providerEventIsAdmitted(role,event,context))).toBe(false);
+      const run=baseRun({role:"STAGE",stage:completion.stage,executionTaskId:null,mode:"INTERACTIVE"});
+      const valid=[payload([ref]),control];
+      const invalid=[payload([absent]),control];
+      expect(stageProviderBatchRejectionCode(run,[],valid)).toBeNull();
+      expect(stageProviderBatchRejectionCode(run,[],invalid)).toBeNull();
+      expect(valid.every(event=>providerEventIsAdmitted(role,event,context))).toBe(true);
+      expect(invalid.every(event=>providerEventIsAdmitted(role,event,context))).toBe(false);
     }
     const empty = { ...context, admittedEvidenceRefs: [] };
     expect(providerEventIsAdmitted(role, payload([ref]), context)).toBe(true);
@@ -4740,6 +4745,11 @@ describe("EV-T01/07 exact productive evidence contract", () => {
     const payloads = [
       [message([ref]), [ref]], [message([]), []], [review([ref], [absent]), [ref, absent]],
       [review([], [absent]), [absent]],
+      [RunEventPayloadSchema.parse({...review([ref],[absent]),qaAssessments:[
+        {findingId,verdict:"SATISFIED",rationale:"first",evidence:[absent]},
+        {findingId:CandidateReviewEventIdSchema.parse("review_00000000-0000-4000-8000-000000000002"),
+          verdict:"SATISFIED",rationale:"second",evidence:[{...ref,relativePath:"validation/second.txt"},ref]},
+      ]}),[ref,absent,{...ref,relativePath:"validation/second.txt"},ref]],
       [RunEventPayloadSchema.parse({ tag: "REVIEW_FAILED", classification: "REVIEW_FAILURE", summary: "failed", evidence: [ref], qaAssessments: [{ findingId, verdict: "FAIL_REPAIRABLE", rationale: "observed", evidence: [absent] }] }), [ref, absent]],
       [RunEventPayloadSchema.parse({ tag: "CANDIDATE_STATE_RECORDED", patch: ref, changedPaths: [] }), [ref]],
       [RunEventPayloadSchema.parse({ tag: "TASK_ALREADY_SATISFIED", summary: "no change" }), []],

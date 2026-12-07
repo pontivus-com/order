@@ -900,10 +900,12 @@ describe("daemon control plane", () => {
 
   it.each([
     "BUILDER-checkpoint", "BUILDER-noop", "REVIEWER-pass", "REVIEWER-fail", "REMEDIATOR", "REVIEWER-qa",
-  ])("EV-T03/05: refuses unoffered evidence before %s effects", (scenario) => {
+    "REVIEWER-qa-valid", "REVIEWER-qa-late",
+  ])("EV-T03/04/05: verifies evidence admission and settlement for %s", (scenario) => {
     const repository = createRepository();
     const state = tempDir("order-daemon-execution-evidence-");
-    const binary = createFakeOpenCode("missing-evidence-" + scenario);
+    const validQa = scenario === "REVIEWER-qa-valid" || scenario === "REVIEWER-qa-late";
+    const binary = createFakeOpenCode(validQa ? "evidence-review-qa" : "missing-evidence-" + scenario);
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
       const scenario = ${JSON.stringify(scenario)};
@@ -911,7 +913,8 @@ describe("daemon control plane", () => {
       ${driveExecutionFixture}
       await driveExecutionFixture();
       let earlier = new Set();
-      if (scenario === "REVIEWER-qa") {
+      ${scenario === "REVIEWER-qa-late" ? evidenceConfirmationFault("REVIEWER","corrupt",5,"nested-qa") : ""}
+      if (scenario.startsWith("REVIEWER-qa")) {
         const initial = coord.listRuns(runtime, work);
         earlier = new Set(initial.map(run=>run.id));
         const history = await coord.observeCandidateReviewEvents(runtime,work,approval.id,1);
@@ -933,25 +936,56 @@ describe("daemon control plane", () => {
       if (selected.length === 0) throw new Error("Expected execution role was not reached: " + JSON.stringify(
         allRuns.filter(run=>run.executionTaskId!==null).map(run=>({role:run.role,status:run.status,classification:run.terminalClassification,
           events:coord.listRunEvents(runtime,run.id).map(event=>event.event)}))));
+      const nested = ${validQa} ? JSON.parse((await import("node:fs")).readFileSync(${JSON.stringify(join(binary,"../qa-evidence-ref.json"))},"utf8")) : null;
       const results = selected.map(run=>{
         const events = coord.listRunEvents(runtime,run.id);
-        const failure = events.findLast(e=>e.event.tag==="PROVIDER_FAILED")?.event;
+        const failure = events.findLast(e=>e.event.tag==="PROVIDER_FAILED"||e.event.tag==="PRODUCTIVE_INVOCATION_FAILED")?.event;
+        const verdict=events.findLast(e=>e.event.tag==="REVIEW_PASSED"||e.event.tag==="REVIEW_FAILED")?.event;
         const diag = events.flatMap(e=>e.event.tag==="PROVIDER_DIAGNOSTICS_RECORDED"?e.event.evidence:[])
           .findLast(ref=>ref.relativePath.endsWith("/diagnostic.json"));
         const diagnostic = diag?JSON.parse(new TextDecoder().decode(runStore.readEvidenceRef(runtime,run.id,diag))):null;
-        return {status:run.status,classification:run.terminalClassification,failure,diagnostic,
+        return {id:run.id,status:run.status,classification:run.terminalClassification,failure,diagnostic,
+          verdict:verdict??null,
+          nestedReadback:verdict?.qaAssessments?.[0]?.evidence?.map(ref=>rt.sha256(runStore.readEvidenceRef(runtime,run.id,ref)))??[],
           effects:events.filter(e=>["AGENT_MESSAGE_FINAL","GATE_CHECKPOINT_REQUESTED","TASK_ALREADY_SATISFIED",
             "REVIEW_PASSED","REVIEW_FAILED","CANDIDATE_RECORDED","CANDIDATE_STATE_RECORDED"].includes(e.event.tag)
             ||(e.event.tag==="OBSERVATION_RECORDED"&&e.event.title==="unoffered")).map(e=>e.event.tag)};
       });
-      console.log(JSON.stringify({results,task:(await coord.listExecutionTasks(runtime,work))[0].state,
+      console.log(JSON.stringify({results,nested,injected:${scenario==="REVIEWER-qa-late"?"evidenceFaultObserved":"null"},
+        task:(await coord.listExecutionTasks(runtime,work))[0].state,
         work:coord.getWorkItem(runtime,work),active:runtime.activeProviders.size+runtime.activeProviderDrains.size}));
       database.close();
     `, providerEnvironment(binary,state)) as {
-      results:Array<{status:string;classification:string;failure:{detail:string};diagnostic:unknown;effects:string[]}>;
-      task:string;work:{stage:string;status:string};active:number;
+      results:Array<{id:string;status:string;classification:string;failure:{tag:string;detail:string};diagnostic:unknown;effects:string[];
+        verdict:unknown;nestedReadback:string[]}>;
+      nested:{ref:{relativePath:string;sha256:string;mediaType:string};findingId:string}|null;
+      injected:unknown;task:string;work:{stage:string;status:string};active:number;
     };
     expect(output.results.length).toBeGreaterThan(0);
+    expect(output.active).toBe(0);
+    if (scenario==="REVIEWER-qa-valid") {
+      expect(output.nested).not.toBeNull();
+      expect(output.results).toHaveLength(1);
+      expect(output.results[0]).toMatchObject({status:"COMPLETED",classification:"CANDIDATE_DONE",
+        verdict:{tag:"REVIEW_PASSED",evidence:[],qaAssessments:[{findingId:output.nested!.findingId,evidence:[output.nested!.ref]}]},
+        nestedReadback:[output.nested!.ref.sha256]});
+      expect(output.task).toBe("CANDIDATE_DONE");
+      expect(output.work).toMatchObject({stage:"AWAITING_ACCEPTANCE",status:"ACTIVE"});
+      return;
+    }
+    if (scenario==="REVIEWER-qa-late") {
+      expect(output.nested).not.toBeNull();
+      expect(output.results).toHaveLength(1);
+      const run=output.results[0]!;
+      expect(output.injected).toMatchObject({runId:run.id,lookup:5,kind:"corrupt",outcome:"SUCCEEDED",nested:output.nested});
+      expect(run).toMatchObject({status:"FAILED",classification:"PRECONDITION_FAILED",verdict:null,effects:[],
+        failure:{tag:"PRODUCTIVE_INVOCATION_FAILED",detail:expect.stringContaining(output.nested!.ref.relativePath)},
+        diagnostic:{outcome:"SUCCEEDED",formatRepairAttempted:false}});
+      expect(run.failure.detail).toContain("hash does not match");
+      expect(output.task).toBe("BLOCKED");
+      expect(output.work).toMatchObject({stage:"EXECUTION",status:"BLOCKED"});
+      return;
+    }
     expect(output.task).toBe("BLOCKED");
     expect(output.work).toMatchObject({stage:"EXECUTION",status:"BLOCKED"});
     expect(output.active).toBe(0);
