@@ -166,7 +166,7 @@ Invariants:
 - `archived` is the projection of the deterministic repository-native archive marker defined in §34; it is not lifecycle state and is not sourced from Work request Markdown;
 - R1 `CONFIRMED` promotes to R2 only for `CHANGE`/`DEFECT`;
 - R1 `INVESTIGATION_COMPLETE` and `AUDIT_COMPLETE` terminalize their matching kinds directly without R2/DESIGN/PLAN/R3/EXECUTION;
-- R1/R2 `NEEDS_DECISION` or `BLOCKED` leaves the item at its owning stage with `status = "BLOCKED"`;
+- a terminal R1/R2 `NEEDS_DECISION` or `BLOCKED` leaves the item at its owning stage with `status = "BLOCKED"`; an admitted required-input question is not such a terminal result. Its owning Run enters `WAITING_FOR_INPUT` under §10 and the WorkItem remains at its active stage; apply `GW-DOC-LIFECYCLE-CONTEXT` to distinguish clarifiable intent from a genuine blocker;
 - the closed derived workflow-state language owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` is **not persisted on WorkItem**. Reach, interaction, proposal-decision, currentness, recovery, observation-coherence, current-attention and rail-marker values remain pure projections over canonical facts.
 
 ## 5. ArtifactRef

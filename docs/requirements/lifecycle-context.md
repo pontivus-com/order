@@ -231,7 +231,7 @@ The canonical cross-step WorkItem transition relation remains owned by `GW-DOC-W
 
 **Purpose:** close what outcome is required.
 
-R2 owns P3 functional requirements and may structure or clarify work-item P2 intent only when that intent is explicitly supplied by a human or authoritative project source. R2 must not originate missing product behavior. If required P2 intent is absent or materially ambiguous, the stage returns `NEEDS_DECISION` or `BLOCKED`.
+R2 owns P3 functional requirements and may structure or clarify work-item P2 intent only when that intent is explicitly supplied by a human or authoritative project source. R2 must not originate missing product behavior. When required intent is absent or materially ambiguous but the operator can clarify it, request the exact required human input under the current P6 interactive-turn contract rather than terminalizing the stage. Reserve `NEEDS_DECISION` or `BLOCKED` for a genuine unresolved prerequisite or authority conflict that cannot be resolved by the admitted clarification. Absence of permanent P2/P3 declarations alone is not such a prerequisite when explicit WorkItem intent supplies the required outcome and the requirement legitimately has LOCAL disposition under `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`.
 
 **Receives:**
 
@@ -262,7 +262,7 @@ R2 owns P3 functional requirements and may structure or clarify work-item P2 int
 - P3 functional requirements;
 - acceptance and exclusions.
 
-**Promotion requirement:** P3 output, and any P2 clarification, conforms to P0/P1 and does not contradict validated R1 facts or existing higher product authority. Missing required P2 authority is a block, not an invitation for model inference.
+**Promotion requirement:** P3 output, and any P2 clarification, conforms to P0/P1 and does not contradict validated R1 facts or existing higher product authority. Unresolved material intent prevents promotion; use the admitted clarification path above before declaring an actual block. Material clarification of originating intent follows the existing canonical source-durability rule in §5 and `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`; neither dialogue alone nor model inference authorizes new behavior.
 
 ### DESIGN — Technical architecture, decisions, and specification
 
