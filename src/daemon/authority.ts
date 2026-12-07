@@ -50,6 +50,8 @@ import {
   terminalExecutionMembers,
   artifactReturnOwner,
   routeApprovalStale,
+  signoffOwnerIsAdmitted,
+  signoffPackageIsAdmitted,
   transitionWorkItem,
 } from "../core/lifecycle.ts";
 import {
@@ -2353,7 +2355,7 @@ export const computeSignoffPackage = async (
 }>> => {
   const validatedSource = await revalidateWorkItemSource(runtime, workItemId);
   const workItem = validatedSource.workItem;
-  if (workItem.stage !== "AWAITING_SIGNOFF" || workItem.status !== "ACTIVE") {
+  if (!signoffOwnerIsAdmitted(workItem)) {
     throw new TypeError("WorkItem is not awaiting sign-off");
   }
   const currentR3 = await resolveStageConformanceState(
@@ -2661,7 +2663,7 @@ const signOffWorkItemUnlocked = async (
   approvedBy: string,
 ): Promise<Approval> => {
   const prepared = await computeSignoffPackage(runtime, workItemId);
-  if (prepared.packageHash !== expectedPackageHash) {
+  if (!signoffPackageIsAdmitted(getWorkItem(runtime, workItemId), expectedPackageHash, prepared.packageHash)) {
     throw new TypeError("expectedPackageHash does not match the current sign-off package");
   }
   const finalBaseline = await resolveHeadCommit(

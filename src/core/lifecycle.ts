@@ -11,6 +11,7 @@ import {
   type Sha256,
   type ArtifactRef,
   type ExecutionTask,
+  type ExecutionTaskAction,
   type ExecutionTaskId,
   type Run,
   type RunId,
@@ -344,7 +345,7 @@ export const transitionWorkItem = (
       }
       return lifecycleTuple(workItem.stage, "ACTIVE", null);
     case "SIGN_OFF":
-      if (workItem.stage !== "AWAITING_SIGNOFF" || workItem.status !== "ACTIVE") {
+      if (!signoffOwnerIsAdmitted(workItem)) {
         throw new TypeError("SIGN_OFF requires AWAITING_SIGNOFF / ACTIVE");
       }
       return lifecycleTuple("EXECUTION", "ACTIVE", null);
@@ -647,6 +648,35 @@ export const deriveProposalDecision = (
     ? { tag: "ADOPTION_IN_PROGRESS", proposalEventId: proposal.id }
     : { tag: "PENDING", proposalEventId: proposal.id };
 };
+
+/** Deterministic STAGE input admission shared by observation and command paths. */
+export const stageRunInputIsAdmitted = (
+  run: Run, events: readonly RunEvent[], requestEventId: RunEventId | null,
+): boolean => {
+  if (run.role !== "STAGE") return false;
+  const interaction = stageRunInteraction(run, events);
+  if (deriveProposalDecision(events).tag !== "NONE" ||
+      !stageInputIsAdmitted(interaction, requestEventId)) return false;
+  if (interaction.tag !== "OPEN") return true;
+  const trigger = events.findLast(event => event.event.tag === "STAGE_STARTED" ||
+    event.event.tag === "HUMAN_INPUT_RECEIVED");
+  return trigger !== undefined && events.some(event => event.sequence > trigger.sequence &&
+    event.event.tag === "AGENT_MESSAGE_FINAL" && event.event.text.trim().length > 0);
+};
+
+export const stageProposalDecisionIsCurrent = (
+  workItem: Pick<WorkItem, "status">,
+  runId: RunId, currentRunId: RunId | null, interaction: StageRunInteraction | null,
+  decision: ProposalDecision, proposalEventId: RunEventId,
+): boolean => workItem.status === "ACTIVE" && runId === currentRunId &&
+  interaction?.tag === "OPEN" && decision.tag !== "NONE" &&
+  decision.proposalEventId === proposalEventId;
+
+export const proposalEligibilityMatchesCreated = (
+  created: RunEvent | undefined, observed: RunEvent | undefined,
+): boolean => created?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+  observed?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+  canonicalJson(created) === canonicalJson(observed);
 
 export const stageRunCancellationIsAdmitted = (
   run: Run,
@@ -1371,7 +1401,7 @@ export const deriveValidationBoundary = (
   return validationBoundaryFromEvents(runEvents);
 };
 
-const latestCurrentStageRun = (
+export const latestCurrentStageRun = (
   workItem: Pick<WorkItem, "id" | "stage">,
   runs: readonly Run[],
 ): Run | null =>
@@ -1388,6 +1418,83 @@ const latestCurrentStageRun = (
         right.id.localeCompare(left.id),
     )
     .at(0) ?? null;
+
+const activeLifecycleRun = (run: Run): boolean =>
+  run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT";
+
+export const stageStartOwnerIsAdmitted = (workItem: Pick<WorkItem, "stage" | "status">): boolean =>
+  workItem.status === "ACTIVE" && (workItem.stage === "IDEA" || workItem.stage === "R1" ||
+    workItem.stage === "R2" || workItem.stage === "DESIGN" || workItem.stage === "PLAN" || workItem.stage === "R3");
+
+export const ordinaryStageStartIsAdmitted = (
+  workItem: Pick<WorkItem, "id" | "stage" | "status">, runs: readonly Run[],
+): boolean => {
+  if (!stageStartOwnerIsAdmitted(workItem) ||
+      runs.some(run => run.workItemId === workItem.id && activeLifecycleRun(run))) return false;
+  const latest = latestCurrentStageRun({ ...workItem, stage: workItem.stage === "IDEA" ? "R1" : workItem.stage }, runs);
+  return latest === null || !["FAILED", "BLOCKED", "CANCELLED"].includes(latest.status);
+};
+
+export const stagePredecessorInteractionIsAdmitted = (
+  run: Run, interaction: StageRunInteraction, linked: boolean,
+): boolean => linked
+  ? (interaction.tag === "CLOSED" && (run.status === "FAILED" || run.status === "BLOCKED")) ||
+    ((interaction.tag === "OPEN" || interaction.tag === "REQUIRED_INPUT") && activeLifecycleRun(run))
+  : interaction.tag === "CLOSED" && ["FAILED", "BLOCKED", "CANCELLED"].includes(run.status);
+
+export const stageRecoveryStartIsAdmitted = (
+  workItem: WorkItem, runs: readonly Run[], interaction: StageRunInteraction | null,
+  proposal: ProposalDecision, recovery: RecoveryDisposition, currentness: MaterialCurrentness,
+): boolean => {
+  if (!stageStartOwnerIsAdmitted(workItem) || proposal.tag !== "NONE" ||
+      currentness.tag !== "CURRENT" || interaction === null) return false;
+  const predecessor = latestCurrentStageRun(workItem, runs);
+  if (predecessor === null || runs.some(run => run.workItemId === workItem.id &&
+      run.id !== predecessor.id && activeLifecycleRun(run))) return false;
+  if (recovery.tag === "START_NEW_STAGE_ATTEMPT")
+    return stagePredecessorInteractionIsAdmitted(predecessor, interaction, false);
+  if (recovery.tag === "RETRY_CURRENT_STAGE" || recovery.tag === "CONTINUE_CURRENT_STAGE")
+    return stagePredecessorInteractionIsAdmitted(predecessor, interaction, true);
+  return false;
+};
+
+export const nonExecutionResumeIsAdmitted = (
+  workItem: Pick<WorkItem, "id" | "stage" | "status">, runs: readonly Run[],
+): boolean => workItem.stage !== "EXECUTION" && workItem.status === "BLOCKED" &&
+  !runs.some(run => run.workItemId === workItem.id && activeLifecycleRun(run));
+
+export const authorityReturnIsAdmitted = (
+  workItem: Pick<WorkItem, "id" | "stage">, runs: readonly Run[],
+  proposal: ProposalDecision, interaction: StageRunInteraction | null,
+  sourceReconciliation: boolean,
+): boolean => proposal.tag === "NONE" &&
+  (!runs.some(run => run.workItemId === workItem.id && activeLifecycleRun(run)) ||
+    (!sourceReconciliation && ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(workItem.stage) &&
+      (interaction?.tag === "OPEN" || interaction?.tag === "REQUIRED_INPUT")));
+
+export const signoffOwnerIsAdmitted = (workItem: Pick<WorkItem, "stage" | "status">): boolean =>
+  workItem.stage === "AWAITING_SIGNOFF" && workItem.status === "ACTIVE";
+
+export const signoffPackageIsAdmitted = (
+  workItem: Pick<WorkItem, "stage" | "status">,
+  expected: Sha256 | null | undefined, observed: Sha256 | null | undefined,
+): boolean => signoffOwnerIsAdmitted(workItem) && expected != null && expected === observed;
+
+/** Only shared canonical owner/state conditions; execution entitlement and effects remain separate. */
+export const executionTaskActionIsAdmitted = (
+  workItem: Pick<WorkItem, "stage" | "status">,
+  task: Pick<ExecutionTask, "state">, action: ExecutionTaskAction,
+  latestRun: Run | null, active: boolean,
+): boolean => {
+  if (workItem.stage !== "EXECUTION") return false;
+  switch (action) {
+    case "START": return workItem.status === "ACTIVE" && task.state === "TODO" && !active;
+    case "CONTINUE": return workItem.status === "ACTIVE" && task.state === "RUNNING" && latestRun !== null && !active;
+    case "CANCEL": return workItem.status === "ACTIVE" && task.state === "RUNNING" && latestRun !== null && active;
+    case "RESUME": return task.state === "BLOCKED" && latestRun !== null && !active;
+    case "RETURN_EXHAUSTED": return workItem.status === "BLOCKED" && task.state === "BLOCKED" && latestRun !== null && !active;
+  }
+};
 
 export const deriveRecoveryDisposition = (
   workItem: WorkItem,
@@ -1494,6 +1601,12 @@ export const deriveCurrentAttention = (input: Readonly<{
 }>): CurrentAttentionTag => {
   if (input.coherence === "CONVERGING") return "CONVERGING";
   if (input.mutationConflict) return "MUTATION_CONFLICT";
+  if (input.workItem.stage !== "AWAITING_ACCEPTANCE") {
+    if (input.proposal.tag === "PENDING") return "PROPOSAL_DECISION";
+    if (input.proposal.tag === "ADOPTION_IN_PROGRESS") return "PROPOSAL_ADOPTION";
+    if (input.stageInteraction?.tag === "REQUIRED_INPUT" && input.currentness.tag === "CURRENT" &&
+        input.recovery.tag === "NONE") return "REQUIRED_INPUT";
+  }
   if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
   if (
     input.workItem.status === "BLOCKED" ||
@@ -1508,10 +1621,6 @@ export const deriveCurrentAttention = (input: Readonly<{
       default: return "ACTIONABLE";
     }
   }
-  if (input.proposal.tag === "PENDING") return "PROPOSAL_DECISION";
-  if (input.proposal.tag === "ADOPTION_IN_PROGRESS") return "PROPOSAL_ADOPTION";
-  if (input.recovery.tag === "CONTINUE_CURRENT_STAGE") return "RECOVERY";
-  if (input.stageInteraction?.tag === "REQUIRED_INPUT") return "REQUIRED_INPUT";
   if (input.recovery.tag !== "NONE") return "RECOVERY";
   if (
     input.stageInteraction?.tag === "PROCESSING" ||

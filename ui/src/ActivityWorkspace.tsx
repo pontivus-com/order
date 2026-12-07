@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import type { Run, RunEvent } from "../../src/core/contracts.ts";
-import type { CurrentAttentionTag, StageRunInteraction } from "../../src/core/lifecycle.ts";
+import { stageRunInputIsAdmitted, type CurrentAttentionTag, type StageRunInteraction } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import { ActivityComposer } from "./ActivityComposer.tsx";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
@@ -93,8 +93,7 @@ export const StageRunMaterial = ({
   const selectedRun = selectedRunId === null ? latestStageRun(stageRuns, stage) : stageRuns.find((run) => run.id === selectedRunId) ?? null;
   const cancel = useMutation({
     mutationFn: () => {
-      if (selectedRun === null || selectedRun.id !== currentRunId || mutationsDisabled ||
-          !currentCancellationAdmitted || currentInteraction === null || currentInteraction.tag === "CLOSED") {
+      if (selectedRun === null || mutationsDisabled || !cancelAdmitted) {
         throw new TypeError("selected workflow Run is not the current cancellable Run");
       }
       return api.cancelRun(selectedRun.id);
@@ -125,21 +124,11 @@ export const StageRunMaterial = ({
   // A background read in flight is not a semantic transition. Cancel and the
   // composer keep their exact selected identity and slot; only genuine
   // authority uncertainty (mutationsDisabled) disables them in place.
-  const runOwnsAttention = !["PROPOSAL_DECISION","PROPOSAL_ADOPTION","MUTATION_CONFLICT"].includes(currentAttention);
-  // Only the workspace's coherent observation may admit lifecycle actions.
-  // The Run and its separately fetched history may not have converged yet.
-  const cancelAdmitted = selectedIsCurrent && runOwnsAttention &&
-    interaction !== null && interaction.tag !== "CLOSED" && currentCancellationAdmitted;
-  const latestTurnTrigger = events.findLast((event) =>
-    event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED");
-  const hasAgentAnchor = latestTurnTrigger !== undefined && conversationEvents.some((event) =>
-    event.sequence > latestTurnTrigger.sequence &&
-    event.event.tag === "AGENT_MESSAGE_FINAL" && event.event.text.trim().length > 0);
-  const canReply = selectedIsCurrent && (
-    (runOwnsAttention && interaction?.tag === "OPEN" && hasAgentAnchor) ||
-    (currentAttention === "REQUIRED_INPUT" && interaction?.tag === "REQUIRED_INPUT" &&
-      pending?.event.tag === "HUMAN_INPUT_REQUESTED")
-  );
+  const cancelAdmitted = selectedIsCurrent && currentCancellationAdmitted &&
+    currentAttention !== "CONVERGING" && currentAttention !== "MUTATION_CONFLICT";
+  const canReply = selectedIsCurrent && interaction !== null &&
+    (currentAttention === "REQUIRED_INPUT" || currentAttention === "ORDINARY" || currentAttention === "ACTIONABLE") &&
+    stageRunInputIsAdmitted(selectedRun, events, pending?.id ?? null);
 
   const transcript = conversationEvents.length === 0
     ? <WorkbenchState kind="empty" title={selectedIsCurrent && interaction === null && runIsActive(selectedRun)

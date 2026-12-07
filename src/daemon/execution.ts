@@ -59,6 +59,7 @@ import {
   linkedSubmission,
   routeApprovalStale,
   routeValidationFailure,
+  executionTaskActionIsAdmitted,
   transitionWorkItem,
 } from "../core/lifecycle.ts";
 import {
@@ -1856,7 +1857,7 @@ export const startExactExecutionTask = async (
   if (!executionTaskIsEligible(task, tasks)) {
     throw new TypeError("execution task is not currently eligible");
   }
-  if (activeExecutionRun(runtime, task.id) !== null) {
+  if (!executionTaskActionIsAdmitted(workItem, task, "START", null, activeExecutionRun(runtime, task.id) !== null)) {
     throw new TypeError("execution task already has an active Run");
   }
   if (!(await currentMaterialFresh(runtime, approval))) {
@@ -1879,7 +1880,7 @@ export const startExactExecutionTask = async (
     }
     const currentTaskState = loadTaskStatesForApproval(runtime.database, approval.id)
       .find(([id]) => id === task.id)?.[1];
-    if (currentTaskState !== task.state || currentTaskState !== "TODO") {
+    if (currentTaskState !== task.state || !executionTaskActionIsAdmitted(currentWorkItem, task, "START", null, activeExecutionRun(runtime, task.id) !== null)) {
       throw new TypeError("execution task changed before manual execution start");
     }
     if (

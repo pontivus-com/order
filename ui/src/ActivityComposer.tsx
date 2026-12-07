@@ -4,7 +4,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import type { Run, RunEvent } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
-import { activityDraftMatches, runIsActive, type ActivityDraft, type ActivityDraftUpdate } from "./workbench-presentation.ts";
+import { activityDraftMatches, type ActivityDraft, type ActivityDraftUpdate } from "./workbench-presentation.ts";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 
 export const ActivityComposer = ({
@@ -41,7 +41,7 @@ export const ActivityComposer = ({
 
   const input = useMutation({
     mutationFn: async (submitted: ActivityDraft) => {
-      if (!canReply || mutationsDisabled || run.role !== "STAGE" || !runIsActive(run) ||
+      if (!canReply || mutationsDisabled ||
           !activityDraftMatches(submitted, run, requestId) || submitted.text.trim().length === 0) {
         throw new TypeError("selected Activity does not accept this human input");
       }

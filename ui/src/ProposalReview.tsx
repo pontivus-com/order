@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run, WorkItem } from "../../src/core/contracts.ts";
-import { deriveProposalDecision, type StageRunInteraction } from "../../src/core/lifecycle.ts";
+import { deriveProposalDecision, stageProposalDecisionIsCurrent, proposalEligibilityMatchesCreated, type StageRunInteraction } from "../../src/core/lifecycle.ts";
 import { interpretMarkdownProposal } from "../../src/core/markdown-proposal.ts";
 import * as api from "./http.ts";
 import { DocumentChangeView } from "./DocumentChangeView.tsx";
@@ -29,22 +29,6 @@ const failureDescription = (error: unknown): string =>
   api.isOrderHttpRequestFailure(error)
     ? error.orderError.message
     : error instanceof Error ? error.message : String(error);
-
-type CreatedProposal = Extract<
-  import("../../src/core/contracts.ts").RunEvent["event"],
-  { readonly tag: "ARTIFACT_PROPOSAL_CREATED" }
->;
-
-// The eligibility GET returns the unchanged persisted CREATED event. A proof
-// for any other proposal content, role, layer, target, base or diff is not a
-// proof for the displayed decision, even when it is syntactically successful.
-const sameCreatedProposal = (left: CreatedProposal, right: CreatedProposal): boolean =>
-  left.targetPath === right.targetPath &&
-  left.baseSha256 === right.baseSha256 &&
-  left.role === right.role &&
-  left.authorityLayer === right.authorityLayer &&
-  left.unifiedDiff === right.unifiedDiff &&
-  left.rationale === right.rationale;
 
 const eligibilityRefusal = (error: unknown, unproved: boolean): string => {
   if (api.isOrderHttpRequestFailure(error)) {
@@ -98,9 +82,9 @@ export const ProposalReview = ({
     ? null : proposalDispositionFor(events, selection.eventId);
   const expectedSequence = events.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
   const currentDecision = deriveProposalDecision(events);
-  const ownsDecision = selection.runId === currentRunId && currentInteraction?.tag === "OPEN";
-  const decisionOpen = ownsDecision && currentDecision.tag === "PENDING" &&
-    currentDecision.proposalEventId === selection.eventId;
+  const ownsDecision = stageProposalDecisionIsCurrent(workItem, selection.runId, currentRunId,
+    currentInteraction, currentDecision, selection.eventId);
+  const decisionOpen = ownsDecision && currentDecision.tag === "PENDING";
   // Authoritative, read-only pending-adoption proof. Raw target inspection is
   // never publication eligibility; the browser does not interpret the patch to
   // grant authority.
@@ -116,14 +100,8 @@ export const ProposalReview = ({
   // the exact proposal id and Run sequence of this selection; late responses
   // for another key cannot supply it.
   const observedProof = eligibilityQuery.data;
-  const proofBound =
-    observedProof !== undefined &&
-    observedProof.id === selection.eventId &&
-    observedProof.sequence === expectedSequence &&
-    observedProof.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
-    proposal !== null &&
-    sameCreatedProposal(observedProof.event, proposal);
-  const eligibilityProof = !eligibilityQuery.isError && proofBound ? observedProof : null;
+  const proofBound = proposalEligibilityMatchesCreated(proposalEvent, observedProof);
+  const eligibilityProof = eligibilityQuery.isSuccess && proofBound && observedProof !== undefined ? observedProof : null;
   const adoptRefusal =
     !decisionOpen || eligibilityProof !== null || eligibilityQuery.isPending
       ? null
@@ -138,6 +116,8 @@ export const ProposalReview = ({
       // reconciliation uses its own intent identity, not pending applicability
       // proof. Only a fresh pending Adopt requires the authoritative CREATED
       // proof — no browser interpretation or raw target read can stand in for it.
+      if (mutationsDisabled || !ownsDecision || (action === "RETRY_ADOPTION" ? currentDecision.tag !== "ADOPTION_IN_PROGRESS" : !decisionOpen))
+        throw new TypeError("proposal decision is not current");
       if (action === "REJECT") {
         await api.rejectProposal(selection.eventId);
       } else {

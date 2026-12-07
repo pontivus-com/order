@@ -17,6 +17,7 @@ import type {
 } from "../../src/core/contracts.ts";
 import {
   deriveExecutionTaskStates,
+  executionTaskActionIsAdmitted,
   executionTaskRuns,
   terminalExecutionFailureEvent,
   type ExecutionOwner,
@@ -384,8 +385,10 @@ export const ExecutionWorkspace = ({
   };
 
   const start = useMutation({
-    mutationFn: (taskId: ExecutionTaskId) =>
-      api.startExecutionTask(workItem.id, taskId),
+    mutationFn: (taskId: ExecutionTaskId) => {
+      if (!canStart || selectedTask?.id !== taskId) throw new TypeError("current task Start is not admitted");
+      return api.startExecutionTask(workItem.id, taskId);
+    },
     onSuccess: invalidate,
     onError: (error, taskId) => {
       if (selectedTaskIdRef.current !== taskId) return;
@@ -393,7 +396,10 @@ export const ExecutionWorkspace = ({
     },
   });
   const cancel = useMutation({
-    mutationFn: (runId: RunId) => api.cancelRun(runId),
+    mutationFn: (runId: RunId) => {
+      if (!canCancel || activeTaskRun?.id !== runId) throw new TypeError("current task Cancel is not admitted");
+      return api.cancelRun(runId);
+    },
     onSuccess: invalidate,
     onError: (error, runId) => {
       if (selectedRunIdRef.current !== runId) return;
@@ -402,7 +408,7 @@ export const ExecutionWorkspace = ({
   });
   const resume = useMutation({
     mutationFn: (taskId: ExecutionTaskId) => {
-      if (currentApprovalId === null || latestSelectedTaskRun === null ||
+      if (!canResume || selectedTask?.id !== taskId || currentApprovalId === null || latestSelectedTaskRun === null ||
           latestSelectedTaskRun.executionTaskId !== taskId) {
         throw new TypeError("exact Resume predecessor required");
       }
@@ -419,9 +425,9 @@ export const ExecutionWorkspace = ({
     workItem.stage === "EXECUTION" && currentApprovalId !== null && selectedApprovalId === currentApprovalId &&
     selectedTask?.approvalId === currentApprovalId && !statePending && stateError === null &&
     selectedRun?.id === latestSelectedTaskRun?.id;
-  const actionKind: ExecutionTaskAction | null = !observationReady ? null :
-    selectedState?.tag === "ELIGIBLE_TODO" ? "START" :
-      selectedState?.tag === "BLOCKED" && latestSelectedTaskRun !== null ? "RESUME" : null;
+  const actionKind: ExecutionTaskAction | null = !observationReady || selectedTask === null ? null :
+    selectedState?.tag === "ELIGIBLE_TODO" && executionTaskActionIsAdmitted(workItem, selectedTask, "START", latestSelectedTaskRun, activeTaskRun !== null) ? "START" :
+      executionTaskActionIsAdmitted(workItem, selectedTask, "RESUME", latestSelectedTaskRun, activeTaskRun !== null) ? "RESUME" : null;
   const sequence = runEvents.filter(event => event.runId === latestSelectedTaskRun?.id).at(-1)?.sequence ?? 0;
   const selectedEligibility = useQuery({
     queryKey:workbenchQueryKeys.taskAction(workItem.id,selectedTask,actionKind,latestSelectedTaskRun?.id ?? null,sequence),
@@ -438,13 +444,15 @@ export const ExecutionWorkspace = ({
       if (selectedTask === null || latestSelectedTaskRun === null) throw new TypeError("exact exhausted predecessor required");
       return api.observeExecutionTaskActionEligibility(workItem.id,selectedTask,"RETURN_EXHAUSTED",latestSelectedTaskRun.id,sequence);
     },
-    enabled:observationReady && !mutationsDisabled && workItem.status === "BLOCKED" &&
-      selectedState?.tag === "BLOCKED" && latestSelectedTaskRun !== null,
+    enabled:observationReady && !mutationsDisabled && selectedTask !== null &&
+      executionTaskActionIsAdmitted(workItem, selectedTask, "RETURN_EXHAUSTED", latestSelectedTaskRun, activeTaskRun !== null),
     retry:false,
   });
   const returnExhausted = useMutation({
-    mutationFn:(command:Extract<ReconcileWorkItemAuthority,{reason:"RECOVERY_BUDGET_EXHAUSTED"}>) =>
-      api.reconcileWorkItemAuthority(workItem.id,command),
+    mutationFn:(command:Extract<ReconcileWorkItemAuthority,{reason:"RECOVERY_BUDGET_EXHAUSTED"}>) => {
+      if (!canReturnExhausted) throw new TypeError("current exhausted return is not admitted");
+      return api.reconcileWorkItemAuthority(workItem.id,command);
+    },
     onSuccess:invalidate,onError:reportError,
   });
   const runningEligibility = selectedTask === null ? undefined : runningActionObservations.get(selectedTask.id);
@@ -455,10 +463,12 @@ export const ExecutionWorkspace = ({
   const admitted = observationReady && !mutationsDisabled && selectedEligibility.isSuccess && !selectedEligibility.isFetching;
   const canStart = admitted && actionKind === "START";
   const canResume = admitted && actionKind === "RESUME";
-  const canCancel = observationReady && !mutationsDisabled && activeTaskRun !== null &&
+  const canCancel = observationReady && !mutationsDisabled && selectedTask !== null &&
+    executionTaskActionIsAdmitted(workItem, selectedTask, "CANCEL", latestSelectedTaskRun, activeTaskRun !== null) &&
     runningEligibility?.isSuccess === true && !runningEligibility.isFetching;
-  const canReturnExhausted = observationReady && !mutationsDisabled && workItem.status === "BLOCKED" &&
-    selectedState?.tag === "BLOCKED" && exhaustedEligibility.isSuccess && !exhaustedEligibility.isFetching;
+  const canReturnExhausted = observationReady && !mutationsDisabled && selectedTask !== null &&
+    executionTaskActionIsAdmitted(workItem, selectedTask, "RETURN_EXHAUSTED", latestSelectedTaskRun, activeTaskRun !== null) &&
+    exhaustedEligibility.isSuccess && !exhaustedEligibility.isFetching;
   const eligibilityError = observationReady && selectedState?.tag === "RUNNING_WITH_ACTIVE_RUN" ||
     observationReady && selectedState?.tag === "RUNNING_BETWEEN_ROLES"
       ? runningEligibility?.error ?? null : actionKind !== null ? selectedEligibility.error : null;

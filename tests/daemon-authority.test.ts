@@ -1904,29 +1904,27 @@ describe("daemon control plane", () => {
 
   it("U2-DEC06-PLAN-PROPOSAL-ADOPT", () => {
     const repository = createRepository();
-    writeFileSync(join(repository, "docs", "plan.md"), "# plan\n");
-    runGit(repository, "add", ".");
-    runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-plan-adopt-");
+    const seed = seedSignoffScript(repository, state);
+    const marker = '  await conform("PLAN", outputs.PLAN);';
+    if (seed.split(marker).length !== 2) throw new Error("PLAN seed boundary changed");
+    const wrapper = tempDir("order-eligibility-git-");
+    writeFileSync(join(wrapper, "git"), [
+      "#!/bin/sh",
+      '/usr/bin/git "$@"',
+      'status=$?',
+      `WF_REPO='${repository}'; WF_ARM='${join(wrapper, "arm")}'`,
+      'if [ "$status" = 0 ] && [ "$PWD" = "$WF_REPO" ] && [ "$1" = apply ] && [ "$2" = --check ] && [ -f "$WF_ARM" ]; then',
+      '  rm "$WF_ARM"',
+      '  printf "\\n# Authority changed during Git proof\\n" >> "$WF_REPO/AGENTS.md"',
+      'fi',
+      'exit "$status"',
+    ].join("\n") + "\n", {mode: 0o755});
     const output = bunEval(`
+      ${seed.split(marker)[0]}
       const fs = await import("node:fs");
-      const sql = await import("./src/shell/sqlite.ts");
-      const rt = await import("./src/shell/runtime.ts");
-      const repo = await import("./src/shell/repository.ts");
-      const coord = await import("./src/daemon/coordinator.ts");
-      const runStore = await import("./src/daemon/run.ts");
-      const database = sql.openOrderDatabase(${JSON.stringify(state)});
-      const repositoryRoot = ${JSON.stringify(repository)};
-      const runtime = coord.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, {
-        version: 4, model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-        repositoryRoots: [repositoryRoot], referenceRoots: [],
-      });
-      const created = await coord.createWorkItem(runtime, {
-        projectId: "fixture", schemaId: "change-v1", title: "plan adopt", concernIds: ["shell"],
-      });
-      sql.updateWorkItemLifecycle(database, created.id, { stage: "PLAN", status: "ACTIVE", outcome: null });
-      const workItem = coord.getWorkItem(runtime, created.id);
-      const sourceCore = await import("./src/core/work-item-source.ts");
+      sql.updateWorkItemLifecycle(database, work, {stage:"PLAN",status:"ACTIVE",outcome:null});
+      const workItem = coord.getWorkItem(runtime, work);
       const target = sourceCore.workItemDocumentPath("docs/order/work-items", workItem.id, "PLAN");
       fs.mkdirSync(repositoryRoot + "/" + target.slice(0, target.lastIndexOf("/")), { recursive: true });
       fs.writeFileSync(repositoryRoot + "/" + target, "# plan\\n");
@@ -1949,6 +1947,24 @@ describe("daemon control plane", () => {
         rationale: "adopt exact plan",
       });
       const verified = await repo.verifyProposalPatchAdoption(repositoryRoot, target, before, proposal.event.unifiedDiff);
+      const later = runStore.appendRunEvent(runtime, run.id, {tag:"AGENT_MESSAGE_FINAL", text:"Review the exact proposal", evidence:[]});
+      const history = JSON.stringify(coord.listRunEvents(runtime, run.id));
+      const proof = await coord.observeProposalAdoptionEligibility(runtime, proposal.id, later.sequence);
+      const proofExact = JSON.stringify(proof) === JSON.stringify(proposal) &&
+        JSON.stringify(coord.listRunEvents(runtime, run.id)) === history;
+      const agentPath = repositoryRoot + "/AGENTS.md";
+      const agentBytes = fs.readFileSync(agentPath);
+      process.env.WF_REPO = repositoryRoot;
+      process.env.WF_ARM = ${JSON.stringify(join(wrapper, "arm"))};
+      process.env.PATH = ${JSON.stringify(wrapper)} + ":" + process.env.PATH;
+      fs.writeFileSync(process.env.WF_ARM, "armed");
+      let refused = false;
+      try { await coord.observeProposalAdoptionEligibility(runtime, proposal.id, later.sequence); }
+      catch (error) { refused = /stale|changed/.test(String(error)); }
+      const raceSafe = refused && !fs.existsSync(process.env.WF_ARM) &&
+        JSON.stringify(coord.listRunEvents(runtime,run.id)) === history &&
+        fs.readFileSync(repositoryRoot + "/" + target, "utf8") === "# plan\\n";
+      fs.writeFileSync(agentPath, agentBytes);
       const adopted = await coord.adoptArtifactProposal(runtime, proposal.id);
       const events = coord.listRunEvents(runtime, run.id);
       const intent = events.find(value => value.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED");
@@ -1956,6 +1972,7 @@ describe("daemon control plane", () => {
       const artifact = disposition?.event.adoptedArtifactRefId === null || disposition === undefined
         ? null : sql.loadArtifact(database, disposition.event.adoptedArtifactRefId);
       console.log(JSON.stringify({
+        proofExact, raceSafe,
         oneIntent: events.filter(value => value.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED").length === 1,
         intentProposal: intent?.event.proposalEventId === proposal.id,
         disposition: disposition?.event.disposition,
@@ -1967,10 +1984,13 @@ describe("daemon control plane", () => {
         noPromotion: coord.getWorkItem(runtime, workItem.id).stage === "PLAN",
       }));
     `) as {
+      proofExact: boolean; raceSafe: boolean;
       oneIntent: boolean; intentProposal: boolean; disposition: string;
       artifactPath: string; artifactSha: string; expectedSha: string;
       bytes: string; stage: string; noPromotion: boolean;
     };
+    expect(output.proofExact).toBe(true);
+    expect(output.raceSafe).toBe(true);
     expect(output.oneIntent).toBe(true);
     expect(output.intentProposal).toBe(true);
     expect(output.disposition).toBe("ADOPTED");

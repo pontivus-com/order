@@ -45,6 +45,8 @@ import {
   artifactReturnOwner,
   routeApprovalStale,
   stageRunCancellationIsAdmitted,
+  executionTaskActionIsAdmitted,
+  nonExecutionResumeIsAdmitted,
   transitionWorkItem,
 } from "../core/lifecycle.ts";
 import { readArtifactBytes } from "../shell/authority-bytes.ts";
@@ -1062,14 +1064,12 @@ const cancelRunUnlocked = async (
       if (
         approval === null ||
         plan === null ||
-        owner.stage !== "EXECUTION" ||
-        owner.status !== "ACTIVE" ||
         currentApprovalForWorkItem(runtime, owner.id)?.id !== approval.id ||
         latestRunForTask(runtime, current.executionTaskId)?.id !== current.id ||
         !runtime.executionDrives.has(current.executionTaskId) ||
         !loadTaskStatesForApproval(runtime.database, approval.id).some(
           ([id, state]) =>
-            id === current.executionTaskId && state === "RUNNING",
+            id === current.executionTaskId && executionTaskActionIsAdmitted(owner, {state}, "CANCEL", current, true),
         )
       ) {
         throw new TypeError(
@@ -1137,6 +1137,7 @@ const prepareExecutionResume = async (
   const latestEvents = events.filter((event) => event.runId === latestRun.id);
   const review = loadCandidateReviewEvents(runtime.database, approval.id);
   if (
+    !executionTaskActionIsAdmitted(workItem, task, "RESUME", latestRun, false) ||
     latestRun.id !== history.at(-1)?.id ||
     !isPostSignoffRole(latestRun.role) ||
     !["FAILED", "BLOCKED", "COMPLETED", "CANCELLED"].includes(
@@ -1419,19 +1420,14 @@ const resumeWorkItemUnlocked = async (
       );
     }
     if (
-      listRuns(runtime, workItem.id).some(
-        (run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT",
-      )
+      !nonExecutionResumeIsAdmitted(workItem, listRuns(runtime, workItem.id))
     ) {
       throw new TypeError("WorkItem cannot resume while a Run is active");
     }
     return withTransaction(runtime.database, () => {
       const current = getWorkItem(runtime, workItem.id);
       if (
-        listRuns(runtime, current.id).some(
-          (run) =>
-            run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT",
-        )
+        !nonExecutionResumeIsAdmitted(current, listRuns(runtime, current.id))
       ) {
         throw new TypeError("a Run became active before Resume commit");
       }
@@ -1526,10 +1522,8 @@ const assertExecutionTaskActionEligibility = async (
   switch (action) {
     case "START":
       if (
-        workItem.status !== "ACTIVE" ||
-        task.state !== "TODO" ||
+        !executionTaskActionIsAdmitted(workItem, task, action, latestRun, active) ||
         !executionTaskIsEligible(task, tasks) ||
-        active ||
         runtime.executionDrives.has(task.id) ||
         runtime.tickActive ||
         !executionAdmissionHasCapacity(runtime)
@@ -1540,10 +1534,8 @@ const assertExecutionTaskActionEligibility = async (
       break;
     case "CONTINUE":
       if (
-        workItem.status !== "ACTIVE" ||
-        task.state !== "RUNNING" ||
+        !executionTaskActionIsAdmitted(workItem, task, action, latestRun, active) ||
         latestRun === null ||
-        active ||
         (continuation === null &&
           !executionRecoveryBudgetIsExhausted(
             latestRun,
@@ -1558,7 +1550,7 @@ const assertExecutionTaskActionEligibility = async (
       }
       break;
     case "RESUME":
-      if (latestRun === null || active || runtime.tickActive)
+      if (!executionTaskActionIsAdmitted(workItem, task, action, latestRun, active) || latestRun === null || runtime.tickActive)
         throw new TypeError("execution RESUME is not currently admissible");
       await prepareExecutionResume(
         runtime,
@@ -1571,10 +1563,7 @@ const assertExecutionTaskActionEligibility = async (
       break;
     case "CANCEL":
       if (
-        workItem.status !== "ACTIVE" ||
-        task.state !== "RUNNING" ||
-        latestRun === null ||
-        !active ||
+        !executionTaskActionIsAdmitted(workItem, task, action, latestRun, active) ||
         !runtime.executionDrives.has(task.id)
       ) {
         throw new TypeError("execution CANCEL is not currently admissible");
@@ -1584,10 +1573,8 @@ const assertExecutionTaskActionEligibility = async (
     case "RETURN_EXHAUSTED": {
       assertIdleApprovalEffects(runtime, approval);
       if (
-        workItem.status !== "BLOCKED" ||
-        task.state !== "BLOCKED" ||
+        !executionTaskActionIsAdmitted(workItem, task, action, latestRun, active) ||
         latestRun === null ||
-        active ||
         !executionAggregateIsBlocked(tasks) ||
         !executionRecoveryBudgetIsExhausted(
           latestRun,

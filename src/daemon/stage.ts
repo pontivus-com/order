@@ -47,7 +47,13 @@ import {
 import {
   artifactReturnOwner,
   deriveProposalDecision,
-  stageInputIsAdmitted,
+  stageRunInputIsAdmitted,
+  stageProposalDecisionIsCurrent,
+  latestCurrentStageRun,
+  stageStartOwnerIsAdmitted,
+  ordinaryStageStartIsAdmitted,
+  authorityReturnIsAdmitted,
+  stagePredecessorInteractionIsAdmitted,
   stageProviderBatchRejectionCode,
   stageRunInteraction,
   transitionWorkItem,
@@ -195,8 +201,7 @@ const stageAuthorityIdentity = (
   const workItem = getWorkItem(runtime,workItemId);
   if (workItem.stage !== stage || (workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED"))
     throw new TypeError("stage authority owner changed");
-  const run = listRuns(runtime,workItemId).filter(candidate => candidate.role === "STAGE" && candidate.stage === stage)
-    .sort((left,right)=>right.attempt-left.attempt).at(0) ?? null;
+  const run = latestCurrentStageRun(workItem, listRuns(runtime, workItemId));
   if ((run?.id ?? null) !== expectedRunId) throw new TypeError("stage authority Run predecessor changed");
   return {workItem,run,events:run === null ? [] : listRunEvents(runtime,run.id)};
 };
@@ -227,11 +232,12 @@ export const reconcileStageAuthority = (
   const before = stageAuthorityIdentity(runtime,workItemId,expectedStage,expectedRunId);
   const assertSettled = (): void => {
     const now = stageAuthorityIdentity(runtime,workItemId,expectedStage,expectedRunId);
-    if (canonicalJson(now) !== canonicalJson(before) || deriveProposalDecision(now.events).tag !== "NONE" ||
-        listRuns(runtime,workItemId).some(run => activeRunStatuses.has(run.status) && run.id !== now.run?.id) ||
-        (now.run !== null && (runtime.stageTurnTasks.has(now.run.id) || runtime.activeProviderDrains.has(now.run.id) ||
-          (activeRunStatuses.has(now.run.status) &&
-            !["OPEN","REQUIRED_INPUT"].includes(stageRunInteraction(now.run,now.events).tag)))))
+    const runs = listRuns(runtime, workItemId);
+    if (canonicalJson(now) !== canonicalJson(before) ||
+        !authorityReturnIsAdmitted(now.workItem, runs, deriveProposalDecision(now.events),
+          now.run === null ? null : stageRunInteraction(now.run, now.events), false) ||
+        runs.some(run => activeRunStatuses.has(run.status) && run.id !== now.run?.id) ||
+        (now.run !== null && (runtime.stageTurnTasks.has(now.run.id) || runtime.activeProviderDrains.has(now.run.id))))
       throw new TypeError("stage authority return has competing or unresolved work");
   };
   assertSettled();
@@ -1389,10 +1395,7 @@ const assertLatestStagePredecessor = (
   context: StageStartPredecessorContext,
   candidate: Run,
 ): void => {
-  const latestStageRun = listRuns(context.runtime, context.workItemId)
-    .filter((run) => run.role === "STAGE" && run.stage === context.targetStage)
-    .sort((left, right) => left.attempt - right.attempt || left.id.localeCompare(right.id))
-    .at(-1);
+  const latestStageRun = latestCurrentStageRun({id: context.workItemId, stage: context.targetStage}, listRuns(context.runtime, context.workItemId));
   if (
     candidate.workItemId !== context.workItemId ||
     candidate.role !== "STAGE" ||
@@ -1422,23 +1425,9 @@ const assertPredecessorInteraction = (
   candidate: Run,
   events: readonly RunEvent[],
 ): void => {
-  const interaction = stageRunInteraction(candidate, events);
-  if (context.linked) {
-    if (interaction.tag === "CLOSED" && (candidate.status === "FAILED" || candidate.status === "BLOCKED")) return;
-    if (interaction.tag !== "OPEN" && interaction.tag !== "REQUIRED_INPUT") {
-      throw new TypeError("stage Continue requires a settled OPEN or REQUIRED_INPUT predecessor");
-    }
-    if (candidate.status !== "RUNNING" && candidate.status !== "WAITING_FOR_INPUT") {
-      throw new TypeError("stage Continue predecessor interaction is not current");
-    }
-    return;
-  }
-  if (
-    interaction.tag !== "CLOSED" ||
-    !["FAILED", "BLOCKED", "CANCELLED"].includes(candidate.status)
-  ) {
-    throw new TypeError("terminal stage Start requires a settled terminal predecessor");
-  }
+  if (!stagePredecessorInteractionIsAdmitted(candidate, stageRunInteraction(candidate, events), context.linked))
+    throw new TypeError(context.linked ? "stage Continue requires a settled OPEN or REQUIRED_INPUT predecessor"
+      : "terminal stage Start requires a settled terminal predecessor");
 };
 
 const assertPredecessorHasNoProposalAttention = (events: readonly RunEvent[]): void => {
@@ -1504,9 +1493,7 @@ const assertNoConflictingActiveRun = (
 };
 
 const assertPlainStageStart = (runtime: CoordinatorRuntime, workItemId: WorkItemId, stage: PreSignoffStage): void => {
-  const latest = listRuns(runtime, workItemId).filter(run => run.role === "STAGE" && run.stage === stage)
-    .sort((left,right) => right.attempt-left.attempt)[0];
-  if (latest !== undefined && ["FAILED","BLOCKED","CANCELLED"].includes(latest.status))
+  if (!ordinaryStageStartIsAdmitted({ ...getWorkItem(runtime, workItemId), stage }, listRuns(runtime, workItemId)))
     throw new TypeError("terminal stage recovery requires an explicit predecessor");
 };
 
@@ -1625,7 +1612,7 @@ const startStageRunUnlocked = async (
   const workItem = storedWorkItem.stage === "IDEA"
     ? { ...storedWorkItem, stage: "R1" as const }
     : storedWorkItem;
-  if (!isPreSignoffStage(targetStage) || workItem.status !== "ACTIVE") {
+  if (!isPreSignoffStage(targetStage) || !stageStartOwnerIsAdmitted(workItem)) {
     throw new TypeError("WorkItem cannot start a lifecycle Run in its current state");
   }
   if (overlappingDurableAdoption(runtime, workItem.repositoryRoot, ["."], null)) {
@@ -1752,8 +1739,7 @@ const submitRunInputUnlocked = async (
       "human input is unavailable while a lifecycle proposal requires disposition",
     );
   }
-  const interaction = stageRunInteraction(run, currentEvents);
-  if (!stageInputIsAdmitted(interaction, requestEventId)) {
+  if (!stageRunInputIsAdmitted(run, currentEvents, requestEventId)) {
     throw new TypeError("human input is not admitted by the current STAGE interaction");
   }
 
@@ -1782,8 +1768,7 @@ const submitRunInputUnlocked = async (
         "lifecycle proposal became current before human input commit",
       );
     }
-    const currentInteraction = stageRunInteraction(currentRun, currentEvents);
-    if (!stageInputIsAdmitted(currentInteraction, requestEventId)) {
+    if (!stageRunInputIsAdmitted(currentRun, currentEvents, requestEventId)) {
       throw new TypeError("human input admission changed before commit");
     }
     const currentWorkItem = getWorkItem(runtime, currentRun.workItemId);
@@ -2031,16 +2016,11 @@ const requireCurrentProposalDecision = (
     throw new TypeError("proposal Run no longer owns the current WorkItem stage");
   }
   const events = listRunEvents(runtime, currentRun.id);
-  if (stageRunInteraction(currentRun, events).tag !== "OPEN") {
-    throw new TypeError("proposal decision requires an OPEN current STAGE Run");
-  }
   const decision = deriveProposalDecision(events);
-  if (
-    decision.tag === "NONE" ||
-    decision.proposalEventId !== proposal.id
-  ) {
+  if (!stageProposalDecisionIsCurrent(workItem, currentRun.id,
+      latestCurrentStageRun(workItem, listRuns(runtime, workItem.id))?.id ?? null,
+      stageRunInteraction(currentRun, events), decision, proposal.id))
     throw new TypeError("proposal is not the single current proposal decision");
-  }
   // Decision ownership only. Role/layer/path/base applicability, Git proof and
   // publication availability belong to pending-adoption admission, never to
   // Reject: a retained malformed proposal must remain rejectable (P6 §11).
@@ -2097,6 +2077,7 @@ const admitPendingArtifactProposal = async (
   const state = await resolveStageContextState(
     runtime, workItem, run.stage, false,
   );
+  if (state.staleStage !== null) throw staleAuthorityFailure(state.staleStage, "current upstream stage authority is stale");
   const authority = state.context.authority;
   const tuples = await admittedProposalTuples(
     workItem, run.stage, authority, project, state.context.artifacts,
@@ -2104,6 +2085,20 @@ const admitPendingArtifactProposal = async (
   const verification = await verifyStageProposalApplicability(
     workItem, run.stage, authority, project, proposalPayload, tuples,
   );
+  // Re-resolve the same authority and exact tuple after the awaited Git proof.
+  const currentWorkItem = getWorkItem(runtime, run.workItemId);
+  const currentProject = await loadValidatedProjectManifest(currentWorkItem.repositoryRoot);
+  const currentState = await resolveStageContextState(runtime, currentWorkItem, run.stage, false);
+  if (currentState.staleStage !== null)
+    throw staleAuthorityFailure(currentState.staleStage, "current upstream stage authority is stale");
+  const currentTuples = await admittedProposalTuples(currentWorkItem, run.stage,
+    currentState.context.authority, currentProject, currentState.context.artifacts);
+  if (canonicalJson(currentWorkItem) !== canonicalJson(workItem) ||
+      currentState.context.contextHash !== state.context.contextHash ||
+      canonicalJson(currentState.context.authority) !== canonicalJson(authority) ||
+      !proposalTupleIsAdmitted(currentTuples, proposalPayload) ||
+      exactBaseHash(currentWorkItem.repositoryRoot, proposalPayload.targetPath) !== proposalPayload.baseSha256)
+    throw new TypeError("proposal authority or material changed during eligibility proof");
   if (checkPublicationAvailability) {
     requireRepositoryMutationAvailable(
       runtime, workItem.repositoryRoot, [proposalPayload.targetPath], proposal.id,

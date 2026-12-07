@@ -22,6 +22,11 @@ import {
   reachStateForStage,
   stageRunInteraction,
   stageRunCancellationIsAdmitted,
+  latestCurrentStageRun,
+  ordinaryStageStartIsAdmitted,
+  stageRecoveryStartIsAdmitted,
+  nonExecutionResumeIsAdmitted,
+  authorityReturnIsAdmitted,
 } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
@@ -465,20 +470,7 @@ export const WorkItemWorkspace = ({
     selectedStep === "PLAN"
       ? selectedStep
       : null;
-  const currentStageRun =
-    workItem.stage === "R1" ||
-    workItem.stage === "R2" ||
-    workItem.stage === "DESIGN" ||
-    workItem.stage === "PLAN" ||
-    workItem.stage === "R3"
-      ? [...runs]
-          .filter((run) => run.role === "STAGE" && run.stage === workItem.stage)
-          .sort((left, right) =>
-            left.attempt - right.attempt ||
-            left.startedAt.localeCompare(right.startedAt) ||
-            left.id.localeCompare(right.id))
-          .at(-1) ?? null
-      : null;
+  const currentStageRun = latestCurrentStageRun(workItem, runs);
   const currentStageEvents = currentStageRun === null
     ? []
     : allRunEvents.filter((event) => event.runId === currentStageRun.id);
@@ -590,6 +582,8 @@ export const WorkItemWorkspace = ({
   const stageContinuationRequired = stageAuthorityRequired && authorityError?.code === "STAGE_CONTINUATION_REQUIRED";
   const authorityReady = !authorityRequired || authorityCurrentnessQuery.isSuccess;
   const authorityRecoveryReady = authorityReady || stageContinuationRequired || observedStaleOwner !== null;
+  const authorityObservationFailed = authorityRequired && authorityCurrentnessQuery.isError &&
+    !stageContinuationRequired && observedStaleOwner === null;
   const changedAuthorityOwners =
     sourceAuthorityRequiresReconciliation
       ? (["R1"] as const)
@@ -643,13 +637,6 @@ export const WorkItemWorkspace = ({
               ? runEventQueries[index]?.error ?? null
               : null
           ), null));
-  const selectedStageConformancePending =
-    selectedStageArtifact !== null &&
-    runs.some((run, index) =>
-      run.role === "STAGE" &&
-      run.stage === selectedStep &&
-      runEventQueries[index]?.data === undefined
-    );
   const transportConverging =
     terminalDrainPending ||
     mutationRefreshPending ||
@@ -657,14 +644,9 @@ export const WorkItemWorkspace = ({
     artifactsQuery.data === undefined ||
     sourceQuery.data === undefined ||
     diagnosticsQuery.data === undefined ||
-    (
-      historicalArtifactsRequired &&
-      allArtifactsQuery.data === undefined
-    ) ||
     (currentApprovalRequired && currentApprovalQuery.isPending) ||
     executionEventsPending ||
     currentStageObservationPending ||
-    selectedStageConformancePending ||
     (
       workItem.stage === "AWAITING_SIGNOFF" &&
       signoffPackageQuery.isPending
@@ -686,7 +668,6 @@ export const WorkItemWorkspace = ({
         ? tasksQuery.error ?? currentApprovalQuery.error ?? signedArtifactsQuery.error
         : null
     ) ??
-    (historicalArtifactsRequired ? allArtifactsQuery.error : null) ??
     (
       workItem.stage === "AWAITING_SIGNOFF" && packageStaleOwner === null
         ? observedPackageError
@@ -754,9 +735,9 @@ export const WorkItemWorkspace = ({
     automaticWorkActive: currentRunningTasks.some(task =>
       executionTaskRuns(task.id,runs).some(runIsActive) &&
       runningActionObservations.get(task.id)?.isSuccess === true),
-    ordinaryActionAvailable:
-      workItem.status === "ACTIVE" &&
-      !runs.some(runIsActive),
+    ordinaryActionAvailable: preSignoff.has(workItem.stage)
+      ? ordinaryStageStartIsAdmitted(workItem, runs)
+      : workItem.status === "ACTIVE" && !runs.some(runIsActive),
   });
   const railItems = deriveWorkflowRail(
     workItem,
@@ -1138,11 +1119,10 @@ export const WorkItemWorkspace = ({
     authorityRecoveryReady && currentness.tag !== "STALE" &&
     validationObservationError === null && proposalDecision.tag === "NONE";
   const canStart =
-    stageStartReady && preSignoff.has(workItem.stage) && authorityReady &&
-    currentAttention === "ACTIONABLE";
+    stageStartReady && authorityReady && currentAttention === "ACTIONABLE" &&
+    ordinaryStageStartIsAdmitted(workItem, runs);
   const canRetry =
-    stageStartReady &&
-    (recovery.tag === "RETRY_CURRENT_STAGE" || recovery.tag === "START_NEW_STAGE_ATTEMPT" || recovery.tag === "CONTINUE_CURRENT_STAGE");
+    stageStartReady && stageRecoveryStartIsAdmitted(workItem, runs, currentStageInteraction, proposalDecision, recovery, currentness);
 
   const start = useMutation({
     mutationFn: (independent: Run["id"] | null = null) => {
@@ -1181,7 +1161,7 @@ export const WorkItemWorkspace = ({
 
   const resumeCurrent = useMutation({
     mutationFn: () => {
-      if (workflowMutationsDisabled || dirty) {
+      if (!canResume) {
         throw new TypeError("workflow observation is not ready for Resume");
       }
       return api.resumeWorkItem(workItem.id);
@@ -1197,8 +1177,8 @@ export const WorkItemWorkspace = ({
 
   const reconcileAuthority = useMutation({
     mutationFn: async (): Promise<Readonly<{ settledPath: string | null }>> => {
-      if (mutationsDisabled) {
-        throw new TypeError("workflow observation is converging");
+      if (!canReconcile) {
+        throw new TypeError("workflow observation is not ready for reconciliation");
       }
       if (sourceAuthorityRequiresReconciliation) {
         const result = await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot);
@@ -1427,13 +1407,12 @@ export const WorkItemWorkspace = ({
   const currentStepSelected = selectedStep === workItem.stage;
   const canResume =
     !interactionMutationsDisabled && sourceSettlement === null && !dirty && authorityReady &&
-    recovery.tag === "RESUME_CURRENT_OWNER" && workItem.stage !== "EXECUTION";
+    recovery.tag === "RESUME_CURRENT_OWNER" && nonExecutionResumeIsAdmitted(workItem, runs);
   const canReconcile =
     !interactionMutationsDisabled &&
-    (recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) && proposalDecision.tag === "NONE" &&
+    (recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) &&
     (sourceAuthorityRequiresReconciliation || packageStaleOwner !== null || authorityRecoveryReady) &&
-    (!runs.some(runIsActive) || (stageAuthorityRequired && !sourceAuthorityRequiresReconciliation &&
-      (currentStageInteraction?.tag === "OPEN" || currentStageInteraction?.tag === "REQUIRED_INPUT")));
+    authorityReturnIsAdmitted(workItem, runs, proposalDecision, currentStageInteraction, sourceAuthorityRequiresReconciliation);
   const currentProviderFailure = currentStageEvents.findLast(event =>
     event.event.tag === "PROVIDER_FAILED" || event.event.tag === "PRODUCTIVE_INVOCATION_FAILED");
   const currentProviderFailurePresentation = currentProviderFailure === undefined
@@ -1455,6 +1434,9 @@ export const WorkItemWorkspace = ({
           }
         : stageObservationError !== null
           ? { status: "error" as const, title: "Workflow observation unavailable", description: stageObservationError.message }
+        : authorityObservationFailed && proposalDecision.tag === "NONE"
+          ? { status: "error" as const, title: "Workflow authority observation unavailable",
+              description: authorityCurrentnessQuery.error instanceof Error ? authorityCurrentnessQuery.error.message : String(authorityCurrentnessQuery.error) }
         : currentAttention === "MUTATION_CONFLICT"
           ? {
               status: "error" as const,
@@ -1532,7 +1514,11 @@ export const WorkItemWorkspace = ({
     (materialIdentity !== canonicalCurrentMaterialIdentity && !inspectingCurrentPackage);
 
   const currentOwnerAction =
-    canRetry ? (
+    authorityObservationFailed && proposalDecision.tag === "NONE" && !canReconcile ? (
+      <WorkbenchAction label="Retry authority observation" tone="primary"
+        loading={authorityCurrentnessQuery.isFetching} disabled={authorityCurrentnessQuery.isFetching}
+        onClick={() => { void authorityCurrentnessQuery.refetch(); }} />
+    ) : canRetry ? (
       <>
         <WorkbenchAction
           label={(recovery.tag === "START_NEW_STAGE_ATTEMPT" ? "Start new " : recovery.tag === "CONTINUE_CURRENT_STAGE" ? "Continue " : "Retry ") + workflow.label}

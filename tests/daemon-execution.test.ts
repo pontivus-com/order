@@ -340,6 +340,8 @@ describe("daemon control plane", () => {
     const output = bunEval(seedSignoffScript(repository, state) + `
       const tasks = await coord.listExecutionTasks(runtime, work);
       const before = await coord.listExecutionTasks(runtime, work);
+      const observed = await coord.observeExecutionTaskActionEligibility(runtime, work, tasks[1].id, "START", approval.id, null, 0);
+      if (observed.id !== tasks[1].id || observed.state !== "TODO") throw new Error("wrong eligible task");
       const started = await coord.startCurrentExecutionTask(runtime, work, tasks[1].id);
       const after = await coord.listExecutionTasks(runtime, work);
       const ownedDrives = {
@@ -629,6 +631,10 @@ describe("daemon control plane", () => {
 
     const output = bunEval(seedSignoffScript(repository, state) + `
       const tasks = await coord.listExecutionTasks(runtime, work);
+      let ineligibleProof = false;
+      try { await coord.observeExecutionTaskActionEligibility(runtime, work, tasks[1].id, "START", approval.id, null, 0); }
+      catch { ineligibleProof = true; }
+      if (!ineligibleProof) throw new Error("ineligible task observed as eligible");
       let ineligibleMessage = "";
       try {
         await coord.startCurrentExecutionTask(runtime, work, tasks[1].id);
@@ -636,6 +642,10 @@ describe("daemon control plane", () => {
         ineligibleMessage = error instanceof Error ? error.message : String(error);
       }
       await Bun.write(repositoryRoot + "/AGENTS.md", "# changed after signoff\\n");
+      let staleProof = false;
+      try { await coord.observeExecutionTaskActionEligibility(runtime, work, tasks[0].id, "START", approval.id, null, 0); }
+      catch { staleProof = true; }
+      if (!staleProof) throw new Error("stale task observed as eligible");
       let staleMessage = "";
       try {
         await coord.startCurrentExecutionTask(runtime, work, tasks[0].id);

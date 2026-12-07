@@ -11,7 +11,7 @@ import type {
   SignedTaskDefinition,
   WorkItem,
 } from "../../src/core/contracts.ts";
-import type { MaterialPresentationState } from "../../src/core/lifecycle.ts";
+import { signoffOwnerIsAdmitted, signoffPackageIsAdmitted, type MaterialPresentationState } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { invalidateWorkbenchMutation } from "./query-keys.ts";
@@ -173,7 +173,7 @@ export const SignoffReview = ({
   const [approvedBy, setApprovedBy] = useState("");
 
   const prospectiveSelection = selectedApproval === null && selection.approvalId === undefined && packageValue !== null;
-  const currentApproval = !packageSuperseded && workItem.stage === "AWAITING_SIGNOFF" && selectedApproval === null && selection.approvalId === undefined;
+  const currentApproval = !packageSuperseded && signoffOwnerIsAdmitted(workItem) && selectedApproval === null && selection.approvalId === undefined;
   const currentTasks = packageValue?.taskBlock.tasks ?? [];
   const approvalCompleted = selectedApproval !== null;
   const packageArtifacts = artifacts
@@ -201,10 +201,19 @@ export const SignoffReview = ({
   const invalidate = (): Promise<void> =>
     invalidateWorkbenchMutation(queryClient, workItem.id);
 
+  // One stable decision slot: retained review/input stay mounted, and only the
+  // affected sign-off action is disabled when its required proof is missing.
+  const signoffProofMissing =
+    packageSuperseded ? "The inspected package was superseded."
+      : packageStale ? "The approved authority is stale."
+      : packageValue === null ? "No exact package observation is available."
+      : !signoffPackageIsAdmitted(workItem, selection.packageHash, packageValue.packageHash) ? "The selected package identity changed."
+      : artifacts.length === 0 ? "The exact package closure is unavailable."
+      : artifactsError !== null ? "Package artifact proof failed."
+      : null;
   const signoff = useMutation({
     mutationFn: () => {
-      if (packageSuperseded || packageValue === null || packageStale || artifactsError !== null ||
-          artifacts.length === 0 || selection.packageHash !== packageValue.packageHash) {
+      if (!currentApproval || mutationsDisabled || packageValue === null || signoffProofMissing !== null || approvedBy.trim().length === 0) {
         throw new TypeError("current sign-off package is unavailable");
       }
       return api.signOffWorkItem(
@@ -378,16 +387,6 @@ export const SignoffReview = ({
           currentness: "Approval history",
         };
 
-  // One stable decision slot: retained review/input stay mounted, and only the
-  // affected sign-off action is disabled when its required proof is missing.
-  const signoffProofMissing =
-    packageSuperseded ? "The inspected package was superseded."
-      : packageStale ? "The approved authority is stale."
-      : packageValue === null ? "No exact package observation is available."
-      : selection.packageHash !== packageValue.packageHash ? "The selected package identity changed."
-      : artifacts.length === 0 ? "The exact package closure is unavailable."
-      : artifactsError !== null ? "Package artifact proof failed."
-      : null;
   const approvalDecision = currentApproval ? (
     <div className="order-approval-decision">
       <TextInput

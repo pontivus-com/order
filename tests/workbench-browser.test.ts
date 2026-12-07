@@ -6,10 +6,10 @@ import { chromium, type Browser, type Page } from "@playwright/test";
 import { build, preview } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  AgentInstructionsConfigSchema, AgentInstructionsPutSchema,
+  AgentInstructionsConfigSchema, AgentInstructionsPutSchema, ArtifactRefSchema,
   ConnectedRepositoryStateSchema, ProjectManifestSchema, RunEventSchema,
   RunSchema, WorkItemSchema, WorkItemSourceSnapshotSchema,
-  type AgentInstructionsConfig,
+  type AgentInstructionsConfig, type RunEvent,
 } from "../src/core/contracts.ts";
 
 // Defect-local rendered tests. No provider, installed daemon, operator state,
@@ -211,53 +211,103 @@ describe("U2 reported Workbench browser regressions", () => {
       sequence: 1, occurredAt: stamp,
       event: { tag: "STAGE_STARTED", stage: "R1", mode: run.mode, contextHash: run.contextHash },
     });
-    const proposal = RunEventSchema.parse({
-      id: "event_44444444-4444-4444-8444-444444444444", runId: run.id,
-      sequence: 2, occurredAt: stamp,
-      event: { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null,
-        targetPath: "docs/order/work-items/" + workId + "/research.md", baseSha256: null,
-        unifiedDiff: "diff --git a/research.md b/research.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/order/work-items/" + workId + "/research.md\n@@ -0,0 +1 @@\n+# Research\n",
-        rationale: "Proposed Research" },
+    const history: RunEvent[] = [started];
+    let liveRun = run;
+    let currentWorkItem = research;
+    const targetPath = "docs/order/work-items/" + workId + "/research.md";
+    const proposalPayload = {
+      tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null,
+      targetPath, baseSha256: null,
+      unifiedDiff: "--- /dev/null\n+++ b/" + targetPath + "\n@@ -0,0 +1 @@\n+# Research\n",
+      rationale: "Proposed Research",
+    } as const;
+    const artifact = ArtifactRefSchema.parse({
+      id: "artifact_66666666-6666-4666-8666-666666666666", workItemId: workId,
+      repositoryPath: targetPath, role: "R1", authorityLayer: null,
+      sha256: "sha256:" + createHash("sha256").update("# Research\n").digest("hex"), gitCommit: null,
     });
-    const final = RunEventSchema.parse({
-      id: "event_55555555-5555-4555-8555-555555555555", runId: run.id,
-      sequence: 3, occurredAt: stamp,
-      event: { tag: "AGENT_MESSAGE_FINAL", text: "Please review the Research proposal.", evidence: [] },
-    });
+    const append = (payload: RunEvent["event"]): RunEvent => {
+      const sequence = history.length + 1;
+      const event = RunEventSchema.parse({ id: "event_aaaaaaaa-aaaa-4aaa-8aaa-" + String(sequence).padStart(12, "0"),
+        runId: run.id, sequence, occurredAt: stamp, event: payload });
+      history.push(event);
+      return event;
+    };
+    let proposal: RunEvent | null = null;
+    let required: RunEvent | null = null;
     let admitted = false, startCount = 0, historyObserved = false, releaseHistory = false;
-    let publishProposal = false, proofObserved = false;
+    let authorityFailure = false, failedProof = false, adopted = false;
+    let proofSequence = 0, sends = 0, rejects = 0, adopts = 0;
     const itemPath = "/api/work-items/" + workId;
     try {
       await page.route("**/api/**", async route => {
         const request = route.request();
         const path = new URL(request.url()).pathname;
         let body: unknown = commonResponse(path, "order");
-        if (path === "/api/work-items") body = [admitted ? research : idea];
-        else if (path === itemPath) body = admitted ? research : idea;
+        if (path === "/api/work-items") body = [admitted ? currentWorkItem : idea];
+        else if (path === itemPath) {
+          if (new URL(request.url()).searchParams.get("view") === "authority-currentness" && authorityFailure) {
+            await route.fulfill({ status: 503, json: { code: "REPOSITORY_UNAVAILABLE", message: "Fixture authority temporarily unavailable", sourceDiagnostic: null, staleAuthorityOwner: null } });
+            return;
+          }
+          body = admitted ? currentWorkItem : idea;
+        }
         else if (path === itemPath + "/source") body = source;
         else if (path === itemPath + "/runs") {
           if (request.method() === "POST") { admitted = true; startCount += 1; body = run; }
-          else body = admitted ? [run] : [];
+          else body = admitted ? [liveRun] : [];
         } else if (path === "/api/runs/" + run.id + "/events") {
           historyObserved = true;
           const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
-          body = (releaseHistory ? publishProposal ? [started, proposal, final] : [started] : [])
-            .filter(event => event.sequence > after);
-        } else if (path === "/api/run-events/" + proposal.id + "/proposal-target") {
+          body = (releaseHistory ? history : []).filter(event => event.sequence > after);
+        } else if (path === itemPath + "/lifecycle-artifacts") body = adopted ? [artifact] : [];
+        else if (path === "/api/runs/" + run.id + "/input" && request.method() === "POST") {
+          sends++;
+          const submitted = request.postDataJSON();
+          expect(submitted.requestEventId).toBe(sends === 2 ? required?.id : null);
+          expect(submitted.text).toBe(sends === 1 ? "Initial message" : sends === 2 ? "Exact answer" : "Revise Research");
+          body = append({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: submitted.requestEventId, text: submitted.text });
+          if (sends === 1) {
+            required = append({ tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which scope?" });
+            liveRun = RunSchema.parse({ ...run, status: "WAITING_FOR_INPUT" });
+          } else {
+            liveRun = run;
+            if (sends === 2) {
+              proposal = append(proposalPayload);
+              append({ tag: "AGENT_MESSAGE_FINAL", text: "Please review the Research proposal.", evidence: [] });
+            } else {
+              append({ tag: "AGENT_MESSAGE_FINAL", text: "Revised Research proposal.", evidence: [] });
+              proposal = append(proposalPayload);
+              append({ tag: "AGENT_ACTIVITY_RECORDED", category: "READING", summary: "Checking Research", resource: targetPath });
+            }
+          }
+        } else if (proposal !== null && path === "/api/run-events/" + proposal.id + "/proposal-target") {
           const params = new URL(request.url()).searchParams;
           if (params.get("view") !== "adoption-eligibility") {
             await route.fulfill({ body: "", contentType: "application/octet-stream" });
             return;
           }
-          expect(params.get("expectedRunEventSequence")).toBe("3");
-          proofObserved = true;
+          proofSequence = Number(params.get("expectedRunEventSequence"));
+          if (failedProof) {
+            await route.fulfill({ status: 409, json: { code: "CURRENT_STATE_CONFLICT", message: "Fixture superseded proof", sourceDiagnostic: null, staleAuthorityOwner: null } });
+            return;
+          }
           body = proposal;
+        } else if (proposal !== null && path === "/api/run-events/" + proposal.id + "/reject") {
+          rejects++;
+          body = append({ tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal.id, disposition: "REJECTED", adoptedArtifactRefId: null });
+        } else if (proposal !== null && path === "/api/run-events/" + proposal.id + "/adopt") {
+          adopts++;
+          append({ tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id, baseGitMode: null, postimageSha256: artifact.sha256 });
+          append({ tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal.id, disposition: "ADOPTED", adoptedArtifactRefId: artifact.id });
+          adopted = true;
+          body = artifact;
         } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
         await route.fulfill({ json: body });
       });
       await page.goto(baseUrl + "/?project=order&workItem=" + workId);
       await page.getByRole("button", { name: "Start Research", exact: true }).click();
-      await expect.poll(() => historyObserved).toBe(true);
+      await expect.poll(() => historyObserved, {timeout:10000}).toBe(true);
       await page.getByText("Synchronizing workflow activity", { exact: true }).waitFor();
       expect(startCount).toBe(1);
       expect(await page.getByRole("button", { name: "Cancel current activity", exact: true }).count()).toBe(0);
@@ -268,13 +318,47 @@ describe("U2 reported Workbench browser regressions", () => {
       releaseHistory = true;
       const cancel = page.getByRole("button", { name: "Cancel current activity", exact: true });
       await cancel.waitFor();
-      await expect.poll(() => cancel.isEnabled()).toBe(true);
+      await expect.poll(() => cancel.isEnabled(), {timeout:10000}).toBe(true);
       expect(await page.getByText("Synchronizing workflow activity", { exact: true }).count()).toBe(0);
-      publishProposal = true;
+      const send = async (text: string) => {
+        const composer = page.getByTestId("activity-composer");
+        await expect.poll(() => composer.getByLabel("Message input").isEnabled(), {timeout:10000}, {timeout:10000}).toBe(true);
+        await composer.getByLabel("Message input").fill(text);
+        await composer.getByRole("button", { name: "Send", exact: true }).click();
+      };
+      authorityFailure = true;
+      append({ tag: "AGENT_MESSAGE_FINAL", text: "Ready for your input", evidence: [] });
+      const retry = page.getByRole("button", { name: "Retry authority observation", exact: true });
+      await retry.waitFor();
+      await page.getByText("Fixture authority temporarily unavailable", { exact: true }).first().waitFor();
+      expect(sends).toBe(0);
+      authorityFailure = false;
+      await retry.click();
+      await expect.poll(() => page.getByLabel("Message input").isEnabled(), {timeout:10000}).toBe(true);
+      await send("Initial message");
+      await page.getByPlaceholder("Answer and continue").waitFor();
+      await send("Exact answer");
       const adopt = page.getByRole("button", { name: "Adopt", exact: true });
+      const reject = page.getByRole("button", { name: "Reject", exact: true });
       await adopt.waitFor();
-      await expect.poll(() => proofObserved).toBe(true);
-      await expect.poll(() => adopt.isEnabled()).toBe(true);
+      await expect.poll(() => proofSequence, {timeout:10000}).toBe(history.length);
+      await expect.poll(() => adopt.isEnabled(), {timeout:10000}).toBe(true);
+      expect(await page.getByRole("button", { name: "Send", exact: true }).count()).toBe(0);
+      failedProof = true;
+      await expect.poll(() => adopt.isEnabled(), {timeout:10000}).toBe(false);
+      expect(await reject.isEnabled()).toBe(true);
+      await reject.click();
+      await expect.poll(() => rejects, {timeout:10000}).toBe(1);
+      failedProof = false;
+      await send("Revise Research");
+      await adopt.waitFor();
+      await expect.poll(() => proofSequence, {timeout:10000}).toBe(history.length);
+      await expect.poll(() => adopt.isEnabled(), {timeout:10000}).toBe(true);
+      await adopt.click();
+      await expect.poll(() => adopts, {timeout:10000}).toBe(1);
+      await expect.poll(() => page.getByLabel("Message input").isEnabled(), {timeout:10000}).toBe(true);
+      expect(currentWorkItem.stage).toBe("R1");
+      expect(sends).toBe(3);
       expect(startCount).toBe(1);
       expect(errors).toEqual([]);
     } finally { await page.close(); }
