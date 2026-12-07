@@ -13,6 +13,10 @@ jobs:
   evidence:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [controls, builder, reviewer, remediation, qa]
     env:
       CI: "1"
     steps:
@@ -53,6 +57,15 @@ jobs:
 
       - name: Install locked dependencies
         run: bun ci
-      - name: Diagnose the first unreached execution role
+      - name: Focused execution regression
+        shell: bash
         run: |
-          node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts -t 'EV-T03/05: refuses unoffered evidence before REVIEWER-pass effects'
+          set -euo pipefail
+          case "${{ matrix.lane }}" in
+            controls) pattern='executes sign-off through BUILDER|executes signed BUILDER checkpoints|rejects an unsigned BUILDER checkpoint' ;;
+            builder) pattern='EV-T03/05.*BUILDER' ;;
+            reviewer) pattern='EV-T03/05.*REVIEWER-(pass|fail)' ;;
+            remediation) pattern='EV-T03/05.*REMEDIATOR' ;;
+            qa) pattern='EV-T03/05.*REVIEWER-qa' ;;
+          esac
+          node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts -t "$pattern"

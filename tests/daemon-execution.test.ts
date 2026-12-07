@@ -23,6 +23,23 @@ import {
 
 registerDaemonCleanup();
 
+// The runtime excludes a second admission while a drive owns a task. The
+// fixture has no scheduler timer, so advance its actual decision passes
+// until quiescence rather than assuming a single tick runs every role.
+const driveExecutionFixture = `
+  const driveExecutionFixture = async () => {
+    const first = await coord.runCoordinatorTick(runtime);
+    await coord.waitForExecutionDrains(runtime);
+    let last = first;
+    for (let pass = 0; last.result === "STARTED" && pass < 12; pass++) {
+      last = await coord.runCoordinatorTick(runtime);
+      await coord.waitForExecutionDrains(runtime);
+    }
+    if (last.result !== "NO_WORK") throw new Error("Execution fixture did not reach quiescence");
+    return first;
+  };
+`;
+
 describe("daemon control plane", () => {
   it("U2-C07.02 scheduler returns only positively proved invalid initial specification", () => {
     const repository = createRepository();
@@ -651,8 +668,8 @@ describe("daemon control plane", () => {
 
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
-      const tick = await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
+      ${driveExecutionFixture}
+      const tick = await driveExecutionFixture();
       const workItem = coord.getWorkItem(runtime, work);
       const tasks = await coord.listExecutionTasks(runtime, work);
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
@@ -719,8 +736,7 @@ describe("daemon control plane", () => {
       const stale=await rejected(()=>coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,1,"human",{tag:"SUBMIT",candidateHash:hash,findingIds:[report.id]}));
       const submitted=await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,2,"human",{tag:"SUBMIT",candidateHash:hash,findingIds:[report.id]});
       const queued=await coord.observeCandidateReviewEvents(runtime,work,approval.id,3);
-      const correction=await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
+      const correction=await driveExecutionFixture();
       const returned=coord.getWorkItem(runtime,work);
       const round=await coord.observeCandidateReviewEvents(runtime,work,approval.id,5);
       const freshHash=round[4].event.candidateHash;
@@ -813,8 +829,8 @@ describe("daemon control plane", () => {
 
     const output = bunEval(`
       ${seedSignoffScript(repository, state)}
-      await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
+      ${driveExecutionFixture}
+      await driveExecutionFixture();
       const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
       const builder = runs.find((run) => run.role === "BUILDER");
       if (!builder) throw new Error("missing builder run");
@@ -881,8 +897,8 @@ describe("daemon control plane", () => {
       ${seedSignoffScript(repository, state)}
       const scenario = ${JSON.stringify(scenario)};
       const role = scenario.split("-")[0];
-      await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
+      ${driveExecutionFixture}
+      await driveExecutionFixture();
       let earlier = new Set();
       if (scenario === "REVIEWER-qa") {
         const initial = coord.listRuns(runtime, work);
@@ -899,8 +915,7 @@ describe("daemon control plane", () => {
         await coord.recordCandidateReviewDecision(runtime,work,approval.id,hash,2,"human",{
           tag:"SUBMIT",candidateHash:hash,findingIds:[report.id],
         });
-        await coord.runCoordinatorTick(runtime);
-        await coord.waitForExecutionDrains(runtime);
+        await driveExecutionFixture();
       }
       const allRuns = coord.listRuns(runtime,work);
       const selected = allRuns.filter(run=>run.role===role&&!earlier.has(run.id));
@@ -990,7 +1005,7 @@ describe("daemon control plane", () => {
       tag: "PROVIDER_FAILED",
     });
     expect(output.providerFailure?.detail).toContain(
-      "requested unsigned checkpoint gate",
+      "checkpoint gateId is not an admitted signed gate",
     );
   });
 
