@@ -12,7 +12,11 @@ permissions:
 jobs:
   evidence:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [contract, research, execution, qa, architecture]
     env:
       CI: "1"
     steps:
@@ -54,6 +58,7 @@ jobs:
       - name: Install locked dependencies
         run: bun ci
       - name: Baseline regression proof
+        if: matrix.lane == 'contract'
         shell: bash
         run: |
           set -euo pipefail
@@ -69,10 +74,23 @@ jobs:
           test "$result" -eq 1
           node -e 'const r=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); const tests=r.testResults.flatMap(f=>f.assertionResults); const failures=tests.filter(t=>t.status==="failed"); console.log(JSON.stringify(failures.map(t=>({title:t.fullName,messages:t.failureMessages})))); if(failures.length!==2||!failures.every(t=>t.failureMessages.some(m=>m.includes("AssertionError")))) process.exit(1)' "$RUNNER_TEMP/evidence-red.json"
       - name: Typecheck
+        if: matrix.lane == 'contract'
         run: bun run tsc --noEmit
-      - name: Focused evidence regression and adjacent positive controls
-        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts tests/workbench-presentation.test.ts tests/opencode.test.ts tests/daemon-http-recovery.test.ts tests/daemon-execution.test.ts tests/daemon-native-qa.test.ts -t 'EV-T0|validates nested review evidence before persistence|records causal admission evidence|executes signed BUILDER checkpoints|executes sign-off through BUILDER|rejects an unsigned BUILDER checkpoint' --maxWorkers=2
+      - name: Core, shell and shared presentation regressions
+        if: matrix.lane == 'contract'
+        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts tests/workbench-presentation.test.ts tests/opencode.test.ts -t 'EV-T0'
+      - name: Research failure settlement and retry
+        if: matrix.lane == 'research'
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'EV-T0|records causal admission evidence'
+      - name: Execution role admission and adjacent controls
+        if: matrix.lane == 'execution'
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts -t 'EV-T0|executes signed BUILDER checkpoints|executes sign-off through BUILDER|rejects an unsigned BUILDER checkpoint'
+      - name: Nested QA persistence and verified evidence
+        if: matrix.lane == 'qa'
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-native-qa.test.ts -t 'validates nested review evidence before persistence'
       - name: Architecture
+        if: matrix.lane == 'architecture'
         run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
       - name: Build
+        if: matrix.lane == 'architecture'
         run: node node_modules/vite/bin/vite.js build
