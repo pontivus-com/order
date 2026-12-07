@@ -993,7 +993,7 @@ describe("daemon control plane", () => {
         // Restore the exact bytes removed by the fixture, then use the real
         // eligibility and Resume commands; the failed Run is never replayed.
         evidenceFaultFs.writeFileSync(evidenceFaultOriginal.path,evidenceFaultOriginal.bytes);
-        const eligible=await coord.observeExecutionTaskActionEligibility(runtime,work,task.id,"RESUME",approval.id,failed.id,0);
+        const eligible=await coord.observeExecutionTaskActionEligibility(runtime,work,task.id,"RESUME",approval.id,failed.id,events.at(-1)?.sequence ?? 0);
         await coord.resumeWorkItem(runtime,work,task.id,{approvalId:approval.id,runId:failed.id});
         await driveExecutionFixture();
         const latest=coord.listRuns(runtime,work).filter(run=>run.executionTaskId===task.id).at(-1);
