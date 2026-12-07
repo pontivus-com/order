@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { latestApprovalTasks } from "../src/core/lifecycle.ts";
+import { latestApprovalTasks, stageRunCancellationIsAdmitted, stageRunInteraction } from "../src/core/lifecycle.ts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Theme } from "@astryxdesign/core/theme";
+import { neutralTheme } from "@astryxdesign/theme-neutral/built";
+import { StageRunMaterial } from "../ui/src/ActivityWorkspace.tsx";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -302,6 +308,49 @@ const resolveFixtureMaterial = (
     executionOwner,
   });
 };
+
+describe("U2-P01 Research Start observation regression", () => {
+  it("renders R1 while the new RUNNING Run precedes its STAGE_STARTED observation, then admits Cancel only after exact history", () => {
+    const run = stageRun("R1", "RUNNING", 1, uuidB);
+    const started = RunEventSchema.parse({
+      id: `event_${uuidC}`, runId: run.id, sequence: 1, occurredAt: stamp,
+      event: { tag: "STAGE_STARTED", stage: "R1", mode: run.mode, contextHash: run.contextHash },
+    });
+    // Server/domain admission remains strict: never manufacture a start event.
+    expect(() => stageRunInteraction(run, [])).toThrow(/exactly one linked STAGE_STARTED/);
+    expect(() => stageRunCancellationIsAdmitted(run, [])).toThrow(/exactly one linked STAGE_STARTED/);
+    const client = new QueryClient();
+    const render = (events: readonly (typeof started)[], coherent: boolean): string => renderToStaticMarkup(
+      createElement(QueryClientProvider, { client, children:
+        createElement(Theme, { theme: neutralTheme, mode: "light", children:
+          createElement(StageRunMaterial, {
+            stage: "R1", runs: [run], runEvents: events,
+            selectedRunId: run.id, currentRunId: run.id,
+            currentInteraction: coherent ? stageRunInteraction(run, events) : null,
+            currentCancellationAdmitted: coherent && stageRunCancellationIsAdmitted(run, events),
+            currentAttention: coherent ? "PROCESSING" : "CONVERGING",
+            focusedRequiredInputEventId: null, activityDraft: null,
+            onActivityDraftChange: () => {}, mutationsDisabled: !coherent,
+            onRequiredInputFocused: () => {}, onSelectedRunChange: () => {},
+            onOpenEvidence: () => {}, timelineView: null, onTimelineViewChange: () => {},
+            onMutationRefresh: async () => {},
+          }),
+        }),
+      }),
+    );
+    const incomplete = render([], false);
+    expect(incomplete).toContain("Synchronizing workflow activity");
+    expect(incomplete).not.toContain("Cancel current activity");
+    expect(incomplete).not.toContain("Message input");
+    const observed = render([started], true);
+    expect(observed).toContain("Cancel current activity");
+    expect(observed).not.toContain("Synchronizing workflow activity");
+    const duplicate = RunEventSchema.parse({ ...started, id: `event_${uuidD}`, sequence: 2 });
+    expect(() => stageRunInteraction(run, [started, duplicate])).toThrow(/exactly one linked STAGE_STARTED/);
+    expect(render([started, duplicate], false)).not.toContain("Cancel current activity");
+    client.clear();
+  });
+});
 
 describe("IA32 execution feedback", () => {
   it("humanizes recorded terminal classification without fabricating a failure event", () => {

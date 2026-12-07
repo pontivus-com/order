@@ -311,7 +311,7 @@ P01–P10 identify substantive UAT behavior. Audit §§3.3–3.4 and [the preced
 
 | UAT area | Actual behavior to exercise as applicable in normal use |
 |---|---|
-| P01 — Stage/refinement | Required question, repeated feedback, current proposal and exact adopted artifact, causal continuation, owning-stage conformance and lawful upstream return. |
+| P01 — Stage/refinement | Required question, repeated feedback, current proposal and exact adopted artifact, causal continuation, owning-stage conformance and lawful upstream return. Include the R1 Start observation regression: RUNNING Run first, missing/invalid STAGE_STARTED history must render without an uncaught exception or admitted command; exact linked history restores lawful actions. Exercise the actual StageRunMaterial renderer and preserve the core invariant. |
 | P02 — Proposal admission | Exact role/layer/target/base and Git applicability; refusal of malformed/stale proposal without effect. |
 | P03 — Proposal settlement | Actual Reject, Adopt, intent retry/recovery, exact readback and legitimate successor; preserve history and no duplicate publication. |
 | P04 — End-to-end | Create WorkItem, normal authoring through independent Readiness, sign-off, Implementation, Acceptance and Complete. |

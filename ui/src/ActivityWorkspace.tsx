@@ -2,9 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import type { Run, RunEvent } from "../../src/core/contracts.ts";
-import {
-  stageRunCancellationIsAdmitted, type CurrentAttentionTag, type StageRunInteraction,
-} from "../../src/core/lifecycle.ts";
+import type { CurrentAttentionTag, StageRunInteraction } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import { ActivityComposer } from "./ActivityComposer.tsx";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
@@ -69,14 +67,14 @@ const actionFailureDescription = (error: unknown): string =>
 
 export const StageRunMaterial = ({
   stage, runs, runEvents, companion, selectedRunId, currentRunId,
-  currentInteraction, currentAttention, focusedRequiredInputEventId,
+  currentInteraction, currentCancellationAdmitted, currentAttention, focusedRequiredInputEventId,
   stateNotice, stateAction, activityDraft, onActivityDraftChange,
   mutationsDisabled = false, onRequiredInputFocused, onSelectedRunChange,
   onOpenEvidence, onOpenProposalReview, onOpenEventDetail, timelineView, onTimelineViewChange, onMutationRefresh, onMutationError,
 }: Readonly<{
   stage: PreSignoffStage; runs: readonly Run[]; runEvents: readonly RunEvent[];
   companion?: ReactNode; selectedRunId: Run["id"] | null; currentRunId: Run["id"] | null;
-  currentInteraction: StageRunInteraction | null; currentAttention: CurrentAttentionTag;
+  currentInteraction: StageRunInteraction | null; currentCancellationAdmitted: boolean; currentAttention: CurrentAttentionTag;
   focusedRequiredInputEventId: RunEvent["id"] | null;
   stateNotice?: ReactNode; stateAction?: ReactNode; mutationsDisabled?: boolean;
   activityDraft: ActivityDraft | null; onActivityDraftChange: ActivityDraftUpdate;
@@ -95,8 +93,8 @@ export const StageRunMaterial = ({
   const selectedRun = selectedRunId === null ? latestStageRun(stageRuns, stage) : stageRuns.find((run) => run.id === selectedRunId) ?? null;
   const cancel = useMutation({
     mutationFn: () => {
-      if (selectedRun === null || selectedRun.id !== currentRunId ||
-          currentInteraction === null || currentInteraction.tag === "CLOSED") {
+      if (selectedRun === null || selectedRun.id !== currentRunId || mutationsDisabled ||
+          !currentCancellationAdmitted || currentInteraction === null || currentInteraction.tag === "CLOSED") {
         throw new TypeError("selected workflow Run is not the current cancellable Run");
       }
       return api.cancelRun(selectedRun.id);
@@ -128,8 +126,10 @@ export const StageRunMaterial = ({
   // composer keep their exact selected identity and slot; only genuine
   // authority uncertainty (mutationsDisabled) disables them in place.
   const runOwnsAttention = !["PROPOSAL_DECISION","PROPOSAL_ADOPTION","MUTATION_CONFLICT"].includes(currentAttention);
+  // Only the workspace's coherent observation may admit lifecycle actions.
+  // The Run and its separately fetched history may not have converged yet.
   const cancelAdmitted = selectedIsCurrent && runOwnsAttention &&
-    stageRunCancellationIsAdmitted(selectedRun, events);
+    interaction !== null && interaction.tag !== "CLOSED" && currentCancellationAdmitted;
   const latestTurnTrigger = events.findLast((event) =>
     event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED");
   const hasAgentAnchor = latestTurnTrigger !== undefined && conversationEvents.some((event) =>
@@ -142,8 +142,11 @@ export const StageRunMaterial = ({
   );
 
   const transcript = conversationEvents.length === 0
-    ? <WorkbenchState kind="empty" title={runStatusLabel(selectedRun.status)}
-        description={runIsActive(selectedRun)
+    ? <WorkbenchState kind="empty" title={selectedIsCurrent && interaction === null && runIsActive(selectedRun)
+          ? "Synchronizing workflow activity" : runStatusLabel(selectedRun.status)}
+        description={selectedIsCurrent && interaction === null && runIsActive(selectedRun)
+          ? "Waiting for the exact Run history before workflow actions are available."
+          : runIsActive(selectedRun)
           ? "This workflow attempt is processing. Conversation will appear when the agent has something substantive to say."
           : "No human/agent conversation was recorded for this attempt."} />
     : <WorkbenchDialogueMessages>{conversationEvents.map((event) => {

@@ -21,6 +21,7 @@ import {
   normalizeMaterialCurrentness,
   reachStateForStage,
   stageRunInteraction,
+  stageRunCancellationIsAdmitted,
 } from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
@@ -497,13 +498,17 @@ export const WorkItemWorkspace = ({
   let stageObservationError: Error | null = null;
   let proposalDecision: ReturnType<typeof deriveProposalDecision> = { tag: "NONE" };
   let currentStageInteraction: ReturnType<typeof stageRunInteraction> | null = null;
+  let currentCancellationAdmitted = false;
   try {
     semanticCoherence = deriveObservationCoherence(workItem, runs, allRunEvents, coherenceTasks);
     if (currentStageRun !== null && !currentStageEventsPending &&
         !mutationRefreshPending && semanticCoherence === "COHERENT") {
       const interaction = stageRunInteraction(currentStageRun, currentStageEvents);
-      proposalDecision = deriveProposalDecision(currentStageEvents);
+      const proposal = deriveProposalDecision(currentStageEvents);
+      const cancellationAdmitted = stageRunCancellationIsAdmitted(currentStageRun, currentStageEvents);
+      proposalDecision = proposal;
       currentStageInteraction = interaction;
+      currentCancellationAdmitted = cancellationAdmitted;
     }
   } catch (error) {
     stageObservationError = error instanceof Error ? error : new Error(String(error));
@@ -1789,6 +1794,7 @@ export const WorkItemWorkspace = ({
             stateAction={inspectedHistorical ? undefined : currentOwnerAction ?? undefined}
             currentRunId={currentStageRun?.id ?? null}
             currentInteraction={currentStageInteraction}
+            currentCancellationAdmitted={currentCancellationAdmitted}
             currentAttention={currentAttention}
             focusedRequiredInputEventId={focusedRequiredInputEventId}
             activityDraft={activityDraft} onActivityDraftChange={setActivityDraft}
@@ -1830,6 +1836,7 @@ export const WorkItemWorkspace = ({
             reviewAction={historicalReturn ?? currentMaterialAction}
             currentRunId={currentStageRun?.id ?? null}
             currentInteraction={currentStageInteraction}
+            currentCancellationAdmitted={currentCancellationAdmitted}
             currentAttention={currentAttention}
             focusedRequiredInputEventId={focusedRequiredInputEventId}
             activityDraft={activityDraft} onActivityDraftChange={setActivityDraft}

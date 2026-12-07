@@ -42,7 +42,7 @@ const supportingRoles=(stage: SharedPreSignoffStage): readonly ArtifactRef["role
 export const PreSignoffStageWorkspace = ({
   workItem, stage, runs, runEvents, artifacts, material, materialState, materialStateForArtifact,
   documentAttention, historicalReturn, stateNotice, stateAction,
-  currentRunId, currentInteraction, currentAttention, focusedRequiredInputEventId,
+  currentRunId, currentInteraction, currentCancellationAdmitted, currentAttention, focusedRequiredInputEventId,
   activityDraft, onActivityDraftChange,
   mutationsDisabled=false, authoringMutationsDisabled=false, authoringBlockedReason, onRequiredInputFocused,
   onSelectMaterial, onDirtyChange, onOpenArtifactEvidence, onOpenEvidence,
@@ -55,7 +55,7 @@ export const PreSignoffStageWorkspace = ({
   materialStateForArtifact: (artifact: ArtifactRef) => MaterialPresentationState | null;
   documentAttention?: ReactNode; historicalReturn?: ReactNode;
   stateNotice?: ReactNode; stateAction?: ReactNode;
-  currentRunId: Run["id"] | null; currentInteraction: StageRunInteraction | null;
+  currentRunId: Run["id"] | null; currentInteraction: StageRunInteraction | null; currentCancellationAdmitted: boolean;
   currentAttention: CurrentAttentionTag; focusedRequiredInputEventId: RunEvent["id"] | null;
   activityDraft: ActivityDraft | null; onActivityDraftChange: ActivityDraftUpdate;
   mutationsDisabled?: boolean; authoringMutationsDisabled?: boolean;
@@ -153,6 +153,7 @@ export const PreSignoffStageWorkspace = ({
         companion={dialogueSupport} selectedRunId={material.runId}
         currentRunId={workItem.stage===stage ? currentRunId : null}
         currentInteraction={workItem.stage===stage ? currentInteraction : null}
+        currentCancellationAdmitted={workItem.stage===stage && currentCancellationAdmitted}
         currentAttention={currentAttention} focusedRequiredInputEventId={focusedRequiredInputEventId}
         activityDraft={activityDraft} onActivityDraftChange={onActivityDraftChange}
         stateNotice={stateNotice} stateAction={stateAction}

@@ -94,6 +94,7 @@ export const ReadinessWorkspace = ({
   reviewAction,
   currentRunId,
   currentInteraction,
+  currentCancellationAdmitted,
   currentAttention,
   focusedRequiredInputEventId,
   activityDraft,
@@ -123,6 +124,7 @@ export const ReadinessWorkspace = ({
   reviewAction?: ReactNode;
   currentRunId: Run["id"] | null;
   currentInteraction: StageRunInteraction | null;
+  currentCancellationAdmitted: boolean;
   currentAttention: CurrentAttentionTag;
   focusedRequiredInputEventId: RunEvent["id"] | null;
   activityDraft: ActivityDraft | null;
@@ -361,6 +363,7 @@ export const ReadinessWorkspace = ({
             )}
             currentRunId={workItem.stage === "R3" ? currentRunId : null}
             currentInteraction={workItem.stage === "R3" ? currentInteraction : null}
+            currentCancellationAdmitted={workItem.stage === "R3" && currentCancellationAdmitted}
             currentAttention={currentAttention}
             focusedRequiredInputEventId={focusedRequiredInputEventId}
             activityDraft={activityDraft} onActivityDraftChange={onActivityDraftChange}
