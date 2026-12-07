@@ -1,0 +1,185 @@
+name: Temporary UAT handoff check
+
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: ['.github/workflows/uat-handoff-check.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  handoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout exact production candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin 757617983e9a22595f467e3013a1098f095de4e3
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "757617983e9a22595f467e3013a1098f095de4e3"
+          test "$(git rev-parse HEAD^{tree})" = "4f3d451550d5f6912b2dc56777ff3b813fdee6f5"
+
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: dependency-lock
+        run: bun ci
+
+      - name: typecheck
+        run: bun run tsc --noEmit
+
+      - name: Verify Research Start regression and existing presentation checks
+        run: node node_modules/vitest/vitest.mjs run tests/workbench-presentation.test.ts
+
+      - name: Verify local skill persistence and existing conflict guards
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-settings.test.ts -t U2-DEC06-LIBRARY-SAVE-CONFLICT
+
+      - name: build
+        run: node node_modules/vite/bin/vite.js build
+
+      - name: Verify reported Settings browser defects
+        shell: bash
+        run: |
+          set -euo pipefail
+          node node_modules/@playwright/test/cli.js install chromium
+          node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort > "${RUNNER_TEMP}/vite.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; rm -f .uat-settings-check.mjs' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:4173/settings/skills >/dev/null; then break; fi
+            sleep 1
+          done
+          cat > .uat-settings-check.mjs <<'EOF'
+          import { chromium } from '@playwright/test';
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          const original = JSON.parse(readFileSync('resources/agent-instructions.json','utf8'));
+          const hash = x => 'sha256:' + createHash('sha256').update(JSON.stringify(x)).digest('hex');
+          let config = original, writes = 0, connectOrder = false;
+          const sha = 'sha256:'+'1'.repeat(64);
+          const manifest = id => ({version:1,projectId:id,authority:{p1:[],p2:[],p3:[],p4:[],p5:[],p6:[]},concerns:Object.fromEntries(['daemon','shell','ui','foundation','verification'].map(k=>[k,{authority:[],paths:[],gates:[]}]))});
+          const repo = id => ({repositoryRoot:'/tmp/'+id,status:'READY',projectId:id,workItemsRoot:'docs/order/work-items',manifestSha256:sha,gitIdentity:{authorNameValues:['Test'],authorEmailValues:['test@example.com']},bootstrapManifestSha256:null,attention:[]});
+          const browser = await chromium.launch({headless:true});
+          try {
+            const page = await browser.newPage({viewport:{width:1440,height:900}});
+            page.on('pageerror', e=>console.error('PAGE ERROR',e.message));
+            await page.route('**/api/**', async route=>{
+              const request=route.request(), path=new URL(request.url()).pathname;
+              let body=[];
+              if(path==='/api/settings/agent-instructions'){
+                if(request.method()==='PUT'){
+                  const input=request.postDataJSON();
+                  assert.equal(input.expectedSha256,hash(config));
+                  assert.deepEqual(input.configuration.assignments,original.assignments);
+                  assert.deepEqual(input.configuration.prompts,original.prompts);
+                  config=input.configuration;
+                  writes++;
+                }
+                body={configuration:config,sha256:hash(config)};
+              }else if(path==='/api/settings/readiness')body={ready:true,blockers:[]};
+              else if(path==='/api/settings/config')body={config:{version:4,model:null,repositoryRoots:['/tmp/other'],referenceRoots:[]},sha256:sha};
+              else if(path==='/api/settings/repositories')body=[repo(connectOrder?'order':'other')];
+              else if(path==='/api/projects')body=[manifest(connectOrder?'order':'other')];
+              else if(path==='/api/opencode/accounts')body={accounts:[],activeAccountId:null,mutationBlockers:[]};
+              await route.fulfill({json:body});
+            });
+            const add=page.getByRole('button',{name:'Add skill',exact:true});
+            const measure=async(width,height)=>{
+              await page.setViewportSize({width,height});
+              await add.waitFor({state:'visible'});
+              await page.getByTestId('markdown-editor-body').waitFor({state:'visible'});
+              const geometry=await page.evaluate(()=>{
+                const s=document.querySelector('.order-settings-screen');
+                const p=document.querySelector('.order-workbench-form-body-bounded');
+                const e=document.querySelector('[data-testid="markdown-editor-body"]');
+                const add=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Add skill');
+                const footer=document.querySelector('.order-workbench-form-actions');
+                return {outerHeight:p.clientHeight,outerScroll:p.scrollHeight,overflow:getComputedStyle(p).overflowY,
+                  editorHeight:e.getBoundingClientRect().height,topGap:p.getBoundingClientRect().top-s.getBoundingClientRect().top,
+                  addTop:add?.getBoundingClientRect().top,footerBottom:footer.getBoundingClientRect().bottom,
+                  windowHeight:innerHeight,documentScroll:document.documentElement.scrollHeight};
+              });
+              console.log('Settings geometry',width,height,geometry);
+              assert.equal(geometry.overflow,'hidden');
+              assert.ok(geometry.outerScroll<=geometry.outerHeight+2, 'form body overflows');
+              assert.ok(geometry.editorHeight>=150,'editor canvas collapsed');
+              assert.ok(geometry.topGap<220,'excess top space');
+              assert.ok(geometry.footerBottom<=height+2,'Save footer outside viewport');
+            };
+            await page.goto('http://127.0.0.1:4173/settings/skills');
+            await measure(1440,900);
+            await measure(1024,768);
+            await page.setViewportSize({width:1440,height:900});
+            await add.click();
+            await page.getByRole('textbox',{name:'Skill name'}).fill('Operator local method');
+            await page.getByTestId('markdown-source-content').click();
+            await page.keyboard.insertText('# Local method\n\nDo the work.');
+            await page.getByRole('button',{name:'Create skill',exact:true}).click();
+            await page.getByRole('button',{name:'Save skill',exact:true}).waitFor({state:'visible'});
+            assert.equal(writes,1);
+            const created=config.skills.find(s=>s.name==='Operator local method');
+            assert.ok(created && created.id.startsWith('local/') && created.origin.kind==='LOCAL');
+            assert.equal(created.markdown,'# Local method\n\nDo the work.');
+            console.log('Local creation and accepted readback passed',created.id);
+            await page.goto('http://127.0.0.1:4173/settings/workflows');
+            const group=page.locator('.order-workbench-form-group').filter({has:page.getByRole('heading',{name:'Conditional skills',exact:true})});
+            const row=group.locator('.order-workbench-form-row').filter({hasText:'order / daemon'});
+            await row.waitFor();
+            assert.ok((await row.innerText()).includes('Inactive'));
+            assert.equal(await row.locator('.order-workbench-form-field').count(),0);
+            assert.equal(await group.locator('.order-workbench-form-row').filter({hasText:'order /'}).count(),8);
+            await row.getByRole('button',{name:'Edit',exact:true}).click();
+            assert.equal(await row.locator('.order-workbench-form-field').count(),3);
+            await row.getByRole('button',{name:'Cancel edit',exact:true}).click();
+            assert.equal(await row.locator('.order-workbench-form-field').count(),0);
+            connectOrder=true;
+            await page.reload();
+            await row.waitFor();
+            assert.ok(!(await row.innerText()).includes('Inactive'),'connected exact project/concern remains inactive');
+            assert.equal(writes,1);
+            console.log('Conditional inactive/active exact identity and compact edit passed');
+          }finally{await browser.close();}
+          EOF
+          node .uat-settings-check.mjs
+
+      - name: Verify release packager
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun scripts/package-release.ts
+          test -s release/pontivus-order.tar.gz
+          test -s release/pontivus-order.tar.gz.sha256
+          (cd release && sha256sum -c pontivus-order.tar.gz.sha256)
+          tar -xOf release/pontivus-order.tar.gz order/RELEASE.json > "${RUNNER_TEMP}/release.json"
+          RELEASE_MANIFEST="${RUNNER_TEMP}/release.json" bun -e 'const v=JSON.parse(await Bun.file("package.json").text()).version; const r=JSON.parse(await Bun.file(process.env.RELEASE_MANIFEST).text()); if(r.version!==v) process.exit(1);'
