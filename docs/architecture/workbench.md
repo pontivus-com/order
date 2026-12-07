@@ -1153,7 +1153,37 @@ WorkbenchNotice({ tone, title, description?, action? })
 WorkbenchState({ kind, title, description?, action? })
 ```
 
-WorkbenchForm retains the existing ordinary field-stack API; content is a leaf field/editor slot, with Astryx field-owning controls directly and WorkbenchField only for a control without a field shell. The D05.5 Settings peer-editor composition additionally authorizes two constrained, optional inputs: peerSelection supplies a named controlled selection collection (stable item identity, readable label, optional secondary text, selected identity, selection handler, optional group/category choice, optional search field and named local command); fieldGroups supplies named, ordered groups of leaf fields or repeated editable field rows with exact item identity and bounded row commands. In the peer-editor composition, content is the single primary editor leaf; groups declare only before-content or after-content placement and retain their supplied order within that placement. The selected identity and group headings use WorkbenchSectionHeader; the primitive owns their placement. Ordinary field-stack consumers retain their existing content composition. WorkbenchForm alone composes these using pinned public Astryx List/ListItem, Selector, TextInput, supported layout/spacing primitives, WorkbenchSectionHeader and WorkbenchAction as appropriate. Its peer-selection region is local to the form, not WorkbenchMasterDetail, a second persistent navigation system or a generic columns/slots escape hatch. It owns wide selection/editor columns, constrained selector-before-editor reflow, repeated row alignment, one form-body scroll owner and actions outside that body. Use existing Workbench responsive/theme roles, not a feature viewport hook; keep ordinary Form and TaskPanel consumers unchanged. Features supply labels/identities, controlled values, leaf field/editor content and callbacks; no schema/query/domain semantics, raw layout, interactive row reconstruction or visual variants in the primitive's API. Features derive semantic meaning and pass the resulting generic tone/kind; they do not choose raw color or feature-specific status chrome.
+WorkbenchForm retains the existing ordinary field-stack API. The D05.5 Settings peer-editor extension uses the following closed presentation inputs (readonly properties/collections; names below denote component-local types, not domain contracts):
+
+```ts
+type WorkbenchChoice = Readonly<{ id: string; label: string; detail?: string; disabled?: boolean }>;
+type WorkbenchControlledChoice = Readonly<{
+  label: string; value: string | null; items: readonly WorkbenchChoice[];
+  onChange: (id: string) => void; disabled?: boolean;
+}>;
+type WorkbenchCommand = Readonly<{
+  id: string; label: string; onInvoke: () => void; disabled?: boolean;
+  icon?: WorkbenchIconName; iconOnly?: boolean; testId?: string;
+}>;
+type WorkbenchPeerSelection = WorkbenchControlledChoice & Readonly<{
+  identity: Readonly<{ id: string; title: string; description?: string }> | null;
+  category?: WorkbenchControlledChoice;
+  search?: Readonly<{ label: string; value: string; onChange: (value: string) => void; disabled?: boolean }>;
+  command?: WorkbenchCommand;
+}>;
+type WorkbenchFormField = Readonly<{ id: string; control: ReactNode }>;
+type WorkbenchFormRow = Readonly<{
+  id: string; label?: string; detail?: string;
+  fields: readonly WorkbenchFormField[]; commands?: readonly WorkbenchCommand[];
+}>;
+type WorkbenchFormGroup = Readonly<{
+  id: string; title: string; description?: string; placement: "before" | "after";
+  fields?: readonly WorkbenchFormField[]; rows?: readonly WorkbenchFormRow[];
+  addFields?: readonly WorkbenchFormField[]; commands?: readonly WorkbenchCommand[];
+}>;
+```
+
+`peerSelection?: WorkbenchPeerSelection` and `fieldGroups?: readonly WorkbenchFormGroup[]` extend the existing Form props. `identity` is the selected subject heading, not another selection state: its ID equals `value`, or both are null. The controlled value may remain selected when search hides its item; the primitive never selects a fallback. Category and peer options retain supplied order; the feature guards changes. Fields are individual labeled leaf controls (including read-only leaf information), never row/group/layout trees; use Astryx field-owning leaves directly and WorkbenchField only for controls without a field shell. Rows and groups retain stable supplied identities and order; Form renders group fields, rows, addFields and group commands in that order, and row label/detail, fields and row commands in one owned row. Group placement is relative to the single primary editor `content` leaf. Selected identity and group headings use WorkbenchSectionHeader; Form renders the supplied commands through WorkbenchAction as non-submit controls. The existing `actions`, `feedback` and `onSubmit` remain the sole form-level action, feedback and submit regions. Ordinary field-stack consumers retain their existing content composition. WorkbenchForm alone composes these using pinned public Astryx List/ListItem, Selector, TextInput, supported layout/spacing primitives, WorkbenchSectionHeader and WorkbenchAction as appropriate. Its peer-selection region is local to the form, not WorkbenchMasterDetail, a second persistent navigation system or a generic columns/slots escape hatch. It owns wide selection/editor columns, constrained selector-before-editor reflow, repeated row alignment, one form-body scroll owner and actions outside that body. Use existing Workbench responsive/theme roles, not a feature viewport hook; keep ordinary Form and TaskPanel consumers unchanged. Features supply labels/identities, controlled values, leaf field/editor content and callbacks; no schema/query/domain semantics, raw layout, interactive row reconstruction or visual variants in the primitive's API. Features derive semantic meaning and pass the resulting generic tone/kind; they do not choose raw color or feature-specific status chrome.
 
 ```ts
 WorkbenchTable({ label, columns, rows, selection? })
@@ -1173,7 +1203,20 @@ WorkbenchConfirmation({
 })
 ```
 
-Table/timeline data remains feature-owned; the primitives own visual rhythm and interaction mechanics. Confirmation owns modal accessibility and the fixed substrate/action role implied by the P3/DESIGN `kind`, not the decision to open or mutation executed. `kind="safety"` is primary-action Dialog consent; `kind="destructive"` is destructive-action AlertDialog consent. Callers never pass an arbitrary visual action tone.
+The timeline's named inputs replace arbitrary header and row ReactNode slots:
+
+```ts
+type WorkbenchTimelineIdentity = Readonly<{ id: string; title: string; detail?: string }>;
+type WorkbenchTimelineItem = Readonly<{
+  id: string; group?: string; heading: string;
+  icon?: WorkbenchIconName; tone?: WorkbenchStatusTone;
+  timestamp: Readonly<{ iso: string; label: string; detail: string }>;
+  subject?: string; summary?: string;
+  actions?: readonly WorkbenchCommand[];
+}>;
+```
+
+`identity?: WorkbenchTimelineIdentity`, `selectionControls?: readonly WorkbenchControlledChoice[]` and `items: readonly WorkbenchTimelineItem[]` are controlled presentation inputs; the feature supplies exact identity, ordered options, guarded handlers, row meaning, timestamp labels and exact inspection callbacks. `empty?: Readonly<{ label: string; action?: WorkbenchCommand }>` replaces arbitrary empty-state JSX; `label` and existing `liveEdge` retain their meanings. Timeline renders the heading, identity, full-width labeled Selector fields, date groups, one compact ListItem per supplied event and its own semantic icon/status, time element, subject, bounded summary and ghost inspection commands. It owns stable row keys, scroll/anchor mechanics and empty-state action presentation. Optional semantic tone defaults to neutral; no repeated status label or mandatory status dot. Commands retain supplied identity/order and accessible labels; icon-only rendering requires a supplied icon and retains its label. No arbitrary header, body, evidence or action JSX. Table/timeline data remains feature-owned; the primitives own visual rhythm and interaction mechanics. Confirmation owns modal accessibility and the fixed substrate/action role implied by the P3/DESIGN `kind`, not the decision to open or mutation executed. `kind="safety"` is primary-action Dialog consent; `kind="destructive"` is destructive-action AlertDialog consent. Callers never pass an arbitrary visual action tone.
 
 `WorkbenchAction`, `WorkbenchResourceRow`, `WorkbenchIcon`, `WorkbenchSectionHeader` and toolbar groups remain narrow atoms under these contracts. `WorkbenchResourceRow` is not a feature-level collection owner: repeated resources are supplied through `WorkbenchResourceList`.
 
