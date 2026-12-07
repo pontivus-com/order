@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   bunEval,
   createFakeOpenCode,
+  createFakeOpenCodeWithOutputs,
   createRepository,
   providerEnvironment,
   seedSignoffScript,
@@ -333,18 +334,15 @@ describe("daemon control plane", () => {
   it("serializes duplicate human input to one accepted response", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-input-input-");
-    const binary = createFakeOpenCode("stage-delay");
-    const providerRelease = join(binary, "..", "provider-release");
+    const binary = createFakeOpenCodeWithOutputs([
+      JSON.stringify([{tag:"HUMAN_INPUT_REQUESTED",category:"INFORMATION",question:"Choose once"}]),
+      JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:"Answer received.",evidence:[]}]),
+    ]);
 
     const output = bunEval(
       `
-      const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
-      const rt = await import("./src/shell/runtime.ts");
-      const repo = await import("./src/shell/repository.ts");
       const coord = await import("./src/daemon/coordinator.ts");
-      const authority = await import("./src/daemon/authority.ts");
-      const runStore = await import("./src/daemon/run.ts");
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
       const runtime = coord.createCoordinatorRuntime(
         database,
@@ -363,42 +361,15 @@ describe("daemon control plane", () => {
         title: "duplicate input",
         concernIds: ["shell"],
       });
-      sql.promoteIdeaToR1(database, created.id);
-      const workItem = coord.getWorkItem(runtime, created.id);
-      const context = await authority.resolveStageContext(runtime, workItem, "R1");
-      const run = runStore.insertRun(runtime, {
-        id: rt.newRunId(),
-        workItemId: workItem.id,
-        executionTaskId: null,
-        stage: "R1",
-        mode: "INTERACTIVE",
-        role: "STAGE",
-        triggerEventId: null,
-        status: "WAITING_FOR_INPUT",
-        attempt: 1,
-        baselineCommit: await repo.resolveHeadCommit(${JSON.stringify(repository)}),
-        contextHash: context.contextHash,
-        providerSessionId: null,
-        terminalClassification: null,
-        startedAt: rt.nowIsoDateTime(),
-        endedAt: null,
-      });
-      runStore.appendRunEvent(runtime, run.id, {
-        tag: "STAGE_STARTED",
-        stage: "R1",
-        mode: "INTERACTIVE",
-        contextHash: context.contextHash,
-      });
-      const request = runStore.appendRunEvent(runtime, run.id, {
-        tag: "HUMAN_INPUT_REQUESTED",
-        category: "INFORMATION",
-        question: "Choose once",
-      });
+      const run = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      await Promise.all([...runtime.stageTurnTasks.values()]);
+      const request = coord.listRunEvents(runtime,run.id).find(event => event.event.tag === "HUMAN_INPUT_REQUESTED");
+      if (!request || coord.getRun(runtime,run.id).status !== "WAITING_FOR_INPUT")
+        throw new Error("fixture failed to reach exact live required input");
       const settled = await Promise.allSettled([
         coord.submitRunInput(runtime, run.id, "first answer", request.id),
         coord.submitRunInput(runtime, run.id, "second answer", request.id),
       ]);
-      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
       await Promise.all(
         [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
       );
@@ -952,7 +923,7 @@ describe("daemon control plane", () => {
         targetPath: proposalPath,
         baseSha256: null,
         role: "R1",
-        authorityLayer: "P1",
+        authorityLayer: null,
         unifiedDiff: diff,
         rationale: "adopt exactly once",
       });

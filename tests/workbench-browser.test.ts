@@ -7,6 +7,7 @@ import { build, preview } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   AgentInstructionsConfigSchema, AgentInstructionsPutSchema, ArtifactRefSchema,
+  ApprovalSchema, ExecutionTaskSchema, SignoffPackageSchema,
   ConnectedRepositoryStateSchema, ProjectManifestSchema, RunEventSchema,
   RunSchema, WorkItemSchema, WorkItemSourceSnapshotSchema,
   type AgentInstructionsConfig, type RunEvent,
@@ -237,6 +238,9 @@ describe("U2 reported Workbench browser regressions", () => {
     let required: RunEvent | null = null;
     let admitted = false, startCount = 0, historyObserved = false, releaseHistory = false;
     let authorityFailure = false, failedProof = false, adopted = false;
+    let historicalObserved = false, historicalFailed = false;
+    let releaseHistorical: () => void = () => {};
+    const historicalPending = new Promise<void>(resolve => { releaseHistorical = resolve; });
     let proofSequence = 0, sends = 0, rejects = 0, adopts = 0;
     const itemPath = "/api/work-items/" + workId;
     try {
@@ -261,6 +265,13 @@ describe("U2 reported Workbench browser regressions", () => {
           const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
           body = (releaseHistory ? history : []).filter(event => event.sequence > after);
         } else if (path === itemPath + "/lifecycle-artifacts") body = adopted ? [artifact] : [];
+        else if (path === itemPath + "/artifacts") {
+          historicalObserved = true;
+          await historicalPending;
+          await route.fulfill({status:503,json:{code:"REPOSITORY_UNAVAILABLE",message:"Historical inspection unavailable",sourceDiagnostic:null,staleAuthorityOwner:null}});
+          historicalFailed = true;
+          return;
+        }
         else if (path === "/api/runs/" + run.id + "/input" && request.method() === "POST") {
           sends++;
           const submitted = request.postDataJSON();
@@ -322,7 +333,7 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(await page.getByText("Synchronizing workflow activity", { exact: true }).count()).toBe(0);
       const send = async (text: string) => {
         const composer = page.getByTestId("activity-composer");
-        await expect.poll(() => composer.getByLabel("Message input").isEnabled(), {timeout:10000}, {timeout:10000}).toBe(true);
+        await expect.poll(() => composer.getByLabel("Message input").isEnabled(), {timeout:10000}).toBe(true);
         await composer.getByLabel("Message input").fill(text);
         await composer.getByRole("button", { name: "Send", exact: true }).click();
       };
@@ -344,6 +355,7 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(() => proofSequence, {timeout:10000}).toBe(history.length);
       await expect.poll(() => adopt.isEnabled(), {timeout:10000}).toBe(true);
       expect(await page.getByRole("button", { name: "Send", exact: true }).count()).toBe(0);
+      expect(await cancel.count()).toBe(0);
       failedProof = true;
       await expect.poll(() => adopt.isEnabled(), {timeout:10000}).toBe(false);
       expect(await reject.isEnabled()).toBe(true);
@@ -359,8 +371,114 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(() => page.getByLabel("Message input").isEnabled(), {timeout:10000}).toBe(true);
       expect(currentWorkItem.stage).toBe("R1");
       expect(sends).toBe(3);
+      // A separate completed-stage fixture establishes R2 as current; adoption itself did not advance it.
+      append({tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:[artifact.id]});
+      liveRun = RunSchema.parse({...run,status:"COMPLETED",endedAt:stamp});
+      currentWorkItem = WorkItemSchema.parse({...research,stage:"R2"});
+      await page.goto(baseUrl + "/?project=order&workItem=" + workId);
+      const next = page.getByRole("button", {name:"Start Requirements",exact:true});
+      await next.waitFor();
+      const rail = page.getByTestId("workflow-rail");
+      const current = rail.locator("button[aria-current=step]");
+      const currentStatus = await current.getAttribute("aria-describedby");
+      const marker = page.locator("#" + currentStatus);
+      const ready = await marker.textContent();
+      await rail.getByRole("button",{name:"Research",exact:true}).click();
+      await expect.poll(()=>historicalObserved,{timeout:10000}).toBe(true);
+      expect(await marker.textContent()).toBe(ready);
+      expect(await next.count()).toBe(0);
+      releaseHistorical();
+      await expect.poll(()=>historicalFailed,{timeout:10000}).toBe(true);
+      await expect.poll(()=>marker.textContent(),{timeout:10000}).toBe(ready);
+      await rail.locator("button[aria-current=step]").click();
+      await next.waitFor();
+      await expect.poll(()=>next.isEnabled(),{timeout:10000}).toBe(true);
       expect(startCount).toBe(1);
       expect(errors).toEqual([]);
-    } finally { await page.close(); }
+    } finally { releaseHistorical(); await page.close(); }
+  });
+
+  it("WF adjacent sign-off and execution dispatch require current exact observation", async () => {
+    const {page,errors} = await openPage();
+    const stamp = "2026-12-07T00:00:00.000Z";
+    const workId = "work_11111111-1111-4111-8111-111111111111";
+    let item = WorkItemSchema.parse({id:workId,projectId:"order",repositoryRoot:"/tmp/order",title:"Exact workflow dispatch",
+      origin:"test",schemaId:"change-v1",sourcePath:"docs/order/work-items/"+workId+".md",sourceSha256:sha,
+      derivedFromWorkItemId:null,stage:"AWAITING_SIGNOFF",status:"ACTIVE",outcome:null,concernIds:["ui"],archived:false,createdAt:stamp});
+    const source = WorkItemSourceSnapshotSchema.parse({path:item.sourcePath,sha256:sha,
+      metadata:{formatVersion:1,id:workId,projectId:"order",concernIds:["ui"],schemaId:"change-v1"},
+      markdown:"# Exact workflow dispatch\n",bodyMarkdown:"# Exact workflow dispatch\n"});
+    const baselineCommit = "a".repeat(40);
+    const plan = ArtifactRefSchema.parse({id:"artifact_33333333-3333-4333-8333-333333333333",workItemId:workId,
+      repositoryPath:"docs/plan.md",role:"PLAN",authorityLayer:null,sha256:sha,gitCommit:baselineCommit});
+    const r3 = ArtifactRefSchema.parse({...plan,id:"artifact_44444444-4444-4444-8444-444444444444",repositoryPath:"docs/r3.md",role:"R3"});
+    const signed = {id:"T1",objective:"Exact task",dependsOn:[],scope:["ui/src/**"],exclusions:[],acceptanceRefs:[],
+      changeSurface:[],gateIds:[],authorityRefs:[],concernIds:["ui"]};
+    const pkg = SignoffPackageSchema.parse({baselineCommit,packageHash:sha,sourceSha256:sha,taskBlock:{version:1,tasks:[signed]}});
+    const approval = ApprovalSchema.parse({id:"approval_55555555-5555-4555-8555-555555555555",workItemId:workId,
+      baselineCommit,packageHash:pkg.packageHash,planArtifactRefId:plan.id,r3ArtifactRefId:r3.id,sourceSha256:sha,approvedBy:"operator",approvedAt:stamp});
+    const task = ExecutionTaskSchema.parse({...signed,id:"task_66666666-6666-4666-8666-666666666666",approvalId:approval.id,planTaskId:signed.id,state:"TODO"});
+    const started = RunSchema.parse({id:"run_77777777-7777-4777-8777-777777777777",workItemId:workId,
+      executionTaskId:task.id,stage:"EXECUTION",mode:"UNATTENDED",role:"BUILDER",triggerEventId:null,status:"RUNNING",attempt:1,
+      baselineCommit,contextHash:sha,providerSessionId:null,terminalClassification:null,startedAt:stamp,endedAt:null});
+    const base = "/api/work-items/"+workId;
+    let closureAvailable = false, taskEligible = false, signoffs = 0, starts = 0, refusedTaskObservation = false;
+    try {
+      await page.route("**/api/**",async route=>{
+        const request = route.request(), url = new URL(request.url()), path = url.pathname;
+        let body:unknown = commonResponse(path,"order");
+        const refused = async (message:string) => route.fulfill({status:409,json:{code:"CURRENT_STATE_CONFLICT",message,sourceDiagnostic:null,staleAuthorityOwner:null}});
+        if(path==="/api/work-items") body=[item];
+        else if(path===base) body=item;
+        else if(path===base+"/source") body=source;
+        else if(path===base+"/lifecycle-artifacts"||path===base+"/artifacts") body=[plan,r3];
+        else if(path===base+"/signoff-package") body=pkg;
+        else if(path===base+"/signoff-package/artifacts") {
+          expect(url.searchParams.get("expectedPackageHash")).toBe(pkg.packageHash);
+          if(!closureAvailable) {await refused("Exact package closure unavailable");return;}
+          body=[plan,r3];
+        } else if(path===base+"/signoff" && request.method()==="POST") {
+          expect(request.postDataJSON()).toEqual({expectedPackageHash:pkg.packageHash,approvedBy:"operator"});
+          expect(closureAvailable).toBe(true);
+          signoffs++;item=WorkItemSchema.parse({...item,stage:"EXECUTION"});body=approval;
+        } else if(path===base+"/current-approval") body=signoffs ? approval:null;
+        else if(path===base+"/approvals") body=signoffs?[approval]:[];
+        else if(path===base+"/approvals/"+approval.id+"/artifacts") body=[plan,r3];
+        else if(path===base+"/runs") body=starts?[started]:[];
+        else if(path===base+"/tasks") {
+          if(url.searchParams.get("view")==="action-eligibility"){
+            expect(url.searchParams.get("expectedApprovalId")).toBe(approval.id);
+            expect(url.searchParams.get("executionTaskId")).toBe(task.id);
+            if(!taskEligible){refusedTaskObservation=true;await refused("Exact task is not currently eligible");return;}
+            body=task;
+          }else body=[starts?{...task,state:"RUNNING"}:task];
+        } else if(path===base+"/tasks/"+task.id+"/start" && request.method()==="POST"){
+          expect(taskEligible).toBe(true);expect(request.postDataJSON()).toEqual({});starts++;body=started;
+        } else if(request.method()!=="GET") throw Error("Unexpected mutation "+path);
+        await route.fulfill({json:body});
+      });
+      await page.goto(baseUrl+"/?project=order&workItem="+workId);
+      const signoff = page.getByRole("button",{name:"Sign off exact package",exact:true});
+      await signoff.waitFor();
+      await page.getByLabel("Approved by").fill("operator");
+      expect(await signoff.isEnabled()).toBe(false);
+      expect(signoffs).toBe(0);
+      closureAvailable=true;
+      await expect.poll(()=>signoff.isEnabled(),{timeout:10000}).toBe(true);
+      await signoff.click();
+      await expect.poll(()=>signoffs,{timeout:10000}).toBe(1);
+      await page.goto(baseUrl+"/?project=order&workItem="+workId);
+      await expect.poll(()=>refusedTaskObservation,{timeout:10000}).toBe(true);
+      const start = page.getByRole("button",{name:"Start selected task",exact:true});
+      expect(await start.count()).toBe(0);
+      expect(starts).toBe(0);
+      taskEligible=true;
+      await page.goto(baseUrl+"/?project=order&workItem="+workId);
+      await start.waitFor();
+      await expect.poll(()=>start.isEnabled(),{timeout:10000}).toBe(true);
+      await start.click();
+      await expect.poll(()=>starts,{timeout:10000}).toBe(1);
+      expect(errors).toEqual([]);
+    } finally {await page.close();}
   });
 });
