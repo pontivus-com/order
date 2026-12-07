@@ -54,4 +54,5 @@ jobs:
       - name: Install locked dependencies
         run: bun ci
       - name: Diagnose the first unreached execution role
-        run: node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts -t 'EV-T03/05: refuses unoffered evidence before REVIEWER-pass effects'
+        run: |
+          node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts -t 'EV-T03/05: refuses unoffered evidence before REVIEWER-pass effects'
