@@ -177,9 +177,10 @@ export const assertInstructionCatalogIntegrity = (
   }
   const additions: InstructionSkillV2[] = [];
   for (const skill of candidate.skills) {
-    const prior = adopted.skills.find(item => item.id === skill.id);
     const origin = "origin" in skill ? skill.origin : { kind: "LOCAL" as const };
-    const priorOrigin = prior === undefined ? undefined : "origin" in prior ? prior.origin : { kind: "LOCAL" as const };
+    const priorOrigin = adopted.version === 2
+      ? adopted.skills.find(item => item.id === skill.id)?.origin
+      : adoptedIds.has(skill.id) ? { kind: "LOCAL" as const } : undefined;
     if (priorOrigin !== undefined && (origin.kind !== priorOrigin.kind ||
         (origin.kind === "CURATED" && priorOrigin.kind === "CURATED" && origin.sourceId !== priorOrigin.sourceId))) {
       throw new TypeError(`agent-instructions preserves skill origin: ${skill.id}`);
