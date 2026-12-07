@@ -1,0 +1,88 @@
+name: Temporary exact UAT closure check
+
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: ['.github/workflows/uat-handoff-check.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  handoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout exact clean candidate and protected baseline history
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin fa895dc26a7859bd68c7f5394024400a25916fac "+refs/heads/master:refs/remotes/origin/master"
+          git checkout --detach fa895dc26a7859bd68c7f5394024400a25916fac
+          test "$(git rev-parse HEAD)" = "fa895dc26a7859bd68c7f5394024400a25916fac"
+          test "$(git rev-parse HEAD^{tree})" = "719e458a6176507a038c47b49e864d3b4ac5df1c"
+
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: dependency-lock
+        run: bun ci
+
+      - name: typecheck
+        run: bun run tsc --noEmit
+
+      - name: architecture
+        run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
+
+      - name: Corrected Activity ownership sensors
+        run: node node_modules/vitest/vitest.mjs run tests/certification.test.ts -t 'permanently certifies the 0.5.0 workflow closure boundaries|certifies canonical Workbench workflow-state ownership and observational reads'
+
+      - name: Permanent Research renderer regression
+        run: node node_modules/vitest/vitest.mjs run tests/workbench-presentation.test.ts -t 'U2-P01 Research Start observation regression'
+
+      - name: Install Playwright Chromium
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+
+      - name: Permanent defect-local browser regressions
+        run: node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts
+
+      - name: build
+        run: node node_modules/vite/bin/vite.js build
+
+      - name: Verify release packager
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun scripts/package-release.ts
+          test -s release/pontivus-order.tar.gz
+          test -s release/pontivus-order.tar.gz.sha256
+          (cd release && sha256sum -c pontivus-order.tar.gz.sha256)
+          tar -xOf release/pontivus-order.tar.gz order/RELEASE.json > "${RUNNER_TEMP}/release.json"
+          RELEASE_MANIFEST="${RUNNER_TEMP}/release.json" bun -e 'const v=JSON.parse(await Bun.file("package.json").text()).version; const r=JSON.parse(await Bun.file(process.env.RELEASE_MANIFEST).text()); if(r.version!==v) process.exit(1);'
