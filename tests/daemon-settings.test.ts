@@ -1007,12 +1007,29 @@ describe("daemon control plane", () => {
         (text) => "sha256:" + crypto.createHash("sha256").update(text).digest("hex"),
       ));
       const after = store.readAgentInstructionsState(stateRoot);
+      const newSkill = { id: "local/12345678-1234-4123-8123-123456789abc", name: "Local authored method",
+        markdown: "# Local method", origin: { kind: "LOCAL" } };
+      const candidate = { ...after.configuration, skills: [...after.configuration.skills, newSkill] };
+      const created = store.writeAgentInstructionsExpected(stateRoot, after.sha256, candidate);
+      const current = store.readAgentInstructionsState(stateRoot);
+      const invalidOrigin = outcome(() => store.assertInstructionCatalogIntegrity({
+        ...current.configuration, skills: current.configuration.skills.map(skill =>
+          skill.id === newSkill.id ? { ...skill, origin: { kind: "CURATED", sourceId: "moka/grill-me" } } : skill),
+      }, current.configuration));
+      const removed = outcome(() => store.assertInstructionCatalogIntegrity(after.configuration, current.configuration));
       console.log(JSON.stringify({
         stale: stale === null,
         unqualified,
         tampered,
         unchanged: after.sha256 === before.sha256,
         skillCount: after.configuration.skills.length,
+        localCreated: created !== null && created.sha256 === current.sha256 &&
+          JSON.stringify(current.configuration.skills.find(skill => skill.id === newSkill.id)) === JSON.stringify(newSkill),
+        unrelatedUnchanged: JSON.stringify(current.configuration.assignments) === JSON.stringify(before.configuration.assignments) &&
+          JSON.stringify(current.configuration.prompts) === JSON.stringify(before.configuration.prompts) &&
+          JSON.stringify(current.configuration.modelSelection) === JSON.stringify(before.configuration.modelSelection),
+        invalidOrigin,
+        removed,
       }));
     `,
     ) as {
@@ -1021,12 +1038,20 @@ describe("daemon control plane", () => {
       tampered: string | null;
       unchanged: boolean;
       skillCount: number;
+      localCreated: boolean;
+      unrelatedUnchanged: boolean;
+      invalidOrigin: string | null;
+      removed: string | null;
     };
     expect(output.stale).toBe(true);
     expect(output.unqualified).toContain("unqualified skill");
     expect(output.tampered).not.toBeNull();
     expect(output.unchanged).toBe(true);
     expect(output.skillCount).toBe(22);
+    expect(output.localCreated).toBe(true);
+    expect(output.unrelatedUnchanged).toBe(true);
+    expect(output.invalidOrigin).toContain("preserves skill origin");
+    expect(output.removed).toContain("preserves the existing skill");
   });
 });
 describe("settings model-selection persistence (D06.1)", () => {

@@ -155,12 +155,10 @@ const stateFromBytes = (
 });
 
 /**
- * D05.7 seed adoption: prompt IDs and assignment keys remain fixed (13/22), and
- * the original local skill IDs must be preserved. A skill ID outside that local
- * baseline must resolve to a qualified immutable catalog record. A *new* curated
- * addition (not already present in the effective document being edited) must
- * additionally match that record exactly in id/name/effective bytes; already
- * adopted skills keep their provenance and remain locally editable.
+ * D05.3a: preserve saved skill identities; new local definitions use the
+ * application-owned local/ namespace and explicit LOCAL origin. New curated
+ * definitions must match the immutable reviewed source. Existing definitions
+ * retain their origin and remain locally editable.
  */
 export const assertInstructionCatalogIntegrity = (
   candidate: AgentInstructionsConfig,
@@ -174,14 +172,21 @@ export const assertInstructionCatalogIntegrity = (
   const catalog = readAgentSkillLibrary();
   const curated = new Set(catalog.records.map((record) => record.sourceId));
   const present = new Set(candidate.skills.map((skill) => skill.id));
-  for (const id of baseline) {
-    if (!present.has(id)) {
-      throw new TypeError(`agent-instructions preserves the original local skill: ${id}`);
-    }
+  for (const id of new Set([...baseline, ...adoptedIds])) {
+    if (!present.has(id)) throw new TypeError(`agent-instructions preserves the existing skill: ${id}`);
   }
   const additions: InstructionSkillV2[] = [];
   for (const skill of candidate.skills) {
+    const prior = adopted.skills.find(item => item.id === skill.id);
+    const origin = "origin" in skill ? skill.origin : { kind: "LOCAL" as const };
+    const priorOrigin = prior === undefined ? undefined : "origin" in prior ? prior.origin : { kind: "LOCAL" as const };
+    if (priorOrigin !== undefined && (origin.kind !== priorOrigin.kind ||
+        (origin.kind === "CURATED" && priorOrigin.kind === "CURATED" && origin.sourceId !== priorOrigin.sourceId))) {
+      throw new TypeError(`agent-instructions preserves skill origin: ${skill.id}`);
+    }
     if (baseline.has(skill.id)) continue;
+    if (/^local\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(skill.id) &&
+        "origin" in skill && origin.kind === "LOCAL") continue;
     if (!curated.has(skill.id)) {
       throw new TypeError(`agent-instructions references an unqualified skill: ${skill.id}`);
     }

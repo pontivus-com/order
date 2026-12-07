@@ -20,7 +20,7 @@ export type WorkbenchPeerSelection = WorkbenchControlledChoice & Readonly<{
   identity: Readonly<{ id: string; title: string; description?: string }> | null;
   category?: WorkbenchControlledChoice;
   search?: Readonly<{ label: string; value: string; onChange: (value: string) => void; disabled?: boolean }>;
-  command?: WorkbenchCommand;
+  commands?: readonly WorkbenchCommand[];
 }>;
 export type WorkbenchFormField = Readonly<{ id: string; control: ReactNode }>;
 export type WorkbenchFormRow = Readonly<{
@@ -93,9 +93,10 @@ const PeerSelection = ({ selection }: Readonly<{ selection: WorkbenchPeerSelecti
         <TextInput label={selection.search.label} type="search" value={selection.search.value}
           isDisabled={selection.search.disabled} onChange={selection.search.onChange} />
       )}
+      {!selection.commands?.length ? null : <div className="order-workbench-form-peer-commands">{commands(selection.commands)}</div>}
       {constrained ? <WorkbenchChoiceField {...selection} items={selection.identity !== null && !selection.items.some(item => item.id === selection.value) && selection.identity.id === selection.value
         ? [{ id: selection.identity.id, label: selection.identity.title }, ...selection.items] : selection.items} /> : (
-        <List header={selection.label} density="compact" hasDividers edge="flush">
+        <div className="order-workbench-form-peer-list"><List header={selection.label} density="compact" hasDividers edge="flush">
           {selection.items.map(item => (
             <ListItem key={item.id} itemKey={item.id}
               label={<span className="order-workbench-form-peer-label">{item.label}</span>}
@@ -104,9 +105,8 @@ const PeerSelection = ({ selection }: Readonly<{ selection: WorkbenchPeerSelecti
               onClick={() => { if (!selection.disabled && !item.disabled) selection.onChange(item.id); }}
             />
           ))}
-        </List>
+        </List></div>
       )}
-      {selection.command === undefined ? null : <WorkbenchCommandAction command={selection.command} tone="secondary" />}
     </nav>
   );
 };
@@ -123,13 +123,13 @@ export const WorkbenchForm = ({
 }>) => (
   <form className={peerSelection === undefined ? "order-workbench-form" : "order-workbench-form order-workbench-form-peer-editor"} onSubmit={onSubmit}>
     {peerSelection === undefined ? <div className="order-workbench-form-content">{content}</div> : (
-      <div className="order-workbench-form-body">
+      <div className={"order-workbench-form-body" + (fieldGroups.some(group => group.placement === "after") ? " order-workbench-form-body-flow" : " order-workbench-form-body-bounded")}>
         <PeerSelection selection={peerSelection} />
         <div className="order-workbench-form-content">
           {peerSelection.identity === null ? null : <WorkbenchSectionHeader title={peerSelection.identity.title}
             description={peerSelection.identity.description} />}
           {fieldGroups.filter(group => group.placement === "before").map(group => <FieldGroup key={group.id} group={group} />)}
-          {content}
+          <div className="order-workbench-form-editor">{content}</div>
           {fieldGroups.filter(group => group.placement === "after").map(group => <FieldGroup key={group.id} group={group} />)}
         </div>
       </div>

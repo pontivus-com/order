@@ -3,8 +3,8 @@ import { Layout, LayoutContent, LayoutHeader, LayoutPanel } from "@astryxdesign/
 import { useWorkbenchResponsiveClass } from "./workbench-responsive.ts";
 
 export const WorkbenchSettingsLayout = ({
-  navigation, content,
-}: Readonly<{ navigation: ReactNode; content: ReactNode }>) => {
+  navigation, content, boundedContent = false,
+}: Readonly<{ navigation: ReactNode; content: ReactNode; boundedContent?: boolean }>) => {
   const responsiveClass = useWorkbenchResponsiveClass();
   const constrained = responsiveClass !== "wide";
   const navigationSurface = (
@@ -32,7 +32,8 @@ export const WorkbenchSettingsLayout = ({
       )}
       content={
         <LayoutContent
-          padding={constrained ? 3 : undefined}
+          padding={boundedContent ? 0 : constrained ? 3 : undefined}
+          isScrollable={!boundedContent}
           className={constrained ? "order-settings-layout-constrained-content" : undefined}
         >
           <div className="order-settings-layout-content-surface">{content}</div>

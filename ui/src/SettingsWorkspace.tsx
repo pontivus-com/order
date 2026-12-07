@@ -1059,6 +1059,7 @@ export const SettingsWorkspace = ({
     />
   ) : null;
 
+  const editorDestination = section === "skills" || section === "workflows";
   const content =
     section === "repositories" ? (
       <RepositorySettings onDirtyChange={onDirtyChange} />
@@ -1076,9 +1077,10 @@ export const SettingsWorkspace = ({
     <div data-testid="settings-workspace" className="order-settings-screen">
       <header className="order-settings-heading">
         <h1>Settings</h1>
-        <p>Installation configuration and readiness.</p>
+        {!editorDestination ? <p>Installation configuration and readiness.</p> : null}
       </header>
       <WorkbenchSettingsLayout
+        boundedContent={editorDestination}
         navigation={
           <SettingsNavigation
             hrefForSection={hrefForSection}
@@ -1088,12 +1090,12 @@ export const SettingsWorkspace = ({
         }
         content={
           <div className="order-settings-primary">
-            {readiness}
+            {editorDestination && readinessQuery.data?.ready === true ? null : readiness}
             {content}
             <div aria-label="Settings diagnostics">
               <WorkbenchSection
                 title="Settings diagnostics"
-                description="Inspect exact configuration and integration identity only when needed."
+                description={editorDestination ? undefined : "Inspect exact configuration and integration identity only when needed."}
                 action={
                   <WorkbenchAction
                     label={
