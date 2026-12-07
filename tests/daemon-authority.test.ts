@@ -2052,6 +2052,14 @@ describe("daemon control plane", () => {
         tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id,
         baseGitMode: verified.baseGitMode, postimageSha256: verified.postimageSha256,
       });
+      const beforeCommands = JSON.stringify(coord.listRunEvents(runtime,run.id));
+      const competitors = await Promise.allSettled([
+        coord.rejectArtifactProposal(runtime,proposal.id),
+        coord.submitRunInput(runtime,run.id,"competing input",null),
+        coord.cancelRun(runtime,run.id),
+      ]);
+      const competingRefused = competitors.every(result=>result.status==="rejected") &&
+        JSON.stringify(coord.listRunEvents(runtime,run.id))===beforeCommands;
       // Late unrelated drift makes the recorded intent's base unproved.
       fs.writeFileSync(repositoryRoot + "/" + target, "late unrelated drift\\n");
       const drifted = fs.readFileSync(repositoryRoot + "/" + target, "utf8");
@@ -2064,7 +2072,7 @@ describe("daemon control plane", () => {
         value.event.proposalEventId === proposal.id);
       const artifacts = sql.loadArtifactsForWorkItem(database, workItem.id);
       console.log(JSON.stringify({
-        recovered,
+        recovered, competingRefused,
         intents: events.filter(value => value.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
           value.event.proposalEventId === proposal.id).length,
         dispositions: dispositions.map(value => value.event.disposition),
@@ -2074,10 +2082,11 @@ describe("daemon control plane", () => {
         drifted, stage: coord.getWorkItem(runtime, workItem.id).stage,
       }));
     `) as {
-      recovered: unknown; intents: number; dispositions: string[];
+      recovered: unknown; competingRefused:boolean; intents: number; dispositions: string[];
       adoptedIds: Array<string | null>; artifacts: string[];
       bytes: string; drifted: string; stage: string;
     };
+    expect(output.competingRefused).toBe(true);
     expect(output.intents).toBe(1);
     expect(output.dispositions).toEqual([]);
     expect(output.adoptedIds).toEqual([]);

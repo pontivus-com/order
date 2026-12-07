@@ -237,7 +237,10 @@ describe("U2 reported Workbench browser regressions", () => {
     let proposal: RunEvent | null = null;
     let required: RunEvent | null = null;
     let admitted = false, startCount = 0, historyObserved = false, releaseHistory = false;
-    let authorityFailure = false, failedProof = false, adopted = false;
+    let authorityFailure = false, continuationRequired = false, failedProof = false, adopted = false;
+    let holdSequence: number | null = null, oldProofHeld = false, oldProofSettled = false;
+    let releaseProof: () => void = () => {};
+    const oldProofPending = new Promise<void>(resolve => { releaseProof = resolve; });
     let historicalObserved = false, historicalFailed = false;
     let releaseHistorical: () => void = () => {};
     const historicalPending = new Promise<void>(resolve => { releaseHistorical = resolve; });
@@ -250,6 +253,10 @@ describe("U2 reported Workbench browser regressions", () => {
         let body: unknown = commonResponse(path, "order");
         if (path === "/api/work-items") body = [admitted ? currentWorkItem : idea];
         else if (path === itemPath) {
+          if (new URL(request.url()).searchParams.get("view") === "authority-currentness" && continuationRequired) {
+            await route.fulfill({status:409,json:{code:"STAGE_CONTINUATION_REQUIRED",message:"Fixture current session unavailable",sourceDiagnostic:null,staleAuthorityOwner:null}});
+            return;
+          }
           if (new URL(request.url()).searchParams.get("view") === "authority-currentness" && authorityFailure) {
             await route.fulfill({ status: 503, json: { code: "REPOSITORY_UNAVAILABLE", message: "Fixture authority temporarily unavailable", sourceDiagnostic: null, staleAuthorityOwner: null } });
             return;
@@ -281,6 +288,7 @@ describe("U2 reported Workbench browser regressions", () => {
           if (sends === 1) {
             required = append({ tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which scope?" });
             liveRun = RunSchema.parse({ ...run, status: "WAITING_FOR_INPUT" });
+            continuationRequired = true;
           } else {
             liveRun = run;
             if (sends === 2) {
@@ -299,6 +307,13 @@ describe("U2 reported Workbench browser regressions", () => {
             return;
           }
           proofSequence = Number(params.get("expectedRunEventSequence"));
+          if (holdSequence === proofSequence && !oldProofHeld) {
+            const retained = proposal;
+            oldProofHeld = true;
+            await oldProofPending;
+            try { await route.fulfill({json:retained}); } finally { oldProofSettled = true; }
+            return;
+          }
           if (failedProof) {
             await route.fulfill({ status: 409, json: { code: "CURRENT_STATE_CONFLICT", message: "Fixture superseded proof", sourceDiagnostic: null, staleAuthorityOwner: null } });
             return;
@@ -347,6 +362,14 @@ describe("U2 reported Workbench browser regressions", () => {
       await retry.click();
       await expect.poll(() => page.getByLabel("Message input").isEnabled(), {timeout:10000}).toBe(true);
       await send("Initial message");
+      const continuation = page.getByRole("button",{name:"Continue Research",exact:true});
+      await continuation.waitFor();
+      await expect.poll(()=>continuation.isEnabled(),{timeout:10000}).toBe(true);
+      expect(await page.getByRole("button",{name:"Send",exact:true}).count()).toBe(0);
+      expect(sends).toBe(1);
+      // A fresh exact observation with a usable session restores the same question.
+      continuationRequired=false;
+      append({tag:"AGENT_ACTIVITY_RECORDED",category:"READING",summary:"Reobserved session",resource:targetPath});
       await page.getByPlaceholder("Answer and continue").waitFor();
       await send("Exact answer");
       const adopt = page.getByRole("button", { name: "Adopt", exact: true });
@@ -356,8 +379,17 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(() => adopt.isEnabled(), {timeout:10000}).toBe(true);
       expect(await page.getByRole("button", { name: "Send", exact: true }).count()).toBe(0);
       expect(await cancel.count()).toBe(0);
+      // Supersede an actually in-flight successful response with a newer,
+      // refused sequence. A late success for the old key cannot grant Adopt.
+      holdSequence = history.length;
+      await expect.poll(() => oldProofHeld, {timeout:10000}).toBe(true);
       failedProof = true;
+      append({tag:"AGENT_ACTIVITY_RECORDED",category:"READING",summary:"Reobserved Research",resource:targetPath});
+      await expect.poll(() => proofSequence, {timeout:10000}).toBe(history.length);
       await expect.poll(() => adopt.isEnabled(), {timeout:10000}).toBe(false);
+      releaseProof();
+      await expect.poll(() => oldProofSettled, {timeout:10000}).toBe(true);
+      expect(await adopt.isEnabled()).toBe(false);
       expect(await reject.isEnabled()).toBe(true);
       await reject.click();
       await expect.poll(() => rejects, {timeout:10000}).toBe(1);
@@ -395,7 +427,7 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(()=>next.isEnabled(),{timeout:10000}).toBe(true);
       expect(startCount).toBe(1);
       expect(errors).toEqual([]);
-    } finally { releaseHistorical(); await page.close(); }
+    } finally { releaseProof(); releaseHistorical(); await page.close(); }
   });
 
   it("WF adjacent sign-off and execution dispatch require current exact observation", async () => {

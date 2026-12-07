@@ -105,6 +105,10 @@ import {
   routeValidationFailure,
   stageInputIsAdmitted,
   stageRunInputIsAdmitted,
+  stageRunInputRefusal,
+  proposalDecisionMatchesPhase,
+  stagePredecessorInteractionIsAdmitted,
+  nonExecutionResumeIsAdmitted,
   stageProposalDecisionIsCurrent,
   proposalEligibilityMatchesCreated,
   ordinaryStageStartIsAdmitted,
@@ -3200,6 +3204,21 @@ describe("closed Workbench workflow-state kernel", () => {
       { tag: "NONE" }, { tag: "CONTINUE_CURRENT_STAGE" }, { tag: "CURRENT" })).toBe(true);
     expect(stageRecoveryStartIsAdmitted(owner, [waiting], { tag: "REQUIRED_INPUT", requestEventId: request.id },
       { tag: "NONE" }, { tag: "CONTINUE_CURRENT_STAGE" }, { tag: "STALE", owner: "R1" })).toBe(false);
+    const required = stageRunInteraction(waiting, [started, request]);
+    expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, false)).toBe(true);
+    expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, true)).toBe(false);
+    for (const status of ["FAILED", "BLOCKED", "CANCELLED"] as const) {
+      const terminal = stageRun(status);
+      const recovery = deriveRecoveryDisposition(owner, [terminal], {tag:"CURRENT"});
+      expect(ordinaryStageStartIsAdmitted(owner, [terminal])).toBe(false);
+      expect(stagePredecessorInteractionIsAdmitted(terminal, {tag:"CLOSED"}, false)).toBe(true);
+      expect(stagePredecessorInteractionIsAdmitted(terminal, {tag:"CLOSED"}, true)).toBe(status !== "CANCELLED");
+      expect(stageRecoveryStartIsAdmitted(owner, [terminal], {tag:"CLOSED"}, {tag:"NONE"}, recovery, {tag:"CURRENT"})).toBe(true);
+      expect(stageRecoveryStartIsAdmitted(owner, [terminal], {tag:"CLOSED"}, {tag:"PENDING",proposalEventId:request.id}, recovery, {tag:"CURRENT"})).toBe(false);
+    }
+    expect(stagePredecessorInteractionIsAdmitted(running, {tag:"OPEN"}, false)).toBe(false);
+    expect(nonExecutionResumeIsAdmitted({...owner,status:"BLOCKED"}, [])).toBe(true);
+    expect(nonExecutionResumeIsAdmitted({...owner,status:"BLOCKED"}, [running])).toBe(false);
     const answer = RunEventSchema.parse({
       id: `event_${uuidD}`,
       runId: running.id,
@@ -3528,6 +3547,21 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, false)).toBe(false);
     expect(proposalEligibilityMatchesCreated(proposal, proposal)).toBe(true);
     expect(proposalEligibilityMatchesCreated(proposal, { ...proposal, sequence: proposal.sequence + 1 })).toBe(false);
+    expect(proposalDecisionMatchesPhase(pending, proposal.id, "PENDING")).toBe(true);
+    expect(proposalDecisionMatchesPhase(pending, proposal.id, "ADOPTION_IN_PROGRESS")).toBe(false);
+    expect(stageRunInputRefusal(run, [started, proposal], null)).toMatch(/proposal requires disposition/);
+    const intent = RunEventSchema.parse({
+      id: `event_${uuidD}`, runId: run.id, sequence: 3, occurredAt: proposal.occurredAt,
+      event: { tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId:proposal.id },
+    });
+    const intentHistory = [started, proposal, intent];
+    const adopting = deriveProposalDecision(intentHistory);
+    expect(proposalDecisionMatchesPhase(adopting, proposal.id, "ADOPTION_IN_PROGRESS")).toBe(true);
+    expect(proposalDecisionMatchesPhase(adopting, proposal.id, "PENDING")).toBe(false);
+    expect(proposalDecisionMatchesPhase(adopting, started.id, "ADOPTION_IN_PROGRESS")).toBe(false);
+    expect(stageRunInputIsAdmitted(run, intentHistory, null)).toBe(false);
+    expect(stageRunCancellationIsAdmitted(run, intentHistory)).toBe(false);
+    expect(authorityReturnIsAdmitted(owner, [run], adopting, {tag:"OPEN"}, false)).toBe(false);
 
     const disposition = RunEventSchema.parse({
       id: `event_${uuidC}`,
@@ -4187,8 +4221,24 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(signoffPackageIsAdmitted(signed, hashA, hashB)).toBe(false);
     expect(executionTaskActionIsAdmitted({ stage: "EXECUTION", status: "ACTIVE" }, { state: "TODO" }, "START", null, false)).toBe(true);
     expect(executionTaskActionIsAdmitted({ stage: "COMPLETE", status: "COMPLETE" }, { state: "TODO" }, "START", null, false)).toBe(false);
+    const execution = {...active,stage:"EXECUTION" as const};
+    const taskRun = baseRun();
+    for (const [action,state,run,activeRun,eligible] of [
+      ["START","TODO",null,false,true],
+      ["START","TODO",taskRun,true,false],
+      ["CONTINUE","RUNNING",taskRun,false,true],
+      ["CONTINUE","RUNNING",taskRun,true,false],
+      ["CANCEL","RUNNING",taskRun,true,true],
+      ["CANCEL","RUNNING",taskRun,false,false],
+      ["RESUME","BLOCKED",taskRun,false,true],
+      ["RESUME","BLOCKED",null,false,false],
+    ] as const) expect(executionTaskActionIsAdmitted(execution,{state},action,run,activeRun)).toBe(eligible);
+    expect(executionTaskActionIsAdmitted({...execution,status:"BLOCKED"},{state:"BLOCKED"},"RETURN_EXHAUSTED",taskRun,false)).toBe(true);
+    expect(executionTaskActionIsAdmitted(execution,{state:"BLOCKED"},"RETURN_EXHAUSTED",taskRun,false)).toBe(false);
     const stale = { tag: "STALE", owner: "R1" } as const;
     const reconcile = { tag: "RECONCILE_AUTHORITY" } as const;
+    expect(deriveCurrentAttention({...baseInput,workItem:{...active,status:"BLOCKED"},currentness:stale,recovery:reconcile})).toBe("BLOCKER");
+    expect(deriveCurrentAttention({...baseInput,stageInteraction:{tag:"REQUIRED_INPUT",requestEventId},currentness:stale,recovery:reconcile})).toBe("STALE_AUTHORITY");
     expect(deriveCurrentAttention({ ...baseInput, currentness: stale, recovery: reconcile,
       proposal: { tag: "PENDING", proposalEventId: requestEventId } })).toBe("PROPOSAL_DECISION");
     expect(deriveCurrentAttention({ ...baseInput, currentness: stale, recovery: reconcile,

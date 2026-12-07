@@ -47,7 +47,8 @@ import {
 import {
   artifactReturnOwner,
   deriveProposalDecision,
-  stageRunInputIsAdmitted,
+  stageRunInputRefusal,
+  proposalDecisionMatchesPhase,
   stageProposalDecisionIsCurrent,
   latestCurrentStageRun,
   stageStartOwnerIsAdmitted,
@@ -1726,22 +1727,11 @@ const submitRunInputUnlocked = async (
   requestEventId: RunEventId | null,
 ): Promise<RunEvent> => {
   const run = getRun(runtime, runId);
-  if (run.role !== "STAGE" || !isPreSignoffStage(run.stage)) {
-    throw new TypeError("human input is valid only for pre-signoff STAGE Runs");
-  }
-  if (run.status !== "RUNNING" && run.status !== "WAITING_FOR_INPUT") {
-    throw new TypeError("Run is not accepting human input");
-  }
   const currentEvents = listRunEvents(runtime, run.id);
-  const proposal = deriveProposalDecision(currentEvents);
-  if (proposal.tag !== "NONE") {
-    throw new TypeError(
-      "human input is unavailable while a lifecycle proposal requires disposition",
-    );
-  }
-  if (!stageRunInputIsAdmitted(run, currentEvents, requestEventId)) {
-    throw new TypeError("human input is not admitted by the current STAGE interaction");
-  }
+  const refusal = stageRunInputRefusal(run, currentEvents, requestEventId);
+  if (refusal !== null) throw new TypeError(refusal);
+  // Narrow the stage for the effectful authority/session APIs below.
+  if (!isPreSignoffStage(run.stage)) throw new TypeError("invalid STAGE Run stage");
 
   const workItem = getWorkItem(runtime, run.workItemId);
   if (workItem.stage !== run.stage || workItem.status !== "ACTIVE" || runtime.stageTurnTasks.has(run.id))
@@ -1756,21 +1746,9 @@ const submitRunInputUnlocked = async (
 
   const received = withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
-    if (
-      currentRun.status !== "RUNNING" &&
-      currentRun.status !== "WAITING_FOR_INPUT"
-    ) {
-      throw new TypeError("Run stopped accepting human input before commit");
-    }
     const currentEvents = listRunEvents(runtime, currentRun.id);
-    if (deriveProposalDecision(currentEvents).tag !== "NONE") {
-      throw new TypeError(
-        "lifecycle proposal became current before human input commit",
-      );
-    }
-    if (!stageRunInputIsAdmitted(currentRun, currentEvents, requestEventId)) {
-      throw new TypeError("human input admission changed before commit");
-    }
+    const refusal = stageRunInputRefusal(currentRun, currentEvents, requestEventId);
+    if (refusal !== null) throw new TypeError(refusal);
     const currentWorkItem = getWorkItem(runtime, currentRun.workItemId);
     if (
       currentWorkItem.stage !== currentRun.stage ||
@@ -2064,10 +2042,7 @@ const admitPendingArtifactProposal = async (
     throw new TypeError("proposal Run sequence is stale");
   }
   const decision = requireCurrentProposalDecision(runtime, proposal, run);
-  if (
-    decision.tag !== "PENDING" ||
-    decision.proposalEventId !== proposal.id
-  ) {
+  if (!proposalDecisionMatchesPhase(decision, proposal.id, "PENDING")) {
     throw new TypeError("proposal is not the single current PENDING decision");
   }
   const workItem = getWorkItem(runtime, run.workItemId);
@@ -2151,10 +2126,7 @@ export const observeProposalAdoptionEligibility = async (
     throw new TypeError("proposal decision changed during eligibility proof");
   }
   const currentDecision = requireCurrentProposalDecision(runtime, proposal, currentRun);
-  if (
-    currentDecision.tag !== "PENDING" ||
-    currentDecision.proposalEventId !== proposal.id
-  ) {
+  if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "PENDING")) {
     throw new TypeError("proposal decision changed during eligibility proof");
   }
   // Recheck read-only publication availability after every await; the observer
@@ -2215,10 +2187,7 @@ const adoptArtifactProposalUnlocked = async (
         proposal,
         currentRun,
       );
-      if (
-        currentDecision.tag !== "PENDING" ||
-        currentDecision.proposalEventId !== proposal.id
-      ) {
+      if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "PENDING")) {
         throw new TypeError("proposal is no longer pending before adoption intent commit");
       }
       if (proposalDisposition(runtime, proposal) !== null) {
@@ -2284,10 +2253,7 @@ const adoptArtifactProposalUnlocked = async (
       proposal,
       currentRun,
     );
-    if (
-      currentDecision.tag !== "ADOPTION_IN_PROGRESS" ||
-      currentDecision.proposalEventId !== proposal.id
-    ) {
+    if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "ADOPTION_IN_PROGRESS")) {
       throw new TypeError("proposal adoption is no longer the current decision");
     }
     requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
@@ -2407,10 +2373,7 @@ const rejectArtifactProposalUnlocked = (
   }
   const run = getRun(runtime, proposal.runId);
   const decision = requireCurrentProposalDecision(runtime, proposal, run);
-  if (
-    decision.tag !== "PENDING" ||
-    decision.proposalEventId !== proposal.id
-  ) {
+  if (!proposalDecisionMatchesPhase(decision, proposal.id, "PENDING")) {
     throw new TypeError("proposal is not pending for rejection");
   }
   return withTransaction(runtime.database, () => {
@@ -2420,10 +2383,7 @@ const rejectArtifactProposalUnlocked = (
       proposal,
       currentRun,
     );
-    if (
-      currentDecision.tag !== "PENDING" ||
-      currentDecision.proposalEventId !== proposal.id
-    ) {
+    if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "PENDING")) {
       throw new TypeError("proposal is no longer pending before rejection commit");
     }
     return appendRunEvent(runtime, proposal.runId, {

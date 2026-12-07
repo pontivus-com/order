@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run, WorkItem } from "../../src/core/contracts.ts";
-import { deriveProposalDecision, stageProposalDecisionIsCurrent, proposalEligibilityMatchesCreated, type StageRunInteraction } from "../../src/core/lifecycle.ts";
+import { deriveProposalDecision, stageProposalDecisionIsCurrent, proposalDecisionMatchesPhase, proposalEligibilityMatchesCreated, type StageRunInteraction } from "../../src/core/lifecycle.ts";
 import { interpretMarkdownProposal } from "../../src/core/markdown-proposal.ts";
 import * as api from "./http.ts";
 import { DocumentChangeView } from "./DocumentChangeView.tsx";
@@ -84,7 +84,8 @@ export const ProposalReview = ({
   const currentDecision = deriveProposalDecision(events);
   const ownsDecision = stageProposalDecisionIsCurrent(workItem, selection.runId, currentRunId,
     currentInteraction, currentDecision, selection.eventId);
-  const decisionOpen = ownsDecision && currentDecision.tag === "PENDING";
+  const decisionOpen = ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "PENDING");
+  const adoptionRetryOpen = ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
   // Authoritative, read-only pending-adoption proof. Raw target inspection is
   // never publication eligibility; the browser does not interpret the patch to
   // grant authority.
@@ -116,7 +117,7 @@ export const ProposalReview = ({
       // reconciliation uses its own intent identity, not pending applicability
       // proof. Only a fresh pending Adopt requires the authoritative CREATED
       // proof — no browser interpretation or raw target read can stand in for it.
-      if (mutationsDisabled || !ownsDecision || (action === "RETRY_ADOPTION" ? currentDecision.tag !== "ADOPTION_IN_PROGRESS" : !decisionOpen))
+      if (mutationsDisabled || !ownsDecision || (action === "RETRY_ADOPTION" ? !adoptionRetryOpen : !decisionOpen))
         throw new TypeError("proposal decision is not current");
       if (action === "REJECT") {
         await api.rejectProposal(selection.eventId);
@@ -149,9 +150,7 @@ export const ProposalReview = ({
           proposal.baseSha256 === null ? null : targetQuery.data, proposal.unifiedDiff)
     : null;
 
-  const adoptionRequested = currentDecision.tag === "ADOPTION_IN_PROGRESS" &&
-    currentDecision.proposalEventId === selection.eventId;
-  const adoptionRetryOpen = ownsDecision && adoptionRequested;
+  const adoptionRequested = proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
   const verdict =
     disposition === "ADOPTED"
       ? { label: "Adopted", tone: "success" as const, currentness: "Proposal history" }

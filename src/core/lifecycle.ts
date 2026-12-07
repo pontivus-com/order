@@ -649,20 +649,28 @@ export const deriveProposalDecision = (
     : { tag: "PENDING", proposalEventId: proposal.id };
 };
 
-/** Deterministic STAGE input admission shared by observation and command paths. */
-export const stageRunInputIsAdmitted = (
+/** One deterministic STAGE input decision; callers retain their own external proofs. */
+export const stageRunInputRefusal = (
   run: Run, events: readonly RunEvent[], requestEventId: RunEventId | null,
-): boolean => {
-  if (run.role !== "STAGE") return false;
+): string | null => {
+  if (run.role !== "STAGE" || !["R1", "R2", "DESIGN", "PLAN", "R3"].includes(run.stage))
+    return "human input is valid only for pre-signoff STAGE Runs";
   const interaction = stageRunInteraction(run, events);
-  if (deriveProposalDecision(events).tag !== "NONE" ||
-      !stageInputIsAdmitted(interaction, requestEventId)) return false;
-  if (interaction.tag !== "OPEN") return true;
+  if (interaction.tag === "CLOSED") return "Run is not accepting human input";
+  if (deriveProposalDecision(events).tag !== "NONE")
+    return "human input is unavailable while a lifecycle proposal requires disposition";
+  const refusal = "human input is not admitted by the current STAGE interaction";
+  if (!stageInputIsAdmitted(interaction, requestEventId)) return refusal;
+  if (interaction.tag !== "OPEN") return null;
   const trigger = events.findLast(event => event.event.tag === "STAGE_STARTED" ||
     event.event.tag === "HUMAN_INPUT_RECEIVED");
   return trigger !== undefined && events.some(event => event.sequence > trigger.sequence &&
-    event.event.tag === "AGENT_MESSAGE_FINAL" && event.event.text.trim().length > 0);
+    event.event.tag === "AGENT_MESSAGE_FINAL" && event.event.text.trim().length > 0) ? null : refusal;
 };
+
+export const stageRunInputIsAdmitted = (
+  run: Run, events: readonly RunEvent[], requestEventId: RunEventId | null,
+): boolean => stageRunInputRefusal(run, events, requestEventId) === null;
 
 export const stageProposalDecisionIsCurrent = (
   workItem: Pick<WorkItem, "status">,
@@ -671,6 +679,11 @@ export const stageProposalDecisionIsCurrent = (
 ): boolean => workItem.status === "ACTIVE" && runId === currentRunId &&
   interaction?.tag === "OPEN" && decision.tag !== "NONE" &&
   decision.proposalEventId === proposalEventId;
+
+export const proposalDecisionMatchesPhase = (
+  decision: ProposalDecision, proposalEventId: RunEventId,
+  phase: "PENDING" | "ADOPTION_IN_PROGRESS",
+): boolean => decision.tag === phase && decision.proposalEventId === proposalEventId;
 
 export const proposalEligibilityMatchesCreated = (
   created: RunEvent | undefined, observed: RunEvent | undefined,
@@ -1607,11 +1620,15 @@ export const deriveCurrentAttention = (input: Readonly<{
     if (input.stageInteraction?.tag === "REQUIRED_INPUT" && input.currentness.tag === "CURRENT" &&
         input.recovery.tag === "NONE") return "REQUIRED_INPUT";
   }
-  if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
+  // Acceptance's explicit stale-authority precedence is over candidate-proof
+  // unavailability. Outside Acceptance the ordered current blocker owns attention.
+  if (input.workItem.stage === "AWAITING_ACCEPTANCE" && input.currentness.tag === "STALE")
+    return "STALE_AUTHORITY";
   if (
     input.workItem.status === "BLOCKED" ||
     input.executionOwner.tag === "BLOCKED_TASK"
   ) return "BLOCKER";
+  if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
   if (input.workItem.stage === "AWAITING_ACCEPTANCE") {
     switch (input.acceptanceDecision?.tag) {
       case "RECONCILE_AUTHORITY": case "RECONCILE_SOURCE": return "STALE_AUTHORITY";
