@@ -2053,12 +2053,15 @@ describe("daemon control plane", () => {
         baseGitMode: verified.baseGitMode, postimageSha256: verified.postimageSha256,
       });
       const beforeCommands = JSON.stringify(coord.listRunEvents(runtime,run.id));
-      const competitors = await Promise.allSettled([
-        coord.rejectArtifactProposal(runtime,proposal.id),
-        coord.submitRunInput(runtime,run.id,"competing input",null),
-        coord.cancelRun(runtime,run.id),
-      ]);
-      const competingRefused = competitors.every(result=>result.status==="rejected") &&
+      const refusal = async command => {
+        try { await command(); return ""; }
+        catch (error) { return error instanceof Error ? error.message : String(error); }
+      };
+      const rejected = await refusal(()=>coord.rejectArtifactProposal(runtime,proposal.id));
+      const input = await refusal(()=>coord.submitRunInput(runtime,run.id,"competing input",null));
+      const cancel = await refusal(()=>coord.cancelRun(runtime,run.id));
+      const competingRefused = /adoption is already in progress/.test(rejected) &&
+        /proposal requires disposition/.test(input) && /proposal|adoption/.test(cancel) &&
         JSON.stringify(coord.listRunEvents(runtime,run.id))===beforeCommands;
       // Late unrelated drift makes the recorded intent's base unproved.
       fs.writeFileSync(repositoryRoot + "/" + target, "late unrelated drift\\n");

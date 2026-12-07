@@ -343,6 +343,8 @@ describe("daemon control plane", () => {
       `
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const stage = await import("./src/daemon/stage.ts");
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
       const runtime = coord.createCoordinatorRuntime(
         database,
@@ -361,8 +363,25 @@ describe("daemon control plane", () => {
         title: "duplicate input",
         concernIds: ["shell"],
       });
-      const run = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      const predecessor = await coord.startStageRun(runtime, created.id, "INTERACTIVE");
       await Promise.all([...runtime.stageTurnTasks.values()]);
+      const priorQuestion = coord.listRunEvents(runtime,predecessor.id).find(event=>event.event.tag==="HUMAN_INPUT_REQUESTED");
+      if (!priorQuestion || coord.getRun(runtime,predecessor.id).status!=="WAITING_FOR_INPUT")
+        throw Error("fixture missing current required question");
+      await runStore.stopActiveProvider(runtime,predecessor.id);
+      const priorHistory = JSON.stringify(coord.listRunEvents(runtime,predecessor.id));
+      const refusal = async command => {
+        try { await command(); return ""; }
+        catch (error) { return error.orderCode ?? error.message; }
+      };
+      const observation = await refusal(()=>stage.observeStageAuthorityCurrentness(runtime,created.id,"R1",predecessor.id));
+      const staleAnswer = await refusal(()=>coord.submitRunInput(runtime,predecessor.id,"stale answer",priorQuestion.id));
+      const independentWhileActive = await refusal(()=>coord.startStageRun(runtime,created.id,{mode:"INTERACTIVE",expectedTerminalRunId:predecessor.id}));
+      const priorUnchanged = JSON.stringify(coord.listRunEvents(runtime,predecessor.id))===priorHistory;
+      const run = await coord.startStageRun(runtime,created.id,{mode:"INTERACTIVE",continueFromRunId:predecessor.id,expectedAdoptedArtifactRefId:null});
+      await Promise.all([...runtime.stageTurnTasks.values()]);
+      const linked = coord.listRunEvents(runtime,run.id).some(event=>event.event.tag==="STAGE_STARTED"&&event.event.continuedFromRunId===predecessor.id);
+      const retired = coord.getRun(runtime,predecessor.id).status==="CANCELLED";
       const request = coord.listRunEvents(runtime,run.id).find(event => event.event.tag === "HUMAN_INPUT_REQUESTED");
       if (!request || coord.getRun(runtime,run.id).status !== "WAITING_FOR_INPUT")
         throw new Error("fixture failed to reach exact live required input");
@@ -380,6 +399,7 @@ describe("daemon control plane", () => {
       const received = coord.listRunEvents(runtime, run.id)
         .filter((event) => event.event.tag === "HUMAN_INPUT_RECEIVED");
       console.log(JSON.stringify({
+        observation, staleAnswer, independentWhileActive, priorUnchanged, linked, retired,
         states: settled.map((entry) => entry.status),
         received: received.map((event) =>
           event.event.tag === "HUMAN_INPUT_RECEIVED" ? event.event.text : null
@@ -389,10 +409,17 @@ describe("daemon control plane", () => {
     `,
       providerEnvironment(binary, state),
     ) as {
+      observation:string; staleAnswer:string; independentWhileActive:string; priorUnchanged:boolean; linked:boolean; retired:boolean;
       states: string[];
       received: (string | null)[];
     };
 
+    expect(output.observation).toBe("STAGE_CONTINUATION_REQUIRED");
+    expect(output.staleAnswer).toBe("STAGE_CONTINUATION_REQUIRED");
+    expect(output.independentWhileActive).toMatch(/terminal stage Start/);
+    expect(output.priorUnchanged).toBe(true);
+    expect(output.linked).toBe(true);
+    expect(output.retired).toBe(true);
     expect(output.states.filter((state) => state === "fulfilled")).toHaveLength(
       1,
     );
