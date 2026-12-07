@@ -75,7 +75,6 @@ describe("U2 reported Workbench browser regressions", () => {
           const http = server.httpServer;
           await new Promise<void>((resolve, reject) => {
             http.close(error => error ? reject(error) : resolve());
-            http.closeAllConnections();
           });
         }
       } finally {
