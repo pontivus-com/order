@@ -221,7 +221,7 @@ export const workflowSteps: readonly WorkflowStepPresentation[] = [
   { stage: "R3", label: "Readiness review", purpose: "Independently verify that the work is ready" },
   { stage: "AWAITING_SIGNOFF", label: "Approval", purpose: "Review and authorize the exact package" },
   { stage: "EXECUTION", label: "Implementation", purpose: "Execute and verify the approved change" },
-  { stage: "AWAITING_ACCEPTANCE", label: "Acceptance", purpose: "Review and accept the verified candidate" },
+  { stage: "AWAITING_ACCEPTANCE", label: "QA / Verification", purpose: "Independent verification of the approved candidate" },
   { stage: "COMPLETE", label: "Complete", purpose: "Inspect the final outcome" },
 ];
 
@@ -258,7 +258,10 @@ export type WorkflowMaterial =
 
 // Review and explicit technical Context consume the same selected signed round.
 export const acceptanceRoundEntries = (events: readonly CandidateReviewEvent[]) => events.flatMap(entry =>
-  entry.event.tag === "OPENED" || entry.event.tag === "REVIEW_COMPLETED" ? [{...entry,event:entry.event}] : []);
+  entry.event.tag === "OPENED" || entry.event.tag === "REVIEW_COMPLETED" ||
+  entry.event.tag === "QA_REVIEW_REQUESTED" || entry.event.tag === "VERIFIED" ||
+  entry.event.tag === "VERIFICATION_HELD" || entry.event.tag === "VERIFICATION_RESUMED"
+    ? [{...entry,event:entry.event}] : []);
 
 export const resolveAcceptanceSelection = (
   material: Extract<WorkflowMaterial,{kind:"ACCEPTANCE_REVIEW"}>,
