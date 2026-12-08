@@ -785,7 +785,6 @@ export const stageProviderBatchRejectionCode = (
     () => false,
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
 ): StageProviderBatchRejectionCode | null => {
-  void priorEvents; // retained signature; outcome binding is admitted by the owner
   if (payloads.length === 0) return "EMPTY_BATCH";
 
   const messages = payloads.filter((payload) => payload.tag === "AGENT_MESSAGE_FINAL");
@@ -824,6 +823,24 @@ export const stageProviderBatchRejectionCode = (
       permanentAuthorityProposalIsAdmitted(proposal);
     if (!lifecycleProposal && !permanentAuthorityProposal) {
       return "PROPOSAL_ROLE_MISMATCH";
+    }
+    // P6 §10/§11.1: a replacement must name the exact current unaccepted head
+    // of the admitted authoring chain. Retired encodings without the field are
+    // inspection history and cannot be superseded by a current turn.
+    const draft = proposal as WorkingDraft;
+    if (draft.supersedesProposalEventId !== undefined) {
+      if (deriveProposalDecision(priorEvents).tag === "ADOPTION_IN_PROGRESS") {
+        return "STALE_DRAFT_SUPERSESSION";
+      }
+      const created = priorEvents.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
+      const superseded = new Set(created.map((event) =>
+        (event.event as WorkingDraft).supersedesProposalEventId));
+      const head = created.findLast((event) => !superseded.has(event.id)) ?? null;
+      if (head === null) {
+        if (draft.supersedesProposalEventId !== null) return "STALE_DRAFT_SUPERSESSION";
+      } else if (draft.supersedesProposalEventId !== head.id) {
+        return "STALE_DRAFT_SUPERSESSION";
+      }
     }
     // P6 §25: role/layer/path/base are one correlated identity computed from
     // current authority by the owning stage. A valid-shaped proposal with a
@@ -886,6 +903,7 @@ const stageProviderBatchRejectionMessage = (
     case "PROPOSAL_WITH_CONTROL": return "lifecycle proposal cannot coexist with a controlling event";
     case "UNRESOLVED_LIFECYCLE_PROPOSAL": return "Run already has an unresolved lifecycle proposal";
     case "PROPOSAL_ROLE_MISMATCH": return "lifecycle proposal role must equal owning Run stage or be an admitted permanent authority target";
+    case "STALE_DRAFT_SUPERSESSION": return "draft replacement must supersede the exact current unaccepted head";
     case "PROPOSAL_IDENTITY_MISMATCH": return "proposal role/layer/path/base must match an exact admitted correlated tuple";
     case "COMPLETION_STAGE_MISMATCH": return "STAGE_COMPLETED stage must equal owning Run stage";
     case "BLOCK_STAGE_MISMATCH": return "STAGE_BLOCKED owner must equal owning Run stage";
