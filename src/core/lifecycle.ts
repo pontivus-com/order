@@ -282,7 +282,12 @@ export type WorkItemTransitionCause =
       outcome: "CANDIDATE_DONE" | "ALREADY_SATISFIED";
     }>
   | Readonly<{ tag: "QA_REVIEW_STARTED" }>
-  | Readonly<{ tag: "CANDIDATE_ACCEPTED" }>;
+  // Retained historical human acceptance; never emitted by the current flow.
+  | Readonly<{ tag: "CANDIDATE_ACCEPTED" }>
+  // P6 §38 current coordinator settlement (actor null).
+  | Readonly<{ tag: "CANDIDATE_VERIFIED" }>
+  | Readonly<{ tag: "QA_VERIFICATION_HELD" }>
+  | Readonly<{ tag: "QA_VERIFICATION_RESUMED" }>;
 
 export type WorkflowRailItem = Readonly<{
   stage: WorkStage;
@@ -374,6 +379,15 @@ export const transitionWorkItem = (
     case "CANDIDATE_ACCEPTED":
       if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE") throw new TypeError("CANDIDATE_ACCEPTED requires active Acceptance");
       return lifecycleTuple("COMPLETE", "COMPLETE", "CANDIDATE_DONE");
+    case "CANDIDATE_VERIFIED":
+      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE") throw new TypeError("CANDIDATE_VERIFIED requires active Acceptance");
+      return lifecycleTuple("COMPLETE", "COMPLETE", "CANDIDATE_DONE");
+    case "QA_VERIFICATION_HELD":
+      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE") throw new TypeError("QA_VERIFICATION_HELD requires active Acceptance");
+      return lifecycleTuple("AWAITING_ACCEPTANCE", "BLOCKED", null);
+    case "QA_VERIFICATION_RESUMED":
+      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "BLOCKED") throw new TypeError("QA_VERIFICATION_RESUMED requires held Acceptance");
+      return lifecycleTuple("AWAITING_ACCEPTANCE", "ACTIVE", null);
   }
 };
 
@@ -649,6 +663,58 @@ export const deriveProposalDecision = (
     : { tag: "PENDING", proposalEventId: proposal.id };
 };
 
+type WorkingDraft = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> & {
+  readonly supersedesProposalEventId?: RunEventId | null;
+};
+
+/** P6 §10/§11.1: a replacement is a complete diff against the same proved base,
+ * naming the exact current unaccepted head it supersedes. Retired encodings
+ * (no supersedesProposalEventId) are historical and cannot be current heads. */
+export const proposalSupersessionIsAdmitted = (
+  run: Run,
+  proposal: WorkingDraft,
+  currentHead: RunEvent | null,
+  currentHeadRun: Run | null,
+): boolean => {
+  if (proposal.supersedesProposalEventId === undefined) return false;
+  if (currentHead === null || currentHeadRun === null) {
+    return proposal.supersedesProposalEventId === null;
+  }
+  if (currentHead.event.tag !== "ARTIFACT_PROPOSAL_CREATED") return false;
+  if (proposal.supersedesProposalEventId !== currentHead.id) return false;
+  const head = currentHead.event;
+  return currentHeadRun.workItemId === run.workItemId &&
+    currentHeadRun.stage === run.stage &&
+    head.role === proposal.role &&
+    head.authorityLayer === proposal.authorityLayer &&
+    head.targetPath === proposal.targetPath &&
+    head.baseSha256 === proposal.baseSha256;
+};
+
+/** No promotion without an exact, still-current human ACCEPT of the typed
+ * outcome proposal. A later draft, question or competing decision invalidates
+ * earlier consent; the entitled conformance turn itself does not. */
+export const stageAcceptanceIsCurrent = (
+  events: readonly RunEvent[],
+  completion: StageCompletion,
+): boolean => {
+  const accept = events.findLast((event) =>
+    event.event.tag === "STAGE_DECISION_RECORDED" &&
+    event.event.decision.tag === "ACCEPT");
+  if (accept === undefined || accept.event.tag !== "STAGE_DECISION_RECORDED" ||
+      accept.event.decision.tag !== "ACCEPT") return false;
+  const outcomeEventId = accept.event.decision.outcomeEventId;
+  const outcome = events.find((event) => event.id === outcomeEventId);
+  if (outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED") return false;
+  if (canonicalJson(outcome.event.completion) !== canonicalJson(completion)) return false;
+  return !events.some((event) => event.sequence > accept.sequence && (
+    event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
+    event.event.tag === "HUMAN_INPUT_REQUESTED" ||
+    event.event.tag === "STAGE_DECISION_RECORDED" ||
+    event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"
+  ));
+};
+
 /** One deterministic STAGE input decision; callers retain their own external proofs. */
 export const stageRunInputRefusal = (
   run: Run, events: readonly RunEvent[], requestEventId: RunEventId | null,
@@ -657,8 +723,11 @@ export const stageRunInputRefusal = (
     return "human input is valid only for pre-signoff STAGE Runs";
   const interaction = stageRunInteraction(run, events);
   if (interaction.tag === "CLOSED") return "Run is not accepting human input";
-  if (deriveProposalDecision(events).tag !== "NONE")
-    return "human input is unavailable while a lifecycle proposal requires disposition";
+  // CL-SD02: an unaccepted working draft is material, not a turn-owning lock.
+  // Questions, answers and revisions remain admitted while it is pending; only
+  // a durable publication intent fences new input until it is reconciled.
+  if (deriveProposalDecision(events).tag === "ADOPTION_IN_PROGRESS")
+    return "human input is unavailable while a publication intent owns the draft";
   const refusal = "human input is not admitted by the current STAGE interaction";
   if (!stageInputIsAdmitted(interaction, requestEventId)) return refusal;
   if (interaction.tag !== "OPEN") return null;
@@ -703,7 +772,9 @@ export const stageRunCancellationIsAdmitted = (
   }
   const interaction = stageRunInteraction(run, events);
   if (interaction.tag === "CLOSED") return false;
-  return deriveProposalDecision(orderedEvents(run, events)).tag === "NONE";
+  // Cancellation settles/discards the exact unaccepted draft atomically, but
+  // must never cancel away a durable accepted publication intent.
+  return deriveProposalDecision(orderedEvents(run, events)).tag !== "ADOPTION_IN_PROGRESS";
 };
 
 export const stageProviderBatchRejectionCode = (
@@ -714,28 +785,36 @@ export const stageProviderBatchRejectionCode = (
     () => false,
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
 ): StageProviderBatchRejectionCode | null => {
+  void priorEvents; // retained signature; outcome binding is admitted by the owner
   if (payloads.length === 0) return "EMPTY_BATCH";
 
   const messages = payloads.filter((payload) => payload.tag === "AGENT_MESSAGE_FINAL");
   const input = payloads.filter((payload) => payload.tag === "HUMAN_INPUT_REQUESTED");
   const blocked = payloads.filter((payload) => payload.tag === "STAGE_BLOCKED");
   const completed = payloads.filter((payload) => payload.tag === "STAGE_COMPLETED");
+  const outcomes = payloads.filter((payload) => payload.tag === "STAGE_OUTCOME_PROPOSED");
   const proposals = payloads.filter((payload) => artifactProposalPayload(run, payload));
 
   if (messages.length > 1) return "MULTIPLE_AGENT_MESSAGES";
   if (input.length > 1) return "MULTIPLE_REQUIRED_INPUT";
   if (blocked.length > 1) return "MULTIPLE_STAGE_BLOCK";
   if (completed.length > 1) return "MULTIPLE_STAGE_COMPLETION";
+  if (outcomes.length > 1) return "MULTIPLE_STAGE_OUTCOMES";
 
+  // P6 §10/§11.1: question, block, proposed outcome and completion are mutually
+  // exclusive controlling events. A working draft is material, not a control;
+  // it may accompany a question or a proposed outcome, but never a terminal
+  // block/completion. Supersession replaces an unaccepted head rather than
+  // blocking the turn on it.
   const controlling =
     Number(input.length > 0) +
     Number(blocked.length > 0) +
+    Number(outcomes.length > 0) +
     Number(completed.length > 0);
   if (controlling > 1) return "MULTIPLE_CONTROLS";
   if (proposals.length > 1) return "MULTIPLE_LIFECYCLE_PROPOSALS";
-  if (proposals.length === 1 && controlling !== 0) return "PROPOSAL_WITH_CONTROL";
-  if (proposals.length === 1 && deriveProposalDecision(priorEvents).tag !== "NONE") {
-    return "UNRESOLVED_LIFECYCLE_PROPOSAL";
+  if (proposals.length === 1 && (blocked.length > 0 || completed.length > 0)) {
+    return "PROPOSAL_WITH_CONTROL";
   }
 
   const proposal = proposals[0];
@@ -761,6 +840,13 @@ export const stageProviderBatchRejectionCode = (
   if (
     completion?.tag === "STAGE_COMPLETED" &&
     completion.completion.stage !== run.stage
+  ) {
+    return "COMPLETION_STAGE_MISMATCH";
+  }
+  const outcome = outcomes[0];
+  if (
+    outcome?.tag === "STAGE_OUTCOME_PROPOSED" &&
+    outcome.completion.stage !== run.stage
   ) {
     return "COMPLETION_STAGE_MISMATCH";
   }
@@ -793,6 +879,7 @@ const stageProviderBatchRejectionMessage = (
     case "MULTIPLE_REQUIRED_INPUT":
     case "MULTIPLE_STAGE_BLOCK":
     case "MULTIPLE_STAGE_COMPLETION":
+    case "MULTIPLE_STAGE_OUTCOMES":
       return "STAGE provider turn contains duplicate controlling events";
     case "MULTIPLE_CONTROLS": return "STAGE provider turn contains contradictory controlling events";
     case "MULTIPLE_LIFECYCLE_PROPOSALS": return "STAGE provider turn contains multiple lifecycle proposals";

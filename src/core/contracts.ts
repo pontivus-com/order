@@ -1119,6 +1119,32 @@ export const CandidateReviewEventPayloadSchema = z.discriminatedUnion("tag", [
   z.strictObject({ tag: z.literal("DISPOSITION"), candidateHash: Sha256Schema, ...dispositionFields })
     .refine(dispositionAttestationAgrees, "disposition requires its exact attestation"),
   z.strictObject({ tag: z.literal("ACCEPT"), candidateHash: Sha256Schema, candidateMembers: CandidateMembersSchema }),
+  // P6 §38: coordinator-only (actor null) current QA settlement stream.
+  z.strictObject({
+    tag: z.literal("QA_REVIEW_REQUESTED"),
+    roundEventId: CandidateReviewEventIdSchema, candidateHash: Sha256Schema,
+    taskId: ExecutionTaskIdSchema, candidateEventId: RunEventIdSchema,
+    acceptanceRefs: qaRefs, evidence: qaEvidenceIds, rationale: qaText,
+  }),
+  z.strictObject({
+    tag: z.literal("VERIFIED"),
+    roundEventId: CandidateReviewEventIdSchema, candidateHash: Sha256Schema,
+    candidateMembers: CandidateMembersSchema,
+    resolvedLegacyFindings: z.array(z.strictObject({
+      findingId: CandidateReviewEventIdSchema, assessmentEventId: RunEventIdSchema,
+    })).readonly(),
+  }),
+  z.strictObject({
+    tag: z.literal("VERIFICATION_HELD"),
+    roundEventId: CandidateReviewEventIdSchema, candidateHash: Sha256Schema,
+    cause: z.enum(["CANDIDATE_PROOF_UNAVAILABLE", "PRECONDITION_FAILED", "ENVIRONMENT_BLOCKED"]),
+    detail: qaText,
+  }),
+  z.strictObject({
+    tag: z.literal("VERIFICATION_RESUMED"),
+    roundEventId: CandidateReviewEventIdSchema, candidateHash: Sha256Schema,
+    holdEventId: CandidateReviewEventIdSchema,
+  }),
 ]);
 export type CandidateReviewEventPayload = Readonly<z.infer<typeof CandidateReviewEventPayloadSchema>>;
 
@@ -1126,7 +1152,10 @@ export const CandidateReviewEventSchema = z.strictObject({
   id: CandidateReviewEventIdSchema, approvalId: ApprovalIdSchema, sequence: z.number().int().positive(),
   occurredAt: IsoDateTimeSchema, actor: qaActor.nullable(), event: CandidateReviewEventPayloadSchema,
 }).superRefine((value, ctx) => {
-  const coordinator = value.event.tag === "OPENED" || value.event.tag === "REVIEW_STARTED" || value.event.tag === "REVIEW_COMPLETED";
+  const coordinator = value.event.tag === "OPENED" || value.event.tag === "REVIEW_STARTED" ||
+    value.event.tag === "REVIEW_COMPLETED" || value.event.tag === "QA_REVIEW_REQUESTED" ||
+    value.event.tag === "VERIFIED" || value.event.tag === "VERIFICATION_HELD" ||
+    value.event.tag === "VERIFICATION_RESUMED";
   if (coordinator !== (value.actor === null)) {
     ctx.addIssue({ code: "custom", message: "QA coordinator events require null actor; human decisions require actor" });
   }
@@ -1147,6 +1176,29 @@ export const QaReanalysisCommandSchema = z.union([
 export const QaAcceptCommandSchema = z.strictObject(qaHuman);
 export const QaPrepareTestCopyCommandSchema = z.strictObject({
   ...qaExpected, taskId: ExecutionTaskIdSchema, candidateEventId: RunEventIdSchema,
+});
+
+// P6 §38: coordinator-only current settlement commands. The actor is supplied
+// by the daemon owner (never by a human/provider), so these bodies carry no actor.
+const qaCoordinator = { ...qaExpected, roundEventId: CandidateReviewEventIdSchema };
+export const QaVerifyCommandSchema = z.strictObject({
+  ...qaCoordinator, candidateMembers: CandidateMembersSchema,
+  resolvedLegacyFindings: z.array(z.strictObject({
+    findingId: CandidateReviewEventIdSchema, assessmentEventId: RunEventIdSchema,
+  })).readonly(),
+});
+export const QaHoldCommandSchema = z.strictObject({
+  ...qaCoordinator, candidateHash: Sha256Schema,
+  cause: z.enum(["CANDIDATE_PROOF_UNAVAILABLE", "PRECONDITION_FAILED", "ENVIRONMENT_BLOCKED"]),
+  detail: qaText,
+});
+export const QaResumeCommandSchema = z.strictObject({
+  ...qaCoordinator, holdEventId: CandidateReviewEventIdSchema,
+  expectedApprovalId: ApprovalIdSchema, expectedRunEventSequence: z.number().int().nonnegative(),
+});
+export const QaReviewRequestCommandSchema = z.strictObject({
+  ...qaCoordinator, taskId: ExecutionTaskIdSchema, candidateEventId: RunEventIdSchema,
+  acceptanceRefs: qaRefs, evidence: qaEvidenceIds, rationale: qaText,
 });
 
 export const QaFindingAssessmentSchema = z.strictObject({
@@ -1255,6 +1307,7 @@ export const StageProviderBatchRejectionCodeSchema = z.enum([
   "MULTIPLE_REQUIRED_INPUT",
   "MULTIPLE_STAGE_BLOCK",
   "MULTIPLE_STAGE_COMPLETION",
+  "MULTIPLE_STAGE_OUTCOMES",
   "MULTIPLE_CONTROLS",
   "MULTIPLE_LIFECYCLE_PROPOSALS",
   "PROPOSAL_WITH_CONTROL",
@@ -1300,6 +1353,36 @@ export const StageCompletionSchema = z.discriminatedUnion("stage", [
   }),
 ]);
 
+// P6 §10/§11.1: the one human-owned stage progression decision. A provider
+// assertion is never consent; only this typed value authorizes a promotion.
+export const StageDecisionSchema = z.discriminatedUnion("tag", [
+  z.strictObject({
+    tag: z.literal("ACCEPT"),
+    outcomeEventId: RunEventIdSchema,
+    target: z.union([
+      z.strictObject({ tag: z.literal("PROPOSAL"), proposalEventId: RunEventIdSchema }),
+      z.strictObject({ tag: z.literal("ARTIFACT"), artifactRefId: ArtifactRefIdSchema }),
+    ]),
+  }),
+  z.strictObject({
+    tag: z.literal("RETURN"),
+    returnTo: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"]),
+    reason: NonEmptyNoNulStringSchema,
+  }),
+]);
+export type StageDecision = Readonly<z.infer<typeof StageDecisionSchema>>;
+
+// P6 §18: the exact owned stage-decision command body. The guard fields bind
+// the command to one exact current pre-signoff owner before any effect.
+export const StageDecisionCommandBodySchema = z.strictObject({
+  expectedStage: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"]),
+  expectedRunId: RunIdSchema,
+  expectedRunEventSequence: z.number().int().nonnegative(),
+  decision: StageDecisionSchema,
+});
+export const StageDecisionCommandSchema = StageDecisionCommandBodySchema;
+export type StageDecisionCommand = Readonly<z.infer<typeof StageDecisionCommandBodySchema>>;
+
 const evidenceArray = z.array(EvidenceRefSchema).readonly();
 const ContinuationFailureSummarySchema = z.string()
   .trim()
@@ -1313,6 +1396,16 @@ const RunEventPayloadBaseSchema = z.union([
     mode: RunModeSchema,
     contextHash: Sha256Schema,
     continuedFromRunId: RunIdSchema.optional(),
+  }),
+  // Current encoding: the internally admitted conformance turn binds the exact
+  // human decision it continues. Retained historical STAGE_STARTED omits it.
+  z.strictObject({
+    tag: z.literal("STAGE_STARTED"),
+    stage: WorkStageSchema,
+    mode: RunModeSchema,
+    contextHash: Sha256Schema,
+    continuedFromRunId: RunIdSchema,
+    acceptedDecisionEventId: RunEventIdSchema,
   }),
   z.strictObject({ tag: z.literal("AGENT_MESSAGE_FINAL"), text: z.string(), evidence: evidenceArray }),
   z.strictObject({ tag: z.literal("HUMAN_INPUT_REQUESTED"), category: HumanInputCategorySchema, question: z.string() }),
@@ -1332,6 +1425,18 @@ const RunEventPayloadBaseSchema = z.union([
     unifiedDiff: UnifiedDiffSchema,
     rationale: z.string(),
   }),
+  // Current encoding: every ordinary draft names the exact head it supersedes
+  // (null for the first draft). The preceding shape is retained history only.
+  z.strictObject({
+    tag: z.literal("ARTIFACT_PROPOSAL_CREATED"),
+    targetPath: RepositoryPathSchema,
+    baseSha256: Sha256Schema.nullable(),
+    role: ArtifactRoleSchema,
+    authorityLayer: AuthorityLayerSchema.nullable(),
+    unifiedDiff: UnifiedDiffSchema,
+    rationale: z.string(),
+    supersedesProposalEventId: RunEventIdSchema.nullable(),
+  }),
   z.strictObject({
     tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
     proposalEventId: RunEventIdSchema,
@@ -1341,6 +1446,15 @@ const RunEventPayloadBaseSchema = z.union([
     proposalEventId: RunEventIdSchema,
     baseGitMode: z.enum(["100644", "100755"]).nullable(),
     postimageSha256: Sha256Schema,
+  }),
+  // Current encoding binds the durable intent to the exact human decision
+  // (or null for separately consented GOVERNANCE material).
+  z.strictObject({
+    tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
+    proposalEventId: RunEventIdSchema,
+    baseGitMode: z.enum(["100644", "100755"]).nullable(),
+    postimageSha256: Sha256Schema,
+    stageDecisionEventId: RunEventIdSchema.nullable(),
   }),
   z.strictObject({
     tag: z.literal("ARTIFACT_PROPOSAL_DISPOSITIONED"),
@@ -1353,6 +1467,14 @@ const RunEventPayloadBaseSchema = z.union([
     }
   }),
   z.strictObject({ tag: z.literal("STAGE_COMPLETED"), completion: StageCompletionSchema, artifactRefIds: z.array(ArtifactRefIdSchema).readonly() }),
+  // Nonterminal typed outcome proposed by the provider before human consent.
+  z.strictObject({ tag: z.literal("STAGE_OUTCOME_PROPOSED"), completion: StageCompletionSchema }),
+  // Human-command-owned progression decision; never provider-emittable.
+  z.strictObject({
+    tag: z.literal("STAGE_DECISION_RECORDED"),
+    owningStage: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"]),
+    decision: StageDecisionSchema,
+  }),
   z.strictObject({ tag: z.literal("STAGE_BLOCKED"), reason: z.string(), owningStage: WorkStageSchema }),
   z.strictObject({ tag: z.literal("TASK_ALREADY_SATISFIED"), summary: z.string().min(1) }),
   z.strictObject({
