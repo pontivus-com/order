@@ -1307,6 +1307,19 @@ describe("RunEvent presentation planes", () => {
         category: "INFORMATION",
         question: "Which constraint applies?",
       }),
+      event(6, {
+        tag: "STAGE_OUTCOME_PROPOSED",
+        completion: { stage: "R1", outcome: "CONFIRMED" },
+      }),
+      event(7, {
+        tag: "STAGE_DECISION_RECORDED",
+        owningStage: "R1",
+        decision: {
+          tag: "ACCEPT",
+          outcomeEventId: `event_${uuidE}`,
+          target: { tag: "PROPOSAL", proposalEventId: `event_${uuidA}` },
+        },
+      }),
     ];
 
     expect(events.map((item) => runEventPlane(item))).toEqual([
@@ -1315,6 +1328,8 @@ describe("RunEvent presentation planes", () => {
       "CHRONOLOGY",
       "CHRONOLOGY",
       "CONVERSATION",
+      "CHRONOLOGY",
+      "CHRONOLOGY",
     ]);
     expect(conversationRunEvents(events).map((item) => item.sequence)).toEqual([
       1, 2, 5,
@@ -1323,11 +1338,23 @@ describe("RunEvent presentation planes", () => {
       [3],
     );
     expect(chronologyRunEvents(events).map((item) => item.sequence)).toEqual([
-      3, 4,
+      3, 4, 6, 7,
     ]);
     expect(workflowRunEvents(events).map((item) => item.sequence)).toEqual([
-      3, 4,
+      3, 4, 6, 7,
     ]);
+    // A typed outcome and the human decision are authority chronology, never
+    // conversational substitutes for the question/answer above.
+    expect(runEventDisposition(events[5]!, "STAGE")).toEqual({
+      plane: "CHRONOLOGY",
+      filters: ["ALL", "WORKFLOW"],
+      subject: "Outcome proposed for review",
+    });
+    expect(runEventDisposition(events[6]!, "STAGE")).toEqual({
+      plane: "CHRONOLOGY",
+      filters: ["ALL", "WORKFLOW"],
+      subject: "Stage decision recorded",
+    });
   });
 
   it("U2-DEC06-ACTIVITY-PROJECTION-ROLE", () => {
@@ -1528,6 +1555,16 @@ describe("Run presentation", () => {
         mode: "INTERACTIVE",
         contextHash: hash,
       },
+      { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } },
+      {
+        tag: "STAGE_DECISION_RECORDED",
+        owningStage: "R1",
+        decision: {
+          tag: "ACCEPT",
+          outcomeEventId: eventId,
+          target: { tag: "PROPOSAL", proposalEventId: eventId },
+        },
+      },
       { tag: "AGENT_MESSAGE_FINAL", text: "Done", evidence },
       {
         tag: "HUMAN_INPUT_REQUESTED",
@@ -1645,6 +1682,8 @@ describe("Run presentation", () => {
 
     expect(presentations.map(([tag]) => tag)).toEqual([
       "STAGE_STARTED",
+      "STAGE_OUTCOME_PROPOSED",
+      "STAGE_DECISION_RECORDED",
       "AGENT_MESSAGE_FINAL",
       "HUMAN_INPUT_REQUESTED",
       "HUMAN_INPUT_RECEIVED",
@@ -1676,6 +1715,37 @@ describe("Run presentation", () => {
       expect(presentation.label.length).toBeGreaterThan(0);
       expect(typeof presentation.detail).toBe("string");
     }
+    expect(presentations.find(([tag]) => tag === "STAGE_OUTCOME_PROPOSED")?.[1])
+      .toEqual({
+        label: "Outcome proposed for your review",
+        subject: "Research",
+        detail: "Research confirmed the work request",
+        tone: "neutral",
+      });
+    expect(presentations.find(([tag]) => tag === "STAGE_DECISION_RECORDED")?.[1])
+      .toEqual({
+        label: "Stage accepted",
+        subject: "Research",
+        detail: "",
+        tone: "success",
+      });
+    const returned = RunEventSchema.parse({
+      id: eventId,
+      runId: `run_${uuidA}`,
+      sequence: payloads.length + 1,
+      occurredAt: stamp,
+      event: {
+        tag: "STAGE_DECISION_RECORDED",
+        owningStage: "R1",
+        decision: { tag: "RETURN", returnTo: "PLAN", reason: "Reanalyze the plan" },
+      },
+    });
+    expect(runEventPresentation(returned)).toEqual({
+      label: "Return recorded",
+      subject: "Research",
+      detail: "Reanalyze the plan",
+      tone: "warning",
+    });
     expect(
       presentations.find(
         ([tag]) => tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",

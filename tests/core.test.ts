@@ -23,6 +23,8 @@ import {
   RunEventPayloadSchema,
   RunEventSchema,
   RunSchema,
+  StageDecisionCommandSchema,
+  StageDecisionSchema,
   SignedTaskBlockSchema,
   WorkItemSchema,
   WorkItemSourceDiagnosticCodeSchema,
@@ -41,6 +43,7 @@ import {
   type RunEvent,
   type RunEventId,
   type Sha256,
+  type StageDecision,
   type WorkItem,
 } from "../src/core/contracts.ts";
 import {
@@ -107,6 +110,8 @@ import {
   stageRunInputIsAdmitted,
   stageRunInputRefusal,
   proposalDecisionMatchesPhase,
+  proposalSupersessionIsAdmitted,
+  stageAcceptanceIsCurrent,
   stagePredecessorInteractionIsAdmitted,
   nonExecutionResumeIsAdmitted,
   stageProposalDecisionIsCurrent,
@@ -505,13 +510,59 @@ describe("canonical scalar and strict ingress contracts", () => {
       unifiedDiff: "--- /dev/null\n+++ b/docs/r1.md\n@@ -0,0 +1 @@\n+# R1\n",
       rationale: "Create R1",
     } as const;
+    // Retained historical CREATED (no supersedesProposalEventId) stays readable
+    // as inspection history; the current encoding names its exact predecessor.
     expect(RunEventPayloadSchema.safeParse(proposal).success).toBe(true);
+    expect(RunEventPayloadSchema.safeParse({
+      ...proposal,
+      supersedesProposalEventId: null,
+    }).success).toBe(true);
+    expect(RunEventPayloadSchema.safeParse({
+      ...proposal,
+      supersedesProposalEventId: `event_${uuidB}`,
+    }).success).toBe(true);
     expect(
       RunEventPayloadSchema.safeParse({
         ...proposal,
         unifiedDiff: proposal.unifiedDiff.slice(0, -1),
       }).success,
     ).toBe(false);
+
+    expect(RunEventPayloadSchema.safeParse({
+      tag: "STAGE_OUTCOME_PROPOSED",
+      completion: { stage: "R1", outcome: "CONFIRMED" },
+    }).success).toBe(true);
+    const acceptedOutcome = {
+      tag: "ACCEPT" as const,
+      outcomeEventId: `event_${uuidA}` as RunEventId,
+      target: { tag: "PROPOSAL" as const, proposalEventId: `event_${uuidB}` as RunEventId },
+    };
+    expect(StageDecisionSchema.safeParse(acceptedOutcome).success).toBe(true);
+    expect(StageDecisionSchema.safeParse({
+      tag: "RETURN", returnTo: "R1", reason: "Reanalyze the request",
+    }).success).toBe(true);
+    expect(StageDecisionSchema.safeParse({ tag: "ACCEPT", outcomeEventId: acceptedOutcome.outcomeEventId }).success)
+      .toBe(false);
+    expect(StageDecisionSchema.safeParse({ ...acceptedOutcome, target: { tag: "PROPOSAL" } }).success)
+      .toBe(false);
+    expect(RunEventPayloadSchema.safeParse({
+      tag: "STAGE_DECISION_RECORDED",
+      owningStage: "R1",
+      decision: acceptedOutcome,
+    }).success).toBe(true);
+    expect(StageDecisionCommandSchema.safeParse({
+      expectedStage: "R1",
+      expectedRunId: `run_${uuidA}`,
+      expectedRunEventSequence: 4,
+      decision: acceptedOutcome,
+    }).success).toBe(true);
+    expect(StageDecisionCommandSchema.safeParse({
+      expectedStage: "R1",
+      expectedRunId: `run_${uuidA}`,
+      expectedRunEventSequence: 4,
+      decision: acceptedOutcome,
+      invented: true,
+    }).success).toBe(false);
 
     expect(
       RunEventPayloadSchema.safeParse({
@@ -1136,6 +1187,35 @@ describe("functional lifecycle and execution policy", () => {
       .toBe("PROPOSAL_WITH_CONTROL");
     expect(stageProviderBatchRejectionCode(run, [started], [])).toBe("EMPTY_BATCH");
 
+    // CL-SD02: a draft is material, not a competing turn owner. A question and
+    // a typed outcome proposal each coexist with one working draft.
+    const workingDraft = {
+      ...proposal,
+      role: "R2" as const,
+      authorityLayer: null,
+      baseSha256: null,
+      supersedesProposalEventId: null,
+    };
+    expect(stageProviderBatchRejectionCode(run, [started], [message, workingDraft])).toBe(null);
+    expect(stageProviderBatchRejectionCode(run, [started], [request.event, workingDraft])).toBe(null);
+    expect(() => validateStageProviderTurn(run, [started], [message, workingDraft, request.event]))
+      .not.toThrow();
+    expect(stageProviderBatchRejectionCode(run, [started], [message, workingDraft, completion]))
+      .toBe("PROPOSAL_WITH_CONTROL");
+
+    const typedOutcome = {
+      tag: "STAGE_OUTCOME_PROPOSED" as const,
+      completion: { stage: "R2" as const, outcome: "ACCEPTED" as const },
+    };
+    expect(providerEventIsAdmitted("STAGE", typedOutcome)).toBe(true);
+    expect(providerEventIsAdmitted("BUILDER", typedOutcome)).toBe(false);
+    expect(stageProviderBatchRejectionCode(run, [started], [message, workingDraft, typedOutcome]))
+      .toBe(null);
+    expect(() => validateStageProviderTurn(run, [started], [message, workingDraft, typedOutcome]))
+      .not.toThrow();
+    expect(stageProviderBatchRejectionCode(run, [started], [typedOutcome, request.event]))
+      .toBe("MULTIPLE_CONTROLS");
+
     const answer = RunEventSchema.parse({
       id: `event_${uuidD}`,
       runId: run.id,
@@ -1191,6 +1271,62 @@ describe("functional lifecycle and execution policy", () => {
     expect(durableDecisionCompletionIsAdmitted(run, adoptedHistory)).toBe(false);
     expect(() => validateStageProviderTurn(run, adoptedHistory, [completion])).toThrow();
     expect(() => validateStageProviderTurn(run, adoptedHistory, [message, completion])).not.toThrow();
+
+    // A typed outcome is nonterminal: only the exact human ACCEPT recorded in
+    // the event stream can bind it, and later material/question/decision
+    // invalidates that consent without fabricating a completion.
+    const draftEvent = RunEventSchema.parse({
+      id: "event_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      runId: run.id,
+      sequence: 8,
+      occurredAt: "2026-11-11T03:30:07.000Z",
+      event: workingDraft,
+    });
+    const outcomeEvent = RunEventSchema.parse({
+      id: "event_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      runId: run.id,
+      sequence: 9,
+      occurredAt: "2026-11-11T03:30:08.000Z",
+      event: typedOutcome,
+    });
+    const accept: StageDecision = {
+      tag: "ACCEPT",
+      outcomeEventId: outcomeEvent.id,
+      target: { tag: "PROPOSAL", proposalEventId: draftEvent.id },
+    };
+    const recorded = (id: string, sequence: number, decision: StageDecision): RunEvent =>
+      RunEventSchema.parse({
+        id, runId: run.id, sequence, occurredAt: "2026-11-11T03:30:09.000Z",
+        event: { tag: "STAGE_DECISION_RECORDED", owningStage: "R2", decision },
+      });
+    const decisionEvent = recorded("event_cccccccc-cccc-4ccc-8ccc-cccccccccccc", 10, accept);
+    const consentHistory = [started, draftEvent, outcomeEvent, decisionEvent];
+    expect(stageAcceptanceIsCurrent(consentHistory, typedOutcome.completion)).toBe(true);
+    expect(providerEventIsAdmitted("STAGE", decisionEvent.event)).toBe(false);
+    expect(stageAcceptanceIsCurrent([started, draftEvent, outcomeEvent], typedOutcome.completion))
+      .toBe(false);
+    expect(stageAcceptanceIsCurrent(consentHistory, { stage: "R1", outcome: "CONFIRMED" }))
+      .toBe(false);
+    const changedConsent = recorded("event_dddddddd-dddd-4ddd-8ddd-dddddddddddd", 10, {
+      ...accept, outcomeEventId: draftEvent.id,
+    });
+    expect(stageAcceptanceIsCurrent(
+      [started, draftEvent, outcomeEvent, changedConsent], typedOutcome.completion,
+    )).toBe(false);
+    const laterDraft = { ...draftEvent, id: "event_eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", sequence: 11 };
+    expect(stageAcceptanceIsCurrent([...consentHistory, laterDraft], typedOutcome.completion))
+      .toBe(false);
+    const laterQuestion = { ...request, id: "event_ffffffff-ffff-4fff-8fff-ffffffffffff", sequence: 12 };
+    expect(stageAcceptanceIsCurrent([...consentHistory, laterQuestion], typedOutcome.completion))
+      .toBe(false);
+    const laterReturn = recorded("event_aaaaaaaa-bbbb-4aaa-8aaa-cccccccccccc", 11, {
+      tag: "RETURN", returnTo: "R1", reason: "Reanalyze the request",
+    });
+    expect(stageAcceptanceIsCurrent([...consentHistory, laterReturn], typedOutcome.completion))
+      .toBe(false);
+    const laterAdoption = { ...adoption, id: "event_bbbbbbbb-cccc-4aaa-8aaa-dddddddddddd", sequence: 13 };
+    expect(stageAcceptanceIsCurrent([...consentHistory, laterAdoption], typedOutcome.completion))
+      .toBe(false);
 
     const wrongStageCompletion = {
       tag: "STAGE_COMPLETED" as const,
@@ -1248,6 +1384,30 @@ describe("functional lifecycle and execution policy", () => {
         allowedR1CompletionsForSchema("change-v1"),
       ),
     ).toThrow();
+
+    // CL-SD07: the automatic QA causes are exact and distinct from the
+    // retained historical human CANDIDATE_ACCEPTED transition.
+    const acceptance = WorkItemSchema.parse({
+      ...baseWorkItem(), stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", outcome: null,
+    });
+    expect(transitionWorkItem(acceptance, { tag: "CANDIDATE_VERIFIED" })).toEqual({
+      stage: "COMPLETE", status: "COMPLETE", outcome: "CANDIDATE_DONE",
+    });
+    expect(transitionWorkItem(acceptance, { tag: "QA_VERIFICATION_HELD" })).toEqual({
+      stage: "AWAITING_ACCEPTANCE", status: "BLOCKED", outcome: null,
+    });
+    const held = WorkItemSchema.parse({ ...acceptance, status: "BLOCKED" });
+    expect(transitionWorkItem(held, { tag: "QA_VERIFICATION_RESUMED" })).toEqual({
+      stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", outcome: null,
+    });
+    expect(() => transitionWorkItem(held, { tag: "CANDIDATE_VERIFIED" }))
+      .toThrow(/requires active Acceptance/);
+    expect(() => transitionWorkItem(acceptance, { tag: "QA_VERIFICATION_RESUMED" }))
+      .toThrow(/requires held Acceptance/);
+    expect(() => transitionWorkItem(
+      WorkItemSchema.parse({ ...baseWorkItem(), stage: "EXECUTION" }),
+      { tag: "QA_VERIFICATION_HELD" },
+    )).toThrow(/requires active Acceptance/);
   });
 
   it("resolves concern and context artifact applicability as deterministic unions", () => {
@@ -1950,6 +2110,13 @@ describe("functional lifecycle and execution policy", () => {
     expect(providerEventIsAdmitted("REVIEWER", { tag: "TASK_ALREADY_SATISFIED", summary: "already correct" })).toBe(false);
     expect(providerEventIsAdmitted("REVIEWER", { tag: "REVIEW_FAILED", classification: "REVIEW_FAILURE", summary: "", evidence: [] })).toBe(true);
     expect(providerEventIsAdmitted("REVIEWER", { tag: "VALIDATION_PASSED", stage: "V4", evidence: [] })).toBe(false);
+    const proposed = { tag: "STAGE_OUTCOME_PROPOSED" as const, completion: { stage: "R1" as const, outcome: "CONFIRMED" as const } };
+    expect(providerEventIsAdmitted("STAGE", proposed)).toBe(true);
+    expect(providerEventIsAdmitted("BUILDER", proposed)).toBe(false);
+    expect(providerEventIsAdmitted("STAGE", {
+      tag: "STAGE_DECISION_RECORDED", owningStage: "R1",
+      decision: { tag: "ACCEPT", outcomeEventId: `event_${uuidA}`, target: { tag: "PROPOSAL", proposalEventId: `event_${uuidB}` } },
+    })).toBe(false);
   });
 
   it("U2-P06-EXECUTION-POLICY", () => {
@@ -1960,6 +2127,7 @@ describe("functional lifecycle and execution policy", () => {
       "OBSERVATION_RECORDED",
       "STAGE_BLOCKED",
       "STAGE_COMPLETED",
+      "STAGE_OUTCOME_PROPOSED",
     ]);
     expect([...builderProviderTags].sort()).toEqual([
       "AGENT_MESSAGE_FINAL",
@@ -3336,11 +3504,33 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(() =>
       validateStageProviderTurn(run, prior, [request, completion]),
     ).toThrow(/contradictory/);
-    expect(stageProviderBatchRejectionCode(run, prior, [request, proposal]))
-      .toBe("PROPOSAL_WITH_CONTROL");
+    // CL-SD02/CL-SD01: a required question is a control, while a draft is
+    // material. They coexist in one complete batch; block/completion still
+    // cannot be paired with a draft.
+    expect(stageProviderBatchRejectionCode(run, prior, [request, proposal])).toBe(null);
     expect(() =>
-      validateStageProviderTurn(run, prior, [request, proposal]),
-    ).toThrow(/cannot coexist/);
+      validateStageProviderTurn(run, prior, [request, proposal, message]),
+    ).not.toThrow();
+    expect(stageProviderBatchRejectionCode(run, prior, [message, proposal, {
+      tag: "STAGE_BLOCKED", reason: "blocked", owningStage: "R1",
+    }])).toBe("PROPOSAL_WITH_CONTROL");
+    expect(stageProviderBatchRejectionCode(run, prior, [message, proposal, completion]))
+      .toBe("PROPOSAL_WITH_CONTROL");
+    const outcome = {
+      tag: "STAGE_OUTCOME_PROPOSED" as const,
+      completion: { stage: "R1" as const, outcome: "CONFIRMED" as const },
+    };
+    expect(stageProviderBatchRejectionCode(run, prior, [message, proposal, outcome])).toBe(null);
+    expect(() => validateStageProviderTurn(run, prior, [message, proposal, outcome])).not.toThrow();
+    expect(stageProviderBatchRejectionCode(run, prior, [outcome, outcome]))
+      .toBe("MULTIPLE_STAGE_OUTCOMES");
+    expect(stageProviderBatchRejectionCode(run, prior, [request, outcome]))
+      .toBe("MULTIPLE_CONTROLS");
+    expect(stageProviderBatchRejectionCode(run, prior, [outcome, completion]))
+      .toBe("MULTIPLE_CONTROLS");
+    expect(stageProviderBatchRejectionCode(run, prior, [{
+      ...outcome, completion: { stage: "R2", outcome: "ACCEPTED" },
+    }, message])).toBe("COMPLETION_STAGE_MISMATCH");
     expect(stageProviderBatchRejectionCode(run, prior, [proposal]))
       .toBe("OPEN_REQUIRES_AGENT_MESSAGE");
     expect(() =>
@@ -3349,6 +3539,56 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(() =>
       validateStageProviderTurn(run, prior, [message, proposal]),
     ).not.toThrow();
+
+    // CL-SD01: a replacement is a complete diff naming the exact current head.
+    // A retained CREATED without the field is inspection history, never a head.
+    expect(RunEventPayloadSchema.safeParse(proposal).success).toBe(true);
+    const draftPayload = (supersedes: RunEventId | null) => ({
+      ...proposal,
+      supersedesProposalEventId: supersedes,
+    });
+    const draftEvent = (id: string, sequence: number, supersedes: RunEventId | null): RunEvent =>
+      RunEventSchema.parse({
+        id, runId: run.id, sequence, occurredAt: "2026-11-11T03:30:01.000Z",
+        event: draftPayload(supersedes),
+      });
+    const head = draftEvent("event_aaaa0001-0000-4000-8000-000000000001", 2, null);
+    const historical = draftEvent("event_aaaa0002-0000-4000-8000-000000000002", 2, null);
+    const historicalEncoding = { ...historical, event: proposal };
+    expect(RunEventSchema.safeParse(historicalEncoding).success).toBe(true);
+    const variants = [
+      { label: "first draft", priorEvents: prior, draft: draftPayload(null), code: null },
+      { label: "exact current head", priorEvents: [...prior, head], draft: draftPayload(head.id), code: null },
+      { label: "stale head", priorEvents: [...prior, head], draft: draftPayload(historical.id), code: "STALE_DRAFT_SUPERSESSION" },
+      { label: "historical head", priorEvents: [...prior, historicalEncoding], draft: draftPayload(null), code: "STALE_DRAFT_SUPERSESSION" },
+    ] as const;
+    for (const variant of variants) {
+      expect(
+        stageProviderBatchRejectionCode(run, variant.priorEvents, [message, variant.draft]),
+        variant.label,
+      ).toBe(variant.code);
+    }
+    expect(proposalSupersessionIsAdmitted(run, draftPayload(null), null, null)).toBe(true);
+    expect(proposalSupersessionIsAdmitted(run, draftPayload(head.id), head, run)).toBe(true);
+    expect(proposalSupersessionIsAdmitted(run, draftPayload(historical.id), head, run)).toBe(false);
+    expect(proposalSupersessionIsAdmitted(run, proposal, head, run)).toBe(false);
+    expect(proposalSupersessionIsAdmitted(run, draftPayload(head.id), head,
+      RunSchema.parse({ ...run, workItemId: `work_${uuidB}` }))).toBe(false);
+    expect(proposalSupersessionIsAdmitted(run, { ...draftPayload(head.id), role: "R2" }, head, run))
+      .toBe(false);
+    expect(proposalSupersessionIsAdmitted(run, {
+      ...draftPayload(head.id), targetPath: "docs/other.md",
+    }, head, run)).toBe(false);
+    expect(proposalSupersessionIsAdmitted(run, {
+      ...draftPayload(head.id), baseSha256: hashB,
+    }, head, run)).toBe(false);
+    const intent = RunEventSchema.parse({
+      id: "event_aaaa0003-0000-4000-8000-000000000003", runId: run.id, sequence: 3,
+      occurredAt: "2026-11-11T03:30:02.000Z",
+      event: { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: head.id },
+    });
+    expect(stageProviderBatchRejectionCode(run, [...prior, head, intent], [message, draftPayload(head.id)]))
+      .toBe("STALE_DRAFT_SUPERSESSION");
     expect(() =>
       validateStageProviderTurn(run, prior, [{
         ...proposal,
@@ -3466,6 +3706,41 @@ describe("closed Workbench workflow-state kernel", () => {
       tag: "PENDING",
       proposalEventId: proposal.id,
     });
+
+    // A question, its exact answer and a working draft are orthogonal facts:
+    // the draft stays the single pending head while the turn settles to OPEN.
+    const started = RunEventSchema.parse({
+      id: "event_aaaa0004-0000-4000-8000-000000000004", runId: run.id, sequence: 1,
+      occurredAt: "2026-11-11T03:30:00.000Z",
+      event: { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hashA },
+    });
+    const draft = RunEventSchema.parse({
+      ...proposal, id: "event_aaaa0005-0000-4000-8000-000000000005", sequence: 2,
+      event: { ...proposal.event, supersedesProposalEventId: null },
+    });
+    const question = RunEventSchema.parse({
+      id: "event_aaaa0006-0000-4000-8000-000000000006", runId: run.id, sequence: 3,
+      occurredAt: "2026-11-11T03:30:02.000Z",
+      event: { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which target?" },
+    });
+    const response = RunEventSchema.parse({
+      id: "event_aaaa0007-0000-4000-8000-000000000007", runId: run.id, sequence: 4,
+      occurredAt: "2026-11-11T03:30:03.000Z",
+      event: { tag: "HUMAN_INPUT_RECEIVED", requestEventId: question.id, text: "Use docs/r1.md." },
+    });
+    const settled = RunEventSchema.parse({
+      id: "event_aaaa0008-0000-4000-8000-000000000008", runId: run.id, sequence: 5,
+      occurredAt: "2026-11-11T03:30:04.000Z",
+      event: { tag: "AGENT_MESSAGE_FINAL", text: "Draft refined with your answer.", evidence: [] },
+    });
+    const coexisting = [started, draft, question, response, settled];
+    expect(stageRunInteraction(run, coexisting)).toEqual({ tag: "OPEN" });
+    expect(stageRunInputIsAdmitted(run, coexisting, null)).toBe(true);
+    expect(stageRunCancellationIsAdmitted(run, coexisting)).toBe(true);
+    expect(deriveProposalDecision(coexisting)).toEqual({
+      tag: "PENDING", proposalEventId: draft.id,
+    });
+
     expect(deriveProposalDecision([proposal, requested])).toEqual({
       tag: "ADOPTION_IN_PROGRESS",
       proposalEventId: proposal.id,
@@ -3539,7 +3814,9 @@ describe("closed Workbench workflow-state kernel", () => {
         rationale: "Update research",
       },
     });
-    expect(stageRunCancellationIsAdmitted(run, [started, proposal])).toBe(false);
+    // A pending draft is material, not an owned intent: cancel and input remain
+    // admitted until a durable publication intent owns the exact draft.
+    expect(stageRunCancellationIsAdmitted(run, [started, proposal])).toBe(true);
     const owner = WorkItemSchema.parse({ ...baseWorkItem(), id: run.workItemId, stage: "R1" });
     const pending = deriveProposalDecision([started, proposal]);
     expect(stageProposalDecisionIsCurrent(owner, run.id, run.id, { tag: "OPEN" }, pending, proposal.id)).toBe(true);
@@ -3549,7 +3826,46 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(proposalEligibilityMatchesCreated(proposal, { ...proposal, sequence: proposal.sequence + 1 })).toBe(false);
     expect(proposalDecisionMatchesPhase(pending, proposal.id, "PENDING")).toBe(true);
     expect(proposalDecisionMatchesPhase(pending, proposal.id, "ADOPTION_IN_PROGRESS")).toBe(false);
-    expect(stageRunInputRefusal(run, [started, proposal], null)).toMatch(/proposal requires disposition/);
+    expect(stageRunInputRefusal(run, [started, proposal], null)).toMatch(/current STAGE interaction/);
+    const message = RunEventSchema.parse({
+      id: "event_bbbb0001-0000-4000-8000-000000000001", runId: run.id, sequence: 2,
+      occurredAt: "2026-11-11T03:30:01.000Z",
+      event: { tag: "AGENT_MESSAGE_FINAL", text: "Draft ready for your question.", evidence: [] },
+    });
+    const draft = RunEventSchema.parse({
+      ...proposal, id: "event_bbbb0002-0000-4000-8000-000000000002", sequence: 3,
+      event: { ...proposal.event, supersedesProposalEventId: null },
+    });
+    const question = RunEventSchema.parse({
+      id: "event_bbbb0003-0000-4000-8000-000000000003", runId: run.id, sequence: 4,
+      occurredAt: "2026-11-11T03:30:02.000Z",
+      event: { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which target?" },
+    });
+    const response = RunEventSchema.parse({
+      id: "event_bbbb0004-0000-4000-8000-000000000004", runId: run.id, sequence: 5,
+      occurredAt: "2026-11-11T03:30:03.000Z",
+      event: { tag: "HUMAN_INPUT_RECEIVED", requestEventId: question.id, text: "Use docs/r1.md." },
+    });
+    const settled = RunEventSchema.parse({
+      id: "event_bbbb0005-0000-4000-8000-000000000005", runId: run.id, sequence: 6,
+      occurredAt: "2026-11-11T03:30:04.000Z",
+      event: { tag: "AGENT_MESSAGE_FINAL", text: "Draft refined with your answer.", evidence: [] },
+    });
+    const pendingTurn = [started, message, draft, question, response, settled];
+    expect(stageRunInteraction(run, pendingTurn)).toEqual({ tag: "OPEN" });
+    expect(stageRunInputRefusal(run, pendingTurn, null)).toBe(null);
+    expect(stageRunInputIsAdmitted(run, pendingTurn, null)).toBe(true);
+    expect(stageRunCancellationIsAdmitted(run, pendingTurn)).toBe(true);
+    const ownedIntent = RunEventSchema.parse({
+      id: "event_bbbb0006-0000-4000-8000-000000000006", runId: run.id, sequence: 7,
+      occurredAt: "2026-11-11T03:30:05.000Z",
+      event: { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: draft.id },
+    });
+    const owned = [...pendingTurn, ownedIntent];
+    expect(stageRunInputRefusal(run, owned, null)).toMatch(/publication intent/);
+    expect(stageRunInputIsAdmitted(run, owned, null)).toBe(false);
+    expect(stageRunCancellationIsAdmitted(run, owned)).toBe(false);
+
     const intent = RunEventSchema.parse({
       id: `event_${uuidD}`, runId: run.id, sequence: 3, occurredAt: proposal.occurredAt,
       event: { tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId:proposal.id },
@@ -4158,6 +4474,23 @@ describe("closed Workbench workflow-state kernel", () => {
         marker: "ACTION_REQUIRED" as const,
       },
       {
+        // CL-SD02: a required question and a pending draft occupy different
+        // facts; the single attention/rail projection still names the draft.
+        expected: "PROPOSAL_DECISION" as const,
+        input: {
+          ...baseInput,
+          stageInteraction: {
+            tag: "REQUIRED_INPUT" as const,
+            requestEventId,
+          },
+          proposal: {
+            tag: "PENDING" as const,
+            proposalEventId: requestEventId,
+          },
+        },
+        marker: "ACTION_REQUIRED" as const,
+      },
+      {
         expected: "PROPOSAL_ADOPTION" as const,
         input: {
           ...baseInput,
@@ -4339,6 +4672,18 @@ describe("closed Workbench workflow-state kernel", () => {
     });
     expect(deriveObservationCoherence(active, [running], [completion], []))
       .toBe("CONVERGING");
+
+    // A typed outcome proposal is observation, not a terminal completion or a
+    // human decision. Without the exact ACCEPT it cannot carry progression.
+    const proposedOutcome = { stage: "R1" as const, outcome: "CONFIRMED" as const };
+    const proposed = RunEventSchema.parse({
+      id: "event_cccc0001-0000-4000-8000-000000000001", runId: running.id, sequence: 2,
+      occurredAt: "2026-11-11T03:30:00.000Z",
+      event: { tag: "STAGE_OUTCOME_PROPOSED", completion: proposedOutcome },
+    });
+    expect(deriveObservationCoherence(active, [running], [proposed], []))
+      .toBe("CONVERGING");
+    expect(stageAcceptanceIsCurrent([proposed], proposedOutcome)).toBe(false);
 
     const completedR1 = stageRun("COMPLETED", "R1");
     const settledCompletion = RunEventSchema.parse({
@@ -4547,6 +4892,30 @@ describe("native Acceptance preparation", () => {
     const members = CandidateMembersSchema.parse([[tasks[0]!.id,prior.result.id],[tasks[1]!.id,noOp.id]]);
     expect(candidateMembershipCanonicalJson(approval.id,members)).toBe(JSON.stringify([approval.id,members]));
     expect(CandidateMembersSchema.safeParse([...members].reverse()).success).toBe(false);
+    // Current coordinator settlement/hold/resume/review-request events are
+    // human-free; retained human decisions keep the opposite actor rule.
+    expect(CandidateReviewEventSchema.safeParse({ ...report(2, 0, prior.result.id), actor: null }).success)
+      .toBe(false);
+    const coordinator = (n: number): CandidateReviewEventPayload => {
+      const payloads: readonly CandidateReviewEventPayload[] = [
+        { tag: "VERIFIED", roundEventId: opened.id, candidateHash: hashA, candidateMembers: members, resolvedLegacyFindings: [] },
+        { tag: "VERIFICATION_HELD", roundEventId: opened.id, candidateHash: hashA,
+          cause: "CANDIDATE_PROOF_UNAVAILABLE", detail: "independent proof unavailable" },
+        { tag: "VERIFICATION_RESUMED", roundEventId: opened.id, candidateHash: hashA,
+          holdEventId: identity("review", 12) },
+        { tag: "QA_REVIEW_REQUESTED", roundEventId: opened.id, candidateHash: hashA,
+          taskId: tasks[0]!.id, candidateEventId: prior.result.id,
+          acceptanceRefs: ["GW-FR-TEST"], evidence: [], rationale: "independent retest required" },
+      ];
+      return payloads[n - 11]!;
+    };
+    for (const n of [11, 12, 13, 14]) {
+      const base = { id: identity("review", n), approvalId: approval.id, sequence: n, occurredAt: time };
+      expect(CandidateReviewEventSchema.safeParse({ ...base, actor: null, event: coordinator(n) }).success)
+        .toBe(true);
+      expect(CandidateReviewEventSchema.safeParse({ ...base, actor: "human", event: coordinator(n) }).success)
+        .toBe(false);
+    }
   });
   it("admits only the shared exact current Acceptance identity", () => {
     const workItem = WorkItemSchema.parse({...baseWorkItem(), id: approval.workItemId, stage: "AWAITING_ACCEPTANCE"});
