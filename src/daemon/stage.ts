@@ -1818,15 +1818,20 @@ const submitStageDecisionUnlocked = async (
   const workItem = getWorkItem(runtime, workItemId);
   if (workItem.stage !== command.expectedStage || workItem.status !== "ACTIVE")
     throw new TypeError("stage decision requires the exact current active owner");
-  if (command.expectedStage === "AWAITING_SIGNOFF" || !isPreSignoffStage(workItem.stage))
+  const signoffOwner = command.expectedStage === "AWAITING_SIGNOFF";
+  if (!signoffOwner && !isPreSignoffStage(workItem.stage))
     throw new TypeError("stage decision requires a pre-signoff owner");
+  // P6 §11.1: before first admission and at sign-off the controlling
+  // predecessor is the terminal R3 completion Run, never a fabricated Run.
+  if (signoffOwner && (run.stage !== "R3" || run.status !== "COMPLETED"))
+    throw new TypeError("sign-off return requires the exact terminal R3 Run");
 
-  const owningStage = workItem.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3";
+  const owningStage = workItem.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3" | "AWAITING_SIGNOFF";
   const events = listRunEvents(runtime, run.id);
   const latest = events.at(-1)?.sequence ?? 0;
   if (command.expectedRunEventSequence !== latest)
     throw new TypeError("stage decision event sequence is stale");
-  if (stageRunInteraction(run, events).tag !== "OPEN")
+  if (!signoffOwner && stageRunInteraction(run, events).tag !== "OPEN")
     throw new TypeError("stage decision requires a settled OPEN interaction");
   if (runtime.stageTurnTasks.has(run.id))
     throw new TypeError("stage decision cannot precede an owning turn");
@@ -1842,6 +1847,8 @@ const submitStageDecisionUnlocked = async (
   const decision = command.decision;
   const acceptedTarget = decision.tag === "ACCEPT" ? decision.target : null;
   const returnTo = decision.tag === "RETURN" ? decision.returnTo : null;
+  if (decision.tag === "ACCEPT" && signoffOwner)
+    throw new TypeError("sign-off is the only authorization at AWAITING_SIGNOFF");
   if (decision.tag === "ACCEPT" && acceptedTarget !== null) {
     const outcome = events.find((event) => event.id === decision.outcomeEventId);
     if (outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED" || outcome.runId !== run.id ||
@@ -1899,7 +1906,8 @@ const submitStageDecisionUnlocked = async (
   if (returnTo === null)
     throw new TypeError("stage decision requires an ACCEPT or RETURN outcome");
   const target: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" = returnTo;
-  if (preSignoffRank[target] >= preSignoffRank[workItem.stage])
+  if (!signoffOwner &&
+      preSignoffRank[target] >= preSignoffRank[workItem.stage as keyof typeof preSignoffRank])
     throw new TypeError("RETURN requires an exact earlier reached owner");
   return withTransaction(runtime.database, () => {
     const current = listRunEvents(runtime, run.id);
@@ -1921,7 +1929,9 @@ const submitStageDecisionUnlocked = async (
         adoptedArtifactRefId: null,
       });
     }
-    updateRun(runtime, run.id, { status: "CANCELLED" });
+    // A sign-off return uses the already terminal R3 Run; it must not be
+    // rewritten or fabricated as an active attempt.
+    if (!signoffOwner) updateRun(runtime, run.id, { status: "CANCELLED" });
     updateWorkItemLifecycle(runtime.database, workItemId,
       transitionWorkItem(workItem, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: target }));
     return recorded;
