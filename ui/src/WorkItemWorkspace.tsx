@@ -1841,6 +1841,11 @@ export const WorkItemWorkspace = ({
               runs={runs}
               runEvents={allRunEvents}
               artifacts={inspectionArtifacts}
+              currentArtifactRefId={
+                artifacts.filter((artifact) => artifact.role === sharedPreSignoffStage).length === 1
+                  ? (artifacts.find((artifact) => artifact.role === sharedPreSignoffStage)?.id ?? null)
+                  : null
+              }
               material={material}
               materialState={selectedStageMaterialState}
               materialStateForArtifact={materialStateForArtifact}

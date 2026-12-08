@@ -40,10 +40,11 @@ type DecisionOutput = {
   stage: string;
   bytes: string;
   duplicateConformance: boolean;
+  linkedDraftAccepted: boolean;
   refusals: { stale: Refusal; foreignRun: Refusal; foreignTarget: Refusal };
 };
 
-const acceptScript = (repository: string, state: string): string => `
+const acceptScript = (repository: string, state: string, linked = false): string => `
 const fs = await import("node:fs");
 const path = await import("node:path");
 const sql = await import("./src/shell/sqlite.ts");
@@ -73,7 +74,7 @@ const oldText = "# R1 base\\n";
 fs.writeFileSync(path.join(${JSON.stringify(repository)}, target), oldText);
 const diff = "--- a/" + target + "\\n+++ b/" + target + "\\n@@ -1 +1 @@\\n-# R1 base\\n+# R1 accepted\\n";
 const model = { providerID: "opencode", id: "glm-5.3-flash-free" };
-const run = runStore.insertRun(runtime, {
+let run = runStore.insertRun(runtime, {
   id: rt.newRunId(), workItemId: work.id, executionTaskId: null,
   stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
   status: "RUNNING", attempt: runStore.nextAttempt(runtime, work.id, "R1", null),
@@ -82,24 +83,36 @@ const run = runStore.insertRun(runtime, {
   startedAt: rt.nowIsoDateTime(), endedAt: null,
 });
 const instructionMarkdown = "# Fixture instruction\\n";
-instructionBinding.recordInstructionBinding(runtime, run, {
+const bind = (owner, predecessorId = null) => instructionBinding.recordInstructionBinding(runtime, owner, {
   workItemId: work.id, approvalId: null, executionTaskId: null, baselineCommit: baseline,
   configurationSha256: rt.sha256Text(instructionMarkdown), origin: "NEW_STAGE",
-  legacyPredecessorRunId: null, legacyTriggerEventId: null,
+  legacyPredecessorRunId: predecessorId, legacyTriggerEventId: null,
   methods: [{ kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, model,
     modelOrigin: "ASSIGNMENT",
     prompt: { id: "fixture", sha256: rt.sha256Text(instructionMarkdown), markdown: instructionMarkdown },
     skills: [] }],
 });
+bind(run);
 const append = payload => runStore.appendRunEvent(runtime, run.id, payload);
 append({ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: run.contextHash });
-const draft = append({ tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: target,
+const initialDraft = append({ tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: target,
   baseSha256: rt.sha256Text(oldText), role: "R1", authorityLayer: null,
   unifiedDiff: diff, rationale: "first draft", supersedesProposalEventId: null });
+const draft = ${linked} ? append({ ...initialDraft.event, supersedesProposalEventId: initialDraft.id, rationale: "reviewed replacement" }) : initialDraft;
 const question = append({ tag: "HUMAN_INPUT_REQUESTED", category: "AUTHORITY_DECISION",
   question: "Which exact authority governs the target?" });
 const answer = append({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: question.id,
   text: "Use the exact adopted upstream authority." });
+if (${linked}) {
+  const prior = run;
+  runStore.updateRun(runtime, prior.id, { status: "CANCELLED", endedAt: rt.nowIsoDateTime() });
+  run = runStore.insertRun(runtime, {
+    ...prior, id: rt.newRunId(), status: "RUNNING", attempt: prior.attempt + 1,
+    startedAt: rt.nowIsoDateTime(), endedAt: null,
+  });
+  bind(run, prior.id);
+  append({ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: run.contextHash, continuedFromRunId: prior.id });
+}
 const proposed = append({ tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } });
 const latest = runStore.listRunEvents(runtime, run.id).at(-1).sequence;
 const command = {
@@ -112,7 +125,7 @@ const reject = async value => {
   const before = changes();
   try { await coord.submitStageDecision(runtime, work.id, value); return null; }
   catch (error) { return { message: error.message,
-    unchanged: changes() === before && runStore.listRunEvents(runtime, run.id).length === 6 }; }
+    unchanged: changes() === before && runStore.listRunEvents(runtime, run.id).at(-1).sequence === latest }; }
 };
 const stale = await reject({ ...command, expectedRunEventSequence: latest - 1 });
 const foreignRun = await reject({ ...command,
@@ -122,7 +135,7 @@ const foreignTarget = await reject({ ...command, decision: { ...command.decision
 const recorded = await coord.submitStageDecision(runtime, work.id, command);
 await Promise.all([...runtime.stageTurnTasks.values()]);
 const payload = recorded.event;
-const conformance = runStore.listRuns(runtime, work.id).find(value => value.id !== run.id);
+const conformance = runStore.listRuns(runtime, work.id).find(value => runStore.listRunEvents(runtime, value.id).some(e => e.event.tag === "STAGE_STARTED" && e.event.acceptedDecisionEventId === recorded.id));
 const started = conformance === undefined ? undefined
   : runStore.listRunEvents(runtime, conformance.id).find(value => value.event.tag === "STAGE_STARTED");
 const accepted = conformance === undefined ? null
@@ -145,11 +158,12 @@ console.log(JSON.stringify({
   acceptedDecisionId: accepted?.decision.id ?? null,
   acceptedOutcomeId: accepted?.outcome.id ?? null,
   predecessorRetired: runStore.getRun(runtime, run.id).status === "CANCELLED",
-  adopted: runStore.listRunEvents(runtime, run.id).some(value =>
+  adopted: runStore.listRunEvents(runtime, draft.runId).some(value =>
     value.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && value.event.disposition === "ADOPTED"),
   stage: coord.getWorkItem(runtime, work.id).stage,
   bytes: fs.readFileSync(path.join(${JSON.stringify(repository)}, target), "utf8"),
   duplicateConformance, refusals: { stale, foreignRun, foreignTarget },
+  linkedDraftAccepted: draft.runId !== run.id,
 }));
 database.close();
 `;
@@ -159,7 +173,8 @@ describe("§9 operator stage decision at the daemon owner", () => {
     const repository = createRepository();
     const state = tempDir("order-s9-decision-");
     const binary = createFakeOpenCode();
-    const output = bunEval(acceptScript(repository, state), providerEnvironment(binary, state)) as DecisionOutput;
+    const output = bunEval(acceptScript(repository, state, true), providerEnvironment(binary, state)) as DecisionOutput;
+    expect(output.linkedDraftAccepted).toBe(true);
     expect(output.recorded.tag).toBe("STAGE_DECISION_RECORDED");
     expect(output.recorded.owningStage).toBe("R1");
     expect(output.recorded.outcomeEventId).toMatch(/^event_/);

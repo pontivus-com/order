@@ -256,6 +256,7 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     "Is P1-P7 traceability complete in both directions?",
     "Is the lifecycle document package complete/current and are blocking questions/conflicts zero?",
     "Is READY_FOR_SIGNOFF supported by current evidence rather than earlier completion claims?",
+    "For each signed acceptanceRef, does the exact PLAN task specify gates and independent review capable of proving its observable obligation from its baseline and candidate? Verify cumulative obligations in one cumulative task, and resolve genuinely human-only criteria before sign-off. Refuse readiness when proof is unavailable (P6 §38.1).",
     generatedConformanceQuestion(
       r3ConcurrencyQuestionKeys.concurrentPairIsolation,
       "For every pair of planTaskIds proposed for concurrent execution, independently prove there is no shared mutation, contract, effect boundary or verification coupling; any unproven overlap defeats that concurrency.",

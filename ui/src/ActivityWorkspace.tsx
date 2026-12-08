@@ -124,6 +124,7 @@ export const StageDecisionRegion = ({
   events,
   allEvents,
   artifacts,
+  currentArtifactRefId = null,
   reachedStages,
   currentRunId,
   currentInteraction,
@@ -139,6 +140,7 @@ export const StageDecisionRegion = ({
   events: readonly RunEvent[];
   allEvents: readonly RunEvent[];
   artifacts: readonly ArtifactRef[];
+  currentArtifactRefId?: ArtifactRef["id"] | null;
   reachedStages: ReadonlySet<WorkStage>;
   currentRunId: Run["id"] | null;
   currentInteraction: StageRunInteraction | null;
@@ -187,39 +189,27 @@ export const StageDecisionRegion = ({
       /* an incoherent history admits no draft head */
     }
   }
-  const adopted =
-    events.findLast(
-      (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED",
-    ) ?? null;
   let target: StageDecisionTarget | null = null;
   if (activeProposed !== null) {
-    if (
-      currentProposalId !== null &&
-      (adopted === null ||
-        adopted.sequence <= activeProposed.sequence ||
-        adopted.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
-        adopted.event.adoptedArtifactRefId === null)
-    ) {
+    if (currentProposalId !== null) {
       target = { tag: "PROPOSAL", proposalEventId: currentProposalId };
-    } else if (
-      adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-      adopted.event.adoptedArtifactRefId !== null
-    ) {
-      target = { tag: "ARTIFACT", artifactRefId: adopted.event.adoptedArtifactRefId };
+    } else if (currentArtifactRefId !== null) {
+      target = { tag: "ARTIFACT", artifactRefId: currentArtifactRefId };
     }
   }
 
   // One canonical admission input per reviewed decision. The daemon rechecks
   // the same predicate at its commit boundary; the browser only gates controls.
   const stageDecisionInput: StageDecisionInput | null =
-    draftInput !== null && activeProposed?.event.tag === "STAGE_OUTCOME_PROPOSED"
+    draftInput !== null
       ? {
           workItem,
           run,
           runs,
           events: orderedAllEvents,
           artifacts,
-          completion: activeProposed.event.completion,
+          currentArtifactRefId,
+          completion: activeProposed?.event.tag === "STAGE_OUTCOME_PROPOSED" ? activeProposed.event.completion : null,
           expectedRunEventSequence: latestSequence,
           draftInput,
           reachedStages: [...reachedStages],
@@ -234,9 +224,14 @@ export const StageDecisionRegion = ({
     currentAttention !== "CONVERGING" &&
     currentAttention !== "MUTATION_CONFLICT";
   const canAccept = canDecide && activeProposed !== null && target !== null;
-  const returnOptions: readonly WorkStage[] = RETURN_TARGETS.filter(
-    (candidate) => candidate !== expectedStage && reachedStages.has(candidate),
-  );
+  const returnOptions: readonly WorkStage[] = RETURN_TARGETS.filter((candidate) => {
+    if (stageDecisionInput === null) return false;
+    try {
+      return stageReturnIsAdmitted(stageDecisionInput, { tag: "RETURN", returnTo: candidate, reason: "Return" });
+    } catch {
+      return false;
+    }
+  });
   const canReturn = canDecide && returnOptions.length > 0;
 
   const receiptKey = workbenchQueryKeys.stageDecision(workItem.id, workItem.stage, run.id, latestSequence);
@@ -451,6 +446,7 @@ export const StageRunMaterial = ({
   runs,
   runEvents,
   artifacts,
+  currentArtifactRefId,
   companion,
   selectedRunId,
   currentRunId,
@@ -480,6 +476,7 @@ export const StageRunMaterial = ({
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
   artifacts?: readonly ArtifactRef[];
+  currentArtifactRefId?: ArtifactRef["id"] | null;
   companion?: ReactNode;
   selectedRunId: Run["id"] | null;
   currentRunId: Run["id"] | null;
@@ -570,7 +567,12 @@ export const StageRunMaterial = ({
     interaction !== null &&
     currentAttention !== "CONVERGING" &&
     currentAttention !== "MUTATION_CONFLICT" &&
-    stageRunInputIsAdmitted(selectedRun, events, pending?.id ?? null);
+    stageRunInputIsAdmitted(selectedRun, events, pending?.id ?? null, {
+      workItemId: selectedRun.workItemId,
+      stage,
+      runs,
+      events: runEvents,
+    });
   const composerStateLabel =
     interaction?.tag === "PROCESSING"
       ? "Order is working on the current turn. Your unsent text stays here."
@@ -718,6 +720,7 @@ export const StageRunMaterial = ({
         events={events}
         allEvents={runEvents}
         artifacts={artifacts ?? []}
+        currentArtifactRefId={currentArtifactRefId ?? null}
         reachedStages={reachedStages ?? new Set<WorkStage>()}
         currentRunId={currentRunId}
         currentInteraction={interaction}

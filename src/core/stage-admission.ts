@@ -373,14 +373,13 @@ export const deriveProposalDecision = (input: DraftHeadInput): ProposalDecision 
  * naming the exact current unaccepted head. Retired encodings and durable
  * publication intent are never superseded. */
 export const proposalSupersessionIsAdmitted = (input: DraftHeadInput, proposal: WorkingDraft, run: Run): boolean => {
-  if (proposal.supersedesProposalEventId === undefined) return false;
+  if (proposal.supersedesProposalEventId === undefined || admittedDraftChain(input)[0]?.id !== run.id) return false;
   if (deriveProposalDecision(input).tag === "ADOPTION_IN_PROGRESS") return false;
   const head = currentUnacceptedDraftHead(input);
   if (head === null) return proposal.supersedesProposalEventId === null;
   if (head.proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") return false;
   if (proposal.supersedesProposalEventId !== head.proposal.id) return false;
   return (
-    head.run.id === run.id &&
     head.run.workItemId === run.workItemId &&
     head.run.stage === run.stage &&
     head.proposal.event.role === proposal.role &&
@@ -420,7 +419,13 @@ const owningStageRun = (input: StageDecisionInput): boolean => {
     return false;
   // At sign-off the controlling predecessor is the terminal R3 Run, not a
   // current interactive STAGE Run; it still owns a lawful RETURN decision.
-  if (input.workItem.stage === "AWAITING_SIGNOFF") return input.run.stage === "R3" && input.run.status === "COMPLETED";
+  if (input.workItem.stage === "AWAITING_SIGNOFF") {
+    return (
+      input.run.stage === "R3" &&
+      input.run.status === "COMPLETED" &&
+      latestCurrentStageRun({ ...input.workItem, stage: "R3" }, input.runs)?.id === input.run.id
+    );
+  }
   return latestCurrentStageRun(input.workItem, input.runs)?.id === input.run.id;
 };
 
@@ -476,6 +481,7 @@ const competingAfterBoundary = (events: readonly RunEvent[], boundary: RunEvent,
       const answered = events.some(
         (response) =>
           response.runId === event.runId &&
+          response.sequence > event.sequence &&
           response.event.tag === "HUMAN_INPUT_RECEIVED" &&
           response.event.requestEventId === event.id,
       );
@@ -564,6 +570,8 @@ export const stageReturnIsAdmitted = (
   if (stageRank(decision.returnTo) >= stageRank(input.workItem.stage)) return false;
   if (![...input.reachedStages].includes(decision.returnTo)) return false;
   if (decision.reason.trim().length === 0) return false;
+  if (input.workItem.stage !== "AWAITING_SIGNOFF" && stageRunInteraction(input.run, input.events).tag !== "OPEN")
+    return false;
   return deriveProposalDecision(input.draftInput).tag !== "ADOPTION_IN_PROGRESS";
 };
 
@@ -679,7 +687,8 @@ export const stageRunInputIsAdmitted = (
   run: Run,
   events: readonly RunEvent[],
   requestEventId: RunEventId | null,
-): boolean => stageRunInputRefusal(run, events, requestEventId) === null;
+  draftInput?: DraftHeadInput,
+): boolean => stageRunInputRefusal(run, events, requestEventId, draftInput) === null;
 export const stageProposalDecisionIsCurrent = (
   workItem: Pick<WorkItem, "status">,
   runId: RunId,

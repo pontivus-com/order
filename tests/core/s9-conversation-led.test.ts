@@ -243,6 +243,10 @@ describe("§9 stage admission", () => {
     // The predecessor has larger local sequence values; owning-Run scoping
     // prevents them from invalidating current consent.
     expect(stageDecisionIsAdmitted(input, accept)).toBe(true);
+    expect(proposalSupersessionIsAdmitted(draftInput,
+      draft("event_bbbbbbb5-5555-4555-8555-555555555555", accept.target.proposalEventId), current)).toBe(true);
+    expect(proposalSupersessionIsAdmitted(draftInput,
+      draft("event_bbbbbbb5-5555-4555-8555-555555555555", accept.target.proposalEventId), prior)).toBe(false);
     const competing = event("event_bbbbbbb5-5555-4555-8555-555555555555", 4,
       draft("event_bbbbbbb5-5555-4555-8555-555555555555", "event_bbbbbbb2-2222-4222-8222-222222222222"));
     expect(stageDecisionIsAdmitted({ ...input, events: [...input.events, competing] }, accept)).toBe(false);

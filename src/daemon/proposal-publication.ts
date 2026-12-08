@@ -280,7 +280,7 @@ const admitPendingArtifactProposal = async (
   }
   if (
     expectedRunEventSequence !== null &&
-    (listRunEvents(runtime, run.id).at(-1)?.sequence ?? 0) !== expectedRunEventSequence
+    runLatestSequence(runtime, operatorStageRunFor(runtime, run).id) !== expectedRunEventSequence
   ) {
     throw new TypeError("proposal Run sequence is stale");
   }
@@ -356,7 +356,7 @@ export const observeProposalAdoptionEligibility = async (
   const admission = await admitPendingArtifactProposal(runtime, proposal, run, expectedRunEventSequence, true);
   const currentRun = getRun(runtime, run.id);
   if (
-    (listRunEvents(runtime, currentRun.id).at(-1)?.sequence ?? 0) !== expectedRunEventSequence ||
+    runLatestSequence(runtime, operatorStageRunFor(runtime, currentRun).id) !== expectedRunEventSequence ||
     proposalAdoptionRequest(runtime, proposal) !== null ||
     proposalDisposition(runtime, proposal) !== null
   ) {

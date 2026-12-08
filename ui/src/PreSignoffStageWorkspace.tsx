@@ -59,6 +59,7 @@ export const PreSignoffStageWorkspace = ({
   runs,
   runEvents,
   artifacts,
+  currentArtifactRefId,
   material,
   materialState,
   materialStateForArtifact,
@@ -99,6 +100,7 @@ export const PreSignoffStageWorkspace = ({
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
   artifacts: readonly ArtifactRef[];
+  currentArtifactRefId?: ArtifactRef["id"] | null;
   material: WorkflowMaterial;
   materialState: MaterialPresentationState | null;
   materialStateForArtifact: (artifact: ArtifactRef) => MaterialPresentationState | null;
@@ -251,6 +253,7 @@ export const PreSignoffStageWorkspace = ({
             runs={runs}
             runEvents={runEvents}
             artifacts={artifacts}
+            currentArtifactRefId={currentArtifactRefId ?? null}
             companion={dialogueSupport}
             selectedRunId={material.runId}
             currentRunId={workItem.stage === stage ? currentRunId : null}

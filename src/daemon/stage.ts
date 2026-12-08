@@ -93,6 +93,7 @@ import {
   recordStageProviderBatchAdmissionDiagnostic,
 } from "./run-evidence";
 import { failRunForProductiveInvocation, failRunForProvider } from "./run-failure";
+import { draftInputForStageRun, stageChainEventHistory } from "./run-history.ts";
 import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
@@ -151,6 +152,7 @@ const persistAndReactStageBatch = async (
     (proposal) => permanentAuthorityProposalIsAdmitted(currentStage, proposal, currentAuthority),
     historicalDecisionEvidence,
     tuples,
+    draftInputForStageRun(runtime, currentRun),
   );
   const proposals = payloads.filter(
     (payload): payload is Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> =>
@@ -511,6 +513,7 @@ export const runStageTurn = async (
       events,
       (proposal) => permanentAuthorityProposalIsAdmitted(runStage, proposal, currentAuthority),
       admittedTuples,
+      draftInputForStageRun(runtime, getRun(runtime, run.id)),
     );
     if (rejection !== null) {
       const admissionEvidence = recordStageProviderBatchAdmissionDiagnostic(
@@ -587,6 +590,7 @@ type StageStartPredecessorContext = Readonly<{
   targetStage: PreSignoffStage;
   linked: boolean;
   expectedAdoptedArtifactRefId: ArtifactRefId | null;
+  acceptedDecisionEventId: RunEventId | null;
 }>;
 
 const assertLatestStagePredecessor = (context: StageStartPredecessorContext, candidate: Run): void => {
@@ -630,22 +634,44 @@ const assertPredecessorInteraction = (
 
 const assertPredecessorHasNoProposalAttention = (context: StageStartPredecessorContext): void => {
   const runs = listRuns(context.runtime, context.workItemId);
-  if (
-    deriveProposalDecision({
-      workItemId: context.workItemId,
-      stage: context.targetStage,
-      runs,
-      events: runs.flatMap((run) => listRunEvents(context.runtime, run.id)),
-    }).tag !== "NONE"
-  ) {
+  const decision = deriveProposalDecision({
+    workItemId: context.workItemId,
+    stage: context.targetStage,
+    runs,
+    events: runs.flatMap((run) => listRunEvents(context.runtime, run.id)),
+  });
+  if (decision.tag === "ADOPTION_IN_PROGRESS" || (!context.linked && decision.tag !== "NONE")) {
     throw new TypeError("stage Start predecessor retains unresolved proposal attention");
   }
 };
 
-const assertExpectedAdoptedArtifact = (context: StageStartPredecessorContext, events: readonly RunEvent[]): void => {
+const assertExpectedAdoptedArtifact = (
+  context: StageStartPredecessorContext,
+  candidate: Run,
+  events: readonly RunEvent[],
+): void => {
+  const accepted = context.acceptedDecisionEventId === null
+    ? undefined
+    : events.find((event) => event.id === context.acceptedDecisionEventId);
+  const target = accepted?.event.tag === "STAGE_DECISION_RECORDED" &&
+    accepted.event.decision.tag === "ACCEPT" && accepted.runId === candidate.id
+    ? accepted.event.decision.target
+    : undefined;
+  if (context.acceptedDecisionEventId !== null && target === undefined)
+    throw new TypeError("stage continuation requires the exact predecessor acceptance");
+  if (target?.tag === "ARTIFACT") {
+    const artifact = getArtifact(context.runtime, target.artifactRefId);
+    if (target.artifactRefId !== context.expectedAdoptedArtifactRefId ||
+      artifact.workItemId !== context.workItemId || artifact.role !== context.targetStage ||
+      artifact.authorityLayer !== null)
+      throw new TypeError("stage continuation accepted artifact identity changed");
+    return;
+  }
   const adopted = [...events]
     .reverse()
-    .find((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED");
+    .find((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      event.event.disposition === "ADOPTED" &&
+      (target?.tag === "PROPOSAL" ? event.event.proposalEventId === target.proposalEventId : event.runId === candidate.id));
   const adoptedArtifactRefId =
     adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? adopted.event.adoptedArtifactRefId : null;
   if (adoptedArtifactRefId !== context.expectedAdoptedArtifactRefId) {
@@ -683,7 +709,7 @@ const assertPredecessor = (context: StageStartPredecessorContext, candidate: Run
   const events = listRunEvents(context.runtime, candidate.id);
   assertPredecessorInteraction(context, candidate, events);
   assertPredecessorHasNoProposalAttention(context);
-  if (context.linked) assertExpectedAdoptedArtifact(context, events);
+  if (context.linked) assertExpectedAdoptedArtifact(context, candidate, stageChainEventHistory(context.runtime, candidate));
 };
 
 const assertNoConflictingActiveRun = (
@@ -742,6 +768,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     targetStage,
     linked,
     expectedAdoptedArtifactRefId,
+    acceptedDecisionEventId,
   };
   return withTransaction(runtime.database, () => {
     const recheckedWorkItem = getWorkItem(runtime, workItem.id);
@@ -843,6 +870,7 @@ const startStageRunUnlocked = async (
     targetStage,
     linked,
     expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
+    acceptedDecisionEventId: "acceptedDecisionEventId" in start ? (start.acceptedDecisionEventId ?? null) : null,
   };
   assertNoConflictingActiveRun(runtime, workItem.id, predecessorId);
   if (predecessor !== null) assertPredecessor(predecessorContext, predecessor);
@@ -955,7 +983,7 @@ const submitRunInputUnlocked = async (
 ): Promise<RunEvent> => {
   const run = getRun(runtime, runId);
   const currentEvents = listRunEvents(runtime, run.id);
-  const refusal = stageRunInputRefusal(run, currentEvents, requestEventId);
+  const refusal = stageRunInputRefusal(run, currentEvents, requestEventId, draftInputForStageRun(runtime, run));
   if (refusal !== null) throw new TypeError(refusal);
   // Narrow the stage for the effectful authority/session APIs below.
   if (!isPreSignoffStage(run.stage)) throw new TypeError("invalid STAGE Run stage");
@@ -974,7 +1002,7 @@ const submitRunInputUnlocked = async (
   const received = withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
     const currentEvents = listRunEvents(runtime, currentRun.id);
-    const refusal = stageRunInputRefusal(currentRun, currentEvents, requestEventId);
+    const refusal = stageRunInputRefusal(currentRun, currentEvents, requestEventId, draftInputForStageRun(runtime, currentRun));
     if (refusal !== null) throw new TypeError(refusal);
     const currentWorkItem = getWorkItem(runtime, currentRun.workItemId);
     if (currentWorkItem.stage !== currentRun.stage || currentWorkItem.status !== "ACTIVE") {

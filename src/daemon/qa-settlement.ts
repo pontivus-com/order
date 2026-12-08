@@ -347,26 +347,11 @@ const criterionProofIsSufficient = async (
             evidence: reviewEvidence,
           },
           workItemId: proof.approval.workItemId,
-          baselineCommit: memberRun.baselineCommit,
+          baselineCommit: proof.approval.baselineCommit,
         })
       )
         return false;
-      for (const ref of task.acceptanceRefs) {
-        // Bind the exact signed criterion bytes to admitted gate or independent
-        // reviewer evidence. Generic evidence cannot substitute for the
-        // applicable proof of this criterion.
-        const criterion = resolve(ref);
-        const discharges = (evidence: readonly EvidenceRef[]) =>
-          evidence.some(
-            (value) => value.relativePath.endsWith(criterion.repositoryPath) && value.sha256 === criterion.sha256,
-          );
-        if (
-          !gates.some(
-            (gate) => task.gateIds.includes(gate.gateId) && (discharges(gate.evidence) || discharges(reviewEvidence)),
-          )
-        )
-          return false;
-      }
+
     }
     return true;
   } catch (error) {
@@ -428,7 +413,9 @@ export const settleCandidateVerification = async (
   // owner (bounded correction or exact governed reanalysis), never an inferred
   // PASS. All successful task facts and candidate evidence stay intact.
   if (resolvedLegacyFindings === null) return false;
-  if (!(await criterionProofIsSufficient(runtime, proof))) return false;
+  if (!(await criterionProofIsSufficient(runtime, proof))) {
+    return holdCandidateVerification(runtime, workItemId, approvalId, sequence, "CANDIDATE_PROOF_UNAVAILABLE", "The current signed criterion verification proof is unavailable");
+  }
   const { round, members } = currentQaRound(proof);
   const event: CandidateReviewEventPayload = {
     tag: "VERIFIED",
@@ -475,8 +462,8 @@ export const holdCandidateVerification = async (
   const before = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence);
   if (before.workItem.stage !== "AWAITING_ACCEPTANCE" || before.workItem.status !== "ACTIVE") return false;
   try {
-    await observeCurrentCandidateReview(runtime, workItemId, approvalId, sequence);
-    return false; // proof is available; a hold would be fictitious
+    const proof = await observeCurrentCandidateReview(runtime, workItemId, approvalId, sequence);
+    if (await criterionProofIsSufficient(runtime, proof)) return false; // proof is available; a hold would be fictitious
   } catch (error) {
     rethrowUnprovedInfrastructureFailure(runtime, error);
     if (acceptanceObservationCodeForFailure(error) !== "CANDIDATE_PROOF_UNAVAILABLE") return false;
@@ -545,15 +532,16 @@ export const resumeQaVerification = (
       .reduce((max, event) => Math.max(max, event.sequence), 0);
     if (command.expectedRunEventSequence !== latestRunEventSequence)
       throw new TypeError("QA Resume expected run event sequence changed");
-    const { round } = currentQaRound(
-      await observeCurrentCandidateReview(
-        runtime,
-        workItemId,
-        command.expectedApprovalId,
-        command.expectedReviewSequence,
-        "BLOCKED",
-      ),
+    const proof = await observeCurrentCandidateReview(
+      runtime,
+      workItemId,
+      command.expectedApprovalId,
+      command.expectedReviewSequence,
+      "BLOCKED",
     );
+    if (!(await criterionProofIsSufficient(runtime, proof)))
+      throw new TypeError("QA Resume requires available signed criterion verification proof");
+    const { round } = currentQaRound(proof);
     if (round.id !== command.roundEventId || round.event.candidateHash !== command.expectedCandidateHash)
       throw new TypeError("QA hold round or candidate hash changed during proof");
     const event: CandidateReviewEventPayload = {

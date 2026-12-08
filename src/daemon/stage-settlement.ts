@@ -16,17 +16,14 @@ import {
 } from "../core/contracts.ts";
 import { isDeterministicTaskBlockFailure, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { evaluateStageConformance, isPreSignoffStage, type PreSignoffStage } from "../core/governance.ts";
-import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
+import { transitionWorkItem } from "../core/lifecycle.ts";
 import {
-  type AdmittedDraftStage,
   currentUnacceptedDraftHead,
-  deriveProposalDecision,
   durableDecisionCompletionIsAdmitted,
   type StageDecisionInput,
   stageAcceptanceIsCurrent,
   stageDecisionIsAdmitted,
   stageReturnIsAdmitted,
-  unresolvedInputRequests,
 } from "../core/stage-admission";
 import { deriveReachedStages } from "../core/workflow-observation.ts";
 import {
@@ -426,7 +423,7 @@ export const startAcceptedConformanceRunUnlocked = async (
       throw new TypeError("conformance ArtifactRef is foreign to the WorkItem");
     }
   } else {
-    const disposition = listRunEvents(runtime, predecessor.id).find(
+    const disposition = draftInputForStageRun(runtime, predecessor).events.find(
       (event) =>
         event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
         event.event.proposalEventId === target.proposalEventId &&
@@ -483,13 +480,13 @@ export const submitStageDecisionUnlocked = async (
   const preSignoff = !signoffOwner && isPreSignoffStage(workItem.stage);
   // The current draft folds the exact admitted linked STAGE history, never a
   // WorkItem-wide event scan or the operator-interaction Run in isolation.
-  const draftInput = preSignoff || signoffOwner ? draftInputForStageRun(runtime, run) : undefined;
+  const draftInput = draftInputForStageRun(runtime, run);
   // RETURN must carry actual reached-stage evidence from the canonical pure
   // derivation, including the terminal R3 sign-off owner.
   const reachedStages = deriveReachedStages(workItem, runs, allEvents, artifacts, []);
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const currentArtifactRefId =
-    preSignoff && draftInput !== undefined
+    preSignoff && command.decision.tag === "ACCEPT" && command.decision.target.tag === "ARTIFACT"
       ? ((await currentProducingStageArtifact(runtime, workItem, manifest, workItem.stage as PreSignoffStage))?.id ??
         null)
       : null;
@@ -498,49 +495,21 @@ export const submitStageDecisionUnlocked = async (
   const outcomeEvent = events.findLast((event) => event.event.tag === "STAGE_OUTCOME_PROPOSED");
   if (decision.tag === "ACCEPT" && signoffOwner)
     throw new TypeError("sign-off is the only authorization at AWAITING_SIGNOFF");
-  // RF03: one canonical pure admission over exact current facts; no local
-  // question/outcome/draft/return reconstruction remains in this owner.
-  if (preSignoff && draftInput !== undefined && outcomeEvent?.event.tag === "STAGE_OUTCOME_PROPOSED") {
-    const input: StageDecisionInput = {
-      workItem,
-      run,
-      runs,
-      events: allEvents,
-      artifacts,
-      completion: outcomeEvent.event.completion,
-      expectedRunEventSequence: command.expectedRunEventSequence,
-      draftInput,
-      reachedStages,
-      currentArtifactRefId,
-    };
-    const admitted =
-      decision.tag === "ACCEPT"
-        ? stageDecisionIsAdmitted(input, decision)
-        : decision.tag === "RETURN" && stageReturnIsAdmitted(input, decision);
-    if (!admitted) throw new TypeError("stage decision is not admitted by the current owner");
-  } else if (signoffOwner && draftInput !== undefined && decision.tag === "RETURN") {
-    // AWAITING_SIGNOFF has no proposed outcome: the reached-owner and canonical
-    // linked draft obligations still apply before a durable decision is written.
-    const input: StageDecisionInput = {
-      workItem,
-      run,
-      runs,
-      events: allEvents,
-      artifacts,
-      completion: null,
-      expectedRunEventSequence: command.expectedRunEventSequence,
-      draftInput,
-      reachedStages,
-      currentArtifactRefId: null,
-    };
-    if (!stageReturnIsAdmitted(input, decision))
-      throw new TypeError("sign-off return is not admitted by the reached-owner evidence");
-  } else if (preSignoff) {
-    if (draftInput !== undefined && deriveProposalDecision(draftInput).tag === "ADOPTION_IN_PROGRESS")
-      throw new TypeError("a durable publication intent must be reconciled before a stage decision");
-    if (unresolvedInputRequests(draftInput?.events ?? allEvents).length !== 0)
-      throw new TypeError("stage decision requires the outstanding question to be answered");
-  }
+  const input: StageDecisionInput = {
+    workItem,
+    run,
+    runs,
+    events: allEvents,
+    artifacts,
+    completion: outcomeEvent?.event.tag === "STAGE_OUTCOME_PROPOSED" ? outcomeEvent.event.completion : null,
+    expectedRunEventSequence: command.expectedRunEventSequence,
+    draftInput,
+    reachedStages,
+    currentArtifactRefId,
+  };
+  const admitted =
+    decision.tag === "ACCEPT" ? stageDecisionIsAdmitted(input, decision) : stageReturnIsAdmitted(input, decision);
+  if (!admitted) throw new TypeError("stage decision is not admitted by the current owner");
 
   if (decision.tag === "ACCEPT" && acceptedTarget !== null) {
     const outcome = events.find((event) => event.id === decision.outcomeEventId);
@@ -566,7 +535,7 @@ export const submitStageDecisionUnlocked = async (
     // ArtifactRef target is accepted without a write.
     if (acceptedTarget.tag === "PROPOSAL") {
       const proposalId = acceptedTarget.proposalEventId;
-      const proposalEvent = events.find((candidate) => candidate.id === proposalId);
+      const proposalEvent = draftInput.events.find((candidate) => candidate.id === proposalId);
       if (proposalEvent?.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
         throw new TypeError("ACCEPT target is not the current reviewed draft");
       await withRepositoryMutation(runtime, workItem.repositoryRoot, [proposalEvent.event.targetPath], () =>
@@ -599,8 +568,6 @@ export const submitStageDecisionUnlocked = async (
 
   if (decision.tag !== "RETURN") throw new TypeError("stage decision requires an ACCEPT or RETURN outcome");
   const target: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" = decision.returnTo;
-  if (!signoffOwner && stageRank(target) >= stageRank(workItem.stage))
-    throw new TypeError("RETURN requires an exact earlier reached owner");
   return withTransaction(runtime.database, () => {
     const current = listRunEvents(runtime, run.id);
     if ((current.at(-1)?.sequence ?? 0) !== command.expectedRunEventSequence)
@@ -614,9 +581,7 @@ export const submitStageDecisionUnlocked = async (
     // lineage; superseded drafts remain immutable inspection history and a
     // durable intent was fenced above. Disposition is recorded on the Run that
     // owns the proposal event, never fabricated in the interaction Run.
-    const head = currentUnacceptedDraftHead(
-      draftInput ?? { workItemId, stage: run.stage as AdmittedDraftStage, runs, events: allEvents },
-    );
+    const head = currentUnacceptedDraftHead(draftInput);
     if (head !== null && proposalDisposition(runtime, head.proposal) === null) {
       appendRunEvent(runtime, head.run.id, {
         tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",

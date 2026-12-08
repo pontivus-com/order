@@ -1225,6 +1225,12 @@ const runIsCausalSuccessor = (
       runs.filter((value) => value.id === trigger.runId),
       "QA causal lineage Run missing",
     );
+    if (
+      prior.workItemId !== later.workItemId ||
+      prior.executionTaskId !== later.executionTaskId ||
+      prior.baselineCommit !== later.baselineCommit ||
+      prior.attempt >= cursor.attempt
+    ) return false;
     if (prior.id === earlier.id) return true;
     cursor = prior;
   }
@@ -1314,18 +1320,18 @@ export const repairableDefectForCurrentRound = (
   // Ancestors of the exact current members plus direct QA replay Runs bound by
   // REVIEW_STARTED/submission and the exact member trigger. Never use all
   // historical reviewer Runs or a historical completed request.
-  const allowed = new Set(reviewerRunIdsForRound(ordered, proof.rounds, proof.runs, proof.runEvents));
-  for (const entry of ordered) {
-    if (entry.event.tag !== "REVIEW_STARTED") continue;
-    const started = entry.event as { runId: Run["id"] };
-    const run = proof.runs.find((value) => value.id === started.runId);
-    if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null) continue;
-    if (members.some(([taskId]) => taskId === run.executionTaskId)) allowed.add(run.id);
-  }
+  const allowed = reviewerRunIdsForRound(ordered, proof.rounds, proof.runs, proof.runEvents);
   const applicable = proof.runEvents.filter((value) => {
     if (value.event.tag !== "REVIEW_FAILED" || !allowed.has(value.runId)) return false;
     const run = proof.runs.find((candidate) => candidate.id === value.runId);
-    if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null) return false;
+    if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null ||
+      run.workItemId !== proof.approval.workItemId || run.baselineCommit !== proof.approval.baselineCommit) return false;
+    const submissionId = linkedSubmission(run, proof.runs, proof.runEvents, ordered);
+    const submission = ordered.find((entry) => entry.id === submissionId);
+    const submitted = submission?.event.tag === "QA_REVIEW_REQUESTED"
+      ? [submission.id]
+      : submission?.event.tag === "SUBMIT" ? submission.event.findingIds : [];
+    if (submitted.length === 0) return false;
     const member = members.find(([taskId]) => taskId === run.executionTaskId);
     if (member === undefined) return false;
     const memberRun = proof.runs.find(
@@ -1341,40 +1347,40 @@ export const repairableDefectForCurrentRound = (
           assessment.verdict === "FAIL_REPAIRABLE" &&
           assessment.evidence.length > 0 &&
           assessment.rationale.trim().length > 0 &&
-          ordered.some(
-            (carrier) =>
-              carrier.id === assessment.findingId &&
-              (carrier.event.tag === "REPORT" || carrier.event.tag === "QA_REVIEW_REQUESTED"),
-          ),
+          submitted.includes(assessment.findingId),
       ) === true
     );
   });
   const failed = maximalCausalAssessment(applicable, proof.runs, proof.runEvents);
   if (failed === null || failed.event.tag !== "REVIEW_FAILED") return null;
+  const failedRun = requireUnique(proof.runs.filter((value) => value.id === failed.runId), "applicable QA assessment Run missing");
+  const submissionId = linkedSubmission(failedRun, proof.runs, proof.runEvents, ordered);
+  const submission = ordered.find((entry) => entry.id === submissionId);
+  const submitted = submission?.event.tag === "QA_REVIEW_REQUESTED"
+    ? [submission.id]
+    : submission?.event.tag === "SUBMIT" ? submission.event.findingIds : [];
   const assessment = failed.event.qaAssessments?.find(
-    (value) => value.verdict === "FAIL_REPAIRABLE" && value.evidence.length > 0 && value.rationale.trim().length > 0,
+    (value) => submitted.includes(value.findingId) && value.verdict === "FAIL_REPAIRABLE" &&
+      value.evidence.length > 0 && value.rationale.trim().length > 0,
   );
   if (assessment === undefined) return null;
   // Only a genuinely superseding success through its actual admitted causal
   // completion may suppress redundant work. An unrelated or earlier success,
   // or a Run-local sequence comparison, never suppresses this defect.
   const superseded = ordered.some((entry) => {
-    if (entry.event.tag !== "REVIEW_COMPLETED") return false;
-    const completed = entry.event as { submissionId: CandidateReviewEventId };
-    const submission = ordered.find((value) => value.id === completed.submissionId && value.sequence < entry.sequence);
-    return submission?.event.tag === "QA_REVIEW_REQUESTED"
-      ? submission.id === assessment.findingId
-      : submission?.event.tag === "SUBMIT"
-        ? submission.event.findingIds.includes(assessment.findingId)
-        : false;
+    if (entry.event.tag !== "REVIEW_COMPLETED" || entry.event.submissionId !== submissionId) return false;
+    const candidateEventId = entry.event.candidateEventId;
+    const candidate = proof.runEvents.find((value) => value.id === candidateEventId);
+    const completedRun = proof.runs.find((value) => value.id === candidate?.runId);
+    if (completedRun === undefined || !runIsCausalSuccessor(completedRun, failedRun, proof.runs, proof.runEvents)) return false;
+    return proof.runEvents.some((value) =>
+      value.runId === completedRun.id && value.event.tag === "REVIEW_PASSED" &&
+      value.event.qaAssessments?.some((result) => result.findingId === assessment.findingId &&
+        (result.verdict === "SATISFIED" || result.verdict === "NOT_REPRODUCED") && result.evidence.length > 0));
   });
   if (superseded) return null;
-  const run = requireUnique(
-    proof.runs.filter((value) => value.id === failed.runId),
-    "applicable QA assessment Run missing",
-  );
-  const task = proof.tasks.find((value) => value.id === run.executionTaskId);
-  const member = members.find(([taskId]) => taskId === run.executionTaskId);
+  const task = proof.tasks.find((value) => value.id === failedRun.executionTaskId);
+  const member = members.find(([taskId]) => taskId === failedRun.executionTaskId);
   if (task === undefined || member === undefined || task.acceptanceRefs.length === 0) return null;
   return {
     taskId: task.id,

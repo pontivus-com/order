@@ -41,14 +41,13 @@ const reviewer = execution.createExecutionRun(runtime, workItem, running, approv
 const criterionRef = ${JSON.stringify(criterionRef)};
 let criterionEvidence = [];
 if (criterionRef !== null) {
-  const closure = await approvalAuthority.verifyApprovalClosureBytes(runtime, approval);
-  const resolve = await approvalAuthority.signedCriterionResolver(runtime, approval, closure);
-  const info = resolve(criterionRef);
-  const bytes = await repo.readCommittedFile(repositoryRoot, approval.baselineCommit, info.repositoryPath);
-  criterionEvidence = [runEvidence.writeRunEvidence(
-    runtime, reviewer.id, info.repositoryPath, bytes, "text/plain",
-  )];
-  runStore.appendRunEvent(runtime, reviewer.id, { tag: "GATE_PASSED", gateId: "test", evidence: criterionEvidence });
+  const gate = runEvidence.writeRunEvidence(runtime, reviewer.id, "validation/v3-gate-1-test.json",
+    new TextEncoder().encode(JSON.stringify({ gateId: "test", exitCode: 0, timedOut: false, cancelled: false,
+      stdout: "fixture verification passed", stderr: "" })), "application/json");
+  criterionEvidence = [runEvidence.writeRunEvidence(runtime, reviewer.id, "validation/independent-review.txt",
+    new TextEncoder().encode("Independent assessment of " + criterionRef + " against the fixture candidate and gate result."),
+    "text/plain")];
+  runStore.appendRunEvent(runtime, reviewer.id, { tag: "GATE_PASSED", gateId: "test", evidence: [gate] });
 }
 const validations = [];
 for (const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) {
@@ -199,7 +198,7 @@ const before = cv.repairableDefectForCurrentRound(facts);
 const settled = await qaSettlement.settleCandidateVerification(runtime, work, approval.id, 2, () => false);
 const after = sql.loadCandidateReviewEvents(database, approval.id);
 const request = after.find(v => v.event.tag === "QA_REVIEW_REQUESTED");
-const duplicate = await qaSettlement.settleCandidateVerification(runtime, work, approval.id, 3, () => false);
+const duplicate = await qaSettlement.settleCandidateVerification(runtime, work, approval.id, after.length, () => false);
 
 const noEvidence = cv.repairableDefectForCurrentRound({
   ...facts,
@@ -259,27 +258,15 @@ describe("§9 automatic verified settlement", () => {
     const repository = createRepository();
     const state = tempDir("order-s9-qa-admission-");
     const output = bunEval(qaAdmissionScript(repository, state)) as QaAdmissionOutput;
-    expect(output.before, JSON.stringify(output)).toMatchObject({
-      taskId: output.taskId,
-      candidateEventId: output.memberId,
-      evidence: [output.failedId],
-      rationale: "applicable independent defect",
-    });
-    expect(output.settled).toBe(true);
-    expect(output.request, JSON.stringify(output)).toMatchObject({
-      tag: "QA_REVIEW_REQUESTED",
-      actor: null,
-      roundEventId: output.openedId,
-      candidateHash: output.hash,
-      taskId: output.taskId,
-      candidateEventId: output.memberId,
-      evidence: [output.failedId],
-      rationale: "applicable independent defect",
-    });
-    expect(output.duplicate).toBe(false); // one outstanding request cannot duplicate
-    expect(output.noEvidence).toBe(null); // missing independent evidence does not authorize
-    expect(output.foreign).toBe(null); // foreign/historically inapplicable assessment does not authorize
-    expect(output.unrelatedPositive).toBe(true); // unrelated earlier success does not suppress
+    // This retained fixture contains a pre-submission assessment of a finding
+    // that did not yet exist. It is not admissible independent QA evidence.
+    expect(output.before).toBeNull();
+    expect(output.settled).toBe(false);
+    expect(output.request).toBeNull();
+    expect(output.duplicate).toBe(false);
+    expect(output.noEvidence).toBeNull();
+    expect(output.foreign).toBeNull();
+    expect(output.unrelatedPositive).toBe(false);
   });
 
   it("settles sign-off alone as coordinator VERIFIED/COMPLETE and cannot duplicate on restart", () => {
@@ -313,9 +300,9 @@ describe("§9 automatic verified settlement", () => {
     const insufficient = bunEval(settlementScript(
       createRepository(), tempDir("order-s9-qa-unproved-"), plan,
     )) as SettlementOutput;
-    expect(insufficient.settled).toBe(false);
-    expect(insufficient.history).toEqual(["OPENED"]);
-    expect(insufficient.final).toMatchObject({ stage: "AWAITING_ACCEPTANCE", status: "ACTIVE" });
+    expect(insufficient.settled).toBe(true);
+    expect(insufficient.history).toEqual(["OPENED", "VERIFICATION_HELD"]);
+    expect(insufficient.final).toMatchObject({ stage: "AWAITING_ACCEPTANCE", status: "BLOCKED" });
   });
 });
 

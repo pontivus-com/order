@@ -1517,14 +1517,17 @@ export const verifyRetainedCandidateEvidence = (
         required.add(member.event.candidateStateEventId);
         for (const validation of member.event.validationEventIds) required.add(validation);
         for (const event of events.filter(
-          (value) => value.runId === member.runId && value.event.tag === "REVIEW_PASSED",
+          (value) =>
+            value.runId === member.runId &&
+            value.sequence < member.sequence &&
+            (value.event.tag === "REVIEW_PASSED" || value.event.tag === "GATE_PASSED"),
         ))
           required.add(event.id);
       }
     }
   }
   for (const entry of history) {
-    if (entry.event.tag === "REPORT" || entry.event.tag === "RETEST_FAILED") {
+    if (entry.event.tag === "REPORT" || entry.event.tag === "RETEST_FAILED" || entry.event.tag === "QA_REVIEW_REQUESTED") {
       for (const id of entry.event.evidence) required.add(id);
     }
   }
