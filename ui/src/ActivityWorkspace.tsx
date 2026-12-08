@@ -237,10 +237,14 @@ export const StageDecisionRegion = ({
   let canAccept = false;
   if (canDecide && stageDecisionInput !== null && activeProposed !== null && target !== null) {
     try {
-      canAccept = stageDecisionIsAdmitted(stageDecisionInput, { tag: "ACCEPT", outcomeEventId: activeProposed.id, target }) &&
-        (target.tag === "ARTIFACT" || (proposalProof.isSuccess && proposalEligibilityMatchesCreated(
-          allEvents.find((event) => event.id === target.proposalEventId), proposalProof.data,
-        )));
+      canAccept =
+        stageDecisionIsAdmitted(stageDecisionInput, { tag: "ACCEPT", outcomeEventId: activeProposed.id, target }) &&
+        (target.tag === "ARTIFACT" ||
+          (proposalProof.isSuccess &&
+            proposalEligibilityMatchesCreated(
+              allEvents.find((event) => event.id === target.proposalEventId),
+              proposalProof.data,
+            )));
     } catch {
       // Incomplete or incoherent current observations cannot authorize consent.
     }
@@ -300,7 +304,11 @@ export const StageDecisionRegion = ({
       };
       if (decision.tag === "ACCEPT" && decision.target.tag === "PROPOSAL") {
         const created = allEvents.find((event) => event.id === currentProposalId);
-        const observed = await api.observeProposalAdoptionEligibility(decision.target.proposalEventId, run.id, latestSequence);
+        const observed = await api.observeProposalAdoptionEligibility(
+          decision.target.proposalEventId,
+          run.id,
+          latestSequence,
+        );
         if (!proposalEligibilityMatchesCreated(created, observed)) throw new TypeError("reviewed proposal changed");
       }
       return api.submitStageDecision(workItem.id, command);

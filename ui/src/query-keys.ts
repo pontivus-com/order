@@ -103,8 +103,11 @@ export const workbenchQueryKeys = {
   // Authoritative pending-adoption proof is independently keyed by the exact
   // proposal and Run sequence. A raw target inspection is not this observation,
   // and a stale sequence can never supply eligibility for a different read.
-  proposalEligibility: (proposalEventId: RunEventId | null, expectedRunId: RunId | null, expectedRunEventSequence: number) =>
-    ["proposalEligibility", proposalEventId, expectedRunId, expectedRunEventSequence] as const,
+  proposalEligibility: (
+    proposalEventId: RunEventId | null,
+    expectedRunId: RunId | null,
+    expectedRunEventSequence: number,
+  ) => ["proposalEligibility", proposalEventId, expectedRunId, expectedRunEventSequence] as const,
   // A recorded stage decision is bound to the exact owner, Run and sequence
   // that produced it. A later draft, question or sequence invalidates it; a
   // stale proof can never supply acceptance for a different current material.

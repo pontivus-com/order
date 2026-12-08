@@ -118,7 +118,12 @@ export const renderRequiredQaEvidence = (
 ): string =>
   entries
     .flatMap((entry) => {
-      if (entry.event.tag !== "REPORT" && entry.event.tag !== "RETEST_FAILED" && entry.event.tag !== "QA_REVIEW_REQUESTED") return [];
+      if (
+        entry.event.tag !== "REPORT" &&
+        entry.event.tag !== "RETEST_FAILED" &&
+        entry.event.tag !== "QA_REVIEW_REQUESTED"
+      )
+        return [];
       return entry.event.evidence.map((id) => {
         const event = getRunEvent(runtime, id);
         return [

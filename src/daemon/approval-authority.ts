@@ -743,7 +743,10 @@ export const approvalContext = async (
       triggerRun.workItemId !== approval.workItemId ||
       triggerRun.executionTaskId !== task.id ||
       triggerRun.baselineCommit !== approval.baselineCommit ||
-      input.some((value) => (value.event.tag === "REPORT" || value.event.tag === "QA_REVIEW_REQUESTED") && value.event.taskId !== task.id)
+      input.some(
+        (value) =>
+          (value.event.tag === "REPORT" || value.event.tag === "QA_REVIEW_REQUESTED") && value.event.taskId !== task.id,
+      )
     ) {
       throw new TypeError("QA context must bind the exact submitted task and trigger");
     }
@@ -1518,7 +1521,11 @@ export const verifyRetainedCandidateEvidence = (
     }
   }
   for (const entry of history) {
-    if (entry.event.tag === "REPORT" || entry.event.tag === "RETEST_FAILED" || entry.event.tag === "QA_REVIEW_REQUESTED") {
+    if (
+      entry.event.tag === "REPORT" ||
+      entry.event.tag === "RETEST_FAILED" ||
+      entry.event.tag === "QA_REVIEW_REQUESTED"
+    ) {
       for (const id of entry.event.evidence) required.add(id);
     }
   }

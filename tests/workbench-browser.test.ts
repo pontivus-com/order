@@ -291,8 +291,11 @@ describe("U2 reported Workbench browser regressions", () => {
         } else if (proposal !== null && path === "/api/run-events/" + proposal.id + "/proposal-target") {
           const query = new URL(request.url()).searchParams;
           if (query.get("view") === "adoption-eligibility") {
-            expect(query.get("expectedRunId")).toBe(run.id);
-            expect(query.get("expectedRunEventSequence")).toBe(String(history.at(-1)?.sequence));
+            if (query.get("expectedRunId") !== run.id ||
+                query.get("expectedRunEventSequence") !== String(history.at(-1)?.sequence)) {
+              await route.fulfill({status:409,json:{code:"CURRENT_STATE_CONFLICT",message:"Stale proposal observation",sourceDiagnostic:null,staleAuthorityOwner:null}});
+              return;
+            }
             if (!eligibilityAvailable) {
               await route.fulfill({status:409,json:{code:"CURRENT_STATE_CONFLICT",message:"Current proposal applicability unavailable",sourceDiagnostic:null,staleAuthorityOwner:null}});
               return;

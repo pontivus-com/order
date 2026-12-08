@@ -126,14 +126,16 @@ export const ProposalReview = ({
       /* an incoherent lineage admits no draft phase */
     }
   }
-  const ownsDecision = currentRunId !== null && stageProposalDecisionIsCurrent(
-    workItem,
-    currentRunId,
-    currentRunId,
-    currentInteraction,
-    currentDecision,
-    selection.eventId,
-  );
+  const ownsDecision =
+    currentRunId !== null &&
+    stageProposalDecisionIsCurrent(
+      workItem,
+      currentRunId,
+      currentRunId,
+      currentInteraction,
+      currentDecision,
+      selection.eventId,
+    );
   const decisionOpen = ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "PENDING");
   const adoptionRetryOpen =
     ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");

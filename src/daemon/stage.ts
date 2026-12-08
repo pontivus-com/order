@@ -650,28 +650,39 @@ const assertExpectedAdoptedArtifact = (
   candidate: Run,
   events: readonly RunEvent[],
 ): void => {
-  const accepted = context.acceptedDecisionEventId === null
-    ? undefined
-    : events.find((event) => event.id === context.acceptedDecisionEventId);
-  const target = accepted?.event.tag === "STAGE_DECISION_RECORDED" &&
-    accepted.event.decision.tag === "ACCEPT" && accepted.runId === candidate.id
-    ? accepted.event.decision.target
-    : undefined;
+  const accepted =
+    context.acceptedDecisionEventId === null
+      ? undefined
+      : events.find((event) => event.id === context.acceptedDecisionEventId);
+  const target =
+    accepted?.event.tag === "STAGE_DECISION_RECORDED" &&
+    accepted.event.decision.tag === "ACCEPT" &&
+    accepted.runId === candidate.id
+      ? accepted.event.decision.target
+      : undefined;
   if (context.acceptedDecisionEventId !== null && target === undefined)
     throw new TypeError("stage continuation requires the exact predecessor acceptance");
   if (target?.tag === "ARTIFACT") {
     const artifact = getArtifact(context.runtime, target.artifactRefId);
-    if (target.artifactRefId !== context.expectedAdoptedArtifactRefId ||
-      artifact.workItemId !== context.workItemId || artifact.role !== context.targetStage ||
-      artifact.authorityLayer !== null)
+    if (
+      target.artifactRefId !== context.expectedAdoptedArtifactRefId ||
+      artifact.workItemId !== context.workItemId ||
+      artifact.role !== context.targetStage ||
+      artifact.authorityLayer !== null
+    )
       throw new TypeError("stage continuation accepted artifact identity changed");
     return;
   }
   const adopted = [...events]
     .reverse()
-    .find((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-      event.event.disposition === "ADOPTED" &&
-      (target?.tag === "PROPOSAL" ? event.event.proposalEventId === target.proposalEventId : event.runId === candidate.id));
+    .find(
+      (event) =>
+        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.disposition === "ADOPTED" &&
+        (target?.tag === "PROPOSAL"
+          ? event.event.proposalEventId === target.proposalEventId
+          : event.runId === candidate.id),
+    );
   const adoptedArtifactRefId =
     adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? adopted.event.adoptedArtifactRefId : null;
   if (adoptedArtifactRefId !== context.expectedAdoptedArtifactRefId) {
@@ -709,7 +720,8 @@ const assertPredecessor = (context: StageStartPredecessorContext, candidate: Run
   const events = listRunEvents(context.runtime, candidate.id);
   assertPredecessorInteraction(context, candidate, events);
   assertPredecessorHasNoProposalAttention(context);
-  if (context.linked) assertExpectedAdoptedArtifact(context, candidate, stageChainEventHistory(context.runtime, candidate));
+  if (context.linked)
+    assertExpectedAdoptedArtifact(context, candidate, stageChainEventHistory(context.runtime, candidate));
 };
 
 const assertNoConflictingActiveRun = (
@@ -1003,7 +1015,12 @@ const submitRunInputUnlocked = async (
   const received = withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
     const currentEvents = listRunEvents(runtime, currentRun.id);
-    const refusal = stageRunInputRefusal(currentRun, currentEvents, requestEventId, draftInputForStageRun(runtime, currentRun));
+    const refusal = stageRunInputRefusal(
+      currentRun,
+      currentEvents,
+      requestEventId,
+      draftInputForStageRun(runtime, currentRun),
+    );
     if (refusal !== null) throw new TypeError(refusal);
     const currentWorkItem = getWorkItem(runtime, currentRun.workItemId);
     if (currentWorkItem.stage !== currentRun.stage || currentWorkItem.status !== "ACTIVE") {

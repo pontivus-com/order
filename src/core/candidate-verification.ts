@@ -275,7 +275,10 @@ export const candidateSubmissionEvents = (
 ): readonly CandidateReviewEvent[] => {
   const ordered = orderedCandidateReviewEvents(approvalId, history);
   const submission = requireUnique(
-    ordered.filter((value) => value.id === submissionId && (value.event.tag === "SUBMIT" || value.event.tag === "QA_REVIEW_REQUESTED")),
+    ordered.filter(
+      (value) =>
+        value.id === submissionId && (value.event.tag === "SUBMIT" || value.event.tag === "QA_REVIEW_REQUESTED"),
+    ),
     "QA submission missing or ambiguous",
   );
   if (submission.event.tag === "QA_REVIEW_REQUESTED") return [submission];
@@ -1235,7 +1238,8 @@ const runIsCausalSuccessor = (
       prior.executionTaskId !== later.executionTaskId ||
       prior.baselineCommit !== later.baselineCommit ||
       prior.attempt >= cursor.attempt
-    ) return false;
+    )
+      return false;
     if (prior.id === earlier.id) return true;
     cursor = prior;
   }
@@ -1329,13 +1333,22 @@ export const repairableDefectForCurrentRound = (
   const applicable = proof.runEvents.filter((value) => {
     if (value.event.tag !== "REVIEW_FAILED" || !allowed.has(value.runId)) return false;
     const run = proof.runs.find((candidate) => candidate.id === value.runId);
-    if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null ||
-      run.workItemId !== proof.approval.workItemId || run.baselineCommit !== proof.approval.baselineCommit) return false;
+    if (
+      run === undefined ||
+      run.role !== "REVIEWER" ||
+      run.executionTaskId === null ||
+      run.workItemId !== proof.approval.workItemId ||
+      run.baselineCommit !== proof.approval.baselineCommit
+    )
+      return false;
     const submissionId = linkedSubmission(run, proof.runs, proof.runEvents, ordered);
     const submission = ordered.find((entry) => entry.id === submissionId);
-    const submitted = submission?.event.tag === "QA_REVIEW_REQUESTED"
-      ? [submission.id]
-      : submission?.event.tag === "SUBMIT" ? submission.event.findingIds : [];
+    const submitted =
+      submission?.event.tag === "QA_REVIEW_REQUESTED"
+        ? [submission.id]
+        : submission?.event.tag === "SUBMIT"
+          ? submission.event.findingIds
+          : [];
     if (submitted.length === 0) return false;
     const member = members.find(([taskId]) => taskId === run.executionTaskId);
     if (member === undefined) return false;
@@ -1358,15 +1371,24 @@ export const repairableDefectForCurrentRound = (
   });
   const failed = maximalCausalAssessment(applicable, proof.runs, proof.runEvents);
   if (failed === null || failed.event.tag !== "REVIEW_FAILED") return null;
-  const failedRun = requireUnique(proof.runs.filter((value) => value.id === failed.runId), "applicable QA assessment Run missing");
+  const failedRun = requireUnique(
+    proof.runs.filter((value) => value.id === failed.runId),
+    "applicable QA assessment Run missing",
+  );
   const submissionId = linkedSubmission(failedRun, proof.runs, proof.runEvents, ordered);
   const submission = ordered.find((entry) => entry.id === submissionId);
-  const submitted = submission?.event.tag === "QA_REVIEW_REQUESTED"
-    ? [submission.id]
-    : submission?.event.tag === "SUBMIT" ? submission.event.findingIds : [];
+  const submitted =
+    submission?.event.tag === "QA_REVIEW_REQUESTED"
+      ? [submission.id]
+      : submission?.event.tag === "SUBMIT"
+        ? submission.event.findingIds
+        : [];
   const assessment = failed.event.qaAssessments?.find(
-    (value) => submitted.includes(value.findingId) && value.verdict === "FAIL_REPAIRABLE" &&
-      value.evidence.length > 0 && value.rationale.trim().length > 0,
+    (value) =>
+      submitted.includes(value.findingId) &&
+      value.verdict === "FAIL_REPAIRABLE" &&
+      value.evidence.length > 0 &&
+      value.rationale.trim().length > 0,
   );
   if (assessment === undefined) return null;
   // Only a genuinely superseding success through its actual admitted causal
@@ -1377,11 +1399,19 @@ export const repairableDefectForCurrentRound = (
     const candidateEventId = entry.event.candidateEventId;
     const candidate = proof.runEvents.find((value) => value.id === candidateEventId);
     const completedRun = proof.runs.find((value) => value.id === candidate?.runId);
-    if (completedRun === undefined || !runIsCausalSuccessor(completedRun, failedRun, proof.runs, proof.runEvents)) return false;
-    return proof.runEvents.some((value) =>
-      value.runId === completedRun.id && value.event.tag === "REVIEW_PASSED" &&
-      value.event.qaAssessments?.some((result) => result.findingId === assessment.findingId &&
-        (result.verdict === "SATISFIED" || result.verdict === "NOT_REPRODUCED") && result.evidence.length > 0));
+    if (completedRun === undefined || !runIsCausalSuccessor(completedRun, failedRun, proof.runs, proof.runEvents))
+      return false;
+    return proof.runEvents.some(
+      (value) =>
+        value.runId === completedRun.id &&
+        value.event.tag === "REVIEW_PASSED" &&
+        value.event.qaAssessments?.some(
+          (result) =>
+            result.findingId === assessment.findingId &&
+            (result.verdict === "SATISFIED" || result.verdict === "NOT_REPRODUCED") &&
+            result.evidence.length > 0,
+        ),
+    );
   });
   if (superseded) return null;
   const task = proof.tasks.find((value) => value.id === failedRun.executionTaskId);

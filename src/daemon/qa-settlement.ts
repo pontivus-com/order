@@ -351,7 +351,6 @@ const criterionProofIsSufficient = async (
         })
       )
         return false;
-
     }
     return true;
   } catch (error) {
@@ -414,7 +413,14 @@ export const settleCandidateVerification = async (
   // PASS. All successful task facts and candidate evidence stay intact.
   if (resolvedLegacyFindings === null) return false;
   if (!(await criterionProofIsSufficient(runtime, proof))) {
-    return holdCandidateVerification(runtime, workItemId, approvalId, sequence, "CANDIDATE_PROOF_UNAVAILABLE", "The current signed criterion verification proof is unavailable");
+    return holdCandidateVerification(
+      runtime,
+      workItemId,
+      approvalId,
+      sequence,
+      "CANDIDATE_PROOF_UNAVAILABLE",
+      "The current signed criterion verification proof is unavailable",
+    );
   }
   const { round, members } = currentQaRound(proof);
   const event: CandidateReviewEventPayload = {
