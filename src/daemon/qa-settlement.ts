@@ -6,7 +6,7 @@ import { transitionWorkItem, type WorkItemTransitionCause } from "../core/lifecy
 import { newCandidateReviewEventId, nowIsoDateTime } from "../shell/runtime.ts";
 import { blockExecutionTasksForApproval, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
 import { rethrowUnprovedInfrastructureFailure, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { listRuns } from "./run.ts";
+import { listRunEvents, listRuns } from "./run.ts";
 import { getWorkItem } from "./authority.ts";
 import { acceptanceObservationCodeForFailure, observeCurrentCandidateReview, requireCurrentAcceptanceIdentity, requireHeldAcceptanceIdentity } from "./candidate-proof.ts";
 import { canonicalTasksForApproval, signedCriterionResolver, verifyApprovalClosureBytes } from "./approval-authority.ts";
@@ -251,9 +251,9 @@ const criterionProofIsSufficient = async (
   proof: CandidateReviewProof,
 ): Promise<boolean> => {
   try {
-    const closure = await verifyApprovalClosureBytes(proof.approval);
-    const resolve = await signedCriterionResolver(proof.approval, closure);
-    const tasks = await canonicalTasksForApproval(proof.approval);
+    const closure = await verifyApprovalClosureBytes(runtime, proof.approval);
+    const resolve = await signedCriterionResolver(runtime, proof.approval, closure);
+    const tasks = await canonicalTasksForApproval(runtime, proof.approval);
     const { members } = currentQaRound(proof);
     for (const task of tasks) {
       for (const ref of task.acceptanceRefs) resolve(ref);
