@@ -1,12 +1,12 @@
-import { type Approval, type ExecutionTask, type Run, type RunEvent, type RunEventId, type RunId, type Sha256 } from "../core/contracts.ts";
+import { type Approval, type ExecutionTask, type Run, type RunEvent, type RunEventId, type RunId } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import { candidateSubmissionEvents } from "../core/candidate-verification.ts";
 import { proveRepositoryRoot, resolveHeadCommit } from "../shell/repository.ts";
 import { captureCandidate } from "../shell/candidate-workspace.ts";
 import { workspacePathForRun } from "../shell/runtime.ts";
-import { byteEqual, newCandidateReviewEventId, nowIsoDateTime, observeRunEvidenceBytes } from "../shell/runtime.ts";
+import { byteEqual, nowIsoDateTime, observeRunEvidenceBytes } from "../shell/runtime.ts";
 import { loadCandidateReviewEvents, withTransaction } from "../shell/sqlite.ts";
-import { type CoordinatorRuntime, rethrowUnprovedInfrastructureFailure } from "./runtime.ts";
+import { type CoordinatorRuntime } from "./runtime.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents, updateRun } from "./run.ts";
 import { currentApprovalForWorkItem } from "./authority.ts";
 import { runAcceptsFinalization } from "./run.ts";

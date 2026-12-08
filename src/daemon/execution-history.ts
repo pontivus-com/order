@@ -1,4 +1,4 @@
-import { type Approval, type ExecutionTask, type ExecutionTaskId, type Run, type WorkItem, type WorkItemId } from "../core/contracts.ts";
+import { type Approval, type ExecutionTask, type ExecutionTaskId, type Run, type WorkItem } from "../core/contracts.ts";
 import { executionCapacityAvailable } from "../core/execution.ts";
 import { signedPlanBytes } from "./approval-authority.ts";
 import { getRunEvent } from "./run.ts";

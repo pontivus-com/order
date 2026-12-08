@@ -1,20 +1,20 @@
-import { type Approval, type ApprovalId, type CandidateReviewEvent, CandidateReviewEventSchema, CandidateMembersSchema, type EvidenceRef, type ExecutionTask, type ExecutionTaskId, type Run, type RunEvent, type RunRole, type Sha256, type WorkItemId } from "../core/contracts.ts";
+import { type Approval, type CandidateReviewEvent, CandidateReviewEventSchema, CandidateMembersSchema, type EvidenceRef, type ExecutionTask, type ExecutionTaskId, type Run, type RunEvent, type RunRole, type WorkItemId } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import { aggregateTaskCompletion, decideOperationalRecovery, executionAggregateIsBlocked, isPostSignoffRole } from "../core/execution.ts";
+import { aggregateTaskCompletion, decideOperationalRecovery, executionAggregateIsBlocked } from "../core/execution.ts";
 import { admittedCandidateMember, candidateFindingDispositions, candidateMembershipCanonicalJson, initialCandidateMembers, linkedSubmission, reconstructCandidateRounds, verifyCandidateRoundHashes } from "../core/candidate-verification.ts";
 import { newCandidateReviewEventId, nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
 import { blockExecutionTasksForApproval, loadCandidateReviewEvents, loadTaskStatesForApproval, reconstructExecutionTask, setExecutionTaskState, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
 import { type CoordinatorRuntime, rethrowUnprovedInfrastructureFailure } from "./runtime.ts";
 import { getRun, listRunEvents, listRuns, runAcceptsFinalization, stopActiveProvider, updateRun } from "./run.ts";
 import { signedPlanBytes, verifyApprovalClosureBytes } from "./approval-authority.ts";
-import { approvalChangedOwners, currentMaterialFresh } from "./approval-authority.ts";
+import { currentMaterialFresh } from "./approval-authority.ts";
 import { runFailurePayload, persistRunFailure } from "./run-failure.ts";
 import { validationFailure } from "./validation.ts";
 
 import { executionAdmissionHasCapacity, runHistoryForTask } from "./execution-history.ts";
 import { reviewFailureReaction } from "./execution-turn.ts";
-import { routeApprovalStale, routeValidationFailure, transitionWorkItem } from "../core/lifecycle";
-import { persistProviderEvents } from "./run-evidence";
+import { transitionWorkItem } from "../core/lifecycle";
+
 import { currentApprovalForWorkItem, getWorkItem } from "./authority";
 import { assertExecutionRunIdentity, reconcileInterruptedCandidate } from "./execution-candidate";
 

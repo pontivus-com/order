@@ -1,37 +1,31 @@
-import { CandidateMembersSchema, CandidateReviewEventSchema, ProviderSubmissionSchema, RunSchema, type Approval, type ApprovalId, type CandidateReviewEvent, type CandidateReviewEventId, type EvidenceRef, type ExecutionTask, type ExecutionTaskId, type GateId, type InstructionMethod, type RepositoryPath, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunId, type RunRole, type Sha256, type ValidationStage, type WorkItem, type WorkItemId } from "../core/contracts.ts";
+import { ProviderSubmissionSchema, RunSchema, type Approval, type CandidateReviewEvent, type ExecutionTask, type ExecutionTaskId, type Run, type RunEventId, type RunRole, type Sha256, type WorkItem, type WorkItemId } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import { modelSelectionForMethods, renderInstructionMethod, resolveTaskInstructionMethods } from "../core/agent-instructions.ts";
+import { modelSelectionForMethods, resolveTaskInstructionMethods } from "../core/agent-instructions.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
-import { aggregateTaskCompletion, builderCheckpointRequestForTurn, decideOperationalRecovery, entitledExecutionContinuation, executionAggregateIsBlocked, executionCapacityAvailable, executionRecoveryBudgetIsExhausted, executionTaskIsEligible, isPostSignoffRole, providerEventIsAdmitted, reviewerProviderTurnIsAdmitted, semanticRepairIsAllowed } from "../core/execution.ts";
-import { admittedCandidateMember, candidateFindingDispositions, candidateMembershipCanonicalJson, candidateSubmissionEvents, initialCandidateMembers, linkedSubmission, reconstructCandidateRounds, verifyCandidateRoundHashes } from "../core/candidate-verification.ts";
-import { routeApprovalStale, routeValidationFailure, transitionWorkItem } from "../core/lifecycle.ts";
-import { createFreshCheckout, proveRepositoryRoot, resolveHeadCommit } from "../shell/repository.ts";
-import { captureCandidate, replayAndVerifyCandidate } from "../shell/candidate-workspace.ts";
-import { admitProductiveOpenCode, productiveInvocationFailure, productiveInvocationFailureClassification, stopOpenCodeServer } from "../shell/opencode.ts";
-import { providerOutputProjectionForRole, runOpenCodeTurn, type ProviderOutputProjection } from "../shell/opencode-turn.ts";
-import { byteEqual, newCandidateReviewEventId, newRunId, nowIsoDateTime, observeRunEvidenceBytes, sha256, sha256Text, workspacePathForRun } from "../shell/runtime.ts";
-import { blockExecutionTasksForApproval, loadApprovals, loadCandidateReviewEvents, loadExecutionTaskOwners, loadRunningExecutionTaskLinks, loadRunningRunForExecutionTask, loadRunsForExecutionTask, loadTaskStatesForApproval, reconstructExecutionTask, setExecutionTaskState, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
-import { latchRuntimeInfrastructureFault, rethrowUnprovedInfrastructureFailure, type ActiveProvider, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { appendRunEvent, getRun, getRunEvent, insertRun, listRunEvents, listRuns, nextAttempt, runAcceptsFinalization, stopActiveProvider, updateRun } from "./run.ts";
-import { createInvocationEvidenceSink, readConfirmedProviderTurnEvidence } from "./provider-invocation.ts";
-import { latestProviderDiagnosticEvidence, persistRunFailure, runFailurePayload } from "./run-failure.ts";
-import { findTaskInstructionBindingRoot, hasInstructionBinding, instructionBindingEvidenceForRun, legacyReferenceSelection, readInstructionBindingRoot, recordInstructionBinding, recordInstructionBindingReference, resolveBoundInstructionMethod, resolveRetainedModelForRun, type RetainedModelSelection } from "./instruction-binding.ts";
-import { readEvidenceRef, readRequiredTextEvidence, recordProviderDiagnostics, renderArtifacts, renderRequiredEventEvidence, renderRequiredQaEvidence } from "./run-evidence.ts";
-import { approvalChangedOwners, approvalClosure, approvalContext, approvalContextForRun, canonicalTasksForApproval, currentMaterialFresh, signedPlanBytes, signedTaskSpecificationFailure, verifyApprovalClosureBytes, verifyInitialSignedTaskSpecification } from "./approval-authority.ts";
-import { currentApprovalForWorkItem, getApproval, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
-import { signedContextUsesV4 } from "../core/authority-selection.ts";
+import { entitledExecutionContinuation, executionRecoveryBudgetIsExhausted, executionTaskIsEligible, isPostSignoffRole } from "../core/execution.ts";
+import { candidateSubmissionEvents, linkedSubmission } from "../core/candidate-verification.ts";
+import { transitionWorkItem } from "../core/lifecycle.ts";
+
+import { newCandidateReviewEventId, newRunId, nowIsoDateTime, sha256, sha256Text } from "../shell/runtime.ts";
+import { loadApprovals, loadCandidateReviewEvents, loadExecutionTaskOwners, loadTaskStatesForApproval, reconstructExecutionTask, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
+import { rethrowUnprovedInfrastructureFailure, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { appendRunEvent, insertRun, listRunEvents, listRuns, nextAttempt, runAcceptsFinalization, stopActiveProvider } from "./run.ts";
+
+import { findTaskInstructionBindingRoot, legacyReferenceSelection, readInstructionBindingRoot, recordInstructionBinding, recordInstructionBindingReference } from "./instruction-binding.ts";
+import { readEvidenceRef } from "./run-evidence.ts";
+import { approvalClosure, approvalContext, canonicalTasksForApproval, currentMaterialFresh, signedPlanBytes, signedTaskSpecificationFailure, verifyApprovalClosureBytes, verifyInitialSignedTaskSpecification } from "./approval-authority.ts";
+import { currentApprovalForWorkItem, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
+
 import { candidateReviewObservationBlocksAdmission, observeCurrentCandidateReview, prepareQueuedCandidateReviewContext, queuedCandidateReviewMember, requireCurrentAcceptanceIdentity } from "./candidate-proof.ts";
-import { appendValidationPassed, forecastVariancePaths, preflightExecutionRun, runCheckpointGate, runRequiredGates, type PendingValidationFailure, validateChangedPaths, validationFailure, validationStages } from "./validation.ts";
+import { validationFailure } from "./validation.ts";
 
 /** Bind immutable methods atomically with an execution Run's admission. */
 import { activeExecutionRun, executionAdmissionHasCapacity, priorSemanticRepairClassifications, runHistoryForTask } from "./execution-history.ts";
 import { applyExecutionBlockDecision, blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
 import { executeMutatingRun, executeReviewerRun, reviewFailureReaction } from "./execution-turn.ts";
 import { executionTaskActionIsAdmitted } from "../core/execution";
-import { type CandidateCapture } from "../shell/candidate-workspace";
-import { originalInstructionApprovalId } from "./instruction-binding";
-import { persistProviderEvents, writeRunEvidence, confirmProviderResultEvidence, createAgentActivityRecorder, offeredProviderEvidence } from "./run-evidence";
+
 import { type ResolvedContext } from "./authority";
 import { drainRetiredExecutionEffects, settleExecutionRunFailure } from "./execution-settlement";
 

@@ -1,4 +1,4 @@
-import { type Approval, type ApprovalId, type CandidateReviewEventId, type EvidenceRef, type ExecutionTask, type GateId, type InstructionMethod, type RepositoryPath, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunId, type RunRole, ProviderSubmissionSchema, type Sha256, type ValidationStage, type WorkItem } from "../core/contracts.ts";
+import { type Approval, type ApprovalId, type CandidateReviewEventId, type EvidenceRef, type ExecutionTask, type GateId, type InstructionMethod, type RepositoryPath, type Run, type RunEvent, type RunEventPayload, type RunRole, type ValidationStage, type WorkItem } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import { renderInstructionMethod } from "../core/agent-instructions.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
@@ -9,24 +9,24 @@ import { type CandidateCapture, captureCandidate, replayAndVerifyCandidate } fro
 import { createFreshCheckout } from "../shell/repository.ts";
 import { admitProductiveOpenCode } from "../shell/opencode.ts";
 import { type ProviderOutputProjection, providerOutputProjectionForRole, runOpenCodeTurn } from "../shell/opencode-turn.ts";
-import { newCandidateReviewEventId, nowIsoDateTime } from "../shell/runtime.ts";
-import { loadCandidateReviewEvents, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
-import { latchRuntimeInfrastructureFault, type ActiveProvider, type CoordinatorRuntime, rethrowUnprovedInfrastructureFailure } from "./runtime.ts";
+import { nowIsoDateTime } from "../shell/runtime.ts";
+import { withTransaction } from "../shell/sqlite.ts";
+import { latchRuntimeInfrastructureFault, type ActiveProvider, type CoordinatorRuntime } from "./runtime.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents, runAcceptsFinalization, stopActiveProvider, updateRun } from "./run.ts";
 import { createInvocationEvidenceSink, readConfirmedProviderTurnEvidence } from "./provider-invocation.ts";
 import { hasInstructionBinding, instructionBindingEvidenceForRun, resolveBoundInstructionMethod, resolveRetainedModelForRun, type RetainedModelSelection } from "./instruction-binding.ts";
 import { readRequiredTextEvidence, renderRequiredEventEvidence, renderRequiredQaEvidence, renderArtifacts } from "./run-evidence.ts";
 import { latestProviderDiagnosticEvidence } from "./run-failure.ts";
-import { approvalChangedOwners, approvalClosure, approvalContextForRun, signedPlanBytes, verifyApprovalClosureBytes } from "./approval-authority.ts";
-import { staleAuthorityOwnerForFailure } from "./authority.ts";
+import { approvalChangedOwners, approvalClosure, approvalContextForRun, signedPlanBytes } from "./approval-authority.ts";
+
 import { forecastVariancePaths, preflightExecutionRun, type PendingValidationFailure, runCheckpointGate, runRequiredGates, validateChangedPaths, validationFailure, validationStages, appendValidationPassed } from "./validation.ts";
 import { candidateForRun, loadCandidateCapture, publishCandidate, workspaceForRun } from "./execution-candidate.ts";
 import { priorSemanticRepairClassifications } from "./execution-history.ts";
 import { applyExecutionBlockDecision, blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
 import { type ResolvedContext } from "./authority";
 import { productiveInvocationFailure, productiveInvocationFailureClassification, stopOpenCodeServer } from "../shell/opencode";
-import { persistProviderEvents, readEvidenceRef, writeRunEvidence, createAgentActivityRecorder, confirmProviderResultEvidence, offeredProviderEvidence, recordProviderDiagnostics } from "./run-evidence";
-import { currentApprovalForWorkItem, getWorkItem } from "./authority";
+import { persistProviderEvents, writeRunEvidence, createAgentActivityRecorder, confirmProviderResultEvidence, offeredProviderEvidence, recordProviderDiagnostics } from "./run-evidence";
+import { getWorkItem } from "./authority";
 import { assertExecutionRunIdentity } from "./execution-candidate";
 import { completeExecutionAggregate, drainRetiredExecutionEffects, executionAuthorityIsFreshForSuccess, settleExecutionRunFailure } from "./execution-settlement";
 

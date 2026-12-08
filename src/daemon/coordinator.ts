@@ -1,41 +1,28 @@
-import { ArtifactRefSchema, CandidateReviewEventSchema, ExpectedHashMarkdownWriteSchema, ExpectedHashWriteResultSchema, WorkItemSchema, type Approval, type ArtifactRef, type ArtifactRefId, type AuthorityRef, type CandidateReviewEvent, type CandidateReviewEventId, type CandidateReviewEventPayload, type ExecutionTask, type ExecutionTaskAction, type ExecutionTaskId, type ExpectedHashMarkdownWrite, type ExpectedHashWriteResult, type ReconcileWorkItemAuthority, type Run, type RunEvent, type RunEventId, type RunId, type Sha256, type WorkItem, type WorkItemId } from "../core/contracts.ts";
-import { canonicalJson } from "../core/canonical.ts";
-import { entitledExecutionContinuation, executionAggregateIsBlocked, executionBlockerResolved, executionRecoveryBudgetIsExhausted, executionResumeIsAllowed, executionTaskIsEligible, isPostSignoffRole } from "../core/execution.ts";
-import { artifactDirectEditIsAllowed, artifactReturnOwner, routeApprovalStale, transitionWorkItem, type WorkItemTransitionCause } from "../core/lifecycle.ts";
-import { candidateFindingActionIsAdmitted, candidateFindingDispositions, candidateMemberActionIsAdmitted, candidateReviewEventIsTerminal, candidateSubmissionEvents, candidateSubmitIsAdmitted, deriveAcceptanceDecision, linkedSubmission } from "../core/candidate-verification.ts";
-import { nonExecutionResumeIsAdmitted, stageRunCancellationIsAdmitted } from "../core/stage-admission.ts";
-import { readArtifactBytes } from "../shell/authority-bytes.ts";
-import { workItemKindForSchema, workItemSchemaCatalog } from "../core/work-item-source.ts";
-import { repositoryRootIsAllowed } from "../core/governance.ts";
+import { type Approval, type ArtifactRef, type ExecutionTaskId, type Run, type RunId, type Sha256, type WorkItem, type WorkItemId } from "../core/contracts.ts";
+import { candidateReviewEventIsTerminal } from "../core/candidate-verification.ts";
+import { workItemSchemaCatalog } from "../core/work-item-source.ts";
 import { loadConfiguredProjects } from "../shell/project.ts";
-import { isFilePublicationUncertain, readWorkingTreeFile, replaceWorkingTreeMarkdown } from "../shell/repository.ts";
-import { prepareCandidateTestCopy } from "../shell/candidate-workspace.ts";
-import { newArtifactRefId, newCandidateReviewEventId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
-import { blockExecutionTasksForApproval, loadApprovals, loadCandidateReviewEvents, loadRunningExecutionTaskLinks, loadRunningRuns, loadTaskStatesForApproval, loadWorkItems, storeArtifact, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
-import { createCoordinatorRuntime, latchRuntimeInfrastructureFault, requireRuntimeInfrastructureSound, rethrowUnprovedInfrastructureFailure, type CoordinatorRuntime, withRepositoryMutation, withWorkItemOperatorMutation } from "./runtime.ts";
-import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
-import { renderRequiredQaEvidence } from "./run-evidence.ts";
-import { readInstructionBindingRoot } from "./instruction-binding.ts";
-import { approvalContext, approvalFreshness, canonicalTasksForApproval, observeExecutionAuthorityCurrentness, observeSignoffPackageArtifacts, signOffWorkItem as commitSignOffWorkItem, signedPlanBytes, signoffPackageForWorkItem } from "./approval-authority.ts";
-import { acceptanceObservationCodeForFailure, candidateReviewObservationBlocksAdmission, observeCurrentCandidateReview, requireCurrentAcceptanceIdentity, requireHeldAcceptanceIdentity } from "./candidate-proof.ts";
-import { currentQaRound, repairableQaDefect, verifiedLegacyFindingsForProof } from "../core/candidate-verification.ts";
-import { currentApprovalForWorkItem, currentLifecycleArtifacts, getArtifact, getWorkItem, listArtifacts, staleAuthorityFailure, staleAuthorityOwnerForFailure } from "./authority.ts";
+import { loadApprovals, loadCandidateReviewEvents, loadRunningExecutionTaskLinks, loadRunningRuns, loadWorkItems, withTransaction } from "../shell/sqlite.ts";
+import { createCoordinatorRuntime, latchRuntimeInfrastructureFault, requireRuntimeInfrastructureSound, rethrowUnprovedInfrastructureFailure, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { getRun, listRunEvents, listRuns, stopActiveProvider } from "./run.ts";
+import { observeExecutionAuthorityCurrentness, observeSignoffPackageArtifacts, signOffWorkItem as commitSignOffWorkItem, signoffPackageForWorkItem } from "./approval-authority.ts";
+import { candidateReviewObservationBlocksAdmission } from "./candidate-proof.ts";
+import { currentLifecycleArtifacts, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
 import { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
 import { adoptArtifactProposal, readArtifactProposalTarget, reconcilePendingArtifactProposals, rejectArtifactProposal, settleInterruptedStageRun } from "./proposal-publication.ts";
 import { startStageRun, submitRunInput } from "./stage.ts";
-import { continuationForRunningTask, executePostSignoffRun, startEligibleTask, startExactExecutionTask } from "./execution.ts";
+import { continuationForRunningTask, executePostSignoffRun, startEligibleTask } from "./execution.ts";
 import { commitWorkItemDocumentation, documentationGitStatus } from "./work-item-documentation.ts";
-import { createWorkItemFromSource, currentWorkItemSource, reconcileAcceptanceSource, reconcileWorkItemSources, revalidateWorkItemSource, saveWorkItemSource, saveWorkItemSourceBody, setWorkItemArchived, settlePublishedSourceMutation, sourceSettlementFailure, updateWorkItemTitle } from "./work-item-source.ts";
+import { createWorkItemFromSource, currentWorkItemSource, reconcileAcceptanceSource, reconcileWorkItemSources, saveWorkItemSource, saveWorkItemSourceBody, setWorkItemArchived, updateWorkItemTitle } from "./work-item-source.ts";
 import { requireSelectedRepositorySourcePaths, workItemSourceDiagnostics } from "./source-observation.ts";
 
 import { settleCandidateVerification } from "./qa-settlement.ts";
 
 import { recoverInterruptedExecutionRun } from "./execution-settlement.ts";
 import { activeExecutionRun, executionAdmissionHasCapacity, runHistoryForTask, runningTaskById, type RunningExecutionTask } from "./execution-history.ts";
-import { executionTaskActionIsAdmitted } from "../core/execution";
-import { readReferencedEvidence } from "./run-evidence";
-import { listExecutionTasks } from "./approval-authority";
-import { resumeWorkItemUnlocked } from "./execution-actions";
+import { readReferencedEvidence } from "./run-evidence.ts";
+import { listExecutionTasks } from "./approval-authority.ts";
+import { resumeWorkItemUnlocked } from "./execution-actions.ts";
 
 export const listWorkItems = (
   runtime: CoordinatorRuntime,
@@ -583,40 +570,9 @@ export const runCoordinatorTick = async (
   }
 };
 
-const startCurrentExecutionTaskUnlocked = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  executionTaskId: ExecutionTaskId,
-): Promise<Run> => {
-  if (runtime.tickActive) throw new TypeError("TICK_ALREADY_ACTIVE");
-  runtime.tickActive = true;
-  try {
-    const started = await startExactExecutionTask(
-      runtime,
-      workItemId,
-      executionTaskId,
-    );
-    trackExecutionDrive(
-      runtime,
-      started.task.id,
-      [started.workItem.repositoryRoot],
-      started.run,
-    );
-    return started.run;
-  } finally {
-    releaseCoordinatorDecision(runtime);
-  }
-};
-
-export const startCurrentExecutionTask = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  executionTaskId: ExecutionTaskId,
-): Promise<Run> =>
-  withWorkItemOperatorMutation(runtime, workItemId, () =>
-    startCurrentExecutionTaskUnlocked(runtime, workItemId, executionTaskId),
-  );
-
+// Manual task START is retired. Signed task admission flows only through the
+// automatic scheduler in runCoordinatorTick/startEligibleTask; Resume remains
+// the exact task-local recovery path below.
 export const recoverInterruptedRuns = async (
   runtime: CoordinatorRuntime,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,

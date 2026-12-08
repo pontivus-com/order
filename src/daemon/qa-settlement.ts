@@ -1,302 +1,177 @@
 import { type Approval, type AuthorityRef, type CandidateReviewEvent, type CandidateReviewEventPayload, CandidateReviewEventSchema, type CandidateReviewEventId, type ExecutionTaskId, type RunEventId, type Sha256, type WorkItem, type WorkItemId } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import { candidateFindingActionIsAdmitted, candidateFindingDispositions, candidateMemberActionIsAdmitted, candidateReviewEventIsTerminal, candidateSubmitIsAdmitted, candidateSubmissionEvents, currentQaRound, deriveAcceptanceDecision, repairableQaDefect, verifiedLegacyFindingsForProof } from "../core/candidate-verification.ts";
-import { transitionWorkItem } from "../core/lifecycle.ts";
-import { prepareCandidateTestCopy } from "../shell/candidate-workspace.ts";
+import { candidateFindingDispositions, currentQaRound, currentReviewerRunIds, deriveAcceptanceDecision, verifiedLegacyFindingsForProof } from "../core/candidate-verification.ts";
+import { criterionProofIsAdmitted } from "../core/execution.ts";
+import { transitionWorkItem, type WorkItemTransitionCause } from "../core/lifecycle.ts";
 import { newCandidateReviewEventId, nowIsoDateTime } from "../shell/runtime.ts";
-import { blockExecutionTasksForApproval, loadCandidateReviewEvents, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
+import { blockExecutionTasksForApproval, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
 import { rethrowUnprovedInfrastructureFailure, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { getRunEvent, listRunEvents, listRuns } from "./run.ts";
-import { renderRequiredQaEvidence } from "./run-evidence.ts";
+import { listRuns } from "./run.ts";
 import { getWorkItem } from "./authority.ts";
-import { acceptanceObservationCodeForFailure, candidateReviewObservationBlocksAdmission, observeCurrentCandidateReview, requireCurrentAcceptanceIdentity, requireHeldAcceptanceIdentity } from "./candidate-proof.ts";
-import { loadCandidateCapture } from "./execution-candidate.ts";
-import { type WorkItemTransitionCause } from "../core/lifecycle";
+import { acceptanceObservationCodeForFailure, observeCurrentCandidateReview, requireCurrentAcceptanceIdentity, requireHeldAcceptanceIdentity } from "./candidate-proof.ts";
+import { canonicalTasksForApproval, signedCriterionResolver, verifyApprovalClosureBytes } from "./approval-authority.ts";
 
 // The scheduler wake is supplied by the coordinator at the command/settlement
 // entry point; this owner only invokes that same existing function at the
 // existing causal point and propagates its result/error unchanged.
 type QaRefill = (runtime: CoordinatorRuntime) => boolean;
 
-// Retained-history admission for human QA events. The current HTTP ingress for
-// these commands is retired; this owner still decodes/admits their immutable
-// lineage for historical inspection and retained correction drainage.
-type HumanQaPayload = Extract<CandidateReviewEventPayload, {
-  tag: "REPORT" | "SUBMIT" | "RETEST_FAILED" | "DISPOSITION" | "REANALYSIS_REQUESTED" | "ACCEPT";
-}>;
+type CandidateReviewProof = Awaited<ReturnType<typeof observeCurrentCandidateReview>>;
 
-export const recordCandidateReviewDecision = (
+type AcceptanceReanalysis = Extract<CandidateReviewEventPayload, { tag: "REANALYSIS_REQUESTED" }>;
+
+// The only retained human QA action: an actual unrecoverable proof loss or a
+// complete unresolved no-op finding set. No REPORT, SUBMIT, RETEST_FAILED,
+// DISPOSITION, ACCEPT or fabricated actor is created here.
+export const requestAcceptanceReanalysis = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   approvalId: Approval["id"],
   expectedCandidateHash: Sha256 | null,
   expectedReviewSequence: number,
   actor: string,
-  payload: HumanQaPayload,
-  requestRefill: QaRefill,
+  payload: AcceptanceReanalysis,
 ): Promise<CandidateReviewEvent> =>
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const identity = requireCurrentAcceptanceIdentity(
-      runtime,
-      workItemId,
-      approvalId,
-      expectedReviewSequence,
+      runtime, workItemId, approvalId, expectedReviewSequence,
     );
-    const proofUnavailable =
-      payload.tag === "REANALYSIS_REQUESTED" &&
-      payload.reason === "CANDIDATE_PROOF_UNAVAILABLE";
-    const commit = (event: CandidateReviewEvent) =>
-      withTransaction(runtime.database, () => {
-        const current = requireCurrentAcceptanceIdentity(
-          runtime,
-          workItemId,
-          approvalId,
-          expectedReviewSequence,
-        );
-        if (canonicalJson(current) !== canonicalJson(identity))
-          throw new TypeError(
-            "Acceptance identity changed before command commit",
-          );
-        storeCandidateReviewEvent(runtime.database, event);
-        if (event.event.tag === "ACCEPT")
-          updateWorkItemLifecycle(
-            runtime.database,
-            workItemId,
-            transitionWorkItem(current.workItem, { tag: "CANDIDATE_ACCEPTED" }),
-          );
-        if (event.event.tag === "REANALYSIS_REQUESTED") {
-          blockExecutionTasksForApproval(runtime.database, approvalId);
-          updateWorkItemLifecycle(
-            runtime.database,
-            workItemId,
-            transitionWorkItem(current.workItem, {
-              tag: "EXECUTION_RETURN",
-              owner: "PLAN",
-            }),
-          );
-        }
-        return event;
-      });
-    const makeEvent = (event: CandidateReviewEventPayload) =>
-      CandidateReviewEventSchema.parse({
-        id: newCandidateReviewEventId(),
-        approvalId,
-        sequence: expectedReviewSequence + 1,
-        occurredAt: nowIsoDateTime(),
-        actor,
-        event,
-      });
-    if (proofUnavailable) {
+    if (payload.reason === "CANDIDATE_PROOF_UNAVAILABLE") {
       if (expectedCandidateHash !== null)
-        throw new TypeError(
-          "proof-unavailable reanalysis requires null candidate hash",
-        );
+        throw new TypeError("proof-unavailable reanalysis requires null candidate hash");
+      let unavailable = false;
       for (let i = 0; i < 2; i++) {
         try {
-          await observeCurrentCandidateReview(
-            runtime,
-            workItemId,
-            approvalId,
-            expectedReviewSequence,
-          );
+          await observeCurrentCandidateReview(runtime, workItemId, approvalId, expectedReviewSequence);
         } catch (error) {
-          if (
-            acceptanceObservationCodeForFailure(error) ===
-            "CANDIDATE_PROOF_UNAVAILABLE"
-          )
-            continue;
+          if (acceptanceObservationCodeForFailure(error) === "CANDIDATE_PROOF_UNAVAILABLE") {
+            unavailable = true;
+            break;
+          }
           throw error;
         }
-        throw new TypeError(
-          "candidate proof is available; reanalysis not admitted",
-        );
       }
-      return commit(makeEvent(payload));
-    }
-    const proof = await observeCurrentCandidateReview(
-      runtime,
-      workItemId,
-      approvalId,
-      expectedReviewSequence,
-    );
-    const round = proof.history.findLast(
-      (value) =>
-        value.event.tag === "OPENED" || value.event.tag === "REVIEW_COMPLETED",
-    );
-    if (
-      round === undefined ||
-      (round.event.tag !== "OPENED" &&
-        round.event.tag !== "REVIEW_COMPLETED") ||
-      expectedCandidateHash !== round.event.candidateHash
-    )
-      throw new TypeError("expected candidate hash changed");
-    const members = proof.rounds.get(round.id);
-    if (members === undefined)
-      throw new TypeError("current candidate membership unavailable");
-    const input = {
-      ...proof,
-      current: true,
-      coherent: true,
-      mutationConflict: false,
-      currentProof: proof.history,
-      diagnostic: null,
-    };
-    const decision = deriveAcceptanceDecision(input);
-    switch (payload.tag) {
-      case "REPORT":
-        if (
-          !candidateMemberActionIsAdmitted(
-            input,
-            true,
-            "REPORT",
-            payload.taskId,
-            payload.candidateEventId,
-          )
-        )
-          throw new TypeError("report is not admitted");
-        break;
-      case "SUBMIT":
-        if (!candidateSubmitIsAdmitted(input, true, payload.findingIds))
-          throw new TypeError("submission is not admitted");
-        break;
-      case "RETEST_FAILED":
-        if (
-          !candidateFindingActionIsAdmitted(
-            input,
-            true,
-            "RETEST",
-            payload.findingId,
-          )
-        )
-          throw new TypeError("retest is not admitted");
-        break;
-      case "DISPOSITION":
-        if (
-          !candidateFindingActionIsAdmitted(
-            input,
-            true,
-            payload.outcome === "RESOLVED" ? "RETEST" : "WITHDRAW",
-            payload.findingId,
-          )
-        )
-          throw new TypeError("disposition is not admitted");
-        if (
-          payload.followupWorkItemId !== null &&
-          getWorkItem(runtime, payload.followupWorkItemId).projectId !==
-            identity.workItem.projectId
-        )
-          throw new TypeError("follow-up must belong to the same project");
-        break;
-      case "REANALYSIS_REQUESTED":
-        if (
-          payload.reason !== "NO_OP_CHALLENGE" ||
+      if (!unavailable) throw new TypeError("candidate proof is available; reanalysis not admitted");
+    } else {
+      const proof = await observeCurrentCandidateReview(runtime, workItemId, approvalId, expectedReviewSequence);
+      const decision = deriveAcceptanceDecision({
+        ...proof, current: true, coherent: true, mutationConflict: false,
+        currentProof: proof.history, diagnostic: null,
+      });
+      const { round } = currentQaRound(proof);
+      if (expectedCandidateHash !== round.event.candidateHash ||
           decision.tag !== "REANALYSE_NO_OP" ||
           decision.findingIds.length !== payload.findingIds.length ||
-          !decision.findingIds.every((id) => payload.findingIds.includes(id))
-        )
-          throw new TypeError(
-            "no-op reanalysis requires exact outstanding challenge set",
-          );
-        break;
-      case "ACCEPT":
-        if (decision.tag !== "ACCEPT")
-          throw new TypeError("candidate acceptance is not admitted");
-        break;
+          !decision.findingIds.every((id) => payload.findingIds.includes(id)))
+        throw new TypeError("no-op reanalysis requires the exact outstanding challenge set");
     }
-    const event = makeEvent(
-      payload.tag === "ACCEPT"
-        ? {
-            tag: "ACCEPT",
-            candidateHash: round.event.candidateHash,
-            candidateMembers: members,
-          }
-        : payload,
-    );
-    candidateFindingDispositions(
-      [...proof.history, event],
-      proof.rounds,
-      proof.tasks,
-      proof.runs,
-      proof.runEvents,
-    );
-    if (event.event.tag === "REPORT" || event.event.tag === "RETEST_FAILED") {
-      renderRequiredQaEvidence(runtime, [event]);
-    } else if (event.event.tag === "SUBMIT") {
-      renderRequiredQaEvidence(
-        runtime,
-        candidateSubmissionEvents(
-          approvalId,
-          [...proof.history, event],
-          event.id,
-        ),
+    const event = CandidateReviewEventSchema.parse({
+      id: newCandidateReviewEventId(),
+      approvalId,
+      sequence: expectedReviewSequence + 1,
+      occurredAt: nowIsoDateTime(),
+      actor,
+      event: payload,
+    });
+    return withTransaction(runtime.database, () => {
+      const current = requireCurrentAcceptanceIdentity(
+        runtime, workItemId, approvalId, expectedReviewSequence,
       );
-    }
-    return commit(event);
-  }).then((event) => {
-    if (event.event.tag === "SUBMIT") requestRefill(runtime);
-    return event;
+      if (canonicalJson(current) !== canonicalJson(identity))
+        throw new TypeError("Acceptance identity changed before reanalysis");
+      storeCandidateReviewEvent(runtime.database, event);
+      blockExecutionTasksForApproval(runtime.database, approvalId);
+      updateWorkItemLifecycle(
+        runtime.database,
+        workItemId,
+        transitionWorkItem(current.workItem, { tag: "EXECUTION_RETURN", owner: "PLAN" }),
+      );
+      return event;
+    });
   });
 
-export const prepareAcceptanceTestCopy = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  approvalId: Approval["id"],
-  expectedCandidateHash: Sha256,
-  expectedReviewSequence: number,
-  taskId: ExecutionTaskId,
-  candidateEventId: RunEventId,
-): Promise<string> =>
-  withWorkItemOperatorMutation(runtime, workItemId, async () => {
-    const proof = await observeCurrentCandidateReview(
-      runtime,
-      workItemId,
-      approvalId,
-      expectedReviewSequence,
-    );
-    const round = proof.history.findLast(
-      (value) =>
-        value.event.tag === "OPENED" || value.event.tag === "REVIEW_COMPLETED",
-    );
-    if (
-      round === undefined ||
-      (round.event.tag !== "OPENED" &&
-        round.event.tag !== "REVIEW_COMPLETED") ||
-      round.event.candidateHash !== expectedCandidateHash ||
-      !candidateMemberActionIsAdmitted(
-        {
-          ...proof,
-          current: true,
-          coherent: true,
-          mutationConflict: false,
-          currentProof: proof.history,
-          diagnostic: null,
-        },
-        true,
-        "PREPARE_TEST_COPY",
-        taskId,
-        candidateEventId,
-      )
-    )
-      throw new TypeError("test copy identity or eligibility changed");
-    const member = getRunEvent(runtime, candidateEventId);
-    if (member.event.tag !== "CANDIDATE_RECORDED")
-      throw new TypeError("test copy requires candidate proof");
-    const workItem = requireCurrentAcceptanceIdentity(
-      runtime,
-      workItemId,
-      approvalId,
-      expectedReviewSequence,
-    ).workItem;
-    return prepareCandidateTestCopy(
-      workItem.repositoryRoot,
-      proof.approval.baselineCommit,
-      loadCandidateCapture(
-        runtime,
-        getRunEvent(runtime, member.event.candidateStateEventId),
-      ),
-    );
-  });
+// A retained REPORT is closed only by positive independent resolution in the
+// exact current reviewer lineage: SATISFIED or NOT_REPRODUCED with admitted
+// evidence. A failed, foreign, historical or superseded assessment proves no
+// resolution and must never produce a fabricated disposition or VERIFIED.
+const resolvedLegacyFindingBindings = (
+  proof: CandidateReviewProof,
+): readonly { findingId: CandidateReviewEventId; assessmentEventId: RunEventId }[] | null => {
+  const bindings = verifiedLegacyFindingsForProof(proof);
+  if (bindings === null) return null;
+  if (bindings.length === 0) return bindings;
+  const allowed = currentReviewerRunIds(proof);
+  for (const { findingId, assessmentEventId } of bindings) {
+    const assessment = proof.runEvents.find((value) => value.id === assessmentEventId);
+    if (assessment === undefined || !allowed.has(assessment.runId) ||
+        (assessment.event.tag !== "REVIEW_PASSED" && assessment.event.tag !== "REVIEW_FAILED"))
+      return null;
+    const positive = assessment.event.qaAssessments?.find((value) =>
+      value.findingId === findingId &&
+      (value.verdict === "SATISFIED" || value.verdict === "NOT_REPRODUCED") &&
+      value.evidence.length > 0);
+    if (positive === undefined) return null;
+    // A later independent assessment of the same finding in that exact lineage
+    // with a failure verdict supersedes the earlier positive resolution.
+    const superseded = proof.runEvents.some((value) =>
+      value.id !== assessmentEventId && value.sequence > assessment.sequence &&
+      allowed.has(value.runId) &&
+      (value.event.tag === "REVIEW_PASSED" || value.event.tag === "REVIEW_FAILED") &&
+      value.event.qaAssessments?.some((candidate) =>
+        candidate.findingId === findingId &&
+        (candidate.verdict === "FAIL_REPAIRABLE" || candidate.verdict === "UPSTREAM")));
+    if (superseded) return null;
+  }
+  return bindings;
+};
 
+// Admit one coordinator QA_REVIEW_REQUESTED from an independently evidenced
+// repairable defect. A's repairableQaDefect now drains an already-admitted
+// request, so initiation is a narrow effect-boundary admission over A's
+// released exact current-round lineage (reviewerRunIdsForRound/currentQaRound)
+// and the current independent REVIEW_FAILED, not a broader historical scan.
+// A failed, foreign, stale or already re-proved finding cannot start a repair.
+const repairableDefectForRequest = (proof: CandidateReviewProof) => {
+  const allowed = currentReviewerRunIds(proof);
+  const { members } = currentQaRound(proof);
+  const failed = proof.runEvents.findLast((value) =>
+    value.event.tag === "REVIEW_FAILED" && allowed.has(value.runId) &&
+    value.event.qaAssessments?.some((assessment) =>
+      assessment.verdict === "FAIL_REPAIRABLE" && assessment.evidence.length > 0));
+  if (failed === undefined || failed.event.tag !== "REVIEW_FAILED") return null;
+  // One outstanding coordinator request per Approval; A's review fold already
+  // closes a round on REVIEW_COMPLETED. Never compare a CandidateReviewEvent
+  // sequence or identity with a RunEvent one.
+  if (proof.history.some((value) => value.event.tag === "QA_REVIEW_REQUESTED"))
+    return null;
+  const run = proof.runs.find((value) => value.id === failed.runId);
+  if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null) return null;
+  const task = proof.tasks.find((value) => value.id === run.executionTaskId);
+  const member = members.find(([taskId]) => taskId === run.executionTaskId);
+  if (task === undefined || member === undefined || task.acceptanceRefs.length === 0) return null;
+  const assessment = failed.event.qaAssessments?.find((value) =>
+    value.verdict === "FAIL_REPAIRABLE" && value.evidence.length > 0);
+  if (assessment === undefined) return null;
+  if (proof.runEvents.some((value) => value.id !== failed.id &&
+      value.event.tag === "REVIEW_PASSED" && allowed.has(value.runId) &&
+      value.event.qaAssessments?.some((candidate) =>
+        candidate.findingId === assessment.findingId &&
+        (candidate.verdict === "SATISFIED" || candidate.verdict === "NOT_REPRODUCED"))))
+    return null;
+  return {
+    taskId: task.id,
+    candidateEventId: member[1],
+    acceptanceRefs: task.acceptanceRefs,
+    evidence: [failed.id],
+    rationale: failed.event.summary,
+  };
+};
+
+// Ordinary human REPORT/SUBMIT/RETEST_FAILED/DISPOSITION/ACCEPT commands and
+// their test-copy path are retired: those decisions are now automatic under
+// §38.3. The one retained human action is the genuine proof-unavailable or
+// no-op reanalysis recovery under §38.2. It re-proves exact unavailable proof
+// and binds the current Approval/sequence before the terminal PLAN return.
 type QaProposal = Readonly<{
   taskId: ExecutionTaskId;
   candidateEventId: RunEventId;
@@ -362,6 +237,61 @@ const requestQaReviewUnlocked = (
   return true;
 };
 
+// §38.1/§38.3 consumer-side sufficiency fence. The pure gate-count and
+// change-surface-overlap proxies are not proof. At settlement consume the
+// authority-bound criterion resolution against the exact current Approval
+// closure and the actual admitted V0-V7/reviewer proof carried by the current
+// member. If the current carriers cannot establish a signed obligation, refuse
+// settlement (the caller holds the genuine missing proof) rather than inferring
+// PASS. Exact R3/PLAN/task/criterion/gate identities are already bound by C's
+// proof owner; this recheck runs over the same fresh canonical facts before the
+// terminal append.
+const criterionProofIsSufficient = async (
+  runtime: CoordinatorRuntime,
+  proof: CandidateReviewProof,
+): Promise<boolean> => {
+  try {
+    const closure = await verifyApprovalClosureBytes(proof.approval);
+    const resolve = await signedCriterionResolver(proof.approval, closure);
+    const tasks = await canonicalTasksForApproval(proof.approval);
+    const { members } = currentQaRound(proof);
+    for (const task of tasks) {
+      for (const ref of task.acceptanceRefs) resolve(ref);
+      if (task.acceptanceRefs.length === 0) continue;
+      const member = members.find(([taskId]) => taskId === task.id);
+      if (member === undefined) return false;
+      const witness = proof.runEvents.find((value) => value.id === member[1]);
+      if (witness === undefined || witness.event.tag !== "CANDIDATE_RECORDED") return false;
+      // Consume A's authority-bound final-settlement predicate over actual
+      // admitted gate and independent reviewer proof on the exact member Run.
+      // Gate existence, dependency or path overlap alone establishes nothing.
+      const gateEvents = proof.runEvents.filter((value) =>
+        value.runId === witness.runId && value.event.tag === "GATE_PASSED");
+      const review = proof.runEvents.find((value) =>
+        value.runId === witness.runId && value.event.tag === "REVIEW_PASSED");
+      if (review === undefined || review.event.tag !== "REVIEW_PASSED") return false;
+      const reviewerRun = proof.runs.find((value) => value.id === review.runId);
+      if (reviewerRun === undefined || reviewerRun.role !== "REVIEWER") return false;
+      const reviewProof = {
+        role: reviewerRun.role,
+        workItemId: proof.approval.workItemId,
+        executionTaskId: task.id,
+        evidence: review.event.evidence,
+      };
+      for (const ref of task.acceptanceRefs) {
+        if (!gateEvents.some((value) => value.event.tag === "GATE_PASSED" &&
+            criterionProofIsAdmitted({ task, acceptanceRef: ref,
+              gate: { gateId: value.event.gateId, evidence: value.event.evidence },
+              review: reviewProof }))) return false;
+      }
+    }
+    return true;
+  } catch (error) {
+    rethrowUnprovedInfrastructureFailure(runtime, error);
+    return false;
+  }
+};
+
 // §38.3 automatic settlement. A queued request, a hold or an unresolved
 // retained finding excludes VERIFIED; an independently evidenced repairable
 // defect queues exactly one reviewer replay instead of a redundant QA phase.
@@ -390,11 +320,22 @@ export const settleCandidateVerification = async (
     ...proof, current: true, coherent: true, mutationConflict: false,
     currentProof: proof.history, diagnostic: null,
   });
-  if (decision.tag !== "ACCEPT") return false;
-  const defect = repairableQaDefect(proof);
+  // A's current decision carries no synthetic ACCEPT: ordinary human finding
+  // commands are retired. NONE means no outstanding request/hold/reanalysis or
+  // authority drift blocks automatic settlement; every other tag defers to its
+  // exact owner instead of being reinterpreted as success.
+  if (decision.tag !== "NONE") return false;
+  const defect = repairableDefectForRequest(proof);
   if (defect !== null) return requestQaReviewUnlocked(runtime, workItemId, approvalId, sequence, proof, defect, requestRefill);
-  const resolvedLegacyFindings = verifiedLegacyFindingsForProof(proof);
+  const resolvedLegacyFindings = resolvedLegacyFindingBindings(proof);
+  // An unresolved, foreign or superseded finding is not a fabricated
+  // disposition and not a positive VERIFIED proof. Actual proof unavailability
+  // is held above at C's typed observation boundary; a coherent stream that
+  // still lacks current resolution remains unsettled for the genuine recovery
+  // owner (bounded correction or exact governed reanalysis), never an inferred
+  // PASS. All successful task facts and candidate evidence stay intact.
   if (resolvedLegacyFindings === null) return false;
+  if (!await criterionProofIsSufficient(runtime, proof)) return false;
   const { round, members } = currentQaRound(proof);
   const event: CandidateReviewEventPayload = {
     tag: "VERIFIED",

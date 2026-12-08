@@ -1,4 +1,4 @@
-import { type Approval, type ApprovalId, type CandidateReviewEvent, type ExecutionTask, type ExecutionTaskAction, type ExecutionTaskId, type ReconcileWorkItemAuthority, type Run, type RunEvent, type RunId, type Sha256, type WorkItem, type WorkItemId } from "../core/contracts.ts";
+import { type Approval, type CandidateReviewEvent, type ExecutionTask, type ExecutionTaskAction, type ExecutionTaskId, type ReconcileWorkItemAuthority, type Run, type RunEvent, type RunId, type WorkItem, type WorkItemId } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import { executionRecoveryBudgetIsExhausted, executionBlockerResolved, executionAggregateIsBlocked, executionResumeIsAllowed, executionTaskIsEligible, entitledExecutionContinuation, executionTaskActionIsAdmitted, isPostSignoffRole } from "../core/execution.ts";
 import { linkedSubmission } from "../core/candidate-verification.ts";
@@ -7,12 +7,12 @@ import { routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { newCandidateReviewEventId, nowIsoDateTime } from "../shell/runtime.ts";
 import { loadCandidateReviewEvents, loadTaskStatesForApproval, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
-import { latchRuntimeInfrastructureFault, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
 import { listRunEvents, listRuns } from "./run.ts";
 import { readInstructionBindingRoot } from "./instruction-binding.ts";
 import { approvalContext, approvalFreshness, canonicalTasksForApproval, observeExecutionAuthorityCurrentness, signedPlanBytes } from "./approval-authority.ts";
 import { getWorkItem, staleAuthorityFailure, staleAuthorityOwnerForFailure } from "./authority.ts";
-import { activeExecutionRun, executionAdmissionHasCapacity, latestRunForTask, priorSemanticRepairClassifications, runHistoryForTask } from "./execution-history.ts";
+import { executionAdmissionHasCapacity, latestRunForTask, priorSemanticRepairClassifications, runHistoryForTask } from "./execution-history.ts";
 import { blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
 import { createExecutionRun } from "./execution.ts";
 import { revalidateWorkItemSource } from "./work-item-source.ts";
@@ -385,7 +385,6 @@ type ExecutionTaskActionContext = Readonly<{
   latestRun: Run | null;
   latestRunEvents: readonly RunEvent[];
   history: readonly Run[];
-  continuation: ReturnType<typeof entitledExecutionContinuation>;
   active: boolean;
 }>;
 
@@ -423,39 +422,14 @@ const assertExecutionTaskActionEligibility = async (
     task,
     latestRun,
     latestRunEvents,
-    continuation,
     active,
   } = context;
   switch (action) {
+    // Signed task admission and ordinary successor continuation are owned by
+    // the scheduler; there is no operator-facing START or manual Continue.
     case "START":
-      if (
-        !executionTaskActionIsAdmitted(workItem, task, action, latestRun, active) ||
-        !executionTaskIsEligible(task, tasks) ||
-        runtime.executionDrives.has(task.id) ||
-        runtime.tickActive ||
-        !executionAdmissionHasCapacity(runtime)
-      ) {
-        throw new TypeError("execution START is not currently admissible");
-      }
-      await approvalContext(runtime, approval, task, "BUILDER");
-      break;
     case "CONTINUE":
-      if (
-        !executionTaskActionIsAdmitted(workItem, task, action, latestRun, active) ||
-        latestRun === null ||
-        (continuation === null &&
-          !executionRecoveryBudgetIsExhausted(
-            latestRun,
-            context.history,
-            latestRunEvents,
-            priorSemanticRepairClassifications(runtime, task.id),
-          )) ||
-        (!runtime.executionDrives.has(task.id) &&
-          !executionAdmissionHasCapacity(runtime))
-      ) {
-        throw new TypeError("execution CONTINUE is not currently admissible");
-      }
-      break;
+      throw new TypeError("manual execution START/CONTINUE is retired");
     case "RESUME":
       if (!executionTaskActionIsAdmitted(workItem, task, action, latestRun, active) || latestRun === null || runtime.tickActive)
         throw new TypeError("execution RESUME is not currently admissible");
@@ -576,6 +550,10 @@ export const observeExecutionTaskActionEligibility = async (
   expectedRunId: RunId | null,
   expectedRunEventSequence: number,
 ): Promise<ExecutionTask> => {
+  // Retired operator actions refuse before any observation or effect; only
+  // genuine task-local Resume/Cancel/exhausted-return eligibility remains.
+  if (action === "START" || action === "CONTINUE")
+    throw new TypeError("manual execution START/CONTINUE is retired");
   const workItem = getWorkItem(runtime, workItemId);
   if (workItem.stage !== "EXECUTION") {
     throw new TypeError("action eligibility requires an EXECUTION WorkItem");
@@ -610,19 +588,6 @@ export const observeExecutionTaskActionEligibility = async (
     );
 
   const history = runHistoryForTask(runtime, task.id);
-  const continuation =
-    latestRun === null
-      ? null
-      : entitledExecutionContinuation({
-          task,
-          latestRun,
-          runHistory: history,
-          runEvents: latestRunEvents,
-          priorRepairClassifications: priorSemanticRepairClassifications(
-            runtime,
-            task.id,
-          ),
-        });
   const active =
     latestRun !== null &&
     (latestRun.status === "RUNNING" ||
@@ -637,7 +602,6 @@ export const observeExecutionTaskActionEligibility = async (
       latestRun,
       latestRunEvents,
       history,
-      continuation,
       active,
     },
     action,
