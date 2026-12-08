@@ -215,9 +215,9 @@ Order classifies failures before deciding what may happen next.
 
 The model does not choose the failure class where deterministic evidence can decide it.
 
-### 11.1 Final human QA/QC correction
+### 11.1 Autonomous QA settlement and correction
 
-The technical V0-V7 sequence remains unchanged. After verified candidate handoff, human findings are observations against exact candidate and signed acceptance criteria; they are not synthetic V4 failures. An admitted QA review uses an independent read-only reviewer with the exact candidate replay and submitted findings; actual repairable V4 failure enters the existing bounded REMEDIATOR path. All existing per-class and operational budgets remain cumulative within the same Approval/task; reporting again does not reset them. Genuine upstream defects return to the owning stage. Every successor candidate requires its own current V0-V7 proof; human retest/disposition is separate and cannot manufacture a validation pass. Final human acceptance requires all findings resolved and exact current candidate membership, and never changes the technical evidence or performs delivery.
+Retain the existing independent V0–V7 sequence. Before R3 readiness and exact sign-off, independently establish sufficient proof for each signed criterion from the task’s gates, independent review and actual baseline/candidate; integrated behavior requiring combined changes belongs to one cumulative task. Resolve human-only criteria as exact pre-signoff authority/evidence. An unverifiable package is not ready. At QA settlement reuse exact current V0–V7 and signed criterion evidence, not a redundant review. An independently evidenced repairable signed defect admits exact read-only reviewer replay, classified V4 failure, bounded REMEDIATOR and fresh V0–V7. Existing repair and operational budgets remain cumulative. Missing/corrupt proof is a genuine hold, not an invented V4 failure; material defects beyond signed authority return upstream. P6 §38 owns exact membership, hold/Resume and VERIFIED; independently resolve retained legacy findings or carry them into reanalysis. No routine human acceptance or delivery.
 
 ## 12. Evidence law
 

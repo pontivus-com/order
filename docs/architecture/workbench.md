@@ -223,14 +223,12 @@ The daemon is authoritative for mutation admission. The browser uses the same pu
 | Reconcile stale Acceptance source | current Acceptance / ACTIVE; pure source recovery decision and exact Approval/sequence, semantic source drift rechecked; no competing mutation | existing source reconciliation command under P6 §38.3; R1 / ACTIVE, no invalid source adoption or other WorkItem mutation |
 | Resume execution | exact current selected task and positive GW-DOC-CANONICAL-CONTRACTS §18 RESUME observation | invoke task-local Resume; reobserve current task and aggregate |
 | Return to planning after exhaustion | exact current selected task and positive GW-DOC-CANONICAL-CONTRACTS §18 RETURN_EXHAUSTED observation | invoke the distinct exhausted-budget return; reobserve PLAN and retained historical Approval |
-| Start current implementation task | EXECUTION / ACTIVE; exact selected current Approval TODO task, signed dependency, currentness and P6 §18/23 capacity/admission proof | exact task RUNNING + BUILDER Run; existing coordinator continues that task asynchronously; unrelated active work is not exclusion |
+| Automatic signed task admission | P6 §17/23 exact current Approval, task eligibility/dependencies and capacity | exact task RUNNING + BUILDER Run; no browser Start |
 | Archive/restore | exact admission under GW-DOC-CANONICAL-CONTRACTS §34.3 | archive projection only; lifecycle unchanged |
-| Report | current coherent Acceptance; exact current member/hash/sequence; no queued work | REPORT, same stage |
-| Submit | open/retest-failed reports of one current candidate-producing task, exact current identity | SUBMIT, same stage until scheduler admission |
-| Retest/disposition | exact current member/finding and P6 retest or withdrawal predicates; no queued work | RETEST_FAILED or DISPOSITION, same stage |
-| Reanalysis | current Acceptance, exact Approval/sequence; current no-op challenge with matching set hash or rechecked unavailable proof with null expected hash; no active correction | durable REANALYSIS_REQUESTED, return PLAN; queued submission becomes historical |
-| Accept | exact verified current set, no unresolved reports/queued work, current authority | ACCEPT and COMPLETE atomically |
-| Prepare test copy | current candidate-producing member, no queued work | isolated replay copy, no state change |
+| Automatic QA settlement | P6 §38 exact current unheld round and signed proof | VERIFIED + COMPLETE atomically, or exact hold/correction/return |
+| QA Resume | exact current held Approval/round/hold/sequence, proved resolved prerequisite | VERIFICATION_RESUMED + ACTIVE; automatic settlement |
+| Reanalysis | exact classified current no-op/irrecoverable proof or upstream defect | existing governed return, preserve obligations/history |
+| Prepare test copy | exact permitted candidate inspection under P6 §38 | isolated replay copy; no state change |
 
 A selected historical material item never satisfies a current-action precondition merely because it contains an old control. Action ownership always resolves from the current canonical WorkItem/Run/task/proposal/input facts.
 
@@ -328,11 +326,11 @@ Malformed or contradictory canonical histories do not produce a guessed variant.
 
 `ObservationCoherence` is also closed: it is `CONVERGING` only when already-loaded canonical facts expose a controlling reaction not yet reflected by its dependent owner (for example, the independently read STAGE Run status and unresolved input request disagree, STAGE completion or block has not yet settled in the Run/WorkItem observation, or execution Run terminalization precedes the task/WorkItem reaction). Otherwise those canonical facts are `COHERENT`. The browser checks coherence before deriving STAGE interaction or proposal decisions. Query-pending/refetch state or an actual invalid-history observation error suppresses mutations without synthesizing a semantic state or relaxing strict command-side derivation; report the actual observation error in its owning workspace.
 
-Acceptance-specific decisions derive in the existing pure lifecycle owner from canonical P6 review events, current Approval/task/Run and candidate members. No exported WorkflowState aggregate or browser-owned status. Apply P3 §§14.8A/21.9 attention precedence; queued submission -> PROCESSING, actionable submit/retest/accept -> ACTIONABLE, missing proof -> BLOCKER, stale authority -> STALE_AUTHORITY. Correction uses ExecutionOwner. Observation coherence covers OPENED/REVIEW_STARTED/REVIEW_COMPLETED/ACCEPT versus dependent WorkItem/task/Run facts; suppress mutation until coherent.
+QA-specific decisions derive in the existing pure lifecycle owner from canonical review events, Approval/task/Run and current member/round proof. No exported WorkflowState aggregate or browser-owned status. Apply P3 §14.8A/21.9: automatic pending/queued -> PROCESSING; held proof -> BLOCKER; stale authority -> STALE_AUTHORITY; correction uses ExecutionOwner. Coherence covers OPENED/REVIEW_STARTED/REVIEW_COMPLETED/VERIFICATION_HELD/VERIFICATION_RESUMED/VERIFIED and retained ACCEPT versus dependent WorkItem/task/Run facts.
 
-#### Acceptance action decision
+#### QA action decision
 
-The existing pure lifecycle owner derives the following closed current-decision discriminants from canonical values, not a stored state or transport representation:
+Reuse the existing pure AcceptanceDecision owner; replace obsolete current manual finding/acceptance variants:
 
 ```ts
 type AcceptanceDecision =
@@ -340,14 +338,13 @@ type AcceptanceDecision =
   | { readonly tag: "RECONCILE_AUTHORITY"; readonly owner: UpstreamReturnStage }
   | { readonly tag: "RECONCILE_SOURCE" }
   | { readonly tag: "REANALYSE_PROOF_UNAVAILABLE" }
-  | { readonly tag: "QUEUED"; readonly submissionId: CandidateReviewEventId }
   | { readonly tag: "REANALYSE_NO_OP"; readonly findingIds: readonly CandidateReviewEventId[] }
-  | { readonly tag: "SUBMIT_FINDINGS"; readonly findingIds: readonly CandidateReviewEventId[] }
-  | { readonly tag: "RETEST"; readonly findingIds: readonly CandidateReviewEventId[] }
-  | { readonly tag: "ACCEPT" };
+  | { readonly tag: "PROCESSING" }
+  | { readonly tag: "QUEUED"; readonly submissionId: CandidateReviewEventId }
+  | { readonly tag: "HELD"; readonly roundEventId: CandidateReviewEventId; readonly holdEventId: CandidateReviewEventId };
 ```
 
-The type is a pure policy result only; P6 event shapes and command ingress remain canonical. Derive in the exact order of P3 §14.8A.2 after coherence/conflict and current stage/Approval checks. NONE for noncurrent stage or noncoherent observation; a selected historical object does not change the current decision, but cannot exercise it. Resolve actual stale authority before unavailable proof (the latter is a blocker only for current authority). The existing pure lifecycle owner consumes the typed P6 §34.5 current-observation result: actual semantic source conflict or SOURCE_AUTHORITY_STALE -> RECONCILE_SOURCE; STALE_AUTHORITY with exact material owner -> RECONCILE_AUTHORITY(owner), even if owner is R1; CANDIDATE_PROOF_UNAVAILABLE with proven current authority -> REANALYSE_PROOF_UNAVAILABLE. Pending, unmatched, operational or conflict observations do not assert proof or enable ordinary actions. Both stale branches project the existing STALE_AUTHORITY attention/rail and recovery meaning; the AcceptanceDecision alone determines the command route. The UI binds identity and invokes that route, never derives it from owner R1, message text or a competing policy. No persisted status or transport carrier. QUEUED suppresses ordinary QA, except the two higher recovery decisions. For SUBMIT_FINDINGS, return the entire eligible set; the selected nonempty subset must belong to one exact current candidate-producing task. RETEST returns all currently eligible report ids; select exactly one. No-op reanalysis covers all outstanding no-op challenges. Derive Report, Withdraw, Retest, Prepare-test-copy admissibility separately from P6 per-action predicates; UI cannot assume eligibility from the primary decision tag. No action grants historical mutation. Existing CurrentAttentionTag, RecoveryDisposition, RailMarker and ObservationCoherence are unchanged; map the decision by P3 §14.8A.2, proof-unavailable/no-op reanalysis being explicit decisions rather than generic Retry/Resume. Reject inconsistent canonical histories rather than guessing a tag.
+Derive only from coherent current owner, stream and typed proof; stale source/material precedes proof hold. HELD derives from exact unresolved VERIFICATION_HELD, consumed only by its exact VERIFICATION_RESUMED; bind command to Approval/round/hold/sequence and actual resolved prerequisite. A typed unavailable proof observation before hold settlement is not proof of a recorded hold or a task failure; suppress unsafe actions until convergence. The historical reanalysis variants represent actual governed return only, not a normal acceptance path. NONE for noncurrent owner; historical selection cannot exercise current action. The UI consumes the existing pure decision, never derives admission from strings or labels. No additional persisted/transport state.
 
 ### 4.9 Closed lifecycle transition-cause language
 
@@ -376,7 +373,9 @@ type WorkItemTransitionCause =
     }
   | { readonly tag: "EXECUTION_COMPLETED"; readonly outcome: "CANDIDATE_DONE" | "ALREADY_SATISFIED" }
   | { readonly tag: "QA_REVIEW_STARTED" }
-  | { readonly tag: "CANDIDATE_ACCEPTED" };
+  | { readonly tag: "CANDIDATE_VERIFIED" }
+  | { readonly tag: "QA_VERIFICATION_HELD" }
+  | { readonly tag: "QA_VERIFICATION_RESUMED" };
 ```
 
 This is an internal pure decision union, not a persisted event stream. Existing canonical RunEvents/commands remain the durable causes/evidence. Shell/daemon code maps an admitted canonical command/event/classification into one cause, then `lifecycle.ts` returns the next lifecycle tuple. An unlisted cause cannot mutate lifecycle state.
@@ -385,7 +384,7 @@ Existing specialized transition helpers may remain where they are the minimum cl
 
 `STAGE_RETURN(owner)` implements P6 §11.1's exact explicit human return to a reached earlier owner; the pure transition returns owner/ACTIVE/null without inventing artifact changes. `RECONCILE_AUTHORITY(owner)` implements the admitted pre-signoff, signoff and Acceptance stale-material return in GW-DOC-CANONICAL-CONTRACTS §18; idle EXECUTION uses EXECUTION_RETURN under its existing Approval retirement fence. It changes only the canonical lifecycle tuple to `owner / ACTIVE / null`; it does not rewrite repository bytes, fabricate conformance or replace source reconciliation. Source-boundary conflicts continue to use the existing source reconciliation path. SOURCE_AUTHORITY_CHANGED owns the R1 tuple for the explicitly admitted P6 §38.3 source return, including invalid-source lifecycle-only invalidation; the daemon source owner does not assign an alternate tuple.
 
-`EXECUTION_COMPLETED(CANDIDATE_DONE)` derives AWAITING_ACCEPTANCE/ACTIVE/null with atomic OPENED or REVIEW_COMPLETED; ALREADY_SATISFIED derives COMPLETE only for all-no-op. `QA_REVIEW_STARTED` derives EXECUTION/ACTIVE/null only with admitted queued submission and exact task Run. `CANDIDATE_ACCEPTED` derives COMPLETE/COMPLETE/CANDIDATE_DONE only with admitted ACCEPT from Acceptance. `EXECUTION_RETURN` also admits the P6 §17 independently proved initial signed-specification invalidation, explicit no-op PLAN challenge or irrecoverable proof reanalysis from Acceptance; explicit idle-execution stale-material and exhausted-budget returns also use EXECUTION_RETURN under GW-DOC-CANONICAL-CONTRACTS §18. Other explicit stale-material returns use RECONCILE_AUTHORITY; changed source uses explicit source reconciliation. Recheck exact diagnostic even when candidate identity is unavailable; queued admission cannot progress through stale/missing proof, and recovery remains reachable. Reject unlisted stage/status combinations.
+`EXECUTION_COMPLETED(CANDIDATE_DONE)` derives AWAITING_ACCEPTANCE/ACTIVE/null with atomic OPENED or REVIEW_COMPLETED; ALREADY_SATISFIED derives COMPLETE only for exact all-no-op proof. `QA_REVIEW_STARTED` derives EXECUTION/ACTIVE/null only with admitted exact queued request and task Run. `CANDIDATE_VERIFIED` derives COMPLETE/COMPLETE/CANDIDATE_DONE only with admitted VERIFIED; retained ACCEPT is historical decoding, not current transition admission. `QA_VERIFICATION_HELD` and `QA_VERIFICATION_RESUMED` derive QA/BLOCKED and QA/ACTIVE respectively only from their exact P6 §38 events. EXECUTION_RETURN admits exact classified return from EXECUTION or QA (including unavailable proof, no-op challenge and exhausted entitlement) under P6 with Approval retirement and effect drain. Changed source uses SOURCE_AUTHORITY_CHANGED; exact stale authority retains its owner. Reject unlisted tuples.
 
 ### 4.10 Proposal, recovery and execution derivation
 
@@ -797,9 +796,9 @@ On medium/narrow widths the `WorkbenchMasterDetail` master is a temporary Astryx
 
 Historical task/attempt selection never displaces the independently derived current-attention owner.
 
-### 8.8A Final Acceptance
+### 8.8A QA / Verification
 
-`WorkItemWorkspace` maps current or selected `AWAITING_ACCEPTANCE` to one direct `WorkbenchReview`, using existing ReviewVerdict, ReviewSection, Facts, ResourceList/Row and decision region. A cohesive AcceptanceWorkspace owns only candidate/finding content projection and command binding; existing TaskPanel/form mechanics own human QA input as one modal interaction with inert underlying Review, and Evidence/Document replace the primary composition during inspection. No feature-local layout, second rail, arbitrary body slot, nested primary or STAGE Dialogue. Reuse existing confirmation/identity and dirty-navigation behavior. The core derives the exact candidate set, current acceptance/finding action and eligibility from canonical Approval, task, Run/event and human QA facts; the browser never infers acceptance from a candidate label. During queued review show actionable progress without offering Accept; when correction starts the current stage is EXECUTION and selected Acceptance is historical/read-only. Technical IDs belong in Context/Evidence. Terminal Result consumes final human decision provenance (or legacy not recorded) without changing historical technical results. P6 §38 owns the carrier and admission; the current DESIGN exhaustive SURF-STEP-ACCEPTANCE-001 owns exact section/datum/action placement and dependent surface mapping.
+`WorkItemWorkspace` maps current or selected AWAITING_ACCEPTANCE to one direct WorkbenchReview using existing ReviewVerdict, ReviewSection, Facts, ResourceList/Row and decision region. AcceptanceWorkspace owns only current/historical proof projection and exact hold/recovery binding. Remove normal report/submit/retest/accept forms; retain historical findings and evidence read-only. Existing pure lifecycle decisions govern current QA; pending or queued proof is processing, genuine held prerequisite exposes its exact Resume/recovery, correction returns attention to Execution. No nested Review, extra rail or new UI state authority. Evidence/Document replace the primary composition with explicit return. TerminalResult renders VERIFIED, retained ACCEPT or original no-code/legacy provenance without fabricated acceptance. P6 §38 and P3 §14.8A own the contract.
 
 #### 8.8A.1 Selection and component contract
 
@@ -1371,7 +1370,7 @@ The following matrix is exhaustive for the production TSX renderers present on t
 | `ProposalReview.tsx` | Review + ReviewVerdict + ReviewSection + approved DocumentChangeView + Facts/Status/Notice + Action; raw unified diff is not the primary human review surface | bespoke review headings/state blocks; raw CodeBlock diff as the Review body |
 | `DocumentChangeView.tsx` | approved Proposal Review specialist: governed proposed-document content with visibly marked changed regions and secondary exact-diff inspection only | raw unified-diff primary body; independent Review shell; persistent proposal state/model |
 | `ReadinessWorkspace.tsx` | direct Review + ReviewVerdict + ReviewSection + Facts/ResourceList/Status/Notice; REQUIRED_INPUT replaces Review with Dialogue for that turn | generic WorkflowStepFrame composition; generic Readiness material selector; screen-local readiness section/grid grammar |
-| `AcceptanceWorkspace.tsx` | direct Review + ReviewVerdict + ReviewSection + Facts/ResourceList + existing TaskPanel/report/retest + exact acceptance commands; technical identity routes to Context/Evidence | nested Review, generic selector, local state authority, synthetic validation or delivery |
+| `AcceptanceWorkspace.tsx` | direct Review + ReviewVerdict + ReviewSection + Facts/ResourceList; current exact hold/recovery and read-only historical proof | nested Review, generic selector, manual QA acceptance, local state authority, synthetic validation or delivery |
 | `SignoffReview.tsx` | direct Review + ReviewVerdict + ReviewSection + Facts/ResourceList + approver control + Status/Notice + Action; technical identity routes to Context | generic side index; local/package/task Technical-details disclosures; bespoke approval section/card/action layout |
 | `ExecutionWorkspace.tsx` | MasterDetail + Surface/Attention + Table + Timeline + Status/Notice + ResourceList/Action; same-task validation expansion may use Disclosure; technical identity routes to Context/Evidence | generic side index; generic Technical-details disclosure; bespoke validation matrix/task detail layout |
 | `EvidenceViewer.tsx` | Surface + SectionHeader + State + approved CodeBlock leaf | bespoke section heading |
@@ -1472,7 +1471,7 @@ Historical task selection is presentation state only.
 
 The Workbench derives current execution attention independently and renders it above/adjacent to the detail. Resume is attached to the exact selected current blocked task under P6 §18, independently of aggregate attention/status.
 
-The manual action is **Start current task** and calls only the exact WorkItem/task-scoped start command. The browser does not use the global scheduler `/api/tick` as a task-local control. Automatic/background scheduling remains a separate system mechanism over the same canonical task/run machinery.
+The existing scheduler automatically admits signed tasks and QA requests. Workbench renders actual processing and exact task-local recovery, not a normal Start task or global tick control.
 
 ## 10. Workflow feedback ownership
 

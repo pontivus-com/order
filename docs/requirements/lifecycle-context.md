@@ -137,7 +137,7 @@ A prompt cannot compensate for an invalid context package.
 
 ### Interactive stage runs
 
-R1, R2, DESIGN, PLAN and R3 execute as bounded interactive authoring Runs. The human refines the draft through dialogue and explicitly accepts its exact output and proposed typed outcome before conformance/promotion; R3 proposes only its own output and recommendation. Internal linked continuation retains exact admitted feedback, draft and decision lineage; independent attempts do not inherit abandoned dialogue/proposals. GW-DOC-CANONICAL-CONTRACTS §§10–12/18 owns decision, publication and invocation law.
+R1, R2, DESIGN, PLAN and R3 may execute as bounded interactive Runs. Current authoring and progression are human-led. The human refines the draft through dialogue and explicitly accepts its exact output and proposed typed outcome before conformance/promotion; R3 proposes only its own output and recommendation. Internal linked continuation retains exact admitted feedback, draft and decision lineage; independent attempts do not inherit abandoned dialogue/proposals. GW-DOC-CANONICAL-CONTRACTS §§10–12/18 owns decision, publication and invocation law.
 
 Interactive conversation does not become canonical authority.
 
@@ -457,9 +457,9 @@ Builder reasoning is not authoritative input. Builder reports may be available o
 - BLOCKED_SPEC_OR_DESIGN;
 - with findings and evidence.
 
-### ACCEPTANCE — human candidate decision
+### QA — independent candidate verification
 
-Acceptance is not a STAGE provider turn or another Approval. Human owns observation, retest and final decision; independent reviewer assesses submitted findings under exact signed authority and candidate lineage. P6 §38 governs carrier and command grammar. Material upstream changes require fresh readiness/sign-off; no provider human disposition or automatic delivery.
+QA (AWAITING_ACCEPTANCE) is automatic exact-package settlement, not a STAGE turn or another Approval. Independent verification owns signed criterion proof and any entitled bounded correction; the coordinator alone settles verified completion or an actual hold under GW-DOC-CANONICAL-CONTRACTS §38. Material upstream changes require fresh readiness/sign-off. Preserve historical human decisions; no routine final acceptance or delivery.
 
 ### AUDIT
 

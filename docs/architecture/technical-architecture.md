@@ -774,7 +774,7 @@ order provider login <provider>
 
 Manual `order tick` invokes the same global coordinator operation. It does not create another scheduler, queue or mutation path.
 
-The Workbench's manual **Start current task** command binds the selected task to the existing coordinator admission under GW-DOC-CANONICAL-CONTRACTS §18; automatic ordinary and queued QA work consume §23. Both use the existing execution drive, not a second scheduler or serial approval.
+Signed task and QA request admission consume the existing coordinator §17/23 scheduler and execution drive. The Workbench exposes no ordinary Start task action; it observes actual processing, exact blockers and recovery. QA settlement uses the existing proof/owner path under P6 §38, not another scheduler.
 
 No model call occurs merely because the timer fires: a tick with no eligible approved task is `NO_WORK`.
 
@@ -859,7 +859,7 @@ Final success is one `CANDIDATE_RECORDED` RunEvent emitted by the final `REVIEWE
 - exact changed surfaces through `changedPaths`;
 - verification/reviewer/governance/minimum-change evidence through V0-V7 events.
 
-After technical success Order does not mutate the retained final reviewer workspace. Final human QA/QC inspects its exact evidence and, if testing requires mutable execution, uses a separate explicit exact-patch replay test copy (never the retained evidence workspace, baseline or a delivery checkout). User-run tests are human observations, not automatic gate PASS. Candidate correction uses only the existing fresh replay reviewer/remediator boundary under still-current Approval. A new verified candidate is recorded before human retest; explicit acceptance is recorded against the exact set, not the workspace path. No automatic application, merge or integration of independent task patches.
+After technical success Order does not mutate the retained final reviewer workspace. P6 §38 settles the exact independent proof and membership automatically, including held/resumed QA and coordinator correction requests. The existing fresh replay reviewer/remediator path owns correction and retest; no duplicate review where current evidence suffices. Historical evidence and explicit isolated test-copy inspection retain their original custody; human-run tests do not manufacture gate PASS. No automatic application, merge or integration of independent task patches.
 
 Commit, push, pull request, merge and deployment remain outside v1.
 
@@ -1248,7 +1248,7 @@ Before:
 - stage promotion;
 - sign-off mutation;
 - V0/V1 post-signoff execution preflight;
-- current Approval QA-review admission and final candidate acceptance under P6 §38;
+- current Approval QA-review admission and automatic verification settlement under P6 §38;
 
 the daemon performs targeted read-only inspection of the affected source. If the recorded source requires reconciliation, the productive command is rejected with the owning reconciliation/precondition reason; it does not apply the reconciliation and then fail the requested command.
 
@@ -1258,7 +1258,7 @@ The inspection reads only the affected source; it does not rescan the full queue
 
 External source edits while the daemon is running are therefore observed by diagnostics/read-only productive inspection and become canonical workflow transitions only through explicit reconcile/save.
 
-During `EXECUTION`, reconciliation may update the current source projection but cannot authorize continued work: the approval/source comparison yields `APPROVAL_STALE` and returns to the earliest changed-material owner before another productive execution Run. Direct browser source/artifact editing remains disabled in EXECUTION. In AWAITING_ACCEPTANCE it likewise remains disabled; current source/authority inspection is observational and a stale source blocks QA-review admission and final acceptance. Only the explicit selected source reconciliation command with the exact current Approval/sequence returns to R1 under P6 §38.3; ordinary bulk/startup/configuration use its no-implicit-return boundary. A valid source change adopts only its admitted projection; invalid-source invalidation does not adopt invalid bytes or alter the rejected classification. No implicit write, continuing signed work, or acceptance on drift.
+During `EXECUTION`, reconciliation may update the current source projection but cannot authorize continued work: the approval/source comparison yields `APPROVAL_STALE` and returns to the earliest changed-material owner before another productive execution Run. Direct browser source/artifact editing remains disabled in EXECUTION. In AWAITING_ACCEPTANCE it likewise remains disabled; current source/authority inspection is observational and a stale source blocks QA-review admission and VERIFIED. The exact classified coordinator return or selected source reconciliation with current Approval/sequence returns R1 under P6 §38.3; ordinary bulk/startup/configuration retain their no-implicit-return boundary. A valid source change adopts only its admitted projection; invalid-source invalidation does not adopt invalid bytes or alter the rejected classification. No implicit write, continuing signed work, or verification on drift.
 
 For a WorkItem already in `COMPLETE`, inspection/reconciliation does not reinterpret or reopen the historical lifecycle result. If source bytes change or disappear, Order preserves the completed runtime projection and reports `COMPLETED_SOURCE_CHANGED` or `COMPLETED_SOURCE_MISSING`. The operator must create a new WorkItem for new/changed intent rather than repurpose the completed stable id.
 

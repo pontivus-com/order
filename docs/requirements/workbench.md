@@ -33,7 +33,7 @@ Work request
   -> Readiness review
   -> Approval
   -> Implementation
-  -> Acceptance (candidate-producing delivery only)
+  -> QA / Verification (candidate-producing delivery only)
   -> Complete
 ~~~
 
@@ -169,7 +169,7 @@ The observable workflow language is closed. Every Workbench workflow condition i
 | validation boundary | `NONE | PASSED_THROUGH(Vn) | FAILED_AT(Vn, classification) | COMPLETE` | latest durable post-signoff validation boundary for the current task/candidate |
 | recovery route | `NONE | RETRY_CURRENT_STAGE | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY` | the single operator-facing recovery route, if any, for the current condition; automatic execution remediation/replacement remains execution policy and appears as ordinary processing/Run state |
 | observation coherence | `COHERENT | CONVERGING` | whether the browser has one self-consistent canonical observation or is waiting for dependent canonical facts to catch up |
-| Acceptance decision | derived from exact current Approval/candidate members and ordered review events | inspect/report, submit, queued, retest, accept, unavailable/stale or historical inspection; no persisted status |
+| QA decision | derived from exact current Approval/candidate members and ordered review events | automatic processing, exact held recovery, stale return or historical inspection; no persisted status |
 | current attention | the closed categories in §21.9 | the one current workflow condition/action that must dominate presentation |
 
 These values are a functional language, not a persistence model. They may be derived from fewer durable facts, but a downstream layer may not add a new semantic state, recovery category or precedence rule merely because the implementation needs a convenient label.
@@ -999,49 +999,34 @@ The selected detail shows:
 
 Current blocker ownership overrides stale selection for attention while still preserving historical inspection.
 
-The manual Implementation start action means exactly: **start the canonical current approved task for this WorkItem**.
+Normal implementation starts automatically after exact sign-off. The operator observes exact current task, processing, independent review/correction and genuine recovery. No ordinary Start task or global tick control.
 
-It does not mean “ask a global scheduler to run any eligible work.” If the operator is inspecting a historical or non-current task, that selection remains read-only and cannot retarget the current start action. Automatic/background scheduling is mandatory for normal signed progression and remains separate from the optional task-local manual command.
+### 14.8A QA / Verification — automatic settlement
 
-### 14.8A Acceptance — interactive final QA/QC
+AWAITING_ACCEPTANCE presents one direct Review composition: current verified candidate membership, signed acceptance criteria and exact evidence, actual independent correction or unresolved prerequisite, and the current settlement verdict. Supporting material includes separate task candidates, changed paths/patches, validation/evidence, prior rounds and relevant signed documents. Technical identities belong only in Context/Evidence. Never imply a combined workspace, partial-set pass or human decision.
 
-Only an admitted current verified candidate set enters Acceptance. It is one direct Review composition, not an implementation task or a second Approval screen. The verdict distinguishes verified/awaiting human review, findings open, correction queued, retest required, unavailable/stale evidence and accepted historical result. Primary: candidate review meaning, signed acceptance criteria and their exact evidence, structured findings with expected/observed/reproduction/impact, disposition and next action. Supporting: candidate summary, separate task candidates, changed-path/patch and validation/evidence access, prior review rounds, relevant signed documents. Technical: Approval, task, Run, event, baseline, hashes and evidence identities only in Context/Evidence. No fabricated aggregate workspace or pass from a partial candidate set.
+Normal QA is automatic. Show one coherent current processing or hold/recovery surface, not Report/Submit/Retest/Accept controls. During correction Implementation owns current attention and the previous QA round remains inspection-only. The genuine hold exposes exact resolved-prerequisite Resume and applicable upstream recovery; display actual diagnostic and preserve prior successful evidence. Exact VERIFIED yields Complete, not another confirmation. Currentness drift routes to the exact governing owner. Historical human reports, dispositions and acceptance remain inspectable with original provenance, never current mutation or synthetic resolution.
 
-Report finding opens an existing task-panel/form interaction, bound to the selected exact candidate and zero or more signed criteria; explicit save durably records the report, cancel/dirty navigation retains existing form behavior. Submit findings requests independent evaluation and autonomous correction, never creates authority or approves a step. While queued, show its owner and disable acceptance; while repair executes, Implementation owns current attention and historical Acceptance is read-only. When candidate returns, show correction evidence and explicit retest outcome controls. A finding is resolved/withdrawn only by an explicit human disposition with rationale against the current candidate; unresolved findings or stale/missing evidence disable final acceptance. New-scope findings use governed upstream return or a separate WorkItem, not a hidden task. Review's one decision region offers the primary currently admissible action and subordinate Report finding/inspect/retest actions; final `Accept candidate` uses the exact verified set and attributable human confirmation. No implicit accept on navigation, CI, refresh or silence. No commit/push/merge/deploy. No free-form STAGE composer, synthetic outer attention or nested Review; evidence/document inspection replaces the primary composition with explicit return; a TaskPanel/Form or safety confirmation temporarily owns the interaction while the Review underneath is inert. Historical rounds are read-only; current attention remains reachable. Wide/medium/narrow and themes preserve all semantic and interaction roles.
+#### 14.8A.1 Inspection and recovery
 
-**Acceptance decision closure.** Original report identity and evidence remain immutable. Unsubmitted open reports for a replaced task remain actionable against its successor; disposed reports on that task require retest again, while unchanged member dispositions remain valid. Failed retest records current observed behavior/rationale and leaves the original report unresolved and resubmittable. Before submission a mistaken observation can be withdrawn with rationale and explicit attestation that it is not a known unmet signed obligation; after assessment withdrawal requires independent supporting evidence. Never waive a demonstrated binding defect. A finding against a no-op member of a mixed candidate set blocks acceptance and requires explicit PLAN reanalysis, not patch remediation of a nonexistent candidate. All-no-op terminal work remains terminal; later defects are separate work. Select one primary action in this order: unresolved no-op challenge -> Return to PLAN; otherwise open actionable reports -> Submit; otherwise outstanding retest -> Record retest; otherwise verified current set with no open findings -> Accept. Report/inspect are subordinate. Queued submission is PROCESSING even before Run admission; no competing ordinary mutations. If a higher-priority stale authority or unavailable proof diagnostic prevents admission, expose only the explicit reconciliation or proof-unavailable PLAN return; never keep the queue indefinitely processing with no recovery. Correction owns Implementation; historical Acceptance is read-only. Missing/corrupt current proof is BLOCKER with exact diagnostic and explicit governed reanalysis if irrecoverable. Actual stale authority is STALE_AUTHORITY with exact owner reconciliation. Current action remains reachable during historical inspection.
+Reuse the existing Review, Evidence, Document, confirmation and TaskPanel owners where appropriate. Group candidate resources and retained findings by signed task and review events by durable sequence. Each selected member, criterion, round and proof is bound to exact Approval and event identity; historical selection stays read-only with Return to current review/step or View final result. Preserve focus and selection on return from explicit evidence/document inspection. Exact isolated replay test-copy inspection never supplies automatic PASS or delivery authority.
 
-#### 14.8A.1 Operator interaction closure
+Resume only the exact current held round under P6 §18/38; show the actual prerequisite, not a generic retry. Bind exact Approval, round, hold and sequence, keep errors at the action owner and never automatically resubmit changed identity. If proof is irrecoverable or a no-op/scope defect requires reanalysis, use the exact classified return; retain outstanding legacy obligations. Source drift and stale material retain distinct canonical recovery commands where operator recovery is needed. No normal QA mutation forms or additional primary composition.
 
-The Review opens on the exact latest admitted round of the current Approval, or the explicitly selected historical Approval/round. Candidate resources and findings are grouped by signed task, in signed task order; within a task findings and review rounds use event sequence order. Every task is reachable without another persistent navigation column. Current member and round are not inferred from a historical selection. Selecting a task, finding, review round, criterion or evidence is observational; Back restores the exact prior selection and focus. Historical selection never offers report, test-copy, submit, retest, withdrawal or accept; return to the independently current owner is visible. Use Return to current review for an older round of the same current Acceptance, Return to current step for another lifecycle owner, and View final result for COMPLETE.
+#### 14.8A.2 QA interaction statechart
 
-Report finding is subordinate while ordinary current QA is admissible. On the overview no member is implicitly selected: the form first requires an explicit task choice (human objective and verified or no-change meaning). When opened from a selected member, preselect that exact member; changing task clears criterion/evidence selections before any new input is entered, and dirty task changes use existing discard protection. Then identify the exact chosen member; then optional multi-select signed criteria by exact reference key, with open access to the signed authority document (empty means unclassified), Expected behavior, Observed behavior, Reproduction, Impact, optional admitted same-lineage evidence, and human identity. The four text fields and identity are required nonblank. No upload or arbitrary path/URL evidence picker. Save records REPORT only; no automatic submission. Cancel and destination/material change use existing dirty-form safety. Errors retain entered data and are explained at the form; stale identity requires explicit return/reinspection and never automatic retry or rebinding a draft to different evidence.
+Apply §21.9 precedence and P6 §38 after coherence/current identity checks.
 
-Submit findings opens a task-scoped selection form listing only eligible open/retest-failed reports of that current candidate-producing task. Choose one task and one or more eligible findings; no silent inclusion, cross-task selection or empty submission. Show selected findings and the consequence that independent review/correction is queued against this exact member, then human identity, Cancel and Submit findings. Other reports remain open. A no-op challenge takes precedence and returns to planning rather than submitting. No competing mutations while queued; inspection remains available.
+| Current condition | Current attention / rail | Current action |
+|---|---|---|
+| Proved stale source/material | STALE_AUTHORITY / STALE | classified upstream return; exact recovery if required |
+| Actual durable unresolved hold | BLOCKER / BLOCKED | exact Resume only after prerequisite restored; classified return if irrecoverable |
+| Unheld current round, including queued exact QA request | PROCESSING / PROCESSING | automatic settlement/admission; inspect |
+| Correction admitted | EXECUTION owns attention | existing task/review/correction surface |
+| VERIFIED committed | COMPLETE / COMPLETE | final result; no QA mutation |
+| Historical round or retained ACCEPT | read-only selected material | inspection; actual current owner remains reachable |
 
-Record retest selects one retest-required finding and shows original expected/observed behavior, current successor and its exact independent proof. For a report assessed in the current round show that exact assessment/evidence; for a formerly disposed finding reopened by a later replacement without being submitted in that round, show any prior assessment as historical (or no assessment for a pre-submit withdrawal), never as current independent assessment. Human retest still judges the current verified member. Choose Correction confirmed or Defect still present. Both require human identity and rationale; failed retest additionally requires observed behavior and optionally admitted evidence. Success records RESOLVED via DISPOSITION, failure records RETEST_FAILED and remains open for submission. No automatic disposition. Withdraw finding is a separate subordinate form for an eligible report, showing original report and current assessment (where required); require rationale, explicit not-a-known-unmet-obligation attestation and human identity. Optional follow-up is an existing same-project WorkItem reference, not automatic creation or waiver. Withdrawal after submission requires independent evidence already admitted for that finding. Never permit withdrawal of a known binding defect.
-
-Prepare test copy is a subordinate task-specific action only for a current candidate-producing member while ordinary QA is admissible. Explain isolated replay and no automatic execution/delivery. Show the returned local path only in the explicit result, available for selection/copy; error remains in that action's feedback, no silent retry or overwrite. Closing the result does not change workflow state. Open patch, validation, signed document and correction attempt by exact identity in existing Evidence, Document or Implementation respectively, with return to the selected Acceptance material. No manual test outcome is independent gate evidence.
-
-Return to planning uses a form with the actual no-op findings or actual missing-proof reason, rationale and actor; no-op identifies the complete unresolved no-op challenge set; missing proof does not fabricate a candidate hash. Reconcile authority uses the existing exact owner confirmation; source drift invokes the source reconciliation owner and returns R1, while stale material invokes material-authority reconciliation to its exact owner. Both require exact current Acceptance identity; no implicit return or invalid-source adoption. Accept candidate opens the final decision form listing the exact current task objectives and verified/no-change membership, confirmation that no known signed obligations remain unmet, and human identity. Cancel does nothing. Explicit Accept candidate submits the current P6 expected hash/sequence; membership is computed by the core. The confirmation statement is UI meaning, not an extra persisted field. If any identity or eligibility changes, reject without acceptance and return to current inspection. No implicit approval or delivery.
-
-#### 14.8A.2 Acceptance interaction statechart
-
-Apply §21.9 precedence before the following current, coherent Acceptance cases. The exact P6 command admission still applies to every control. A historical or noncurrent selection is read-only regardless of the displayed verdict.
-
-| Current condition (ordered after coherence/conflict) | Current attention / rail | Primary decision | Other action availability |
-|---|---|---|---|
-| Actual stale signed authority/source | STALE_AUTHORITY / STALE | Reconcile authority; pure AcceptanceDecision selects exact source return or material owner return | inspection only; queued recovery exception |
-| Exact candidate proof unavailable, authority current | BLOCKER / BLOCKED | Return to planning after explicit reanalysis decision | inspection/refresh only; queued recovery exception |
-| Outstanding queued submission | PROCESSING / PROCESSING | none | inspect only; no ordinary mutations |
-| Unresolved no-op challenge | ACTIONABLE / ACTION_REQUIRED | Return to planning | inspect/report; eligible withdrawal/retest only when P6 admits |
-| Open or retest-failed actionable reports | ACTIONABLE / ACTION_REQUIRED | Submit findings | inspect/report; eligible retest/withdrawal and test-copy subordinate |
-| Outstanding retest, no higher action | ACTIONABLE / ACTION_REQUIRED | Record retest | inspect/report; eligible withdrawal and test-copy subordinate |
-| Current verified set, no unresolved findings | ACTIONABLE / ACTION_REQUIRED | Accept candidate | inspect/report/test-copy subordinate |
-| Correction admitted | EXECUTION owns attention/rail | existing Implementation action | historical Acceptance inspection/return only |
-| Exact ACCEPT recorded | COMPLETE / COMPLETE | no QA mutation | historical Acceptance inspection; final result |
-
-Loading/converging and rejected-command conflicts suppress ordinary mutations; show existing human-readable loading/conflict feedback and explicit refresh/return, never a synthetic stage. If stale authority and missing candidate proof coexist, actual stale authority must be reconciled first; missing proof alone is not stale authority. Retest failure returns to the open-report condition without losing the original report. REPORT, RETEST_FAILED and DISPOSITION stay in Acceptance; SUBMIT stays until REVIEW_STARTED atomically enters Implementation; REVIEW_COMPLETED returns with retest outstanding; REANALYSIS_REQUESTED returns PLAN; ACCEPT atomically enters Complete. Current action stays reachable when viewing other reached material.
+Pending/unmatched observations never grant proof; loading, incoherence and actual failure remain distinct. Read-only observation cannot settle a round. Reuse exact P6 events and pure lifecycle projection; a missing prerequisite is not a failed task or inferred stale authority. Preserve both themes and responsive layout without remount on ordinary polling.
 
 ### 14.9 Complete
 
@@ -1053,7 +1038,7 @@ Complete does not render a separate current-attention band for the terminal clas
 
 Prior reached steps remain inspectable from the workflow rail.
 
-Investigation/audit remediation action appears only where canonically permitted and remains attached to the terminal result. For candidate-producing work completed under the Acceptance contract, show the exact final human acceptance as result provenance, separate from technical verification; legacy completed candidates show acceptance not recorded, never inferred. No acceptance controls on a terminal result. Later defects use separate governed work.
+Investigation/audit remediation action appears only where canonically permitted and remains attached to the terminal result. Show exact VERIFIED proof/membership for current candidate completion, original attributed ACCEPT for retained history, or original no-code/legacy result without inventing verification or acceptance. No QA mutation or delivery controls on the terminal result; later defects are separate governed work.
 
 ## 15. Current-attention/action precedence
 
@@ -1375,7 +1360,7 @@ Implementation has one canonical current execution owner regardless of historica
 ```text
 EXECUTION / ACTIVE
       |
-      | autonomous scheduling after sign-off; optional scoped Start current task
+      | autonomous scheduling after sign-off
       | + create its required Run
       v
 CURRENT TASK RUNNING
@@ -1388,7 +1373,9 @@ CURRENT TASK RUNNING
       |       |
       |       +-- all tasks no-op ---------------------------> COMPLETE / COMPLETE
       |       +-- all tasks successful, candidate present ----> AWAITING_ACCEPTANCE / ACTIVE
-      |                +-- exact human acceptance --------------> COMPLETE / COMPLETE
+      |                +-- exact VERIFIED ----------------------> COMPLETE / COMPLETE
+      |                +-- unresolved prerequisite ------------> QA / BLOCKED
+      |                |      +-- exact hold Resume ------------> QA / ACTIVE
       |                +-- admitted QA correction -------------> EXECUTION / ACTIVE
       |
       +-- operational/precondition/environment blocker ------> EXECUTION / BLOCKED
@@ -1408,7 +1395,7 @@ EXECUTION / BLOCKED
 
 The classified upstream-return mapping is owned by `GW-DOC-WORK-LIFECYCLE §2.2` together with `GW-DOC-VALIDATION-STANDARD-V1`. Historical task/Run selection never changes the current execution owner.
 
-Automatic/background scheduling is mandatory for normal signed progression, including successor tasks and admitted QA submissions; scoped manual start is optional and never a serial approval. The task-local manual Workbench action must carry and honor the current WorkItem/task owner rather than invoking an unscoped global scheduler action.
+Automatic scheduling is the normal signed progression, including successor tasks, exact coordinator QA requests and aggregate settlement. No browser manual Start task or global tick command.
 
 ### 21.7 Read, selection and rejected-command law
 
@@ -1456,7 +1443,7 @@ Exactly one current-attention category is selected from this ordered set:
 7. **STALE_AUTHORITY** — approval/material or signed source currentness is stale and progression is unavailable; the shared operator recovery presentation is `RECONCILE_AUTHORITY`. In Acceptance the pure decision in P4 §4.8 selects the source or material command; the recovery presentation does not select a command.
 8. **RECOVERY** — a retryable current failure or resumable current-owner condition owns the next action; stale-currentness reconciliation does not collapse into this category.
 9. **PROCESSING** — provider/automatic work is progressing and no higher category owns attention.
-10. **ACTIONABLE** — the current coherent owner exposes Start Research, exact sign-off or genuine recovery, or the existing Acceptance submit/retest/accept action; normal pre-signoff continuation is internal. Acceptance ACTIONABLE projects ACTION REQUIRED; queued review projects PROCESSING, unavailable proof BLOCKER, stale authority STALE_AUTHORITY.
+10. **ACTIONABLE** — the coherent current owner exposes Start Research, exact sign-off or genuine recovery. Normal authoring continuation and signed QA settlement are internal; actual held proof projects BLOCKER, stale authority STALE_AUTHORITY.
 11. **ORDINARY** — current material is inspectable with no workflow action requiring emphasis.
 
 A lower category never exposes a competing primary mutation action while a higher category applies.
@@ -1468,7 +1455,7 @@ Recovery is likewise closed. A current failure/block/currentness condition resol
 - `RESUME_CURRENT_OWNER`;
 - `RECONCILE_AUTHORITY`;
 
-For Acceptance, an actual stale authority observation takes precedence over unavailable candidate proof; a proof-unavailable blocker applies only when authority is current. When material currentness is `STALE(owner)`, current attention is `STALE_AUTHORITY` and the recovery route is `RECONCILE_AUTHORITY`. Outside Acceptance the recovery route supplies the exact action. Within Acceptance both stale branches share this recovery presentation; the pure AcceptanceDecision selects the exact source or material reconciliation command under §14.8A and P6 §38.3, even when both return to R1. Neither branch reclassifies stale currentness as generic `RECOVERY`.
+For QA actual stale authority takes precedence over unavailable proof. Material currentness STALE(owner) maps to STALE_AUTHORITY and exact RECONCILE_AUTHORITY recovery when operator action is required; the pure QA decision selects source versus material return under P6 §38.3. A genuine held proof prerequisite uses exact hold Resume, not generic retry or fabricated semantic return.
 
 Automatic post-signoff replacement/remediation is not a Workbench recovery route. It remains governed by the execution policy; while it is running the Workbench observes canonical processing/Run state. A classified upstream return changes the canonical lifecycle owner and therefore does not remain as a separate recovery disposition.
 
@@ -1723,9 +1710,9 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-239-TASK-SCOPED-MANUAL-IMPLEMENTATION
 
-**Required behavior:** the manual Implementation start action is scoped to the canonical current approved task of the selected WorkItem.
+**Required behavior:** signed task admission occurs automatically under exact current Approval and task eligibility; no manual Start task action.
 
-**Acceptance:** with multiple runnable WorkItems/tasks, invoking the visible current-task action cannot start another globally eligible task.
+**Acceptance:** with multiple runnable WorkItems/tasks, automatic admission preserves exact signed eligibility and capacity; historical selection and retired Start cannot admit work.
 
 ### GW-FR-240-REJECTED-PROVIDER-RESULT-FAILURE
 
@@ -1787,7 +1774,7 @@ At minimum, downstream implementation must prove these scenarios end to end:
 36. System preference follows effective browser/OS color scheme when no explicit Light/Dark preference exists; explicit Light/Dark remains stable until changed, and preference-storage failure does not affect live theme behavior.
 37. In-flight/question/accepted-effect Save is unavailable/refused; exact settled source-body or editable lifecycle Save uses the existing hash guard and reviewed discard/return; title remains subject to its independent active-Run exclusion.
 38. An unaccepted draft permits lawful continuation; Cancel settles it and refuses unresolved accepted intent.
-39. With two runnable WorkItems/tasks, the manual Implementation current-task action starts exactly the displayed canonical current task and cannot advance the other WorkItem.
+39. With multiple runnable WorkItems/tasks automatic admission uses exact signed eligibility and capacity; a retired manual Start or historical selection admits no task.
 40. A deterministic repository lifecycle draft with no historical Run remains visible as Draft without fabricated reach/completion/conformance/readiness/approval state.
 41. Change/Defect/Investigation/Audit task fixtures render the correct kind-specific Work request/Research information, and shared Change/Defect delivery steps preserve their distinct upstream obligations.
 42. Processing can display bounded activity without exposing raw provider/session/tool payloads; optional activity telemetry loss does not alter canonical workflow state.
@@ -1795,7 +1782,7 @@ At minimum, downstream implementation must prove these scenarios end to end:
 44. Every required-input fixture shows the exact agent question inline with the selected attempt transcript and binds the composer to that question while preserving any additional agent explanation from the same turn.
 45. Agent/user messages remain visually distinguishable from workflow events, operational activity, evidence and technical diagnostics even when all are present for the same attempt.
 46. Every governed surface proves its §11.4A visibility contract in both directions: Primary information is visible by default; Technical/Diagnostic information is absent by default; the authorized WorkItem Context/Settings-diagnostics/Evidence/confirmation owner exposes the exact value only after explicit entry; a technical blocker promotes human-readable meaning/action without leaking raw diagnostic identity.
-47. Candidate-producing work enters Acceptance automatically after full technical proof; no-code and historical completions do not fabricate acceptance. Review exact candidates/criteria/evidence, report, submit, autonomous independent correction, return and human retest; acceptance is unavailable for unresolved findings, stale/missing evidence, queued or active correction, historical selection and mismatched identity. Prove exact actor/decision persistence, restart, duplicate/stale commands, upstream routing, multi-task independent candidates, terminal acceptance and no delivery effects; prove same interaction/visibility/theme/responsive requirements as existing Review/Form/Evidence.
+47. Candidate-producing work enters automatic QA after full technical proof. Show exact membership/criteria/evidence, independent correction, hold/Resume or classified return, and VERIFIED completion; no routine manual task Start/report/submit/retest/accept. Prove no-code and historical provenance, actor/sequence/round identity, restart, duplicate/stale refusal, independent multi-task membership, legacy obligations, terminal proof and no delivery. Reuse existing Review/Evidence/hold presentation and theme/responsive coverage.
 
 ## 24. Downstream technical-design obligations
 

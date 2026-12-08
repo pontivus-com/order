@@ -120,21 +120,9 @@ An ordinary task is eligible only when:
 
 v1 has one daemon and one state writer, so it does not implement worker leases or a separate claim state.
 
-Ordinary task start has two admission modes over the **same** canonical task/run transition:
+Ordinary task admission consumes the existing automatic scheduler's exact eligibility, dependencies and bounded capacity under P6 §§17/23. One transaction proves the eligible TODO, creates its BUILDER Run and changes that task to RUNNING before provider invocation. The former task-scoped manual Start is retired; no alternate scheduler or claim state.
 
-- automatic admission consumes the canonical fair selection and bounded capacity of GW-DOC-CANONICAL-CONTRACTS §23;
-- manual Start binds the exact selected current Approval task under §18, independently of the aggregate attention owner.
-
-In both modes one SQLite transaction:
-
-1. proves/identifies the exact eligible `TODO` within the bounded admission set;
-2. creates its `Run`;
-3. changes that exact task directly to `RUNNING`;
-4. commits before OpenCode is invoked.
-
-The manual command cannot bypass exact current eligibility, dependency checks or the bounded admission limit to select another task. It does not create a second queue, scheduler or claim state.
-
-Queued Acceptance correction is a second eligibility branch of the same automatic scan, not a second scheduler or manual task-start mode. P6 §§17/23/38.3 own exact selection, precedence, admission and transaction semantics. It admits the exact previously successful candidate-producing task directly into REVIEWER, with the linked REVIEW_STARTED and WorkItem return to EXECUTION committed together. Ordinary BUILDER admission remains TODO-only; no synthetic TODO, second approval or unrelated task start.
+QA correction uses the exact coordinator QA_REVIEW_REQUESTED or retained admitted legacy SUBMIT as the other eligibility branch of the same scan. Admit direct read-only REVIEWER replay of the exact current successful member, atomically with REVIEW_STARTED and return to EXECUTION. No synthetic TODO, second approval or unrelated task. The same refill/recovery pass settles current ACTIVE QA rounds even with no runnable task, via P6 §38; no task slot or Run for settlement.
 
 Startup interruption recovery uses GW-DOC-CANONICAL-CONTRACTS §21: the coordinator consumes the exact durable Run/task lineage and applies the existing bounded replacement or task-local aggregate reaction. No interrupted workspace reuse, same-Run relaunch or automatic TODO return.
 
@@ -248,7 +236,7 @@ Initial terminal outcomes include:
 - `ENVIRONMENT_BLOCKED`;
 - `PROVIDER_FAILURE`.
 
-`CANDIDATE_DONE` means every applicable validation stage passed for an execution task. When the current Approval has at least one such task and all tasks succeeded, enter final human Acceptance, not terminal WorkItem completion; all-no-op completes directly. Human findings are durable observations against exact candidates, not provider output or synthetic validation failures. The existing scheduler admits a submitted QA review only under current Approval, exact candidate and the same bounded concurrency admission; a new read-only REVIEWER replays the exact candidate and evaluates findings against signed criteria. A real repairable V4 failure invokes existing bounded REMEDIATOR and fresh V0–V7 proof; a genuine specification or authority defect follows existing upstream return; exhausted retry blocks. Existing budgets are not reset. Final human acceptance is a separate atomic WorkItem completion decision, not a Run or gate. Neither technical success nor acceptance authorizes commit, PR, merge, deployment, or production mutation.
+`CANDIDATE_DONE` is technical task success. When all signed tasks succeed, the aggregate uses P6 §38 exact proof and automatic QA settlement; all-no-op completes directly only on exact proof. Reuse retained V0–V7, independent signed criterion proof and exact candidate custody. Only an independently evidenced repairable signed defect admits replay/review, bounded remediation and fresh proof; actual unavailable proof holds the QA owner without changing successful tasks. Exact resolved hold Resume consumes the durable hold and requests settlement; stale or exhausted authority returns upstream. Coordinator VERIFIED settles COMPLETE atomically. No additional reviewer merely to repeat proof, no routine human gate, and no downstream delivery.
 
 
 ## 12. Signed in-task verification checkpoints
