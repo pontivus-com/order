@@ -1,0 +1,81 @@
+name: Residual verification (temporary)
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths:
+      - '.github/workflows/residual-verification-temporary.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: ${{ matrix.id }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"id":"QA-01","file":"tests/core/s9-qa-settlement.test.ts","pattern":"^§9 automatic verified settlement(?: > | )R04 admits QA review requests only from current applicable independent evidence$"},{"id":"QA-03","file":"tests/core/s9-qa-settlement.test.ts","pattern":"^§9 automatic verified settlement(?: > | )settles sign-off alone as coordinator VERIFIED/COMPLETE and cannot duplicate on restart$"},{"id":"mechanical","file":"","pattern":""}]
+    env:
+      CI: "1"
+      ORDER_EXACT_CANDIDATE: "f97598acd431d2cced325c98fe2e4b761aafbcf9"
+    steps:
+      - name: Checkout exact source candidate without scaffold
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0" "+refs/heads/master:refs/remotes/origin/master"
+          git checkout --detach "${ORDER_EXACT_CANDIDATE}"
+          test "$(git rev-parse HEAD)" = "${ORDER_EXACT_CANDIDATE}"
+          test ! -e ".github/workflows/residual-verification-temporary.yml"
+          echo "Verified source tree: $(git rev-parse HEAD^{tree})"
+      - name: Install pinned Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+      - name: Verify toolchain and locked dependencies
+        id: dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+          bun ci
+      - name: Install pinned Chromium
+        if: startsWith(matrix.id, 'UI-')
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Execute exactly one selected behavioral case
+        if: matrix.id != 'mechanical'
+        shell: bash
+        env:
+          SELECTED_FILE: ${{ matrix.file }}
+          SELECTED_CASE: ${{ matrix.pattern }}
+        run: |
+          set -euo pipefail
+          echo "Exact selection: ${SELECTED_FILE} -t ${SELECTED_CASE}"
+          bun node_modules/vitest/vitest.mjs run "${SELECTED_FILE}" -t "${SELECTED_CASE}" --reporter=default --reporter=json --outputFile="${RUNNER_TEMP}/selected.json"
+          node -e 'const r=require(process.argv[1]); if(r.numPassedTests!==1||r.numFailedTests!==0) throw Error(JSON.stringify(r)); console.log("Exactly one selected case passed")' "${RUNNER_TEMP}/selected.json"
+      - name: Strict typecheck (including tests)
+        if: matrix.id == 'mechanical'
+        run: bun run tsc --noEmit
+      - name: Format check
+        if: always() && matrix.id == 'mechanical' && steps.dependencies.outcome == 'success'
+        run: bun run format:check
+      - name: Lint
+        if: always() && matrix.id == 'mechanical' && steps.dependencies.outcome == 'success'
+        run: bun run lint
+      - name: Production build
+        if: always() && matrix.id == 'mechanical' && steps.dependencies.outcome == 'success'
+        run: node node_modules/vite/bin/vite.js build
