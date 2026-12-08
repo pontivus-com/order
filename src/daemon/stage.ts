@@ -2009,6 +2009,32 @@ export const startAcceptedConformanceRun = (
     startAcceptedConformanceRunUnlocked(runtime, decisionEventId));
 };
 
+/**
+ * P6 §35.8 / CL-SD05: after a confirmed source write the WorkItem returns to
+ * R1. Retire the exact authoring attempt that produced the superseded source
+ * and internally admit one fresh R1 turn; no manual Continue is exposed.
+ */
+export const resumeStageAfterSourceWrite = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  expectedRunId: RunId,
+): Promise<Run | null> => {
+  const workItem = getWorkItem(runtime, workItemId);
+  if (workItem.stage !== "R1" || workItem.status !== "ACTIVE") return null;
+  const owning = getRun(runtime, expectedRunId);
+  if (owning.workItemId !== workItemId || owning.role !== "STAGE")
+    throw new TypeError("source write resume requires the exact authoring Run");
+  for (const run of listRuns(runtime, workItemId)) {
+    if (run.role !== "STAGE" || !activeRunStatuses.has(run.status)) continue;
+    await stopActiveProvider(runtime, run.id);
+    updateRun(runtime, run.id, {
+      status: "CANCELLED", terminalClassification: null,
+      endedAt: nowIsoDateTime(), providerSessionId: null,
+    });
+  }
+  return startStageRunUnlocked(runtime, workItemId, { mode: "INTERACTIVE" });
+};
+
 export const proposalDisposition = (
   runtime: CoordinatorRuntime,
   proposal: RunEvent,

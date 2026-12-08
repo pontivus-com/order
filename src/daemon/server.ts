@@ -112,6 +112,7 @@ import {
   saveArtifactContent,
   saveSource,
   saveSourceBody,
+  resumeStageAfterSourceWrite,
   sourceDiagnosticForFailure,
   staleAuthorityOwnerForFailure,
   setArchived,
@@ -1076,7 +1077,15 @@ const routeApi = async (
       const body = await parseRequest(async () =>
         ExpectedHashWorkItemBodyWriteSchema.parse(await readJsonBody(request))
       );
-      return jsonResponse(await saveSourceBody(runtime, workItemId, body));
+      const result = await saveSourceBody(runtime, workItemId, body);
+      // CL-SD05: a confirmed fenced source write retires the authoring attempt
+      // and internally resumes R1. Ordinary two-field writes keep old law.
+      if (result.tag !== "STALE" && "expectedRunId" in body) {
+        await resumeStageAfterSourceWrite(
+          runtime, workItemId, RunIdSchema.parse(body.expectedRunId),
+        );
+      }
+      return jsonResponse(result);
     }
     if (parts[3] === "title" && parts.length === 4 && request.method === "PATCH") {
       const body = await parseRequest(async () =>

@@ -2380,6 +2380,7 @@ export {
   rejectArtifactProposal,
   startStageRun,
   startAcceptedConformanceRun,
+  resumeStageAfterSourceWrite,
   submitRunInput,
   submitStageDecision,
   observeStageAuthorityCurrentness,
