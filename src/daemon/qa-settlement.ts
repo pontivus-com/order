@@ -82,7 +82,13 @@ export const requestAcceptanceReanalysis = (
       }
       if (!unavailable) throw new TypeError("candidate proof is available; reanalysis not admitted");
     } else {
-      const proof = await observeCurrentCandidateReview(runtime, workItemId, approvalId, expectedReviewSequence, status);
+      const proof = await observeCurrentCandidateReview(
+        runtime,
+        workItemId,
+        approvalId,
+        expectedReviewSequence,
+        status,
+      );
       const decision = deriveAcceptanceDecision({
         ...proof,
         current: true,
