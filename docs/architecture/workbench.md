@@ -320,7 +320,7 @@ type RailMarker =
 
 The concrete unions may carry canonical ids needed to identify their owner, but they may not add another semantic variant. Human-readable/currentness reasons come from the existing typed canonical diagnostic/classification that caused the decision; the derived union does not duplicate that reason as an untyped string.
 
-No `WorkflowState` aggregate is introduced. Callers obtain the particular pure decisions they need from canonical values. `MaterialPresentationState` is likewise a pure display decision over current ArtifactRef/conformance/reach/Approval facts; it is not a persisted document-status model or HTTP DTO. Proposal Pending/Applying remains interaction state and Git state remains orthogonal. A convenience input parameter object inside one pure function is not a semantic state owner and must not be persisted/transported/exported as a parallel domain model.
+No `WorkflowState` aggregate is introduced. Callers obtain the particular pure decisions they need from canonical values. `MaterialPresentationState` is likewise a pure display decision over current ArtifactRef/conformance/reach/Approval facts; it is not a persisted document-status model or HTTP DTO. The proposal head/intent remains an orthogonal material/effect projection; Git state remains orthogonal. A convenience input parameter object inside one pure function is not a semantic state owner and must not be persisted/transported/exported as a parallel domain model.
 
 Malformed or contradictory canonical histories do not produce a guessed variant. The deriving function throws/rejects or returns the existing typed canonical-state error at the owning boundary; command admission fails closed.
 
@@ -804,7 +804,7 @@ Historical task/attempt selection never displaces the independently derived curr
 
 Use the existing closed WorkbenchReview title/description/verdict/sections/decisions API. Each named DESIGN section uses WorkbenchReviewSection id/title/content; ordered repeated items use WorkbenchResourceList over WorkbenchResourceRow id/label/detail/meta/action, with Status and WorkbenchAction in the authorized item slots. No new primitive prop, route-sized peer index or feature CSS topology. Select candidate task and finding by canonical identities in the owning content collection; use the existing workspace selected-material owner for exact Approval/round, Document/Evidence/Implementation navigation and return. Selected finding detail is a same-Review content substitution within its Findings section; do not instantiate another primary Review. Keep current owner action independently reachable; if selected material is historical, the only decision-region action is the P3 §14.8A.1 return navigation (current review, current step, or final result), not a hidden current-candidate mutation.
 
-Human input is WorkbenchTaskPanel (existing Dialog with WorkbenchForm body, footer, feedback and submit handler). Use existing form fields/actions and dirty-navigation safety; exactly one active modal, no nested modal or duplicate primary controls. While a dirty confirmation is needed, suspend the form and preserve draft/return focus; cancel confirmation restores it. Review remains inert while form is active; on Save success reobserve canonical facts, dismiss to owning selection, then restore focus to invoking action or nearest still-valid current action. On command rejection retain draft with owning feedback; stale identity disables Save until explicit return/reinspection. No automatic retry. Explicit evidence inspection from a form preserves the local draft under the existing material-navigation/dirty rules, never changes the candidate bound to it. Human final Accept/Submit/Return-to-planning use the same TaskPanel/Form anatomy with confirmation meaning and human identity, not an additional nested confirmation. Existing safety confirmation owns actor-free stale/source reconciliation and discard. Current Acceptance decision is never stored in browser state; only selection, draft, pending and focus are local.
+Only an admitted explicit reanalysis decision uses the existing WorkbenchTaskPanel/Form for its reason and human identity. Exact hold Resume and stale/source recovery use the existing action and safety-confirmation owners when required. Preserve current identity, pending/refusal feedback, historical inspection and focus under the shared interaction law; reobserve after settlement. No routine human QA form, automatic retry or browser-owned QA decision.
 
 At every width the same ordered Review sections and decision region remain in one canvas. Narrow wraps fields/resources within primitive layout; no master/detail or feature-local responsive hook. Context is the existing dock/drawer only. Use the same semantic tokens in all themes; no new CSS state palette.
 
@@ -1440,7 +1440,7 @@ For the current step:
 
 1. mutation conflict/reconciliation requirement;
 2. required human input;
-3. pending proposal;
+3. exact stage decision or accepted publication settlement under P3 §21.9;
 4. current blocker/failure;
 5. active PROCESSING;
 6. OPEN continuation;

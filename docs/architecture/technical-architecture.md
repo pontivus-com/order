@@ -736,11 +736,10 @@ The UI supports:
 
 - creating an IDEA;
 - listing/inspecting work;
-- starting/resuming interactive stage runs;
-- agent/user investigation dialogue;
+- starting Research and exact admitted recovery;
+- agent/user stage dialogue and current draft refinement, including exact required questions;
 - evidence and authority inspection;
-- reviewing/adopting/rejecting artifact proposals;
-- continuing an active interactive STAGE Run after a non-blocking turn/proposal boundary, including a proposal disposition that did not also emit `HUMAN_INPUT_REQUESTED`; the same input surface shows the exact blocking question when the Run is `WAITING_FOR_INPUT`;
+- explicit stage acceptance/return and separate governance consent/discard under GW-DOC-CANONICAL-CONTRACTS §§10–11; normal conformance and successor admission are internal;
 - viewing blockers/open questions;
 - reviewing R3;
 - explicit sign-off;
