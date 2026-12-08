@@ -1873,6 +1873,22 @@ const submitStageDecisionUnlocked = async (
         decision,
       });
     });
+    // CL-R02: accepting the stage and publishing its reviewed draft are one
+    // operator decision. The adopted intent and guarded publication use the
+    // existing owner; no second Adopt gate is exposed. An already published
+    // ArtifactRef target is accepted without a write.
+    if (acceptedTarget.tag === "PROPOSAL") {
+      const proposalId = acceptedTarget.proposalEventId;
+      const proposalEvent = events.find((candidate) => candidate.id === proposalId);
+      if (proposalEvent?.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
+        throw new TypeError("ACCEPT target is not the current reviewed draft");
+      await withRepositoryMutation(
+        runtime,
+        workItem.repositoryRoot,
+        [proposalEvent.event.targetPath],
+        () => adoptArtifactProposalUnlocked(runtime, proposalId, false),
+      );
+    }
     // The decision durably precedes its internal effect. If conformance
     // admission fails, the recorded ACCEPT is recovered by the existing
     // reconciliation owner; it is never re-recorded or faked.
