@@ -206,7 +206,8 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode("fix");
 
     const output = bunEval(
-      `
+      `var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
@@ -238,7 +239,7 @@ describe("daemon control plane", () => {
       const active = runs.find((run) =>
         run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"
       );
-      if (active) await coord.cancelRun(runtime, active.id);
+      if (active) await runControl.cancelRun(runtime, active.id);
       console.log(JSON.stringify({
         states: settled.map((entry) => entry.status),
         rejected: settled
@@ -340,7 +341,9 @@ describe("daemon control plane", () => {
     ]);
 
     const output = bunEval(
-      `
+      `var stageCurrentness = stageCurrentness ?? await import("./src/daemon/stage-currentness.ts");
+var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
       const runStore = await import("./src/daemon/run.ts");
@@ -374,7 +377,7 @@ describe("daemon control plane", () => {
         try { await command(); return ""; }
         catch (error) { return error.orderCode ?? error.message; }
       };
-      const observation = await refusal(()=>stage.observeStageAuthorityCurrentness(runtime,created.id,"R1",predecessor.id));
+      const observation = await refusal(()=>stageCurrentness.observeStageAuthorityCurrentness(runtime,created.id,"R1",predecessor.id));
       const staleAnswer = await refusal(()=>coord.submitRunInput(runtime,predecessor.id,"stale answer",priorQuestion.id));
       const independentWhileActive = await refusal(()=>coord.startStageRun(runtime,created.id,{mode:"INTERACTIVE",expectedTerminalRunId:predecessor.id}));
       const priorUnchanged = JSON.stringify(coord.listRunEvents(runtime,predecessor.id))===priorHistory;
@@ -394,7 +397,7 @@ describe("daemon control plane", () => {
       );
       const current = coord.getRun(runtime, run.id);
       if (current.status === "RUNNING" || current.status === "WAITING_FOR_INPUT") {
-        await coord.cancelRun(runtime, run.id);
+        await runControl.cancelRun(runtime, run.id);
       }
       const received = coord.listRunEvents(runtime, run.id)
         .filter((event) => event.event.tag === "HUMAN_INPUT_RECEIVED");
@@ -436,7 +439,8 @@ describe("daemon control plane", () => {
     const providerRelease = join(binary, "..", "provider-release");
 
     const output = bunEval(
-      `
+      `var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
@@ -494,7 +498,7 @@ describe("daemon control plane", () => {
         question: "Answer before cancel",
       });
       const input = coord.submitRunInput(runtime, run.id, "accepted answer", request.id);
-      const cancel = coord.cancelRun(runtime, run.id);
+      const cancel = runControl.cancelRun(runtime, run.id);
       const settled = await Promise.allSettled([input, cancel]);
       fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
       await Promise.all(
@@ -502,7 +506,7 @@ describe("daemon control plane", () => {
       );
       const beforeCleanup = coord.getRun(runtime, run.id);
       if (beforeCleanup.status === "RUNNING" || beforeCleanup.status === "WAITING_FOR_INPUT") {
-        await coord.cancelRun(runtime, run.id);
+        await runControl.cancelRun(runtime, run.id);
       }
       console.log(JSON.stringify({
         states: settled.map((entry) => entry.status),
@@ -527,7 +531,8 @@ describe("daemon control plane", () => {
   it("rejects Cancel while a current lifecycle proposal owns STAGE attention", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-proposal-cancel-");
-    const output = bunEval(`
+    const output = bunEval(`var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
       const repo = await import("./src/shell/repository.ts");
@@ -587,11 +592,11 @@ describe("daemon control plane", () => {
         role: "R1",
         authorityLayer: "P1",
         unifiedDiff: "--- a/docs/r1.md\\n+++ b/docs/r1.md\\n@@ -1 +1 @@\\n-old\\n+new\\n",
-        rationale: "Update research",
+        rationale: "Update research", supersedesProposalEventId: null,
       });
       let pendingError = "";
       try {
-        await coord.cancelRun(runtime, run.id);
+        await runControl.cancelRun(runtime, run.id);
       } catch (error) {
         pendingError = error instanceof Error ? error.message : String(error);
       }
@@ -603,7 +608,7 @@ describe("daemon control plane", () => {
         disposition: "REJECTED",
         adoptedArtifactRefId: null,
       });
-      const cancelled = await coord.cancelRun(runtime, run.id);
+      const cancelled = await runControl.cancelRun(runtime, run.id);
       console.log(JSON.stringify({ pendingError, beforeDisposition, finalStatus: cancelled.status }));
       database.close();
     `) as {
@@ -621,7 +626,8 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-cancel-terminal-");
 
-    const output = bunEval(`
+    const output = bunEval(`var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
       const repo = await import("./src/shell/repository.ts");
@@ -664,7 +670,7 @@ describe("daemon control plane", () => {
       });
       let error = null;
       try {
-        await coord.cancelRun(runtime, run.id);
+        await runControl.cancelRun(runtime, run.id);
       } catch (caught) {
         error = caught instanceof Error ? caught.message : String(caught);
       }
@@ -687,7 +693,8 @@ describe("daemon control plane", () => {
     const providerRelease = join(binary, "..", "provider-release");
 
     const output = bunEval(
-      `
+      `var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
@@ -717,7 +724,7 @@ describe("daemon control plane", () => {
       ) {
         await Bun.sleep(10);
       }
-      const cancelled = await coord.cancelRun(runtime, run.id);
+      const cancelled = await runControl.cancelRun(runtime, run.id);
       fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
       await Promise.all(
         [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
@@ -818,7 +825,7 @@ describe("daemon control plane", () => {
         role: "R2",
         authorityLayer: "P3",
         unifiedDiff: "--- /dev/null\\n+++ requirements.md\\n@@ -0,0 +1 @@\\n+invalid\\n",
-        rationale: "must be rejected because the R1 Run cannot own R2 authority",
+        rationale: "must be rejected because the R1 Run cannot own R2 authority", supersedesProposalEventId: null,
       });
 
       let rejectError = null;
@@ -952,7 +959,7 @@ describe("daemon control plane", () => {
         role: "R1",
         authorityLayer: null,
         unifiedDiff: diff,
-        rationale: "adopt exactly once",
+        rationale: "adopt exactly once", supersedesProposalEventId: null,
       });
 
       const settled = await Promise.allSettled([
@@ -1001,15 +1008,16 @@ describe("daemon control plane", () => {
       seedSignoffScript(
         repository,
         state,
-        `
+        `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
         const currentSource = await coord.getWorkItemSource(runtime, work);
         const proposedBody = currentSource.bodyMarkdown.replace(
           "## Current context\\\\n",
           "## Current context\\\\nThis source change must lose to sign-off.\\\\n",
         );
-        const inspected = await coord.computeSignoffPackage(runtime, work);
+        const inspected = await approvalAuthority.computeSignoffPackage(runtime, work);
         const settled = await Promise.allSettled([
-          coord.signOffWorkItem(
+          approvalAuthority.signOffWorkItem(
             runtime,
             work,
             inspected.packageHash,

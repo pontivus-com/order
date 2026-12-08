@@ -16,15 +16,15 @@ import {
   type StageCompletion,
   type WorkItem,
 } from "../../src/core/contracts.ts";
+import { transitionWorkItem } from "../../src/core/lifecycle.ts";
 import {
   proposalSupersessionIsAdmitted,
   stageAcceptanceIsCurrent,
   stageProviderBatchRejectionCode,
   stageRunInputRefusal,
-  transitionWorkItem,
-} from "../../src/core/lifecycle.ts";
+} from "../../src/core/stage-admission.ts";
 import { stageProviderTags } from "../../src/core/execution.ts";
-import { runEventDisposition } from "../../ui/src/workbench-presentation.ts";
+import { runEventDisposition } from "../../ui/src/run-event-presentation.ts";
 
 const runId = "run_11111111-1111-4111-8111-111111111111";
 const otherRunId = "run_22222222-2222-4222-8222-222222222222";
@@ -155,9 +155,13 @@ describe("§9 stage admission", () => {
     const run = stageRun();
     const head = event(eventId, 1, draft(eventId, null));
     const prior = { ...run, id: otherRunId };
-    expect(proposalSupersessionIsAdmitted(run, draft(otherEventId, eventId), head, run)).toBe(true);
-    expect(proposalSupersessionIsAdmitted(run, draft(otherEventId, null), head, run)).toBe(false);
-    expect(proposalSupersessionIsAdmitted(run, draft(otherEventId, eventId), head, prior)).toBe(false);
+    const draftInput = (events: readonly RunEvent[]) => ({
+      workItemId: run.workItemId, stage: "R1" as const, runs: [run], events,
+    });
+    const headInput = draftInput([head]);
+    expect(proposalSupersessionIsAdmitted(headInput, draft(otherEventId, eventId), run)).toBe(true);
+    expect(proposalSupersessionIsAdmitted(headInput, draft(otherEventId, null), run)).toBe(false);
+    expect(proposalSupersessionIsAdmitted(headInput, draft(otherEventId, eventId), prior)).toBe(false);
     const message = { tag: "AGENT_MESSAGE_FINAL" as const, text: "revised draft", evidence: [] };
     expect(stageProviderBatchRejectionCode(run, [head], [message, draft(otherEventId, eventId)]))
       .toBeNull();

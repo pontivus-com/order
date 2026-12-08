@@ -49,6 +49,7 @@ const path = await import("node:path");
 const sql = await import("./src/shell/sqlite.ts");
 const rt = await import("./src/shell/runtime.ts");
 const repo = await import("./src/shell/repository.ts");
+const instructionBinding = await import("./src/daemon/instruction-binding.ts");
 const coord = await import("./src/daemon/coordinator.ts");
 const stage = await import("./src/daemon/stage.ts");
 const runStore = await import("./src/daemon/run.ts");
@@ -79,7 +80,7 @@ const run = runStore.insertRun(runtime, {
   startedAt: rt.nowIsoDateTime(), endedAt: null,
 });
 const instructionMarkdown = "# Fixture instruction\\n";
-runStore.recordInstructionBinding(runtime, run, {
+instructionBinding.recordInstructionBinding(runtime, run, {
   workItemId: work.id, approvalId: null, executionTaskId: null, baselineCommit: baseline,
   configurationSha256: rt.sha256Text(instructionMarkdown), origin: "NEW_STAGE",
   legacyPredecessorRunId: null, legacyTriggerEventId: null,
@@ -92,7 +93,7 @@ const append = payload => runStore.appendRunEvent(runtime, run.id, payload);
 append({ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: run.contextHash });
 const draft = append({ tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: target,
   baseSha256: rt.sha256Text(oldText), role: "R1", authorityLayer: null,
-  unifiedDiff: diff, rationale: "first draft" });
+  unifiedDiff: diff, rationale: "first draft", supersedesProposalEventId: null });
 const question = append({ tag: "HUMAN_INPUT_REQUESTED", category: "AUTHORITY_DECISION",
   question: "Which exact authority governs the target?" });
 const answer = append({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: question.id,
@@ -192,7 +193,7 @@ const target = sourceCore.workItemDocumentPath("docs/order/work-items", work, "R
 const draft = runStore.appendRunEvent(runtime, terminal.id, {
   tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: target, baseSha256: null, role: "R3",
   authorityLayer: null, unifiedDiff: "--- /dev/null\\n+++ b/" + target + "\\n@@ -0,0 +1 @@\\n+# R3 draft\\n",
-  rationale: "unaccepted draft",
+  rationale: "unaccepted draft", supersedesProposalEventId: null,
 });
 const recorded = await coord.submitStageDecision(runtime, work, {
   expectedStage: "AWAITING_SIGNOFF", expectedRunId: terminal.id, expectedRunEventSequence: draft.sequence,

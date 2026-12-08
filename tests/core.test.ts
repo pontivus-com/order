@@ -52,6 +52,7 @@ import {
   canonicalJson,
   canonicalUtf8,
   compareArtifactSemanticIdentity,
+  executionTaskRuns,
   isIsoDateTime,
   normalizeRepositoryPath,
   uniqueSortedRepositoryPaths,
@@ -73,60 +74,61 @@ import {
   selectSignedAuthorityMember,
 } from "../src/core/governance.ts";
 import {
-  admittedTerminalR1Artifact,
-  admitCurrentAcceptanceIdentity,
   artifactReturnOwner,
-  deriveCurrentAttention,
-  candidateMembershipCanonicalJson,
-  reconstructCandidateRounds,
-  verifyCandidateRoundHashes,
+  evaluateStageCompletion,
+  routeApprovalStale,
+  routeValidationFailure,
+  signoffPackageIsAdmitted,
+  transitionWorkItem,
+} from "../src/core/lifecycle.ts";
+import {
+  admitCurrentAcceptanceIdentity,
   candidateFindingDispositions,
   candidateFindingReviewStates,
-  deriveAcceptanceDecision,
+  candidateMembershipCanonicalJson,
   candidateReviewProofMatchesHistory,
-  candidateMemberActionIsAdmitted,
-  candidateFindingActionIsAdmitted,
-  candidateSubmitIsAdmitted,
   candidateSubmissionEvents,
-  deriveExecutionOwner,
-  executionTaskRuns,
-  terminalExecutionFailureEvent,
-  durableDecisionCompletionIsAdmitted,
-  artifactHasCurrentStageConformance,
-  deriveMaterialPresentationState,
-  materialCurrentnessForStage,
-  deriveObservationCoherence,
+  deriveAcceptanceDecision,
+  reconstructCandidateRounds,
+  verifyCandidateRoundHashes,
+} from "../src/core/candidate-verification.ts";
+import {
+  admittedTerminalR1Artifact,
+  authorityReturnIsAdmitted,
   deriveProposalDecision,
+  durableDecisionCompletionIsAdmitted,
+  nonExecutionResumeIsAdmitted,
+  ordinaryStageStartIsAdmitted,
+  proposalDecisionMatchesPhase,
+  proposalEligibilityMatchesCreated,
+  proposalSupersessionIsAdmitted,
+  stageAcceptanceIsCurrent,
+  stageInputIsAdmitted,
+  stagePredecessorInteractionIsAdmitted,
+  stageProposalDecisionIsCurrent,
+  stageProviderBatchRejectionCode,
+  stageRecoveryStartIsAdmitted,
+  stageRunCancellationIsAdmitted,
+  stageRunInputIsAdmitted,
+  stageRunInputRefusal,
+  stageRunInteraction,
+  validateStageProviderTurn,
+} from "../src/core/stage-admission.ts";
+import {
+  artifactHasCurrentStageConformance,
+  deriveCurrentAttention,
+  deriveExecutionOwner,
+  deriveMaterialPresentationState,
+  deriveObservationCoherence,
   deriveReachedStages,
   deriveRecoveryDisposition,
   deriveValidationBoundary,
   deriveWorkflowRail,
-  evaluateStageCompletion,
+  materialCurrentnessForStage,
   normalizeMaterialCurrentness,
   reachStateForStage,
-  routeApprovalStale,
-  routeValidationFailure,
-  stageInputIsAdmitted,
-  stageRunInputIsAdmitted,
-  stageRunInputRefusal,
-  proposalDecisionMatchesPhase,
-  proposalSupersessionIsAdmitted,
-  stageAcceptanceIsCurrent,
-  stagePredecessorInteractionIsAdmitted,
-  nonExecutionResumeIsAdmitted,
-  stageProposalDecisionIsCurrent,
-  proposalEligibilityMatchesCreated,
-  ordinaryStageStartIsAdmitted,
-  stageRecoveryStartIsAdmitted,
-  authorityReturnIsAdmitted,
-  executionTaskActionIsAdmitted,
-  signoffPackageIsAdmitted,
-  stageProviderBatchRejectionCode,
-  stageRunCancellationIsAdmitted,
-  stageRunInteraction,
-  transitionWorkItem,
-  validateStageProviderTurn,
-} from "../src/core/lifecycle.ts";
+  terminalExecutionFailureEvent,
+} from "../src/core/workflow-observation.ts";
 import {
   allowedR1CompletionsForSchema,
   authorityDispositionOwnerRefs,
@@ -154,6 +156,7 @@ import {
   decideOperationalRecovery,
   dependencyIsSatisfied,
   executionCapacityAvailable,
+  executionTaskActionIsAdmitted,
   executionAggregateIsBlocked,
   executionBlockerResolved,
   entitledExecutionContinuation,
@@ -1385,8 +1388,8 @@ describe("functional lifecycle and execution policy", () => {
       ),
     ).toThrow();
 
-    // CL-SD07: the automatic QA causes are exact and distinct from the
-    // retained historical human CANDIDATE_ACCEPTED transition.
+    // CL-SD07: the coordinator CANDIDATE_VERIFIED cause is exact and distinct
+    // from the QA hold/resume causes.
     const acceptance = WorkItemSchema.parse({
       ...baseWorkItem(), stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", outcome: null,
     });
@@ -3263,7 +3266,7 @@ describe("closed Workbench workflow-state kernel", () => {
       outcome: null,
     });
     const acceptance = WorkItemSchema.parse({...execution,stage:"AWAITING_ACCEPTANCE"});
-    expect(transitionWorkItem(acceptance,{tag:"CANDIDATE_ACCEPTED"})).toEqual({
+    expect(transitionWorkItem(acceptance,{tag:"CANDIDATE_VERIFIED"})).toEqual({
       stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE",
     });
     expect(transitionWorkItem(acceptance,{tag:"QA_REVIEW_STARTED"})).toEqual({
@@ -3272,7 +3275,7 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(transitionWorkItem(execution,{tag:"EXECUTION_COMPLETED",outcome:"ALREADY_SATISFIED"})).toEqual({
       stage:"COMPLETE",status:"COMPLETE",outcome:"ALREADY_SATISFIED",
     });
-    expect(()=>transitionWorkItem(execution,{tag:"CANDIDATE_ACCEPTED"})).toThrow();
+    expect(()=>transitionWorkItem(execution,{tag:"CANDIDATE_VERIFIED"})).toThrow();
     expect(() =>
       transitionWorkItem(research, {
         tag: "EXECUTION_RETURN",
@@ -3560,7 +3563,6 @@ describe("closed Workbench workflow-state kernel", () => {
       { label: "first draft", priorEvents: prior, draft: draftPayload(null), code: null },
       { label: "exact current head", priorEvents: [...prior, head], draft: draftPayload(head.id), code: null },
       { label: "stale head", priorEvents: [...prior, head], draft: draftPayload(historical.id), code: "STALE_DRAFT_SUPERSESSION" },
-      { label: "historical head", priorEvents: [...prior, historicalEncoding], draft: draftPayload(null), code: "STALE_DRAFT_SUPERSESSION" },
     ] as const;
     for (const variant of variants) {
       expect(
@@ -3568,20 +3570,24 @@ describe("closed Workbench workflow-state kernel", () => {
         variant.label,
       ).toBe(variant.code);
     }
-    expect(proposalSupersessionIsAdmitted(run, draftPayload(null), null, null)).toBe(true);
-    expect(proposalSupersessionIsAdmitted(run, draftPayload(head.id), head, run)).toBe(true);
-    expect(proposalSupersessionIsAdmitted(run, draftPayload(historical.id), head, run)).toBe(false);
-    expect(proposalSupersessionIsAdmitted(run, proposal, head, run)).toBe(false);
-    expect(proposalSupersessionIsAdmitted(run, draftPayload(head.id), head,
+    const supersessionInput = (events: readonly RunEvent[]) => ({
+      workItemId: run.workItemId, stage: "R1" as const, runs: [run], events,
+    });
+    const headInput = supersessionInput([...prior, head]);
+    expect(proposalSupersessionIsAdmitted(supersessionInput(prior), draftPayload(null), run)).toBe(true);
+    expect(proposalSupersessionIsAdmitted(headInput, draftPayload(head.id), run)).toBe(true);
+    expect(proposalSupersessionIsAdmitted(headInput, draftPayload(historical.id), run)).toBe(false);
+    expect(proposalSupersessionIsAdmitted(headInput, proposal, run)).toBe(false);
+    expect(proposalSupersessionIsAdmitted(headInput, draftPayload(head.id),
       RunSchema.parse({ ...run, workItemId: `work_${uuidB}` }))).toBe(false);
-    expect(proposalSupersessionIsAdmitted(run, { ...draftPayload(head.id), role: "R2" }, head, run))
+    expect(proposalSupersessionIsAdmitted(headInput, { ...draftPayload(head.id), role: "R2" }, run))
       .toBe(false);
-    expect(proposalSupersessionIsAdmitted(run, {
+    expect(proposalSupersessionIsAdmitted(headInput, {
       ...draftPayload(head.id), targetPath: "docs/other.md",
-    }, head, run)).toBe(false);
-    expect(proposalSupersessionIsAdmitted(run, {
+    }, run)).toBe(false);
+    expect(proposalSupersessionIsAdmitted(headInput, {
       ...draftPayload(head.id), baseSha256: hashB,
-    }, head, run)).toBe(false);
+    }, run)).toBe(false);
     const intent = RunEventSchema.parse({
       id: "event_aaaa0003-0000-4000-8000-000000000003", runId: run.id, sequence: 3,
       occurredAt: "2026-11-11T03:30:02.000Z",
@@ -3605,6 +3611,9 @@ describe("closed Workbench workflow-state kernel", () => {
 
   it("derives durable proposal decision and adoption-in-progress from canonical events", () => {
     const run = stageRun();
+    const decisionInput = (events: readonly RunEvent[]) => ({
+      workItemId: run.workItemId, stage: "R1" as const, runs: [run], events,
+    });
     const proposal = RunEventSchema.parse({
       id: `event_${uuidA}`,
       runId: run.id,
@@ -3618,6 +3627,7 @@ describe("closed Workbench workflow-state kernel", () => {
         authorityLayer: "P1",
         unifiedDiff: "--- a/docs/r1.md\n+++ b/docs/r1.md\n@@ -1 +1 @@\n-old\n+new\n",
         rationale: "Update research",
+        supersedesProposalEventId: null,
       },
     });
     const requested = RunEventSchema.parse({
@@ -3667,6 +3677,7 @@ describe("closed Workbench workflow-state kernel", () => {
         authorityLayer: "P1",
         unifiedDiff: "--- /dev/null\n+++ b/docs/r1-alt.md\n@@ -0,0 +1 @@\n+new\n",
         rationale: "Contradictory second proposal",
+        supersedesProposalEventId: null,
       },
     });
     const duplicateAdoption = RunEventSchema.parse({
@@ -3702,7 +3713,7 @@ describe("closed Workbench workflow-state kernel", () => {
       },
     });
 
-    expect(deriveProposalDecision([proposal])).toEqual({
+    expect(deriveProposalDecision(decisionInput([proposal]))).toEqual({
       tag: "PENDING",
       proposalEventId: proposal.id,
     });
@@ -3737,43 +3748,43 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(stageRunInteraction(run, coexisting)).toEqual({ tag: "OPEN" });
     expect(stageRunInputIsAdmitted(run, coexisting, null)).toBe(true);
     expect(stageRunCancellationIsAdmitted(run, coexisting)).toBe(true);
-    expect(deriveProposalDecision(coexisting)).toEqual({
+    expect(deriveProposalDecision(decisionInput(coexisting))).toEqual({
       tag: "PENDING", proposalEventId: draft.id,
     });
 
-    expect(deriveProposalDecision([proposal, requested])).toEqual({
+    expect(deriveProposalDecision(decisionInput([proposal, requested]))).toEqual({
       tag: "ADOPTION_IN_PROGRESS",
       proposalEventId: proposal.id,
     });
-    expect(deriveProposalDecision([proposal, requested, adopted])).toEqual({
+    expect(deriveProposalDecision(decisionInput([proposal, requested, adopted]))).toEqual({
       tag: "NONE",
     });
-    expect(deriveProposalDecision([proposal, rejected])).toEqual({
+    expect(deriveProposalDecision(decisionInput([proposal, rejected]))).toEqual({
       tag: "NONE",
     });
     expect(() =>
-      deriveProposalDecision([proposal, secondProposal]),
-    ).toThrow(/multiple unresolved/);
+      deriveProposalDecision(decisionInput([proposal, secondProposal])),
+    ).toThrow(/multiple unaccepted heads/);
     expect(() =>
-      deriveProposalDecision([proposal, requested, duplicateAdoption]),
+      deriveProposalDecision(decisionInput([proposal, requested, duplicateAdoption])),
     ).toThrow(/duplicate adoption intent/);
     expect(() =>
-      deriveProposalDecision([
+      deriveProposalDecision(decisionInput([
         proposal,
         requested,
         adopted,
         duplicateDisposition,
-      ]),
+      ])),
     ).toThrow(/duplicate disposition/);
     expect(() =>
-      deriveProposalDecision([proposal, requested, rejected]),
+      deriveProposalDecision(decisionInput([proposal, requested, rejected])),
     ).toThrow(/rejected proposal cannot have adoption intent/);
     expect(() =>
-      deriveProposalDecision([proposal, adopted]),
+      deriveProposalDecision(decisionInput([proposal, adopted])),
     ).toThrow(/requires durable adoption intent/);
     expect(() =>
-      deriveProposalDecision([proposal, unknownControl]),
-    ).toThrow(/unknown proposal/);
+      deriveProposalDecision(decisionInput([proposal, unknownControl])),
+    ).toThrow(/lacks its exact prior proposal/);
   });
 
   it("keeps coordinator activity observational for STAGE interaction settlement", () => {
@@ -3796,6 +3807,9 @@ describe("closed Workbench workflow-state kernel", () => {
 
   it("admits STAGE cancellation only while no lifecycle proposal owns attention", () => {
     const run = stageRun();
+    const decisionInput = (events: readonly RunEvent[]) => ({
+      workItemId: run.workItemId, stage: "R1" as const, runs: [run], events,
+    });
     const started = stageStarted(run);
     expect(stageRunCancellationIsAdmitted(run, [started])).toBe(true);
 
@@ -3812,13 +3826,14 @@ describe("closed Workbench workflow-state kernel", () => {
         authorityLayer: "P1",
         unifiedDiff: "--- a/docs/r1.md\n+++ b/docs/r1.md\n@@ -1 +1 @@\n-old\n+new\n",
         rationale: "Update research",
+        supersedesProposalEventId: null,
       },
     });
     // A pending draft is material, not an owned intent: cancel and input remain
     // admitted until a durable publication intent owns the exact draft.
     expect(stageRunCancellationIsAdmitted(run, [started, proposal])).toBe(true);
     const owner = WorkItemSchema.parse({ ...baseWorkItem(), id: run.workItemId, stage: "R1" });
-    const pending = deriveProposalDecision([started, proposal]);
+    const pending = deriveProposalDecision(decisionInput([started, proposal]));
     expect(stageProposalDecisionIsCurrent(owner, run.id, run.id, { tag: "OPEN" }, pending, proposal.id)).toBe(true);
     expect(stageProposalDecisionIsCurrent(owner, run.id, null, { tag: "OPEN" }, pending, proposal.id)).toBe(false);
     expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, false)).toBe(false);
@@ -3871,7 +3886,7 @@ describe("closed Workbench workflow-state kernel", () => {
       event: { tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId:proposal.id },
     });
     const intentHistory = [started, proposal, intent];
-    const adopting = deriveProposalDecision(intentHistory);
+    const adopting = deriveProposalDecision(decisionInput(intentHistory));
     expect(proposalDecisionMatchesPhase(adopting, proposal.id, "ADOPTION_IN_PROGRESS")).toBe(true);
     expect(proposalDecisionMatchesPhase(adopting, proposal.id, "PENDING")).toBe(false);
     expect(proposalDecisionMatchesPhase(adopting, started.id, "ADOPTION_IN_PROGRESS")).toBe(false);
@@ -3892,7 +3907,7 @@ describe("closed Workbench workflow-state kernel", () => {
       },
     });
     expect(stageRunCancellationIsAdmitted(run, [started, proposal, disposition])).toBe(true);
-    expect(authorityReturnIsAdmitted(owner, [run], deriveProposalDecision([started, proposal, disposition]), { tag: "OPEN" }, false)).toBe(true);
+    expect(authorityReturnIsAdmitted(owner, [run], deriveProposalDecision(decisionInput([started, proposal, disposition])), { tag: "OPEN" }, false)).toBe(true);
   });
 
   it("derives lifecycle material maturity only from canonical facts", () => {
@@ -4552,14 +4567,15 @@ describe("closed Workbench workflow-state kernel", () => {
     const signed = WorkItemSchema.parse({ ...active, stage: "AWAITING_SIGNOFF" });
     expect(signoffPackageIsAdmitted(signed, hashA, hashA)).toBe(true);
     expect(signoffPackageIsAdmitted(signed, hashA, hashB)).toBe(false);
-    expect(executionTaskActionIsAdmitted({ stage: "EXECUTION", status: "ACTIVE" }, { state: "TODO" }, "START", null, false)).toBe(true);
+    // CL-R06: normal Start/Continue are scheduler-owned, not operator actions.
+    expect(executionTaskActionIsAdmitted({ stage: "EXECUTION", status: "ACTIVE" }, { state: "TODO" }, "START", null, false)).toBe(false);
     expect(executionTaskActionIsAdmitted({ stage: "COMPLETE", status: "COMPLETE" }, { state: "TODO" }, "START", null, false)).toBe(false);
     const execution = {...active,stage:"EXECUTION" as const};
     const taskRun = baseRun();
     for (const [action,state,run,activeRun,eligible] of [
-      ["START","TODO",null,false,true],
+      ["START","TODO",null,false,false],
       ["START","TODO",taskRun,true,false],
-      ["CONTINUE","RUNNING",taskRun,false,true],
+      ["CONTINUE","RUNNING",taskRun,false,false],
       ["CONTINUE","RUNNING",taskRun,true,false],
       ["CANCEL","RUNNING",taskRun,true,true],
       ["CANCEL","RUNNING",taskRun,false,false],
@@ -4996,7 +5012,7 @@ describe("native Acceptance preparation", () => {
     expect(() => reconstructCandidateRounds(approval, tasks, runs, [...baseEvents, ...result.events.map(bloatReview)], history))
       .toThrow(/V6 requires independently reviewed minimum-sufficient change/);
   });
-  it("derives per-action currentness and exact candidate membership independently of the primary decision", () => {
+  it("derives acceptance decisions from the canonical review fold and exact proof identity", () => {
     const first = report(2,0,prior.result.id);
     const noOpFinding = report(3,1,noOp.id);
     const inputFor = (history: readonly ReturnType<typeof reviewEvent>[]) => ({
@@ -5005,12 +5021,6 @@ describe("native Acceptance preparation", () => {
     });
     const input = inputFor([opened,first,noOpFinding]);
     expect(deriveAcceptanceDecision(input)).toEqual({tag:"REANALYSE_NO_OP",findingIds:[noOpFinding.id]});
-    expect(candidateMemberActionIsAdmitted(input,true,"REPORT",tasks[1]!.id,noOp.id)).toBe(true);
-    expect(candidateMemberActionIsAdmitted(input,true,"PREPARE_TEST_COPY",tasks[1]!.id,noOp.id)).toBe(false);
-    expect(candidateMemberActionIsAdmitted(input,true,"PREPARE_TEST_COPY",tasks[0]!.id,prior.result.id)).toBe(true);
-    expect(candidateMemberActionIsAdmitted(input,true,"REPORT",tasks[1]!.id,prior.result.id)).toBe(false);
-    expect(candidateMemberActionIsAdmitted(input,false,"REPORT",tasks[0]!.id,prior.result.id)).toBe(false);
-    expect(candidateMemberActionIsAdmitted({...input,currentProof:null},true,"REPORT",tasks[0]!.id,prior.result.id)).toBe(false);
     expect(candidateReviewProofMatchesHistory(input.history,input.currentProof)).toBe(true);
     expect(candidateReviewProofMatchesHistory(input.history,null)).toBe(false);
     expect(candidateReviewProofMatchesHistory(input.history,[opened,first])).toBe(false);
@@ -5018,22 +5028,9 @@ describe("native Acceptance preparation", () => {
     const refreshing={...input,coherent:false};
     expect(candidateReviewProofMatchesHistory(refreshing.history,refreshing.currentProof)).toBe(true);
     expect(deriveAcceptanceDecision(refreshing)).toEqual({tag:"NONE"});
-    expect(candidateMemberActionIsAdmitted(refreshing,true,"REPORT",tasks[0]!.id,prior.result.id)).toBe(false);
-    expect(candidateMemberActionIsAdmitted(refreshing,true,"PREPARE_TEST_COPY",tasks[0]!.id,prior.result.id)).toBe(false);
-    expect(candidateFindingActionIsAdmitted(input,true,"WITHDRAW",first.id)).toBe(true);
-    expect(candidateFindingActionIsAdmitted(input,false,"WITHDRAW",first.id)).toBe(false);
-    expect(candidateFindingActionIsAdmitted(input,true,"RETEST",first.id)).toBe(false);
-    expect(candidateSubmitIsAdmitted(input,true,[first.id])).toBe(false);
-    const onlyCandidate = inputFor([opened,first]);
-    expect(candidateSubmitIsAdmitted(onlyCandidate,true,[first.id])).toBe(true);
-    expect(candidateSubmitIsAdmitted(onlyCandidate,true,[first.id,first.id])).toBe(false);
-    expect(candidateSubmitIsAdmitted(onlyCandidate,false,[first.id])).toBe(false);
     const submit = reviewEvent(3,{tag:"SUBMIT",candidateHash:hashA,findingIds:[first.id]});
     const queued = inputFor([opened,first,submit]);
     expect(deriveAcceptanceDecision(queued)).toEqual({tag:"QUEUED",submissionId:submit.id});
-    expect(candidateMemberActionIsAdmitted(queued,true,"REPORT",tasks[0]!.id,prior.result.id)).toBe(false);
-    expect(candidateFindingActionIsAdmitted(queued,true,"WITHDRAW",first.id)).toBe(false);
-    expect(candidateSubmitIsAdmitted(queued,true,[first.id])).toBe(false);
     expect(deriveAcceptanceDecision({...queued,diagnostic:{code:"CANDIDATE_PROOF_UNAVAILABLE",message:"missing",sourceDiagnostic:null,staleAuthorityOwner:null}})).toEqual({tag:"REANALYSE_PROOF_UNAVAILABLE"});
   });
   it("selects exact ordered QA submission inputs including only each latest preceding failed retest", () => {

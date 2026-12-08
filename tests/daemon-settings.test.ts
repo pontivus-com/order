@@ -20,7 +20,9 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode();
 
     const output = bunEval(
-      `
+      `var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -44,7 +46,7 @@ describe("daemon control plane", () => {
         cfg.readOrderConfig(${JSON.stringify(state)}),
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       fs.rmSync(${JSON.stringify(driftedRepository)}, { recursive: true, force: true });
       const created = await coord.createWorkItem(
         runtime,
@@ -58,14 +60,14 @@ describe("daemon control plane", () => {
       );
       await coord.reconcileSources(runtime, [${JSON.stringify(readyRepository)}]);
 
-      const global = await settings.installationReadiness(owner);
+      const global = await settingsReadiness.installationReadiness(owner);
       let stageFailure = null;
       try {
-        await settings.requireStageRunReadiness(owner, created.id);
+        await settingsReadiness.requireStageRunReadiness(owner, created.id);
       } catch (error) {
         stageFailure = error instanceof Error ? error.message : String(error);
       }
-      const executionRoots = await settings.executionReadyRepositoryRoots(owner);
+      const executionRoots = await settingsReadiness.executionReadyRepositoryRoots(owner);
       console.log(JSON.stringify({
         global,
         stageFailure,
@@ -93,7 +95,9 @@ describe("daemon control plane", () => {
     const state = tempDir("order-settings-independent-model-");
     const binary = createFakeOpenCode();
     const output = bunEval(
-      `
+      `var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -108,10 +112,10 @@ describe("daemon control plane", () => {
         { ...process.env, PONTIVUS_ORDER_OPENCODE_BIN: ${JSON.stringify(binary)} },
         cfg.readOrderConfig(stateRoot));
       try {
-        const owner = settings.createCoordinatorRuntimeOwner(runtime);
+        const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
         console.log(JSON.stringify({
-          installation: await settings.installationReadiness(owner),
-          roots: await settings.executionReadyRepositoryRoots(owner),
+          installation: await settingsReadiness.installationReadiness(owner),
+          roots: await settingsReadiness.executionReadyRepositoryRoots(owner),
         }));
       } finally { database.close(); }
     `,
@@ -130,7 +134,9 @@ describe("daemon control plane", () => {
     const state = tempDir("order-structural-recovery-");
     const binary = createFakeOpenCode();
     const output = bunEval(
-      `
+      `var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg=await import("./src/shell/config.ts");
       const sql=await import("./src/shell/sqlite.ts");
       const rt=await import("./src/daemon/runtime.ts");
@@ -143,15 +149,15 @@ describe("daemon control plane", () => {
       cfg.writeOrderConfig(state,config);
       const database=sql.openOrderDatabase(state),runtime=rt.createCoordinatorRuntime(database,state,process.env,config);
       runtime.schedulerStopped=true;
-      const owner=settings.createCoordinatorRuntimeOwner(runtime);
+      const owner=coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       fs.renameSync(root+"/AGENTS.md",root+"/authority-recovery.md");
-      const observed=await settings.connectedRepositoryStates(config);
-      const roots=await settings.readyRepositoryRoots(config);
+      const observed=await settingsReadiness.connectedRepositoryStates(config);
+      const roots=await settingsReadiness.readyRepositoryRoots(config);
       const projects=await project.loadConfiguredProjects(roots);
       const created=await coord.createWorkItem(runtime,{projectId:"structural-recovery",schemaId:"change-v1",title:"Author recovery",concernIds:["shell"]},roots);
       let authorityFailure="";
       try{await project.loadValidatedProjectManifest(root)}catch(error){authorityFailure=String(error)}
-      const global=await settings.installationReadiness(owner);
+      const global=await settingsReadiness.installationReadiness(owner);
       let startRefused=false;
       try{await coord.startStageRun(runtime,created.id,"INTERACTIVE")}catch{startRefused=true}
       if(!startRefused||coord.listRuns(runtime,created.id).length!==0||
@@ -161,7 +167,7 @@ describe("daemon control plane", () => {
       const outside=state+"/outside-docs";fs.mkdirSync(outside);
       fs.renameSync(root+"/docs",root+"/retained-docs");
       fs.symlinkSync(outside,root+"/docs");
-      const unsafe=await settings.connectedRepositoryStates(config);
+      const unsafe=await settingsReadiness.connectedRepositoryStates(config);
       if(unsafe[0]?.status!=="ATTENTION"||!unsafe[0].attention.includes("WORKITEM_ROOT_INVALID")||
         fs.readdirSync(outside).length!==0)throw Error("unsafe WorkItem root admitted");
       fs.unlinkSync(root+"/docs");fs.renameSync(root+"/retained-docs",root+"/docs");
@@ -194,12 +200,13 @@ describe("daemon control plane", () => {
 
   it("classifies a configured root without Git metadata as unavailable", () => {
     const repository = createRepository("settings-missing-git");
-    const output = bunEval(`
+    const output = bunEval(`var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const settings = await import("./src/daemon/settings.ts");
       const fs = await import("node:fs");
       const root = ${JSON.stringify(repository)};
       fs.rmSync(root + "/.git", { recursive: true, force: true });
-      console.log(JSON.stringify(await settings.inspectRepositoryCandidate(root)));
+      console.log(JSON.stringify(await settingsReadiness.inspectRepositoryCandidate(root)));
     `) as { status: string; attention: string[] };
 
     expect(output).toMatchObject({
@@ -214,7 +221,9 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode();
 
     const output = bunEval(
-      `
+      `var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -229,14 +238,14 @@ describe("daemon control plane", () => {
         cfg.readOrderConfig(${JSON.stringify(state)}),
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const before = cfg.readOrderConfigState(${JSON.stringify(state)});
       const activated = await settings.connectRepository(owner, {
         expectedConfigSha256: before.sha256,
         repositoryRoot: ${JSON.stringify(repository)},
-          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          expectedManifestSha256:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
           createManifestSha256:null,
-          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          expectedGitIdentity:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
           authorName:"Order Test", authorEmail:"order@example.invalid",
       });
       let stale = null;
@@ -290,7 +299,8 @@ describe("daemon control plane", () => {
 
   it("U2-C01.02 failed predecessor drain refuses configuration replacement and live rearm", () => {
     const state = tempDir("order-settings-undrained-");
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -300,7 +310,7 @@ describe("daemon control plane", () => {
       cfg.writeOrderConfig(${JSON.stringify(state)}, cfg.buildOrderConfig(null, [], []));
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
       const runtime = rt.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, cfg.readOrderConfig(${JSON.stringify(state)}));
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const before = cfg.readOrderConfigState(runtime.stateRoot);
       const drain = Promise.reject(new Error("unproved effect"));
       drain.catch(() => undefined);
@@ -338,7 +348,8 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode();
 
     const output = bunEval(
-      `
+      `var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -357,7 +368,7 @@ describe("daemon control plane", () => {
         cfg.readOrderConfig(${JSON.stringify(state)}),
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const created = await coord.createWorkItem(runtime, {
         projectId: "settings-disconnect",
         schemaId: "change-v1",
@@ -394,7 +405,9 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode();
 
     const output = bunEval(
-      `
+      `var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -409,16 +422,16 @@ describe("daemon control plane", () => {
       );
       runtime.schedulerStopped = true;
       runtime.tickActive = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const before = cfg.readOrderConfigState(${JSON.stringify(state)});
       let failure = null;
       try {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
-          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          expectedManifestSha256:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
           createManifestSha256:null,
-          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          expectedGitIdentity:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
           authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
@@ -440,7 +453,9 @@ describe("daemon control plane", () => {
     const state = tempDir("order-settings-provider-unavailable-");
     const missingBinary = join(state, "missing-opencode");
 
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -455,9 +470,9 @@ describe("daemon control plane", () => {
         cfg.readOrderConfig(${JSON.stringify(state)}),
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const before = cfg.readOrderConfigState(${JSON.stringify(state)});
-      const candidate = await settings.inspectRepositoryCandidate(${JSON.stringify(repository)});
+      const candidate = await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)});
       let failure = null;
       let activated = null;
       try {
@@ -473,7 +488,7 @@ describe("daemon control plane", () => {
         failure = error instanceof Error ? error.message : String(error);
       }
       const after = cfg.readOrderConfigState(${JSON.stringify(state)});
-      const connected = await settings.connectedRepositoryStates(after.config);
+      const connected = await settingsReadiness.connectedRepositoryStates(after.config);
       console.log(JSON.stringify({
         failure,
         readiness: activated === null ? null : activated.readiness,
@@ -538,7 +553,8 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode();
 
     const output = bunEval(
-      `
+      `var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -553,7 +569,7 @@ describe("daemon control plane", () => {
         cfg.readOrderConfig(${JSON.stringify(state)}),
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const before = cfg.readOrderConfigState(${JSON.stringify(state)});
       let failure = null;
       try {
@@ -590,7 +606,9 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode();
 
     const output = bunEval(
-      `
+      `var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -605,7 +623,7 @@ describe("daemon control plane", () => {
         cfg.readOrderConfig(${JSON.stringify(state)}),
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const before = cfg.readOrderConfigState(${JSON.stringify(state)});
 
       runtime.openCodeAccountMutationActive = true;
@@ -614,9 +632,9 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
-          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          expectedManifestSha256:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
           createManifestSha256:null,
-          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          expectedGitIdentity:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
           authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
@@ -638,9 +656,9 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(repository)},
-          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          expectedManifestSha256:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
           createManifestSha256:null,
-          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          expectedGitIdentity:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
           authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
@@ -677,7 +695,9 @@ describe("daemon control plane", () => {
     );
     const state = tempDir("order-settings-active-run-");
 
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const repo = await import("./src/shell/repository.ts");
@@ -697,7 +717,7 @@ describe("daemon control plane", () => {
         cfg.readOrderConfig(${JSON.stringify(state)}),
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const work = await coord.createWorkItem(runtime, {
         projectId: "settings-active-run",
         schemaId: "change-v1",
@@ -727,9 +747,9 @@ describe("daemon control plane", () => {
         await settings.connectRepository(owner, {
           expectedConfigSha256: before.sha256,
           repositoryRoot: ${JSON.stringify(candidateRepository)},
-          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(candidateRepository)})).manifestSha256,
+          expectedManifestSha256:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(candidateRepository)})).manifestSha256,
           createManifestSha256:null,
-          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(candidateRepository)})).gitIdentity,
+          expectedGitIdentity:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(candidateRepository)})).gitIdentity,
           authorName:"Order Test", authorEmail:"order@example.invalid",
         });
       } catch (error) {
@@ -753,7 +773,8 @@ describe("daemon control plane", () => {
     const repository = createRepository("document-root-admission");
     const state = tempDir("order-document-root-admission-");
 
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+
       const fs = await import("node:fs");
       const path = await import("node:path");
       const project = await import("./src/shell/project.ts");
@@ -778,7 +799,7 @@ describe("daemon control plane", () => {
         },
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       config.writeOrderConfig(runtime.stateRoot,runtime.config);
       const originalConfig=settings.orderConfigState(owner);
       const created = await coord.createWorkItem(runtime, {

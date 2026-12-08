@@ -250,18 +250,19 @@ describe("guided productive installer setup", () => {
       const { Database } = await import("bun:sqlite");
       const r = await import("./src/shell/runtime.ts");
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const stateRoot = ${JSON.stringify(root)};
       const path = r.statePaths(stateRoot).database;
       const legacy = new Database(path, { create: true, strict: true });
       legacy.exec("PRAGMA user_version = 1;");
       legacy.close();
-      const archive = s.prepareOrderDatabaseForInstall(stateRoot);
+      const archive = idb.prepareOrderDatabaseForInstall(stateRoot);
       const candidate = s.openOrderDatabase(stateRoot);
       candidate.close();
       const observed = fs.readFileSync(path);
       fs.renameSync(archive.archiveDatabase, archive.archiveDatabase + ".retained");
       let blocked = false;
-      try { s.restoreOrderDatabaseAfterFailedInstall(archive); } catch { blocked = true; }
+      try { idb.restoreOrderDatabaseAfterFailedInstall(archive); } catch { blocked = true; }
       console.log(JSON.stringify({ blocked, candidatePreserved: fs.readFileSync(path).equals(observed),
         originalPreserved: fs.existsSync(archive.archiveDatabase + ".retained") }));
     `;
@@ -2542,10 +2543,11 @@ describe("actual IA25 installer transaction", () => {
         establishedHistory: "yes",
         readiness: { ready: false, blockers: ["MODEL_INVALID"] },
       });
+      // Without an admission marker, interrupted deployment residue cannot
+      // prove prior admission; retry requires explicit resolution.
+      expect(retried.failure).toContain("installation history is unproven");
       expect(retried.failure).toContain(
-        interruptAt === "app-activation"
-          ? "unproved same-boot owner"
-          : "MODEL_INVALID",
+        "explicitly resolve retained prior deployment before retry",
       );
       expect(
         retried.prompts.some((prompt: string) =>
@@ -2959,17 +2961,30 @@ describe("actual IA25 installer transaction", () => {
         establishedHistory: "yes",
         readiness: { ready: false, blockers: ["MODEL_INVALID"] },
       });
-      expect(outcome.failure).toContain("MODEL_INVALID");
+      const unprovenFootprint =
+        kind === "partial" ||
+        kind === "malformed-marker" ||
+        kind === "symlink-marker";
+      if (unprovenFootprint) {
+        // A partial or unprovable marker leaves footprint residue without an
+        // admission marker; the installer refuses before any readiness probe.
+        expect(outcome.failure).toContain("installation history is unproven");
+        expect(outcome.failure).toContain(
+          "explicitly resolve retained prior deployment before retry",
+        );
+      } else {
+        expect(outcome.failure).toContain("MODEL_INVALID");
+        expect(
+          outcome.events.some(
+            (event: { command: string[] }) => event.command[0] === "readiness",
+          ),
+        ).toBe(true);
+      }
       expect(
         outcome.prompts.some((prompt: string) =>
           prompt.startsWith("Did installation"),
         ),
       ).toBe(false);
-      expect(
-        outcome.events.some(
-          (event: { command: string[] }) => event.command[0] === "readiness",
-        ),
-      ).toBe(true);
       expect(outcome.stdout).not.toContain("Order installed successfully.");
       expect(outcome.stdout).not.toContain("Order updated successfully.");
       if (kind === "symlink-marker") {
@@ -3015,7 +3030,12 @@ describe("actual IA25 installer transaction", () => {
       readiness: { ready: false, blockers: ["MODEL_INVALID"] },
       historyAnswers: ["invalid", "unknown"],
     });
-    expect(declined.failure).toContain("MODEL_INVALID");
+    // An unknown history answer is non-affirmative; with retained deployment
+    // footprint the installer refuses rather than guessing or deleting it.
+    expect(declined.failure).toContain("installation history is unproven");
+    expect(declined.failure).toContain(
+      "explicitly resolve retained prior deployment before retry",
+    );
     expect(
       declined.prompts.filter((prompt: string) =>
         prompt.startsWith("Did installation"),
@@ -3028,7 +3048,7 @@ describe("actual IA25 installer transaction", () => {
     expect(declined.stdout).not.toContain("Order updated successfully.");
   });
 
-  it("interrupted first installation has no admission marker and must pass fresh readiness on retry", () => {
+  it("interrupted first installation has no admission marker and requires explicit residue resolution before retry", () => {
     const fixture = transactionFixture();
     const stopped = runInstallerTransaction({
       ...fixture,
@@ -3043,12 +3063,19 @@ describe("actual IA25 installer transaction", () => {
       readiness: { ready: false, blockers: ["MODEL_INVALID"] },
       establishedHistory: "yes",
     });
-    expect(retried.failure).toContain("MODEL_INVALID");
+    // Without an admission marker, residue alone cannot prove prior admission;
+    // the installer refuses rather than deleting or adopting it implicitly.
+    expect(retried.failure).toContain("installation history is unproven");
+    expect(retried.failure).toContain(
+      "explicitly resolve retained prior deployment before retry",
+    );
+    expect(retried.failure).toContain(installRoot);
     expect(
       retried.prompts.some((prompt: string) =>
         prompt.startsWith("Did installation"),
       ),
     ).toBe(false);
+    expect(retried.marker).toBeNull();
     expect(retried.stdout).not.toContain("Order updated successfully.");
   });
 
@@ -3565,7 +3592,7 @@ describe("actual IA25 installer transaction", () => {
     },
   );
 
-  it("blocks v4 prior restart on detectable sidecar replacement during compensation without inventing an archive", () => {
+  it("retains detectable sidecar replacement during failed candidate compensation without inventing an archive", () => {
     const fixture = transactionFixture();
     createPriorDeployment(fixture);
     const outcome = runInstallerTransaction({
@@ -3579,13 +3606,12 @@ describe("actual IA25 installer transaction", () => {
       readiness: { ready: true, blockers: [] },
     });
     expect(outcome.failure).toContain("injected host failure");
-    expect(outcome.failure).toContain("unarchived database custody incomplete");
     expect(
       outcome.restartObservations.map(
         (entry: { deployment: string }) => entry.deployment,
       ),
-    ).toEqual(["candidate"]);
-    expect(outcome.activity).toBe("inactive");
+    ).toEqual(["candidate", "prior"]);
+    expect(outcome.activity).toBe("active");
     expect(
       outcome.stateEntries.some((name: string) => name.includes(".legacy-v")),
     ).toBe(false);
@@ -3764,7 +3790,7 @@ describe("actual IA25 installer transaction", () => {
       createPriorDeployment(fixture);
       const outcome = runInstallerTransaction({
         ...fixture,
-        establishedHistory: scenario === "readiness" ? "no" : "yes",
+        establishedHistory: "yes",
         legacyDatabaseVersion: 3,
         databaseSidecars: true,
         v3MigrationCorrupt: scenario === "migration",
@@ -3793,9 +3819,13 @@ describe("actual IA25 installer transaction", () => {
           sentinel: "original WAL",
         });
       }
-      if (scenario === "success") {
+      if (scenario === "success" || scenario === "readiness") {
+        // An established update migrates and commits; post-commit readiness
+        // blockers are reported but do not gate admission.
         expect(outcome.failure).toBeNull();
         expect(outcome.marker).toBe(outcome.sourceCommit + "\n");
+        if (scenario === "readiness")
+          expect(outcome.stdout).toContain("MODEL_INVALID");
         for (const [index, suffix] of ["", "-wal", "-shm"].entries()) {
           const archive = outcome.stateEntries.find((name: string) =>
             name.startsWith("order.sqlite3" + suffix + ".legacy-v3."),
@@ -3811,9 +3841,7 @@ describe("actual IA25 installer transaction", () => {
             ? "v3 schema table membership is inconsistent"
             : scenario === "activation"
               ? "injected host failure"
-              : scenario === "readiness"
-                ? "MODEL_INVALID"
-                : "injected partial marker temporary write",
+              : "injected partial marker temporary write",
         );
         expect(outcome.failure).not.toContain("rollback incomplete");
         expect(outcome.marker).toBe("b".repeat(40) + "\n");
@@ -4118,10 +4146,54 @@ describe("actual IA25 installer transaction", () => {
         failRestart: true,
         readiness: { ready: true, blockers: [] },
       });
-      expect(outcome.failure).toContain("rollback incomplete");
-      expect(outcome.failure).toContain(
-        join(fixture.stateRoot, "order.sqlite3-wal"),
-      );
+      if (databaseFault === "candidate-drift") {
+        // On a failed candidate restart, compensation restores the archived
+        // original, retains the externally replaced sidecar separately and
+        // recovers the prior service; it does not invent an archive.
+        expect(outcome.failure).toContain("injected host failure");
+        expect(
+          readFileSync(join(fixture.stateRoot, "order.sqlite3-wal")).toString(
+            "base64",
+          ),
+        ).toBe(outcome.originalNamespace[1]);
+        expect(
+          existsSync(
+            join(fixture.stateRoot, "order.sqlite3-wal.retained-candidate"),
+          ),
+        ).toBe(true);
+        expect(outcome.activity).toBe("active");
+        expect(
+          outcome.restartObservations.map(
+            (entry: { deployment: string }) => entry.deployment,
+          ),
+        ).toEqual(["candidate", "prior"]);
+      } else {
+        expect(outcome.failure).toContain("rollback incomplete");
+        expect(outcome.failure).toContain(
+          join(fixture.stateRoot, "order.sqlite3-wal"),
+        );
+        if (databaseFault === "copy-replaced") {
+          expect(
+            readFileSync(join(fixture.stateRoot, "order.sqlite3-wal"), "utf8"),
+          ).toBe("unexpected replacement");
+          expect(
+            existsSync(
+              join(fixture.stateRoot, "order.sqlite3-wal.retained-candidate"),
+            ),
+          ).toBe(true);
+        }
+        expect(
+          outcome.stateEntries.some((name: string) =>
+            name.startsWith("order.sqlite3-wal.legacy-v"),
+          ),
+        ).toBe(true);
+        expect(outcome.activity).toBe("inactive");
+        expect(
+          outcome.restartObservations.every(
+            (entry: { deployment: string }) => entry.deployment === "candidate",
+          ),
+        ).toBe(true);
+      }
       expect(
         outcome.databaseNamespace[0] === outcome.originalNamespace[0],
       ).toBe(true);
@@ -4129,30 +4201,6 @@ describe("actual IA25 installer transaction", () => {
         outcome.databaseNamespace[2] === outcome.originalNamespace[2],
       ).toBe(true);
       expect(outcome.databaseNamespace[1]).not.toBeNull();
-      if (
-        databaseFault === "copy-replaced" ||
-        databaseFault === "candidate-drift"
-      ) {
-        expect(
-          readFileSync(join(fixture.stateRoot, "order.sqlite3-wal"), "utf8"),
-        ).toBe("unexpected replacement");
-        expect(
-          existsSync(
-            join(fixture.stateRoot, "order.sqlite3-wal.retained-candidate"),
-          ),
-        ).toBe(true);
-      }
-      expect(
-        outcome.stateEntries.some((name: string) =>
-          name.startsWith("order.sqlite3-wal.legacy-v"),
-        ),
-      ).toBe(true);
-      expect(outcome.activity).toBe("inactive");
-      expect(
-        outcome.restartObservations.every(
-          (entry: { deployment: string }) => entry.deployment === "candidate",
-        ),
-      ).toBe(true);
     },
   );
 
@@ -4677,5 +4725,18 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.app && outcome.launcher && outcome.unit).toBe(true);
     expect(outcome.activity).toBe("active");
     expect(outcome.stdout).not.toContain("Order installed successfully.");
+  });
+});
+
+describe("publishable installation artifact boundary", () => {
+  it("keeps temporary verification scaffolding out of the publishable workflow tree", () => {
+    // GW-DOC-PUBLIC-REPOSITORY-DELIVERY §10.1 requires temporary Actions to be
+    // removed from the branch tree before merge readiness, leaving only the
+    // permanent ci.yml/release.yml. scripts/package-release.ts excludes .github/
+    // from the published bundle, so the workflow tree is the candidate boundary.
+    const workflows = readdirSync(join(process.cwd(), ".github", "workflows"))
+      .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
+      .sort();
+    expect(workflows).toEqual(["ci.yml", "release.yml"]);
   });
 });

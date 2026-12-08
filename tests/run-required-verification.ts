@@ -12,8 +12,8 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { chromium } from "@playwright/test";
+import { captureCandidate } from "../src/shell/candidate-workspace.ts";
 import {
-  captureCandidate,
   proveRepositoryRoot,
   resolveHeadCommit,
 } from "../src/shell/repository.ts";
@@ -154,7 +154,7 @@ async function runFullGate(): Promise<void> {
   if (existsSync(reportPath)) throw new Error("Report path must not pre-exist");
   const started = Date.now();
   const child = spawnSync(
-    "node",
+    "bun",
     [
       "node_modules/vitest/vitest.mjs",
       "run",
@@ -315,7 +315,7 @@ async function runStandaloneCase(
       childEnv.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT = drive;
     }
     const child = spawnSync(
-      "node",
+      "bun",
       [
         "node_modules/vitest/vitest.mjs",
         "run",

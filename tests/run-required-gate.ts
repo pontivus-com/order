@@ -14,8 +14,8 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { canonicalJson } from "../src/core/canonical.ts";
+import { captureCandidate } from "../src/shell/candidate-workspace.ts";
 import {
-  captureCandidate,
   proveRepositoryRoot,
   resolveHeadCommit,
 } from "../src/shell/repository.ts";

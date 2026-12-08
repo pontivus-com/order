@@ -356,7 +356,7 @@ const server = Bun.serve({
       } else if (text.includes("Coordinator checkpoint result:") && mode === "checkpoint-fail") {
         output = '[{"tag":"STAGE_BLOCKED","reason":"signed checkpoint failed","owningStage":"EXECUTION"}]';
       } else if (text.includes("Order execution role: REMEDIATOR")) {
-        if (mode === "fix" || mode === "checkpoint" || mode === "missing-evidence-REVIEWER-qa" || mode === "evidence-review-qa") {
+        if (mode === "fix" || mode === "checkpoint") {
           writeFileSync(join(process.cwd(), "src", "target.ts"), "fixed\\n");
         } else if (mode === "bloat") {
           rmSync(join(process.cwd(), "src", "extra.ts"), { force: true });
@@ -438,22 +438,15 @@ const server = Bun.serve({
       }
 
       const checkpointEvidence = mode === "checkpoint" && text.includes("Coordinator checkpoint result:");
-      const nestedQaEvidence = mode === "evidence-review-qa" && text.includes("Order execution role: REVIEWER") &&
-        text.includes("Immutable submitted QA events");
-      if (checkpointEvidence || nestedQaEvidence) {
+      if (checkpointEvidence) {
         const prefix = "Canonical role-specific RunEventPayload JSON Schema: ";
         const schemaLine = text.split("\\n").find(line=>line.startsWith(prefix));
         const schema = JSON.parse(schemaLine.slice(prefix.length));
-        const payload = nestedQaEvidence ? JSON.parse(output)[0] : {tag:"AGENT_MESSAGE_FINAL",text:"checkpoint evidence consumed",evidence:[]};
+        const payload = {tag:"AGENT_MESSAGE_FINAL",text:"checkpoint evidence consumed",evidence:[]};
         const branch = schema.anyOf.find(item=>item.properties?.tag?.const===payload.tag);
-        const array = nestedQaEvidence ? branch.properties.qaAssessments.items.properties.evidence : branch.properties.evidence;
-        const offered = array.items?.anyOf?.map(item=>item.properties).find(ref=>ref.relativePath.const.startsWith("validation/"));
+        const offered = branch.properties.evidence.items?.anyOf?.map(item=>item.properties).find(ref=>ref.relativePath.const.startsWith("validation/"));
         if (!offered) throw new Error("productive fixture lacks an exact offered validation reference");
-        const ref = {relativePath:offered.relativePath.const,sha256:offered.sha256.const,mediaType:offered.mediaType.const};
-        if (nestedQaEvidence) {
-          payload.qaAssessments[0].evidence=[ref];
-          writeFileSync(join(own,"qa-evidence-ref.json"),JSON.stringify({promptId:body.id,ref,findingId:payload.qaAssessments[0].findingId}));
-        } else payload.evidence=[ref];
+        payload.evidence=[{relativePath:offered.relativePath.const,sha256:offered.sha256.const,mediaType:offered.mediaType.const}];
         output=JSON.stringify([payload]);
       }
 
@@ -465,13 +458,11 @@ const server = Bun.serve({
 
       if (mode.startsWith("missing-evidence-")) {
         const targetRole = mode.split("-")[2];
-        if (text.includes("Order execution role: " + targetRole) &&
-            (mode !== "missing-evidence-REVIEWER-qa" || text.includes("Immutable submitted QA events"))) {
+        if (text.includes("Order execution role: " + targetRole)) {
           const payloads = JSON.parse(output);
           const evidence = [{relativePath:"src/target.ts",sha256:"sha256:"+"a".repeat(64),mediaType:"text/plain"}];
           const payload = payloads.find(event => Array.isArray(event.evidence));
           if (!payload) payloads.unshift({tag:"OBSERVATION_RECORDED",title:"unoffered",detail:"invalid",evidence});
-          else if (payload.qaAssessments?.length) payload.qaAssessments[0].evidence = evidence;
           else payload.evidence = evidence;
           output = JSON.stringify(payloads);
         }
@@ -658,7 +649,8 @@ export const seedSignoffScript = (
 ): string => {
   const workItemRoot = join(repositoryRoot, "docs", "order", "work-items");
   mkdirSync(workItemRoot, { recursive: true });
-  return `
+  return `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
   const sql = await import("./src/shell/sqlite.ts");
   const sourceCore = await import("./src/core/work-item-source.ts");
   const sourceShell = await import("./src/shell/work-item-source.ts");
@@ -821,8 +813,8 @@ export const seedSignoffScript = (
 
   ${beforeSignoff}
 
-  const prepared = await coord.computeSignoffPackage(runtime, work);
-  const approval = await coord.signOffWorkItem(
+  const prepared = await approvalAuthority.computeSignoffPackage(runtime, work);
+  const approval = await approvalAuthority.signOffWorkItem(
     runtime,
     work,
     prepared.packageHash,

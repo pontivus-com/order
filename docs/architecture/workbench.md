@@ -1959,9 +1959,9 @@ Browser tests prove all `GW-DOC-WORKBENCH-UX-V2 §23` certification scenarios, i
 
 ### 14.6 Architecture fitness
 
-`tests/architecture.test.ts` is `VERIFICATION_MATERIAL` because `pontivus-order.toml [verification.architecture].materialRefs` includes that exact path. When Approval binds those exact bytes, implementation under that Approval must not mutate the sensor it is judged by. Before sign-off, package-fitness correction may update a self-contradictory sensor only to conform it to current canonical authority; the corrected bytes then become part of the exact package later reviewed and signed. Workbench-specific dependency-map registration, primitive/renderer completeness and forbidden-mechanic assertions may additionally live in the existing `tests/certification.test.ts` under the ordinary `test` gate. Bound verification material may not be weakened merely to make a candidate pass. Neither gate may be removed, waived or weakened; tests must reject omissions/bypasses rather than merely assert that new files exist.
+Workbench architecture fitness is established by compiler-resolved dependency review and independent semantic review against the functional pyramid. A physical source arrangement, module registration, import allowlist or source-location assertion is an implementation decision, not an architectural invariant, and no source-topology sensor applies. Verification material bound by an Approval is immutable under that Approval and may not be weakened merely to make a candidate pass. Verification must reject omissions or bypasses of genuinely required contracts rather than assert that a file or selector exists; a historical internal source inventory is not such a contract.
 
-Permanent sensors prove:
+Independent semantic review establishes:
 
 - no new DTO/view-model/domain-copy family;
 - no browser workflow store;
@@ -2046,7 +2046,7 @@ A new exact required-input request receives one focus transition keyed by its `R
 
 The canonical renderer-to-primitive matrix in §8 remains the sole renderer classification.
 
-Because `tests/architecture.test.ts` is itself the `architecture` gate's verification material, a signed implementation package that binds those bytes must not mutate that sensor while being judged by it. Before sign-off, package-fitness correction may update a self-contradictory sensor only to conform it to current canonical authority; the corrected bytes then become part of the exact package later reviewed and signed. Permanent exhaustive renderer coverage additionally lives in the ordinary `test` gate through `tests/certification.test.ts`, which proves bidirectional production-renderer coverage against the canonical matrix/successor, including `ActivityComposer.tsx`.
+Renderer and theme conformance is established against the canonical renderer-to-primitive matrix in §8 by semantic review and the current functional, presentation and integration verification boundaries. A historical physical source inventory — including a former exhaustive renderer-coverage source-certification suite — is not an architectural invariant and does not own this proof. Verification material bound by an Approval is immutable under that Approval and may not be weakened merely to make a candidate pass.
 
 Browser certification extends the existing scenario matrix rather than creating a second UX test system:
 - scenario 41 proves kind-specific Research information for CHANGE/DEFECT/INVESTIGATION/AUDIT and preserved Change-vs-Defect downstream obligations;

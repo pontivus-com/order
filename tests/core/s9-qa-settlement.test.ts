@@ -18,17 +18,19 @@ const seedCandidateScript = (repository: string, state: string): string => `
 ${seedSignoffScript(repository, state)}
 const fs = await import("node:fs");
 const execution = await import("./src/daemon/execution.ts");
-const core = await import("./src/core/lifecycle.ts");
+const qaSettlement = await import("./src/daemon/qa-settlement.ts");
+const runEvidence = await import("./src/daemon/run-evidence.ts");
+const candidateVerification = await import("./src/core/candidate-verification.ts");
 const task = (await coord.listExecutionTasks(runtime, work))[0];
 sql.setExecutionTaskState(database, task.id, "RUNNING");
 const running = { ...task, state: "RUNNING" };
 const workItem = coord.getWorkItem(runtime, work);
-const ordinary = await authority.approvalContext(runtime, approval, running, "BUILDER");
+const ordinary = await approvalAuthority.approvalContext(runtime, approval, running, "BUILDER");
 const builder = execution.createExecutionRun(runtime, workItem, running, approval, "BUILDER", null, ordinary.contextHash);
-const patch = runStore.writeRunEvidence(runtime, builder.id, "candidate/patch.diff", new TextEncoder().encode("patch"), "text/x-diff");
+const patch = runEvidence.writeRunEvidence(runtime, builder.id, "candidate/patch.diff", new TextEncoder().encode("patch"), "text/x-diff");
 const candidateState = runStore.appendRunEvent(runtime, builder.id, { tag: "CANDIDATE_STATE_RECORDED", patch, changedPaths: ["src/target.ts"] });
 runStore.updateRun(runtime, builder.id, { status: "COMPLETED", endedAt: timestamp });
-const ordinaryReview = await authority.approvalContext(runtime, approval, running, "REVIEWER");
+const ordinaryReview = await approvalAuthority.approvalContext(runtime, approval, running, "REVIEWER");
 const reviewer = execution.createExecutionRun(runtime, workItem, running, approval, "REVIEWER", candidateState.id, ordinaryReview.contextHash);
 const validations = [];
 for (const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) {
@@ -38,7 +40,7 @@ for (const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) {
 const member = runStore.appendRunEvent(runtime, reviewer.id, { tag: "CANDIDATE_RECORDED", candidateStateEventId: candidateState.id, validationEventIds: validations.map(value => value.id) });
 runStore.updateRun(runtime, reviewer.id, { status: "COMPLETED", terminalClassification: "CANDIDATE_DONE", endedAt: timestamp });
 sql.setExecutionTaskState(database, task.id, "CANDIDATE_DONE");
-const hash = rt.sha256Text(core.candidateMembershipCanonicalJson(approval.id, [[task.id, member.id]]));
+const hash = rt.sha256Text(candidateVerification.candidateMembershipCanonicalJson(approval.id, [[task.id, member.id]]));
 const append = (sequence, event) => {
   const value = { id: rt.newCandidateReviewEventId(), approvalId: approval.id, sequence, occurredAt: timestamp, actor: null, event };
   sql.storeCandidateReviewEvent(database, value);
@@ -70,7 +72,7 @@ type SettlementOutput = {
 
 const settlementScript = (repository: string, state: string): string => `
 ${seedCandidateScript(repository, state)}
-const settled = await coord.settleCandidateVerification(runtime, work, approval.id, 1);
+const settled = await qaSettlement.settleCandidateVerification(runtime, work, approval.id, 1, () => false);
 const history = await coord.observeCandidateReviewEvents(runtime, work, approval.id);
 const final = coord.getWorkItem(runtime, work);
 const verified = history.find(value => value.event.tag === "VERIFIED");
@@ -131,7 +133,7 @@ type HoldOutput = {
 const holdResumeScript = (repository: string, state: string): string => `
 ${seedCandidateScript(repository, state)}
 fs.unlinkSync(patchPath);
-const held = await coord.settleCandidateVerification(runtime, work, approval.id, 1);
+const held = await qaSettlement.settleCandidateVerification(runtime, work, approval.id, 1, () => false);
 const heldHistory = await coord.observeCandidateReviewEvents(runtime, work, approval.id);
 const heldItem = coord.getWorkItem(runtime, work);
 const hold = heldHistory.find(value => value.event.tag === "VERIFICATION_HELD");
@@ -147,15 +149,15 @@ const command = {
   roundEventId: opened.id, holdEventId: hold.id,
 };
 const stale = async value => {
-  try { await coord.resumeQaVerification(runtime, work, value); return false; }
+  try { await qaSettlement.resumeQaVerification(runtime, work, value, () => false); return false; }
   catch { return true; }
 };
 const staleResume = await stale({ ...command, holdEventId: rt.newCandidateReviewEventId() });
-const resumed = await coord.resumeQaVerification(runtime, work, command);
+const resumed = await qaSettlement.resumeQaVerification(runtime, work, command, () => false);
 const duplicateResume = await stale(command);
 const resumeHistory = await coord.observeCandidateReviewEvents(runtime, work, approval.id);
 const resumeEvent = resumeHistory.find(value => value.event.tag === "VERIFICATION_RESUMED");
-const settled = await coord.settleCandidateVerification(runtime, work, approval.id, 3);
+const settled = await qaSettlement.settleCandidateVerification(runtime, work, approval.id, 3, () => false);
 const finalHistory = await coord.observeCandidateReviewEvents(runtime, work, approval.id);
 const final = coord.getWorkItem(runtime, work);
 const runsAfter = coord.listRuns(runtime, work).map(value => value.id).join(",");

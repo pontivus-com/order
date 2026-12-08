@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { durableDecisionCompletionIsAdmitted } from "../src/core/lifecycle.ts";
+import { durableDecisionCompletionIsAdmitted } from "../src/core/stage-admission.ts";
 import type { RunEvent } from "../src/core/contracts.ts";
 
 import {
@@ -74,7 +74,12 @@ describe("daemon control plane", () => {
   it("U2-P08-RETAINED-BINDING", () => {
     const repository = createRepository();
     const state = tempDir("order-retained-provider-custody-");
-    const output = bunEval(`
+    const output = bunEval(`var instructionBinding = instructionBinding ?? await import("./src/daemon/instruction-binding.ts");
+var providerInvocation = providerInvocation ?? await import("./src/daemon/provider-invocation.ts");
+var opencodeTurn = opencodeTurn ?? await import("./src/shell/opencode-turn.ts");
+var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
+var coreContracts = coreContracts ?? await import("./src/core/contracts.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
       const coord = await import("./src/daemon/coordinator.ts");
@@ -105,7 +110,7 @@ describe("daemon control plane", () => {
           tag:"STAGE_STARTED", stage:"R1", mode:"INTERACTIVE", contextHash:run.contextHash,
         });
         const markdown = "# Fixture instruction\\n";
-        const binding = runs.recordInstructionBinding(runtime,run,{
+        const binding = instructionBinding.recordInstructionBinding(runtime,run,{
           workItemId:workItem.id, approvalId:null, executionTaskId:null, baselineCommit:run.baselineCommit,
           configurationSha256:shell.sha256Text(markdown), origin:"NEW_STAGE",
           legacyPredecessorRunId:null, legacyTriggerEventId:null,
@@ -115,46 +120,47 @@ describe("daemon control plane", () => {
         const selected = {model,origin:"ASSIGNMENT"};
         const owner = {ref:binding,rootRunId:run.id};
         const refused = async action => { try { await action(); return false; } catch { return true; } };
-        const noSession = await refused(()=>runs.createInvocationEvidenceSink(runtime,run,null,started.id,owner,selected));
+        const noSession = await refused(()=>providerInvocation.createInvocationEvidenceSink(runtime,run,null,started.id,owner,selected));
         runs.updateRun(runtime,run.id,{providerSessionId:"ses_fixture"});
-        const capture = runs.createInvocationEvidenceSink(runtime,run,null,started.id,owner,selected);
-        const promptId = opencode.openCodePromptId(run,started.id);
+        const capture = providerInvocation.createInvocationEvidenceSink(runtime,run,null,started.id,owner,selected);
+        const promptId = opencodeTurn.openCodePromptId(run,started.id);
         const productivePrompt = "Exact productive request";
-        const productiveText = opencode.productiveRequestText("STAGE", productivePrompt);
-        const repairText = opencode.formatRepairPrompt("STAGE");
+        const productiveText = opencodeTurn.productiveRequestText("STAGE", productivePrompt);
+        const projection = opencodeTurn.providerOutputProjectionForRole("STAGE", {});
+        const repairText = opencodeTurn.formatRepairPrompt("STAGE");
         const event = {phase:"PREPARED",promptId,kind:"PRODUCTIVE",providerSessionId:"ses_fixture",
           text:productiveText,model,modelOrigin:"ASSIGNMENT",admittedModel:model};
         const before = runs.listRunEvents(runtime,run.id).length;
         const mismatchRejected = await refused(()=>capture({...event,admittedModel:{...model,id:"wrong-model"}}));
         const wrongSession = await refused(()=>capture({...event,providerSessionId:"foreign"}));
         const wrongPrompt = await refused(()=>capture({...event,promptId:"foreign"}));
-        const prematureRepair = await refused(()=>capture({...event,kind:"FORMAT_REPAIR",promptId:opencode.formatRepairPromptId(promptId)}));
-        const wrongApproval = await refused(()=>runs.createInvocationEvidenceSink(runtime,run,"approval_11111111-1111-4111-8111-111111111111",started.id,owner,selected));
-        const wrongBinding = await refused(()=>runs.createInvocationEvidenceSink(runtime,run,null,started.id,{...owner,ref:{...binding,sha256:"sha256:"+"f".repeat(64)}},selected));
+        const prematureRepair = await refused(()=>capture({...event,kind:"FORMAT_REPAIR",promptId:opencodeTurn.formatRepairPromptId(promptId)}));
+        const wrongApproval = await refused(()=>providerInvocation.createInvocationEvidenceSink(runtime,run,"approval_11111111-1111-4111-8111-111111111111",started.id,owner,selected));
+        const wrongBinding = await refused(()=>providerInvocation.createInvocationEvidenceSink(runtime,run,null,started.id,{...owner,ref:{...binding,sha256:"sha256:"+"f".repeat(64)}},selected));
         const unchanged = runs.listRunEvents(runtime,run.id).length === before;
         await capture(event);
         await capture({phase:"CONFIRMED",promptId:event.promptId,model,modelOrigin:"ASSIGNMENT"});
-        const repairId = opencode.formatRepairPromptId(promptId);
+        const repairId = opencodeTurn.formatRepairPromptId(promptId);
         await capture({...event,kind:"FORMAT_REPAIR",promptId:repairId,text:repairText});
-        const unconfirmedRepair = await refused(()=>runs.readConfirmedProviderTurnEvidence(
-          runtime,run,null,started.id,owner,selected,productivePrompt));
+        const unconfirmedRepair = await refused(()=>providerInvocation.readConfirmedProviderTurnEvidence(
+          runtime,run,null,started.id,owner,selected,productivePrompt,projection));
         await capture({phase:"CONFIRMED",promptId:repairId,model,modelOrigin:"ASSIGNMENT"});
-        runs.recordProviderDiagnostics(runtime,run.id,{
+        runEvidence.recordProviderDiagnostics(runtime,run.id,{
           providerId:model.providerID,modelId:model.id,providerSessionId:"ses_fixture",promptId,
           startedAt:shell.nowIsoDateTime(),endedAt:shell.nowIsoDateTime(),
           outcome:"SUCCEEDED",failurePhase:null,exceptionMessage:null,
           formatRepairAttempted:true,formatRepairSucceeded:true,
         },null);
-        const confirmedRefs = runs.readConfirmedProviderTurnEvidence(
-          runtime,run,null,started.id,owner,selected,productivePrompt);
-        const wrongRequestRejected = await refused(()=>runs.readConfirmedProviderTurnEvidence(
-          runtime,run,null,started.id,owner,selected,"Foreign request"));
-        const wrongTriggerRejected = await refused(()=>runs.readConfirmedProviderTurnEvidence(
-          runtime,run,null,runs.listRunEvents(runtime,run.id).at(-1).id,owner,selected,productivePrompt));
-        const refs = runs.listRunEvents(runtime,run.id).flatMap(e=>runs.evidenceRefsInPayload(e.event));
+        const confirmedRefs = providerInvocation.readConfirmedProviderTurnEvidence(
+          runtime,run,null,started.id,owner,selected,productivePrompt,projection);
+        const wrongRequestRejected = await refused(()=>providerInvocation.readConfirmedProviderTurnEvidence(
+          runtime,run,null,started.id,owner,selected,"Foreign request",projection));
+        const wrongTriggerRejected = await refused(()=>providerInvocation.readConfirmedProviderTurnEvidence(
+          runtime,run,null,runs.listRunEvents(runtime,run.id).at(-1).id,owner,selected,productivePrompt,projection));
+        const refs = runs.listRunEvents(runtime,run.id).flatMap(e=>coreContracts.evidenceRefsInPayload(e.event));
         const preparedRef = refs.find(ref=>ref.relativePath==="provider/"+promptId+"/prepared.json");
         const submissionRef = refs.find(ref=>ref.relativePath==="provider/"+promptId+"/submitted.json");
-        const read = ref=>JSON.parse(new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,ref)));
+        const read = ref=>JSON.parse(new TextDecoder().decode(runEvidence.readEvidenceRef(runtime,run.id,ref)));
         const prepared = contracts.ProviderPreparedRequestSchema.parse(read(preparedRef));
         const submission = contracts.ProviderSubmissionSchema.parse(read(submissionRef));
         const repairRef = refs.find(ref=>ref.relativePath==="provider/"+repairId+"/prepared.json");
@@ -162,7 +168,7 @@ describe("daemon control plane", () => {
         const repairSubmission = contracts.ProviderSubmissionSchema.parse(read(refs.find(ref=>ref.relativePath==="provider/"+repairId+"/submitted.json")));
         const repairLinked = repair.kind==="FORMAT_REPAIR" && repair.triggeringRunEventId===started.id &&
           repair.providerSessionId==="ses_fixture" && repairSubmission.preparedSha256===repairRef.sha256 &&
-          new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,repair.request))===repairText;
+          new TextDecoder().decode(runEvidence.readEvidenceRef(runtime,run.id,repair.request))===repairText;
         const {admittedModel,...v1Fields} = prepared;
         const historical = contracts.ProviderPreparedRequestSchema.safeParse({...v1Fields,version:1}).success;
         const badV2 = contracts.ProviderPreparedRequestSchema.safeParse({...prepared,admittedModel:{...model,id:"wrong-model"}}).success;
@@ -178,17 +184,17 @@ describe("daemon control plane", () => {
         });
         const legacyRoot = {...read(binding),version:1,runId:legacy.id,
           methods:read(binding).methods.map(({model,modelOrigin,...method})=>method)};
-        const legacyRef = runs.writeRunEvidence(runtime,legacy.id,"instructions/binding.json",
+        const legacyRef = runEvidence.writeRunEvidence(runtime,legacy.id,"instructions/binding.json",
           new TextEncoder().encode(JSON.stringify(legacyRoot)),"application/json");
         runs.appendRunEvent(runtime,legacy.id,{tag:"PROVIDER_DIAGNOSTICS_RECORDED",evidence:[legacyRef]});
         const key = {kind:"CHANGE",stage:"R1",role:"STAGE",qa:false};
-        const resolve = ()=>runs.resolveRetainedModelForRun(runtime,legacy,null,key);
+        const resolve = ()=>instructionBinding.resolveRetainedModelForRun(runtime,legacy,null,key);
         const noProof = await refused(resolve);
         const telemetry = runs.appendRunEvent(runtime,legacy.id,{tag:"OBSERVATION_RECORDED",
           title:"not a productive trigger",detail:"telemetry",evidence:[]});
-        const telemetryRejected = await refused(()=>runs.createInvocationEvidenceSink(runtime,legacy,null,
+        const telemetryRejected = await refused(()=>providerInvocation.createInvocationEvidenceSink(runtime,legacy,null,
           telemetry.id,{ref:legacyRef,rootRunId:legacy.id},selected));
-        const historicalPrompt = opencode.openCodePromptId(legacy,legacyStart.id);
+        const historicalPrompt = opencodeTurn.openCodePromptId(legacy,legacyStart.id);
         const priorModel = {...model,id:"prior-model"};
         const diagnostic = {
           providerId:priorModel.providerID,modelId:priorModel.id,providerSessionId:"ses_legacy",
@@ -196,13 +202,13 @@ describe("daemon control plane", () => {
           outcome:"SUCCEEDED",failurePhase:null,exceptionMessage:null,formatRepairAttempted:false,
           formatRepairSucceeded:null,
         };
-        runs.recordProviderDiagnostics(runtime,legacy.id,diagnostic,null);
+        runEvidence.recordProviderDiagnostics(runtime,legacy.id,diagnostic,null);
         const legacySelection = resolve();
         const nextTrigger = runs.appendRunEvent(runtime,legacy.id,{
           tag:"HUMAN_INPUT_RECEIVED",requestEventId:null,text:"Continue",
         });
-        const nextPrompt = opencode.openCodePromptId(legacy,nextTrigger.id);
-        const legacyCapture = runs.createInvocationEvidenceSink(runtime,legacy,null,nextTrigger.id,
+        const nextPrompt = opencodeTurn.openCodePromptId(legacy,nextTrigger.id);
+        const legacyCapture = providerInvocation.createInvocationEvidenceSink(runtime,legacy,null,nextTrigger.id,
           {ref:legacyRef,rootRunId:legacy.id},legacySelection);
         await legacyCapture({...event,promptId:nextPrompt,providerSessionId:"ses_legacy",
           model:priorModel,modelOrigin:"LEGACY_PROVEN",admittedModel:priorModel});
@@ -211,16 +217,16 @@ describe("daemon control plane", () => {
         const conflictTrigger = runs.appendRunEvent(runtime,legacy.id,{
           tag:"HUMAN_INPUT_RECEIVED",requestEventId:null,text:"Another turn",
         });
-        runs.recordProviderDiagnostics(runtime,legacy.id,{...diagnostic,
-          promptId:opencode.openCodePromptId(legacy,conflictTrigger.id),modelId:"conflicting-model"},null);
+        runEvidence.recordProviderDiagnostics(runtime,legacy.id,{...diagnostic,
+          promptId:opencodeTurn.openCodePromptId(legacy,conflictTrigger.id),modelId:"conflicting-model"},null);
         const conflictRejected = await refused(resolve);
-        const foreignLegacyOwner = await refused(()=>runs.legacyReferenceSelection(runtime,legacy,
+        const foreignLegacyOwner = await refused(()=>instructionBinding.legacyReferenceSelection(runtime,legacy,
           "approval_11111111-1111-4111-8111-111111111111",
           {kind:"CHANGE",stage:"EXECUTION",role:"REVIEWER",qa:false}));
         console.log(JSON.stringify({
           mismatchRejected,noSession,wrongSession,wrongPrompt,prematureRepair,wrongApproval,wrongBinding,unchanged,prepared,submission,
           preparedSha:preparedRef.sha256,
-          request:new TextDecoder().decode(runs.readEvidenceRef(runtime,run.id,prepared.request)),
+          request:new TextDecoder().decode(runEvidence.readEvidenceRef(runtime,run.id,prepared.request)),
           productiveText,confirmedPaths:confirmedRefs.map(ref=>ref.relativePath),promptId,repairId,
           unconfirmedRepair,wrongRequestRejected,wrongTriggerRejected,telemetryRejected,
           historical,badV2,duplicateSelection,repairLinked,noProof,legacySelection,persistedLegacy,conflictRejected,foreignLegacyOwner,
@@ -321,7 +327,11 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-legacy-role-binding-");
     const output = bunEval(
-      `
+      `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
+var opencodeTurn = opencodeTurn ?? await import("./src/shell/opencode-turn.ts");
+var instructionBinding = instructionBinding ?? await import("./src/daemon/instruction-binding.ts");
+
       ${seedSignoffScript(repository, state)}
       const exec = await import("./src/daemon/execution.ts");
       const instructions = await import("./src/core/agent-instructions.ts");
@@ -329,7 +339,7 @@ describe("daemon control plane", () => {
       const promptIds = await import("./src/shell/opencode.ts");
       const canonical = await import("./src/core/canonical.ts");
       const owner = coord.getWorkItem(runtime,work);
-      const task = (await authority.canonicalTasksForApproval(runtime,approval))[0];
+      const task = (await approvalAuthority.canonicalTasksForApproval(runtime,approval))[0];
       const key = role => ({kind:"CHANGE",stage:"EXECUTION",role,qa:false});
       const defaultModel = runtime.config.model;
       const originalModel = {...defaultModel,id:"legacy-actual-builder"};
@@ -351,12 +361,12 @@ describe("daemon control plane", () => {
       const legacyRoot = {version:1,runId:root.id,workItemId:work,approvalId:approval.id,
         executionTaskId:task.id,baselineCommit:approval.baselineCommit,configurationSha256:methodConfig.sha256,
         origin:"NEW_TASK",legacyPredecessorRunId:null,legacyTriggerEventId:null,methods};
-      const rootRef = runStore.writeRunEvidence(runtime,root.id,"instructions/binding.json",
+      const rootRef = runEvidence.writeRunEvidence(runtime,root.id,"instructions/binding.json",
         new TextEncoder().encode(canonical.canonicalJson(legacyRoot)),"application/json");
       runStore.appendRunEvent(runtime,root.id,{tag:"PROVIDER_DIAGNOSTICS_RECORDED",evidence:[rootRef]});
       const trigger = runStore.appendRunEvent(runtime,root.id,{tag:"OBSERVATION_RECORDED",
         title:"EXECUTION_CONTEXT_READY",detail:"retained workspace",evidence:[]});
-      const originalPrompt = promptIds.openCodePromptId(root,trigger.id);
+      const originalPrompt = opencodeTurn.openCodePromptId(root,trigger.id);
       const diag = {providerId:originalModel.providerID,modelId:originalModel.id,
         providerSessionId:"legacy-builder-session",promptId:originalPrompt,
         startedAt:rt.nowIsoDateTime(),endedAt:rt.nowIsoDateTime(),
@@ -372,27 +382,27 @@ describe("daemon control plane", () => {
       const withoutProofBefore = JSON.stringify(runStore.listRuns(runtime,work));
       const unprovedRefused = refuse(()=>admit(edited,"BUILDER"));
       const rollbackUnchanged = withoutProofBefore===JSON.stringify(runStore.listRuns(runtime,work));
-      runStore.recordProviderDiagnostics(runtime,root.id,diag,null);
+      runEvidence.recordProviderDiagnostics(runtime,root.id,diag,null);
       const builder = admit(edited,"BUILDER");
-      const builderSelection = runStore.resolveRetainedModelForRun(edited,builder,approval.id,key("BUILDER"));
+      const builderSelection = instructionBinding.resolveRetainedModelForRun(edited,builder,approval.id,key("BUILDER"));
       retire(builder);
       // A later admitted role gets only the centralized default, not an editable
       // role override; its retry retains that original selection even before transport.
-      const patch = runStore.writeRunEvidence(runtime,builder.id,"candidate.patch",new Uint8Array(),"text/plain");
+      const patch = runEvidence.writeRunEvidence(runtime,builder.id,"candidate.patch",new Uint8Array(),"text/plain");
       const candidate = runStore.appendRunEvent(runtime,builder.id,{
         tag:"CANDIDATE_STATE_RECORDED",patch,changedPaths:[],
       });
       const reviewer = admit(runtime,"REVIEWER",candidate.id);
-      const reviewerSelection = runStore.resolveRetainedModelForRun(runtime,reviewer,approval.id,key("REVIEWER"));
+      const reviewerSelection = instructionBinding.resolveRetainedModelForRun(runtime,reviewer,approval.id,key("REVIEWER"));
       retire(reviewer);
       const retry = admit(edited,"REVIEWER",candidate.id);
-      const retrySelection = runStore.resolveRetainedModelForRun(edited,retry,approval.id,key("REVIEWER"));
-      const readiness = runStore.projectInstructionModelReadiness(edited,methodConfig.configuration);
-      const foreignApprovalRefused = refuse(()=>runStore.resolveRetainedModelForRun(edited,retry,
+      const retrySelection = instructionBinding.resolveRetainedModelForRun(edited,retry,approval.id,key("REVIEWER"));
+      const readiness = instructionBinding.projectInstructionModelReadiness(edited,methodConfig.configuration);
+      const foreignApprovalRefused = refuse(()=>instructionBinding.resolveRetainedModelForRun(edited,retry,
         "approval_11111111-1111-4111-8111-111111111111",key("REVIEWER")));
       console.log(JSON.stringify({unprovedRefused,rollbackUnchanged,builderSelection,reviewerSelection,
         retrySelection,foreignApprovalRefused,defaultModel,originalModel,
-        rootUnchanged:new TextDecoder().decode(runStore.readEvidenceRef(runtime,root.id,rootRef))===canonical.canonicalJson(legacyRoot),
+        rootUnchanged:new TextDecoder().decode(runEvidence.readEvidenceRef(runtime,root.id,rootRef))===canonical.canonicalJson(legacyRoot),
         models:readiness.retainedChains.filter(value=>value.executionTaskId===task.id&&value.selectedModel!==null)
           .map(value=>({role:value.role,qa:value.qa,model:value.selectedModel,origin:value.origin}))}));
       database.close();
@@ -447,7 +457,8 @@ describe("daemon control plane", () => {
   it("projects retained model readiness by explicit STAGE continuation, not null task identity", () => {
     const repository = createRepository();
     const state = tempDir("order-retained-stage-chain-");
-    const output = bunEval(`
+    const output = bunEval(`var instructionBinding = instructionBinding ?? await import("./src/daemon/instruction-binding.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -482,7 +493,7 @@ describe("daemon control plane", () => {
             tag:"STAGE_STARTED", stage:"R1", mode:"INTERACTIVE", contextHash:run.contextHash,
             ...(predecessor===null?{}:{continuedFromRunId:predecessor.id}),
           });
-          runs.recordInstructionBinding(runtime,run,{
+          instructionBinding.recordInstructionBinding(runtime,run,{
             workItemId:workItem.id, approvalId:null, executionTaskId:null, baselineCommit,
             configurationSha256:shell.sha256Text(markdown), origin:"NEW_STAGE",
             legacyPredecessorRunId:predecessor?.id??null, legacyTriggerEventId:null,
@@ -496,13 +507,13 @@ describe("daemon control plane", () => {
         const independent = add(3,"RUNNING",null,{...model,id:"different-model"});
         const config = instructions.parseAgentInstructionsConfig(fs.readFileSync("resources/agent-instructions.json"));
         const before = runs.listRuns(runtime,workItem.id);
-        const readiness = runs.projectInstructionModelReadiness(runtime,config);
+        const readiness = instructionBinding.projectInstructionModelReadiness(runtime,config);
         const unchanged=JSON.stringify(before)===JSON.stringify(runs.listRuns(runtime,workItem.id));
         // An explicit continuation must not silently replace retained selection.
         const changed = add(4,"CANCELLED",continued,{...model,id:"changed-linked-model"});
         const corruptBefore = JSON.stringify(runs.listRuns(runtime,workItem.id));
         let changedRefused = false;
-        try { runs.projectInstructionModelReadiness(runtime,config); }
+        try { instructionBinding.projectInstructionModelReadiness(runtime,config); }
         catch(error) { changedRefused = error.message.includes("changed its method or selected model"); }
         console.log(JSON.stringify({continued:continued.id,independent:independent.id,changed:changed.id,
           unchanged, changedRefused, corruptUnchanged:corruptBefore===JSON.stringify(runs.listRuns(runtime,workItem.id)),
@@ -558,7 +569,9 @@ describe("daemon control plane", () => {
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-intent-recovery-");
-    return bunEval(`
+    return bunEval(`var proposalPatch = proposalPatch ?? await import("./src/shell/proposal-patch.ts");
+var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const repo = await import("./src/shell/repository.ts");
@@ -602,15 +615,15 @@ describe("daemon control plane", () => {
         const base = rt.sha256Text(before);
         const patch = "--- a/docs/product.md\\n+++ b/docs/product.md\\n@@ -1 +1 @@\\n-# product\\n+# product adopted\\n";
         const proposal = runStore.appendRunEvent(runtime,run.id,{tag:"ARTIFACT_PROPOSAL_CREATED",
-          targetPath,baseSha256:base,role:"GOVERNANCE",authorityLayer:"P2",unifiedDiff:patch,rationale:"Adopt exact product decision"});
-        const verified = await repo.verifyProposalPatchAdoption(repositoryRoot,targetPath,base,patch);
+          targetPath,baseSha256:base,role:"GOVERNANCE",authorityLayer:"P2",unifiedDiff:patch,rationale:"Adopt exact product decision", supersedesProposalEventId: null});
+        const verified = await proposalPatch.verifyProposalPatchAdoption(repositoryRoot,targetPath,base,patch);
         const intentId = rt.newRunEventId();
-        repo.requireProposalIntentStagingAbsent(repositoryRoot,targetPath,intentId);
+        proposalPatch.requireProposalIntentStagingAbsent(repositoryRoot,targetPath,intentId);
         const intent = runStore.appendRunEvent(runtime,run.id,{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
           proposalEventId:proposal.id,baseGitMode:verified.baseGitMode,postimageSha256:verified.postimageSha256},intentId);
         const temporary = repositoryRoot + "/docs/.order-write-" + intent.id + ".tmp";
         if (boundary === "after-publish") {
-          await repo.adoptProposalPatch(repositoryRoot,targetPath,base,patch,intent,verified);
+          await proposalPatch.adoptProposalPatch(repositoryRoot,targetPath,base,patch,intent,verified);
         } else if (boundary === "before-publish") {
           const fd = fs.openSync(temporary,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
           try {
@@ -658,7 +671,7 @@ describe("daemon control plane", () => {
           // while productive admission is impossible, then use the live
           // readiness-aware decision pass, not a second cold recovery.
           const settings = await import("./src/daemon/settings.ts");
-          tick = await settings.runReadyCoordinatorTick(settings.createCoordinatorRuntimeOwner(runtime));
+          tick = await settings.runReadyCoordinatorTick(coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime));
         } else {
           await reopen(); // also removes the deliberately local temporary SQL trigger
           await coord.recoverInterruptedRuns(runtime);
@@ -848,7 +861,8 @@ describe("daemon control plane", () => {
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-competing-proposals-");
-    return bunEval(`
+    return bunEval(`var proposalPatch = proposalPatch ?? await import("./src/shell/proposal-patch.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const repo = await import("./src/shell/repository.ts");
@@ -876,7 +890,7 @@ describe("daemon control plane", () => {
         const base = rt.sha256Text(before+"\\n");
         const patch = "--- a/"+targetPath+"\\n+++ b/"+targetPath+"\\n@@ -1 +1 @@\\n-"+before+"\\n+"+after+"\\n";
         const proposal = runStore.appendRunEvent(runtime,run.id,{tag:"ARTIFACT_PROPOSAL_CREATED",
-          targetPath,baseSha256:base,role:"GOVERNANCE",authorityLayer:"P2",unifiedDiff:patch,rationale:name});
+          targetPath,baseSha256:base,role:"GOVERNANCE",authorityLayer:"P2",unifiedDiff:patch,rationale:name, supersedesProposalEventId: null});
         return {run,proposal,base,patch,targetPath};
       };
       try {
@@ -887,9 +901,9 @@ describe("daemon control plane", () => {
         const secondArtifacts = JSON.stringify(sql.loadArtifactsForWorkItem(database,second.run.workItemId));
         let pending = null;
         if (${JSON.stringify(boundary)} === "durable") {
-          const proof = await repo.verifyProposalPatchAdoption(root,first.targetPath,first.base,first.patch);
+          const proof = await proposalPatch.verifyProposalPatchAdoption(root,first.targetPath,first.base,first.patch);
           const intentId = rt.newRunEventId();
-          repo.requireProposalIntentStagingAbsent(root,first.targetPath,intentId);
+          proposalPatch.requireProposalIntentStagingAbsent(root,first.targetPath,intentId);
           runStore.appendRunEvent(runtime,first.run.id,{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
             proposalEventId:first.proposal.id,baseGitMode:proof.baseGitMode,postimageSha256:proof.postimageSha256},intentId);
         } else {
@@ -968,7 +982,8 @@ describe("daemon control plane", () => {
 
   it("U2-P03-INTENT-PARTIAL-STAGE", () => {
     const repository = createRepository();
-    const output = bunEval(`
+    const output = bunEval(`var proposalPatch = proposalPatch ?? await import("./src/shell/proposal-patch.ts");
+
       const fs = await import("node:fs");
       const path = await import("node:path");
       const rt = await import("./src/shell/runtime.ts");
@@ -981,12 +996,12 @@ describe("daemon control plane", () => {
       fs.writeFileSync(absolute,before,{mode:0o644});
       const base = rt.sha256Text(before);
       const patch = "--- a/docs/intent.md\\n+++ b/docs/intent.md\\n@@ -1 +1 @@\\n-# base\\n+# admitted postimage\\n";
-      const verified = await repo.verifyProposalPatchAdoption(root,target,base,patch);
+      const verified = await proposalPatch.verifyProposalPatchAdoption(root,target,base,patch);
       const intent = {id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:rt.newRunEventId(),baseGitMode:verified.baseGitMode,postimageSha256:verified.postimageSha256}};
       const temporary = path.join(path.dirname(absolute),".order-write-"+intent.id+".tmp");
-      repo.requireProposalIntentStagingAbsent(root,target,intent.id);
+      proposalPatch.requireProposalIntentStagingAbsent(root,target,intent.id);
       const refused = async (candidate, proof) => {
-        try { await repo.adoptProposalPatch(root,target,base,patch,candidate,proof); return false; }
+        try { await proposalPatch.adoptProposalPatch(root,target,base,patch,candidate,proof); return false; }
         catch { return true; }
       };
       const wrongHash = await refused({...intent,event:{...intent.event,postimageSha256:rt.sha256Text("other")}},verified);
@@ -1006,21 +1021,21 @@ describe("daemon control plane", () => {
       const unchanged = fs.readFileSync(absolute,"utf8")===before && fs.readFileSync(temporary,"utf8")==="unrelated";
       fs.unlinkSync(temporary);
       fs.writeFileSync(temporary,after.slice(0,5),{mode:0o600});
-      const settled = await repo.adoptProposalPatch(root,target,base,patch,intent);
-      const repeated = await repo.adoptProposalPatch(root,target,base,patch,intent);
+      const settled = await proposalPatch.adoptProposalPatch(root,target,base,patch,intent);
+      const repeated = await proposalPatch.adoptProposalPatch(root,target,base,patch,intent);
       const legacy = await refused({id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:intent.event.proposalEventId}});
       const partialBytes = fs.readFileSync(absolute,"utf8");
       const partialStaging = fs.existsSync(temporary);
       fs.writeFileSync(absolute,before);
       fs.chmodSync(absolute,0o640);
-      const completeProof = await repo.verifyProposalPatchAdoption(root,target,base,patch);
+      const completeProof = await proposalPatch.verifyProposalPatchAdoption(root,target,base,patch);
       const completeIntent = {id:rt.newRunEventId(),event:{...intent.event,baseGitMode:completeProof.baseGitMode,postimageSha256:completeProof.postimageSha256}};
       const completeTemporary = path.join(path.dirname(absolute),".order-write-"+completeIntent.id+".tmp");
       fs.writeFileSync(completeTemporary,after,{mode:0o640});
       fs.chmodSync(completeTemporary,0o640);
       const completeInode = fs.statSync(completeTemporary).ino;
-      const completeSettled = await repo.adoptProposalPatch(root,target,base,patch,completeIntent);
-      const completeReplayed = await repo.adoptProposalPatch(root,target,base,patch,completeIntent);
+      const completeSettled = await proposalPatch.adoptProposalPatch(root,target,base,patch,completeIntent);
+      const completeReplayed = await proposalPatch.adoptProposalPatch(root,target,base,patch,completeIntent);
       const completeRetained = fs.statSync(absolute).ino===completeInode &&
         (fs.statSync(absolute).mode&0o777)===0o640 &&
         fs.readFileSync(absolute,"utf8")===after &&
@@ -1163,7 +1178,8 @@ describe("daemon control plane", () => {
     runGit(repository, "commit", "--amend", "--no-edit");
 
     const state = tempDir("order-daemon-resolved-authority-");
-    const output = bunEval(`
+    const output = bunEval(`var stagePromptOwner = stagePromptOwner ?? await import("./src/daemon/stage-prompt.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
@@ -1198,7 +1214,7 @@ describe("daemon control plane", () => {
         current,
         "R1",
       );
-      const prompt = await stage.stagePrompt(
+      const prompt = await stagePromptOwner.stagePrompt(
         current,
         "R1",
         resolved.context,
@@ -1725,7 +1741,8 @@ describe("daemon control plane", () => {
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-plan-proposal-reject-");
-    const output = bunEval(`
+    const output = bunEval(`var proposalPublication = proposalPublication ?? await import("./src/daemon/proposal-publication.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
@@ -1769,7 +1786,7 @@ describe("daemon control plane", () => {
         bytes: fs.readFileSync(repositoryRoot + "/" + target, "utf8"),
         artifacts: JSON.stringify(sql.loadArtifactsForWorkItem(database, workItem.id)) };
       let eligibility = null;
-      try { await stage.observeProposalAdoptionEligibility(runtime, malformed.id, malformed.sequence); }
+      try { await proposalPublication.observeProposalAdoptionEligibility(runtime, malformed.id, malformed.sequence); }
       catch (error) { eligibility = error instanceof Error ? error.message : String(error); }
       let refusal = null;
       try { await coord.rejectArtifactProposal(runtime, malformed.id); }
@@ -1782,7 +1799,7 @@ describe("daemon control plane", () => {
         intentions: events.filter(value => value.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED").length,
         dispositions: dispositions.map(value => value.event.disposition),
         adoptedIds: dispositions.map(value => value.event.adoptedArtifactRefId),
-        pending: stage.hasUnresolvedArtifactProposal(runtime, run.id),
+        pending: proposalPublication.hasUnresolvedArtifactProposal(runtime, run.id),
         bytes: fs.readFileSync(repositoryRoot + "/" + target, "utf8"),
         noEffect: before.bytes === fs.readFileSync(repositoryRoot + "/" + target, "utf8") &&
           before.artifacts === JSON.stringify(sql.loadArtifactsForWorkItem(database, workItem.id)),
@@ -1816,7 +1833,9 @@ describe("daemon control plane", () => {
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-plan-eligibility-");
-    const output = bunEval(`
+    const output = bunEval(`var proposalPatch = proposalPatch ?? await import("./src/shell/proposal-patch.ts");
+var proposalPublication = proposalPublication ?? await import("./src/daemon/proposal-publication.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
@@ -1852,14 +1871,14 @@ describe("daemon control plane", () => {
           tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: "docs/plan.md",
           baseSha256: rt.sha256Text("# plan\\n"), role: "PLAN", authorityLayer: null,
           unifiedDiff: "--- a/docs/plan.md\\n+++ b/docs/plan.md\\n@@ -1 +1 @@\\n-# plan\\n+# " + title + "\\n",
-          rationale: "plan proposal",
+          rationale: "plan proposal", supersedesProposalEventId: null,
         });
         return { workItem, run, proposal };
       };
       const own = await make("own plan");
       const foreign = await make("foreign plan");
       // The foreign work item owns a durable adoption intent for the SAME target.
-      const verified = await repo.verifyProposalPatchAdoption(repositoryRoot, "docs/plan.md",
+      const verified = await proposalPatch.verifyProposalPatchAdoption(repositoryRoot, "docs/plan.md",
         rt.sha256Text("# plan\\n"), foreign.proposal.event.unifiedDiff);
       runStore.appendRunEvent(runtime, foreign.run.id, {
         tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: foreign.proposal.id,
@@ -1867,7 +1886,7 @@ describe("daemon control plane", () => {
       });
       const before = fs.readFileSync(repositoryRoot + "/docs/plan.md", "utf8");
       let eligibility = null;
-      try { await stage.observeProposalAdoptionEligibility(runtime, own.proposal.id, own.proposal.sequence); }
+      try { await proposalPublication.observeProposalAdoptionEligibility(runtime, own.proposal.id, own.proposal.sequence); }
       catch (error) { eligibility = error instanceof Error ? error.message : String(error); }
       let rejection = null;
       try { await coord.rejectArtifactProposal(runtime, own.proposal.id); }
@@ -1920,7 +1939,9 @@ describe("daemon control plane", () => {
       'fi',
       'exit "$status"',
     ].join("\n") + "\n", {mode: 0o755});
-    const output = bunEval(`
+    const output = bunEval(`var proposalPatch = proposalPatch ?? await import("./src/shell/proposal-patch.ts");
+var proposalPublication = proposalPublication ?? await import("./src/daemon/proposal-publication.ts");
+
       ${seed.split(marker)[0]}
       const fs = await import("node:fs");
       sql.updateWorkItemLifecycle(database, work, {stage:"PLAN",status:"ACTIVE",outcome:null});
@@ -1944,12 +1965,12 @@ describe("daemon control plane", () => {
         tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: target, baseSha256: before,
         role: "PLAN", authorityLayer: null,
         unifiedDiff: "--- a/" + target + "\\n+++ b/" + target + "\\n@@ -1 +1 @@\\n-# plan\\n+# plan adopted\\n",
-        rationale: "adopt exact plan",
+        rationale: "adopt exact plan", supersedesProposalEventId: null,
       });
-      const verified = await repo.verifyProposalPatchAdoption(repositoryRoot, target, before, proposal.event.unifiedDiff);
+      const verified = await proposalPatch.verifyProposalPatchAdoption(repositoryRoot, target, before, proposal.event.unifiedDiff);
       const later = runStore.appendRunEvent(runtime, run.id, {tag:"AGENT_MESSAGE_FINAL", text:"Review the exact proposal", evidence:[]});
       const history = JSON.stringify(coord.listRunEvents(runtime, run.id));
-      const proof = await coord.observeProposalAdoptionEligibility(runtime, proposal.id, later.sequence);
+      const proof = await proposalPublication.observeProposalAdoptionEligibility(runtime, proposal.id, later.sequence);
       const proofExact = JSON.stringify(proof) === JSON.stringify(proposal) &&
         JSON.stringify(coord.listRunEvents(runtime, run.id)) === history;
       const agentPath = repositoryRoot + "/AGENTS.md";
@@ -1959,7 +1980,7 @@ describe("daemon control plane", () => {
       process.env.PATH = ${JSON.stringify(wrapper)} + ":" + process.env.PATH;
       fs.writeFileSync(process.env.WF_ARM, "armed");
       let refused = false;
-      try { await coord.observeProposalAdoptionEligibility(runtime, proposal.id, later.sequence); }
+      try { await proposalPublication.observeProposalAdoptionEligibility(runtime, proposal.id, later.sequence); }
       catch (error) { refused = /stale|changed/.test(String(error)); }
       const raceSafe = refused && !fs.existsSync(process.env.WF_ARM) &&
         JSON.stringify(coord.listRunEvents(runtime,run.id)) === history &&
@@ -2007,7 +2028,10 @@ describe("daemon control plane", () => {
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-plan-recovery-");
-    const output = bunEval(`
+    const output = bunEval(`var proposalPatch = proposalPatch ?? await import("./src/shell/proposal-patch.ts");
+var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+var proposalPublication = proposalPublication ?? await import("./src/daemon/proposal-publication.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
@@ -2045,9 +2069,9 @@ describe("daemon control plane", () => {
         tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: target, baseSha256: before,
         role: "PLAN", authorityLayer: null,
         unifiedDiff: "--- a/" + target + "\\n+++ b/" + target + "\\n@@ -1 +1 @@\\n-# plan\\n+# plan adopted\\n",
-        rationale: "durable intent recovery",
+        rationale: "durable intent recovery", supersedesProposalEventId: null,
       });
-      const verified = await repo.verifyProposalPatchAdoption(repositoryRoot, target, before, proposal.event.unifiedDiff);
+      const verified = await proposalPatch.verifyProposalPatchAdoption(repositoryRoot, target, before, proposal.event.unifiedDiff);
       runStore.appendRunEvent(runtime, run.id, {
         tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id,
         baseGitMode: verified.baseGitMode, postimageSha256: verified.postimageSha256,
@@ -2059,7 +2083,7 @@ describe("daemon control plane", () => {
       };
       const rejected = await refusal(()=>coord.rejectArtifactProposal(runtime,proposal.id));
       const input = await refusal(()=>coord.submitRunInput(runtime,run.id,"competing input",null));
-      const cancel = await refusal(()=>coord.cancelRun(runtime,run.id));
+      const cancel = await refusal(()=>runControl.cancelRun(runtime,run.id));
       const competingRefused = /adoption is already in progress/.test(rejected) &&
         /proposal requires disposition/.test(input) && /proposal|adoption/.test(cancel) &&
         JSON.stringify(coord.listRunEvents(runtime,run.id))===beforeCommands;
@@ -2068,7 +2092,7 @@ describe("daemon control plane", () => {
       const drifted = fs.readFileSync(repositoryRoot + "/" + target, "utf8");
       const stage = await import("./src/daemon/stage.ts");
       let recovered = null;
-      try { recovered = await stage.reconcilePendingArtifactProposals(runtime); }
+      try { recovered = await proposalPublication.reconcilePendingArtifactProposals(runtime); }
       catch (error) { recovered = error instanceof Error ? error.message : String(error); }
       const events = coord.listRunEvents(runtime, run.id);
       const dispositions = events.filter(value => value.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
@@ -2120,7 +2144,8 @@ describe("daemon control plane", () => {
       runGit(repository, "commit", "--amend", "--no-edit");
 
       const state = tempDir("order-daemon-governance-proposal-");
-      const output = bunEval(`
+      const output = bunEval(`var proposalPatch = proposalPatch ?? await import("./src/shell/proposal-patch.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const repo = await import("./src/shell/repository.ts");
@@ -2198,7 +2223,7 @@ describe("daemon control plane", () => {
         const invalid = runStore.appendRunEvent(runtime, run.id, {
           tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: productPath, baseSha256: base,
           role: "GOVERNANCE", authorityLayer: ${JSON.stringify(layer)},
-          unifiedDiff: new TextDecoder().decode(diff.stdout), rationale: "Reject nonregular result",
+          unifiedDiff: new TextDecoder().decode(diff.stdout), rationale: "Reject nonregular result", supersedesProposalEventId: null,
         });
         let error = null;
         try { await coord.adoptArtifactProposal(runtime, invalid.id); }
@@ -2227,7 +2252,7 @@ describe("daemon control plane", () => {
           "@@ -1 +1 @@\\n" +
           "-# product\\n" +
           "+# product adopted\\n",
-        rationale: "Adopt the durable product decision",
+        rationale: "Adopt the durable product decision", supersedesProposalEventId: null,
       });
       const manifestPath = repositoryRoot + "/pontivus-order.toml";
       const originalManifest = fs.readFileSync(manifestPath, "utf8");
@@ -2250,14 +2275,14 @@ describe("daemon control plane", () => {
         throw new Error("unsafe governance adoption without current owner and intent");
       }
       if (${JSON.stringify(interruption)} !== "ordinary") {
-        const verified = await repo.verifyProposalPatchAdoption(repositoryRoot, productPath, base, proposal.event.unifiedDiff);
+        const verified = await proposalPatch.verifyProposalPatchAdoption(repositoryRoot, productPath, base, proposal.event.unifiedDiff);
         const intent = runStore.appendRunEvent(runtime, run.id, {
           tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
           proposalEventId: proposal.id, baseGitMode: verified.baseGitMode,
           postimageSha256: verified.postimageSha256,
         });
         if (${JSON.stringify(interruption)} === "after-effect") {
-          await repo.adoptProposalPatch(repositoryRoot, productPath, base, proposal.event.unifiedDiff, intent, verified);
+          await proposalPatch.adoptProposalPatch(repositoryRoot, productPath, base, proposal.event.unifiedDiff, intent, verified);
         }
       }
       const adopted = await coord.adoptArtifactProposal(runtime, proposal.id);
@@ -2272,13 +2297,13 @@ describe("daemon control plane", () => {
       const before = "line one\\nline two\\nline three\\nline four\\nline five\\n";
       const driftPatch = "--- a/docs/drift.md\\n+++ b/docs/drift.md\\n@@ -1,3 +1,3 @@\\n-line one\\n+adopted one\\n line two\\n line three\\n";
       fs.writeFileSync(repositoryRoot + "/" + driftPath, before);
-      const driftProof = await repo.verifyProposalPatchAdoption(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch);
+      const driftProof = await proposalPatch.verifyProposalPatchAdoption(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch);
       const driftIntent = {id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:proposal.id,baseGitMode:driftProof.baseGitMode,postimageSha256:driftProof.postimageSha256}};
-      await repo.adoptProposalPatch(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch, driftIntent, driftProof);
+      await proposalPatch.adoptProposalPatch(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch, driftIntent, driftProof);
       fs.appendFileSync(repositoryRoot + "/" + driftPath, "unrelated change\\n");
       const observed = fs.readFileSync(repositoryRoot + "/" + driftPath, "utf8");
       try {
-        await repo.adoptProposalPatch(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch, driftIntent);
+        await proposalPatch.adoptProposalPatch(repositoryRoot, driftPath, rt.sha256Text(before), driftPatch, driftIntent);
       } catch (error) {
         driftError = error instanceof Error ? error.message : String(error);
       }
@@ -2288,7 +2313,7 @@ describe("daemon control plane", () => {
       fs.symlinkSync(danglingTarget, repositoryRoot + "/" + danglingPath);
       const newPatch = "diff --git a/docs/dangling.md b/docs/dangling.md\\nnew file mode 100644\\n--- /dev/null\\n+++ b/docs/dangling.md\\n@@ -0,0 +1 @@\\n+new\\n";
       let danglingRejected = false;
-      try { await repo.adoptProposalPatch(repositoryRoot, danglingPath, null, newPatch, {id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:proposal.id,baseGitMode:null,postimageSha256:rt.sha256Text("new\\n")}}); }
+      try { await proposalPatch.adoptProposalPatch(repositoryRoot, danglingPath, null, newPatch, {id:rt.newRunEventId(),event:{tag:"ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",proposalEventId:proposal.id,baseGitMode:null,postimageSha256:rt.sha256Text("new\\n")}}); }
       catch (error) { danglingRejected = String(error).includes("symlink"); }
       const danglingPreserved = fs.lstatSync(repositoryRoot + "/" + danglingPath).isSymbolicLink() &&
         fs.readlinkSync(repositoryRoot + "/" + danglingPath) === danglingTarget && !fs.existsSync(danglingTarget);
@@ -2311,7 +2336,7 @@ describe("daemon control plane", () => {
           "@@ -1 +1 @@\\n" +
           "-# product adopted\\n" +
           "+# stale attempt\\n",
-        rationale: "This base will become stale",
+        rationale: "This base will become stale", supersedesProposalEventId: null,
       });
       fs.writeFileSync(repositoryRoot + "/" + productPath, "# external change\\n");
       let staleReadError = null;
@@ -2468,7 +2493,12 @@ describe("daemon control plane", () => {
       if (seed.split(boundary).length !== 2)
         throw new Error("predecessor fixture boundary changed");
       const output = bunEval(
-        `
+        `var opencodeTurn = opencodeTurn ?? await import("./src/shell/opencode-turn.ts");
+var coreContracts = coreContracts ?? await import("./src/core/contracts.ts");
+var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
+var instructionBinding = instructionBinding ?? await import("./src/daemon/instruction-binding.ts");
+var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
         ${seed.split(boundary)[0]}
         const fs = await import("node:fs");
         const path = await import("node:path");
@@ -2496,19 +2526,19 @@ describe("daemon control plane", () => {
         const current = coord.getRun(runtime,run.id);
         const started = events.find(e=>e.event.tag==="STAGE_STARTED");
         if (!started) throw Error("missing start identity");
-        const providerPromptId = promptIds.openCodePromptId(run,started.id);
-        const refs = events.flatMap(e=>runStore.evidenceRefsInPayload(e.event));
+        const providerPromptId = opencodeTurn.openCodePromptId(run,started.id);
+        const refs = events.flatMap(e=>coreContracts.evidenceRefsInPayload(e.event));
         const ref = name => {
           const value = refs.find(r=>r.relativePath==="provider/"+providerPromptId+"/"+name);
           if (!value) throw Error("missing exact provider evidence "+name+"; events="+JSON.stringify(events));
           return value;
         };
         const preparedRef = ref("prepared.json");
-        const prepared = contracts.ProviderPreparedRequestSchema.parse(JSON.parse(new TextDecoder().decode(runStore.readEvidenceRef(runtime,run.id,preparedRef))));
-        const submitted = contracts.ProviderSubmissionSchema.parse(JSON.parse(new TextDecoder().decode(runStore.readEvidenceRef(runtime,run.id,ref("submitted.json")))));
-        const request = runStore.readRequiredTextEvidence(runtime,run.id,prepared.request);
+        const prepared = contracts.ProviderPreparedRequestSchema.parse(JSON.parse(new TextDecoder().decode(runEvidence.readEvidenceRef(runtime,run.id,preparedRef))));
+        const submitted = contracts.ProviderSubmissionSchema.parse(JSON.parse(new TextDecoder().decode(runEvidence.readEvidenceRef(runtime,run.id,ref("submitted.json")))));
+        const request = runEvidence.readRequiredTextEvidence(runtime,run.id,prepared.request);
         const received = fs.readFileSync(path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN),"durable-history-prompt"),"utf8");
-        const binding = runStore.readInstructionBindingRoot(runtime,run,null);
+        const binding = instructionBinding.readInstructionBindingRoot(runtime,run,null);
         const afterBytes = fs.readFileSync(path.join(repositoryRoot,stagePaths.PLAN));
         const after = execution.admitSignedTaskBlockForSchema("change-v2",execution.parseSignedTaskBlockFromPlan(afterBytes));
         const observed = await authority.resolveStageContextState(runtime,coord.getWorkItem(runtime,work),stage,false);
@@ -2527,7 +2557,7 @@ describe("daemon control plane", () => {
           stageCompleted:events.some(e=>e.event.tag==="STAGE_COMPLETED"),
           conformed:events.some(e=>e.event.tag==="CONFORMANCE_PASSED"),
         };
-        await coord.cancelRun(runtime,run.id);
+        await runControl.cancelRun(runtime,run.id);
         console.log(JSON.stringify(result));
         database.close();
       `,
@@ -2812,7 +2842,12 @@ describe("daemon control plane", () => {
       replace(providerSource, providerAnchor, providerReplacement),
     );
     const output = bunEval(
-      `
+      `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+var opencodeTurn = opencodeTurn ?? await import("./src/shell/opencode-turn.ts");
+var coreContracts = coreContracts ?? await import("./src/core/contracts.ts");
+var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
+var candidateWorkspace = candidateWorkspace ?? await import("./src/shell/candidate-workspace.ts");
+
       ${beforeR3}
       const fs=await import("node:fs");
       const path=await import("node:path");
@@ -2830,7 +2865,7 @@ describe("daemon control plane", () => {
       const planRef=observed.context.artifacts.find(a=>a.role==="PLAN"&&a.id===outputs.PLAN.id);
       const planBytes=fs.readFileSync(path.join(repositoryRoot,stagePaths.PLAN));
       const manifest=await projects.loadValidatedProjectManifest(repositoryRoot);
-      const block=await authority.validateTaskDefinitions(item,manifest,observed.context.artifacts,planBytes);
+      const block=await approvalAuthority.validateTaskDefinitions(item,manifest,observed.context.artifacts,planBytes);
       const old=fs.readFileSync(path.join(repositoryRoot,stagePaths.R3),"utf8");
       const review=old.replace("## Readiness verdict\\n","## Readiness verdict\\n\\n"+scenario.verdict+"\\n") + "\\n"+scenario.reason+"\\n";
       if(review===old||!old.endsWith("\\n")||!review.endsWith("\\n"))throw Error("F02 R3 fixture shape changed");
@@ -2841,20 +2876,20 @@ describe("daemon control plane", () => {
       fs.writeFileSync(path.join(providerRoot,"f02-review.json"),JSON.stringify({
         plan:scenario.plan,design:fs.readFileSync(path.join(repositoryRoot,stagePaths.DESIGN),"utf8"),review,
         reason:scenario.reason,verdict:scenario.verdict,proposal:{tag:"ARTIFACT_PROPOSAL_CREATED",targetPath:stagePaths.R3,
-          role:"R3",authorityLayer:"P7",baseSha256:rt.sha256Text(old),unifiedDiff:patch,rationale:scenario.reason},
+          role:"R3",authorityLayer:"P7",baseSha256:rt.sha256Text(old),unifiedDiff:patch,rationale:scenario.reason, supersedesProposalEventId: null},
       }));
       const captured = run => {
         const events=coord.listRunEvents(runtime,run.id);
         const started=events.find(e=>e.event.tag==="STAGE_STARTED");
-        const promptId=promptIds.openCodePromptId(run,started.id);
-        const refs=events.flatMap(e=>runStore.evidenceRefsInPayload(e.event));
+        const promptId=opencodeTurn.openCodePromptId(run,started.id);
+        const refs=events.flatMap(e=>coreContracts.evidenceRefsInPayload(e.event));
         const ref=name=>{const value=refs.find(r=>r.relativePath==="provider/"+promptId+"/"+name);
           if(!value)throw Error("F02 missing "+name+": "+JSON.stringify(events));return value;};
         const preparedRef=ref("prepared.json");
-        const read=ref=>JSON.parse(new TextDecoder().decode(runStore.readEvidenceRef(runtime,run.id,ref)));
+        const read=ref=>JSON.parse(new TextDecoder().decode(runEvidence.readEvidenceRef(runtime,run.id,ref)));
         const prepared=contracts.ProviderPreparedRequestSchema.parse(read(preparedRef));
         const submitted=contracts.ProviderSubmissionSchema.parse(read(ref("submitted.json")));
-        const request=runStore.readRequiredTextEvidence(runtime,run.id,prepared.request);
+        const request=runEvidence.readRequiredTextEvidence(runtime,run.id,prepared.request);
         const received=fs.readFileSync(path.join(providerRoot,"durable-history-prompt"),"utf8");
         return {request,exact:request===received&&prepared.runId===run.id&&prepared.triggeringRunEventId===started.id&&
           submitted.runId===run.id&&submitted.promptId===promptId&&submitted.preparedSha256===preparedRef.sha256&&submitted.status==="CONFIRMED"};
@@ -2884,9 +2919,9 @@ describe("daemon control plane", () => {
         const git=argv=>{const result=Bun.spawnSync(["git",...argv],{cwd:repositoryRoot,stdout:"pipe",stderr:"pipe"});
           if(result.exitCode!==0)throw Error(new TextDecoder().decode(result.stderr));};
         git(["add","--",stagePaths.R3]); git(["commit","-qm","adopted independent R3 review"]);
-        const prepared=await coord.computeSignoffPackage(runtime,work);
-        const approval=await authority.signOffWorkItem(runtime,work,prepared.packageHash,"fixture-reviewer");
-        const actual=await authority.canonicalTasksForApproval(runtime,approval);
+        const prepared=await approvalAuthority.computeSignoffPackage(runtime,work);
+        const approval=await approvalAuthority.signOffWorkItem(runtime,work,prepared.packageHash,"fixture-reviewer");
+        const actual=await approvalAuthority.canonicalTasksForApproval(runtime,approval);
         signoff={baseline:approval.baselineCommit,plan:prepared.taskBlock,r3:prepared.r3.sha256,
           tasks:actual.map(t=>({id:t.planTaskId,scope:t.scope,changeSurface:t.changeSurface,gateIds:t.gateIds,
             acceptanceRefs:t.acceptanceRefs,authorityRefs:t.authorityRefs,concernIds:t.concernIds}))};
@@ -2903,11 +2938,11 @@ describe("daemon control plane", () => {
           for(const [index,p] of task.changeSurface.entries()){fs.writeFileSync(path.join(checkout,p),"fixed\\n");
             if(index===0&&task.changeSurface.length>1)partial=local.map(gate);}
           const passed=task.gateIds.map(gate);
-          const candidate=await repo.captureCandidate(checkout);
+          const candidate=await candidateWorkspace.captureCandidate(checkout);
           isolated.push({id:task.planTaskId,baseHead,original,initial,partial,passed,paths:candidate.changedPaths,
             otherUnchanged:["src/target.ts","src/second.ts"].filter(p=>!task.changeSurface.includes(p)).every(p=>fs.readFileSync(path.join(checkout,p),"utf8")===original[p])});
         }
-      }else{try{await coord.computeSignoffPackage(runtime,work);}catch(error){refusal=String(error);}}
+      }else{try{await approvalAuthority.computeSignoffPackage(runtime,work);}catch(error){refusal=String(error);}}
       console.log(JSON.stringify({block,planBound:planRef?.sha256===rt.sha256(planBytes),design,
         before,after:upstreamBytes(),firstCapture,secondCapture,adopted:adopted.sha256,reviewHash:rt.sha256Text(review),
         proposalTarget:proposed.event.targetPath,r3Path:stagePaths.R3,firstStatus:coord.getRun(runtime,first.id).status,
@@ -3057,7 +3092,10 @@ describe("daemon control plane", () => {
       original.replace(from, () => to),
     );
     const output = bunEval(
-      `
+      `var opencodeTurn = opencodeTurn ?? await import("./src/shell/opencode-turn.ts");
+var stageFeedback = stageFeedback ?? await import("./src/daemon/stage-feedback.ts");
+var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
+
       const fs = await import("node:fs");
       const path = await import("node:path");
       const sql = await import("./src/shell/sqlite.ts");
@@ -3106,11 +3144,11 @@ describe("daemon control plane", () => {
       const final = coord.getRun(runtime,run.id);
       const events = coord.listRunEvents(runtime,run.id);
       const conformance = events.find(event=>event.event.tag==="CONFORMANCE_PASSED");
-      const promptId = promptIds.openCodePromptId(run,input.id);
-      const priorPrompt = promptIds.openCodePromptId(run,events.find(event=>event.event.tag==="STAGE_STARTED").id);
-      const feedback = conformance ? runStore.readStageConformanceFeedback(runtime,final,conformance) : null;
+      const promptId = opencodeTurn.openCodePromptId(run,input.id);
+      const priorPrompt = opencodeTurn.openCodePromptId(run,events.find(event=>event.event.tag==="STAGE_STARTED").id);
+      const feedback = conformance ? stageFeedback.readStageConformanceFeedback(runtime,final,conformance) : null;
       const captured = conformance?.event.evidence.find(ref=>ref.relativePath==="provider/"+promptId+"/request.txt");
-      const requestText = captured ? runStore.readRequiredTextEvidence(runtime,run.id,captured) : "";
+      const requestText = captured ? runEvidence.readRequiredTextEvidence(runtime,run.id,captured) : "";
       const bytesUnchanged = fs.readFileSync(path.join(repositoryRoot,outputPath),"utf8")===markdown;
       console.log(JSON.stringify({status:final.status,classification:final.terminalClassification,stage:coord.getWorkItem(runtime,work.id).stage,
         feedback:feedback?.map(event=>event.id),input:input.id,request:request.id,
@@ -3176,7 +3214,8 @@ describe("daemon control plane", () => {
       createFakeOpenCode("stage-durable-history"),
     );
     const output = bunEval(
-      `
+      `var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
       const fs = await import("node:fs");
       const path = await import("node:path");
       const sql = await import("./src/shell/sqlite.ts");
@@ -3228,7 +3267,7 @@ describe("daemon control plane", () => {
       const proposed = append(first.run, { tag: "ARTIFACT_PROPOSAL_CREATED",
         targetPath: artifactPath, baseSha256: null, role: "R1", authorityLayer: "P1",
         unifiedDiff: "--- /dev/null\\n+++ b/" + artifactPath + "\\n@@ -0,0 +1 @@\\n+unrelated adopted material\\n",
-        rationale: "unrelated adoption rationale" });
+        rationale: "unrelated adoption rationale" , supersedesProposalEventId: null});
       append(first.run, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposed.id });
       append(first.run, { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposed.id,
         disposition: "ADOPTED", adoptedArtifactRefId: artifact.id });
@@ -3256,7 +3295,7 @@ describe("daemon control plane", () => {
       await Promise.all([...runtime.stageTurnTasks.values()]);
       const prompt = fs.readFileSync(path.join(path.dirname(process.env.PONTIVUS_ORDER_OPENCODE_BIN), "durable-history-prompt"), "utf8");
       const events = coord.listRunEvents(runtime, fresh.id);
-      await coord.cancelRun(runtime, fresh.id);
+      await runControl.cancelRun(runtime, fresh.id);
       console.log(JSON.stringify({ prompt, saved, sourceHash: current.sourceSha256, artifactId: artifact.id,
         artifactHash: artifact.sha256, firstAnswerId: firstAnswer.id,
         providerObserved: events.some(event => event.event.tag === "AGENT_MESSAGE_FINAL" &&
@@ -3308,24 +3347,25 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-one-time-signoff-");
     const signoffSeed = seedSignoffScript(repository, state);
-    const signoffMarker = "  const prepared = await coord.computeSignoffPackage(runtime, work);";
+    const signoffMarker = "  const prepared = await approvalAuthority.computeSignoffPackage(runtime, work);";
     if (signoffSeed.split(signoffMarker).length !== 2)
       throw new Error("one-time sign-off seed boundary changed");
     const preSignoff = signoffSeed.split(signoffMarker)[0]!;
-    const output = bunEval(`
+    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
       ${preSignoff}
-      const prepared = await authority.computeSignoffPackage(runtime, work);
-      const first = await authority.signOffWorkItem(runtime, work, prepared.packageHash, "fixture-reviewer");
+      const prepared = await approvalAuthority.computeSignoffPackage(runtime, work);
+      const first = await approvalAuthority.signOffWorkItem(runtime, work, prepared.packageHash, "fixture-reviewer");
       const before = JSON.stringify(sql.loadApprovalsForWorkItem(database, work));
       let repeated = null;
       try {
-        await authority.signOffWorkItem(runtime, work, prepared.packageHash, "other-reviewer");
+        await approvalAuthority.signOffWorkItem(runtime, work, prepared.packageHash, "other-reviewer");
       } catch (error) {
         repeated = error instanceof Error ? error.message : String(error);
       }
       let stale = null;
       try {
-        await authority.signOffWorkItem(runtime, work, "sha256:" + "0".repeat(64), "other-reviewer");
+        await approvalAuthority.signOffWorkItem(runtime, work, "sha256:" + "0".repeat(64), "other-reviewer");
       } catch (error) {
         stale = error instanceof Error ? error.message : String(error);
       }
@@ -3335,7 +3375,7 @@ describe("daemon control plane", () => {
         repeated, stale,
         approvalCount: approvals.length,
         unchanged: before === JSON.stringify(approvals),
-        tasks: approvals.length === 1 ? (await authority.canonicalTasksForApproval(runtime, approvals[0])).length : -1,
+        tasks: approvals.length === 1 ? (await approvalAuthority.canonicalTasksForApproval(runtime, approvals[0])).length : -1,
       }));
     `) as {
       first: boolean;
@@ -3392,10 +3432,11 @@ describe("daemon control plane", () => {
     runGit(repository, "commit", "--amend", "--no-edit");
 
     const state = tempDir("order-daemon-new-reachable-authority-");
-    const output = bunEval(`
+    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
       ${seedSignoffScript(repository, state)}
       await Bun.write(repositoryRoot + "/docs/governance/new.md", "# newly reachable but unreferenced P1 authority\\n");
-      const freshness = await authority.approvalFreshness(runtime, approval);
+      const freshness = await approvalAuthority.approvalFreshness(runtime, approval);
       console.log(JSON.stringify(freshness));
       database.close();
     `) as { fresh: boolean; changedOwners: string[] };
@@ -3444,10 +3485,11 @@ describe("daemon control plane", () => {
   it("stales an Approval when material P1 authority changes post-signoff", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-material-authority-stale-");
-    const output = bunEval(`
+    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
       ${seedSignoffScript(repository, state)}
       await Bun.write(repositoryRoot + "/AGENTS.md", "# changed material P1 authority\\n");
-      const freshness = await authority.approvalFreshness(runtime, approval);
+      const freshness = await approvalAuthority.approvalFreshness(runtime, approval);
       console.log(JSON.stringify(freshness));
       database.close();
     `) as { fresh: boolean; changedOwners: string[] };
@@ -3537,10 +3579,11 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-ordinary-context-hash-");
     const output = bunEval(
-      `
+      `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
       ${seedSignoffScript(repository, state)}
       const task = (await coord.listExecutionTasks(runtime, work))[0];
-      const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
+      const context = await approvalAuthority.approvalContext(runtime, approval, task, "BUILDER");
       const make = (contextHash) => runStore.insertRun(runtime, {
         id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
         stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
@@ -3551,9 +3594,9 @@ describe("daemon control plane", () => {
       const wrong = make("sha256:" + "9".repeat(64));
       const matched = make(context.contextHash);
       let error = null;
-      try { await authority.approvalContextForRun(runtime, approval, task, wrong); }
+      try { await approvalAuthority.approvalContextForRun(runtime, approval, task, wrong); }
       catch (caught) { error = caught instanceof Error ? caught.message : String(caught); }
-      const replayed = await authority.approvalContextForRun(runtime, approval, task, matched);
+      const replayed = await approvalAuthority.approvalContextForRun(runtime, approval, task, matched);
       console.log(JSON.stringify({ error, expected: context.contextHash, replayed: replayed.contextHash }));
       database.close();
     `,
@@ -3604,18 +3647,20 @@ describe("daemon control plane", () => {
     runGit(repository, "add", ".");
     runGit(repository, "commit", "-m", "signed concern pattern fixture");
     const output = bunEval(
-      `
+      `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+var authoritySelection = authoritySelection ?? await import("./src/core/authority-selection.ts");
+
       ${seedSignoffScript(repository, state)}
       const task = (await coord.listExecutionTasks(runtime, work))[0];
-      const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
-      const closure = await authority.verifyApprovalClosureBytes(runtime, approval);
-      const {manifest} = await authority.signedManifestForClosure(runtime, approval, closure);
+      const context = await approvalAuthority.approvalContext(runtime, approval, task, "BUILDER");
+      const closure = await approvalAuthority.verifyApprovalClosureBytes(runtime, approval);
+      const {manifest} = await approvalAuthority.signedManifestForClosure(runtime, approval, closure);
       const tree = await repo.enumerateCommittedTree(repositoryRoot, approval.baselineCommit);
       const incomplete = {...closure, material: closure.material.filter(
         value => value.repositoryPath !== "docs/concern/b.md")};
       let error = null;
       try {
-        authority.selectSignedExecutionPromptMaterial({
+        authoritySelection.selectSignedExecutionPromptMaterial({
           workItemId: work, closure: incomplete, manifest, task,
           v4: {authority: context.authority, declarations: [], baselineTree: tree, tasks: [task]},
         });
@@ -3668,22 +3713,25 @@ describe("daemon control plane", () => {
         ),
       ]) + "\nPLAN-COMMON governs both tasks.\n";
     const output = bunEval(
-      `
+      `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.ts");
+var authoritySelection = authoritySelection ?? await import("./src/core/authority-selection.ts");
+
       ${seedSignoffScript(repository, state, "", "human", "change-v1", plan)}
       const execution = await import("./src/daemon/execution.ts");
       const tasks = await coord.listExecutionTasks(runtime, work);
       const results = [];
       for (const task of tasks) {
-        const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
-        const running = await authority.approvalContext(runtime, approval, {...task, state:"RUNNING"}, "BUILDER");
-        const prompt = await execution.executionPrompt(coord.getWorkItem(runtime, work), "BUILDER", task, context,
+        const context = await approvalAuthority.approvalContext(runtime, approval, task, "BUILDER");
+        const running = await approvalAuthority.approvalContext(runtime, approval, {...task, state:"RUNNING"}, "BUILDER");
+        const prompt = await executionTurn.executionPrompt(coord.getWorkItem(runtime, work), "BUILDER", task, context,
           undefined, undefined, runtime.stateRoot);
         results.push({
           own: prompt.includes("SIGNED_OWN_BODY"), sibling: prompt.includes("SIGNED_SIBLING_BODY"),
           common: prompt.includes("SIGNED_COMMON_BODY"),
           closure: context.artifacts.filter(value => ["docs/own.md", "docs/sibling.md", "docs/common.md"].includes(value.repositoryPath)).length,
           stable: context.contextHash === running.contextHash,
-          v4: authority.signedContextUsesV4(context.artifacts),
+          v4: authoritySelection.signedContextUsesV4(context.artifacts),
         });
       }
       console.log(JSON.stringify(results));
@@ -3715,13 +3763,14 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-order-ranges-");
     const output = bunEval(
-      `
+      `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
       ${seedSignoffScript(repository, state)}
       const selection = await import("./src/core/authority-selection.ts");
       const custody = await import("./src/shell/authority-bytes.ts");
       const task = (await coord.listExecutionTasks(runtime, work))[0];
-      const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
-      const retained = authority.approvalClosure(runtime, approval).material
+      const context = await approvalAuthority.approvalContext(runtime, approval, task, "BUILDER");
+      const retained = approvalAuthority.approvalClosure(runtime, approval).material
         .filter((artifact) => artifact.orderSource !== undefined);
       const selected = context.promptArtifacts
         .filter((artifact) => artifact.orderSource !== undefined);
@@ -3859,7 +3908,9 @@ describe("daemon control plane", () => {
     );
 
     return bunEval(
-      `
+      `var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
+var stageFeedback = stageFeedback ?? await import("./src/daemon/stage-feedback.ts");
+
       ${seed}
       const fs = await import("node:fs");
       const path = await import("node:path");
@@ -3935,7 +3986,7 @@ describe("daemon control plane", () => {
         {tag: "AGENT_MESSAGE_FINAL", text: "readiness proposal rationale", evidence: []},
         {tag: "ARTIFACT_PROPOSAL_CREATED", targetPath, role: cfg.stage, authorityLayer: null,
           baseSha256: rt.sha256Text(oldText), unifiedDiff: unified(targetPath, oldText, newText),
-          rationale: "readiness approval fixture proposal"},
+          rationale: "readiness approval fixture proposal", supersedesProposalEventId: null},
       ];
       const waitTurns = () => Promise.all([...runtime.stageTurnTasks.values()]);
 
@@ -3960,7 +4011,7 @@ describe("daemon control plane", () => {
           {tag: "AGENT_MESSAGE_FINAL", text: "readiness proposal rationale", evidence: []},
           {tag: "ARTIFACT_PROPOSAL_CREATED", targetPath, role: cfg.stage, authorityLayer: null,
             baseSha256: rt.sha256Text(oldText), unifiedDiff: unified(targetPath, oldText, newText),
-            rationale: "readiness approval fixture proposal"},
+            rationale: "readiness approval fixture proposal", supersedesProposalEventId: null},
         ]);
         first = await coord.startStageRun(runtime, work, "INTERACTIVE");
         await waitTurns();
@@ -3986,7 +4037,7 @@ describe("daemon control plane", () => {
         const admissionRef = firstEvents.flatMap(e => e.event.evidence ?? [])
           .find(ref => ref.relativePath.endsWith("order-stage-batch-admission.json"));
         const admission = admissionRef === undefined ? ""
-          : new TextDecoder().decode(runStore.readEvidenceRef(runtime, first.id, admissionRef));
+          : new TextDecoder().decode(runEvidence.readEvidenceRef(runtime, first.id, admissionRef));
         throw Error("readiness turn 1 emitted no proposal: " + admission + " :: " + JSON.stringify(firstEvents.map(e => e.event)));
       }
       const adopted = await coord.adoptArtifactProposal(runtime, proposed.id);
@@ -4041,7 +4092,7 @@ describe("daemon control plane", () => {
         completed = events.find(event => event.event.tag === "STAGE_COMPLETED");
         productive = events.find(event => event.event.tag === "PRODUCTIVE_INVOCATION_FAILED");
         firstConformance = conformed !== undefined
-          ? runStore.readStageConformanceFeedback(runtime, final, conformed)
+          ? stageFeedback.readStageConformanceFeedback(runtime, final, conformed)
           : null;
       }
       console.log(JSON.stringify({

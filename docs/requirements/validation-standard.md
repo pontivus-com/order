@@ -116,6 +116,27 @@ Order records exact command identity, environment, exit status, and bounded rele
 
 The implementation agent cannot replace a prescribed gate with another gate it finds easier to pass.
 
+### 6.1 Verification anti-patterns
+
+Verification establishes whether the implementation satisfies current functional-pyramid authority. Tests do not independently prescribe product behavior, implementation topology, internal module boundaries, private execution mechanisms or historical architectural decisions. Verification code complies with the same first principles as production implementation: FCIS, SoC, semantic DRY, strict typing, canonical ownership, explicit data and control flow, and minimum sufficient change. An ordinary import adjustment following an architecture-preserving decomposition is legitimate test maintenance.
+
+The following are prohibited. Where an anti-pattern is a case of `Implementation Topology as Architectural Authority`, `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` §18 is the owning provision and applies here without restatement.
+
+| Anti-pattern | Prohibited condition |
+|---|---|
+| Implementation-coupled verification | Incidental implementation arrangements are treated as verification obligations. |
+| Test-driven authority inversion | A historical test overrides current canonical authority. |
+| Regression fossilization | Deliberately superseded behavior remains mandatory through a historical test. |
+| Test-only production architecture | A production abstraction or compatibility path exists solely to accommodate tests. |
+| Duplicated semantic verification | Multiple tests establish equivalent propositions without materially distinct verification value. |
+| Shadow domain models | Test infrastructure duplicates canonical schemas, state models or business rules. |
+| Test oracle contamination | Expected outcomes are derived from the same decision logic being verified. |
+| Excessive internal mocking | Tests primarily validate their own assumptions about private production collaboration. |
+| Verification inflation | Test, assertion or coverage counts become independent quality targets. |
+| Permanent test quarantine | Invalid or obsolete tests remain disabled indefinitely instead of receiving a disposition. |
+
+These are review principles; no automated source restriction enforces them. They do not remove legitimate verification of current canonical contracts, functional behavior, security and integrity, isolation and permission boundaries, persistence and transaction requirements, external dependency compatibility, supported data migration, required installation and publication artifacts, evidence completeness and authenticity, or user-visible design and interaction requirements. A prescribed structure may be verified only where that structure is itself an explicit current external contract or integrity requirement; a historical internal source arrangement is not such a requirement.
+
 ## 7. V4 — Independent semantic review
 
 A fresh read-only reviewer receives:

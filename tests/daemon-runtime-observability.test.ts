@@ -14,7 +14,8 @@ describe("productive invocation failure origin", () => {
     const state = tempDir("order-daemon-local-admission-");
     const repository = createRepository();
 
-    const output = JSON.parse(execFileSync("bun", ["-e", `
+    const output = JSON.parse(execFileSync("bun", ["-e", `var runFailure = runFailure ?? await import("./src/daemon/run-failure.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const repo = await import("./src/shell/repository.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -58,7 +59,7 @@ describe("productive invocation failure origin", () => {
         startedAt: "2026-11-14T00:00:00.000Z",
         endedAt: null,
       });
-      const failed = runStore.failRunForProductiveInvocation(
+      const failed = runFailure.failRunForProductiveInvocation(
         runtime,
         run.id,
         "PRECONDITION_FAILED",
@@ -103,7 +104,9 @@ describe("productive invocation failure origin", () => {
     const state = tempDir("order-daemon-provider-failure-settlement-");
     const repository = createRepository();
 
-    const output = JSON.parse(execFileSync("bun", ["-e", `
+    const output = JSON.parse(execFileSync("bun", ["-e", `var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
+var runFailure = runFailure ?? await import("./src/daemon/run-failure.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const repo = await import("./src/shell/repository.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -147,7 +150,7 @@ describe("productive invocation failure origin", () => {
         startedAt: "2026-11-18T00:00:00.000Z",
         endedAt: null,
       });
-      const diagnostic = (promptId, message) => runStore.recordProviderDiagnostics(
+      const diagnostic = (promptId, message) => runEvidence.recordProviderDiagnostics(
         runtime,
         run.id,
         {
@@ -170,14 +173,14 @@ describe("productive invocation failure origin", () => {
         "msg_current",
         "provider.free-limit [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]",
       );
-      const failed = runStore.failRunForProvider(
+      const failed = runFailure.failRunForProvider(
         runtime,
         run.id,
         new TypeError(
           "provider.free-limit [code=provider.free-limit, status=429, quota=0/10, retryAfter=60]",
         ),
       );
-      const settledAgain = runStore.failRunForProvider(
+      const settledAgain = runFailure.failRunForProvider(
         runtime,
         run.id,
         new Error("foreign second settlement must not be appended"),
@@ -200,7 +203,7 @@ describe("productive invocation failure origin", () => {
         startedAt: "2026-11-18T00:00:02.000Z",
         endedAt: null,
       });
-      const unknown = runStore.failRunForProvider(runtime, second.id, new Error(""));
+      const unknown = runFailure.failRunForProvider(runtime, second.id, new Error(""));
       const events = runStore.listRunEvents(runtime, run.id).map((event) => event.event);
       console.log(JSON.stringify({
         failed: {
@@ -275,7 +278,8 @@ describe("bounded agent activity persistence", () => {
     const state = tempDir("order-daemon-agent-activity-");
     const repository = createRepository();
 
-    const output = JSON.parse(execFileSync("bun", ["-e", `
+    const output = JSON.parse(execFileSync("bun", ["-e", `var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const repo = await import("./src/shell/repository.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -321,7 +325,7 @@ describe("bounded agent activity persistence", () => {
         endedAt: null,
       });
 
-      const record = runStore.createAgentActivityRecorder(runtime, run.id);
+      const record = runEvidence.createAgentActivityRecorder(runtime, run.id);
       let unsafeResourceRejected = false;
       try {
         record({

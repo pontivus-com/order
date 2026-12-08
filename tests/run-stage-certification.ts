@@ -80,7 +80,8 @@ import {
 } from "./drive-scenario-contract.ts";
 import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
-import { captureCandidate, resolveHeadCommit } from "../src/shell/repository.ts";
+import { captureCandidate } from "../src/shell/candidate-workspace.ts";
+import { resolveHeadCommit } from "../src/shell/repository.ts";
 import { renderInstructionMethod, resolveInstructionMethod } from "../src/core/agent-instructions.ts";
 import { canonicalJson, currentArtifactIdentity } from "../src/core/canonical.ts";
 import { chromium } from "@playwright/test";
@@ -556,6 +557,9 @@ const server: typeof import("../src/daemon/server.ts") = await import(
 );
 const op: typeof import("../src/shell/opencode.ts") = await import(
   installed("src/shell/opencode.ts")
+);
+const opAccount: typeof import("../src/shell/opencode-account.ts") = await import(
+  installed("src/shell/opencode-account.ts")
 );
 const runtime: typeof import("../src/shell/runtime.ts") = await import(
   installed("src/shell/runtime.ts")
@@ -1626,7 +1630,7 @@ if (!matchedExecuting) {
 // Seed only the isolated provider credential prerequisite through the real
 // pinned integration API. This is controlled simulation, not live OAuth.
 runtime.claimStateRootCustody(state);
-const control = await op.startOpenCodeAccountControl(state, env);
+const control = await opAccount.startOpenCodeAccountControl(state, env);
 try {
   assert(
     (await op.listOpenCodeAccounts(control)).length === 0,
@@ -1655,7 +1659,7 @@ try {
     "simulation credential not active",
   );
 } finally {
-  await op.stopOpenCodeAccountControl(control);
+  await opAccount.stopOpenCodeAccountControl(control);
 }
 await runtime.settleStateRootCustody(state);
 config.writeOrderConfig(state, {
@@ -4297,23 +4301,12 @@ try {
       const shippedBytes = readFileSync(
         resolve("resources/agent-instructions.json"),
       );
-      const shippedRaw = z
-        .object({
-          version: z.literal(1),
-          skills: z.array(z.unknown()),
-          prompts: z.array(z.unknown()),
-          assignments: z.array(
-            z.object({
-              kind: z.string(),
-              stage: z.string(),
-              role: z.string(),
-              qa: z.boolean(),
-            }),
-          ),
-          modelSelection: z.unknown().optional(),
-        })
-        .passthrough()
-        .parse(JSON.parse(shippedBytes.toString("utf8")));
+      // The shipped D05.7 default is a canonical V1/V2 instruction document;
+      // parse it with the same strict union the product admits, not a local
+      // shadow of one historical version.
+      const shippedRaw = AgentInstructionsConfigSchema.parse(
+        JSON.parse(shippedBytes.toString("utf8")),
+      );
       assert(
         shippedRaw.modelSelection === undefined,
         "shipped instruction inventory carries a model selection",
@@ -4538,8 +4531,12 @@ try {
       // 7c686470:src/shell/sqlite.ts, never from a downgraded v5 database.
       const migrationSqlite: typeof import("../src/shell/sqlite.ts") =
         await import(installed("src/shell/sqlite.ts"));
+      const migrationInstallerDb: typeof import("../src/shell/installer-database.ts") =
+        await import(installed("src/shell/installer-database.ts"));
       const migrationAuthority: typeof import("../src/daemon/authority.ts") =
         await import(installed("src/daemon/authority.ts"));
+      const migrationApprovalAuthority: typeof import("../src/daemon/approval-authority.ts") =
+        await import(installed("src/daemon/approval-authority.ts"));
       const migrationStage: typeof import("../src/daemon/stage.ts") =
         await import(installed("src/daemon/stage.ts"));
       const migrationCoordinator: typeof import("../src/daemon/coordinator.ts") =
@@ -5196,7 +5193,7 @@ CREATE TABLE candidateReviewEvents (
         }
       })();
       const archive =
-        migrationSqlite.prepareOrderDatabaseForInstall(migrationState);
+        migrationInstallerDb.prepareOrderDatabaseForInstall(migrationState);
       if (archive === null)
         throw new Error("genuine v4 predecessor archive was not created");
       const archiveBytes = () =>
@@ -5209,9 +5206,9 @@ CREATE TABLE candidateReviewEvents (
           ]),
         );
       const archiveBefore = archiveBytes();
-      migrationSqlite.migrateOrderDatabaseV4ToV5(
+      migrationInstallerDb.migrateOrderDatabaseV4ToV5(
         archive,
-        migrationSqlite.observeInstallerDatabaseCandidates(
+        migrationInstallerDb.observeInstallerDatabaseCandidates(
           archive,
           true,
           undefined,
@@ -5341,7 +5338,7 @@ CREATE TABLE candidateReviewEvents (
         );
       let presignoffRefusal: string | null = null;
       try {
-        migrationAuthority.latestR3Root(
+        migrationApprovalAuthority.latestR3Root(
           migrationRuntime,
           migratedWorkItemFor("presignoff").id,
         );
@@ -5360,7 +5357,7 @@ CREATE TABLE candidateReviewEvents (
       if (executionApproval === null)
         throw new Error("migrated execution Approval is absent");
       const executionClosure =
-        await migrationAuthority.verifyApprovalClosureBytes(
+        await migrationApprovalAuthority.verifyApprovalClosureBytes(
           migrationRuntime,
           executionApproval,
         );
@@ -5495,13 +5492,13 @@ CREATE TABLE candidateReviewEvents (
         );
       const rollbackBefore = rollbackNamespace();
       const rollbackArchive =
-        migrationSqlite.prepareOrderDatabaseForInstall(rollbackState);
+        migrationInstallerDb.prepareOrderDatabaseForInstall(rollbackState);
       if (rollbackArchive === null)
         throw new Error("rollback predecessor archive missing");
       const rollbackArchiveBytes = byteHash(
         readFileSync(rollbackPath + rollbackArchive.suffix),
       );
-      migrationSqlite.restoreOrderDatabaseAfterFailedInstall(rollbackArchive);
+      migrationInstallerDb.restoreOrderDatabaseAfterFailedInstall(rollbackArchive);
       const rollbackAfter = rollbackNamespace();
       const rollbackVersion = Number(
         migrationRow(
@@ -7431,7 +7428,7 @@ CREATE TABLE candidateReviewEvents (
       }
       // Two real saved simulated credentials; only the actual Order command
       // may switch their selected identity during the certification exercise.
-      const secondaryControl = await op.startOpenCodeAccountControl(state, env);
+      const secondaryControl = await opAccount.startOpenCodeAccountControl(state, env);
       try {
         await secondaryControl.client.credential.create({
           integrationID: "opencode",
@@ -7450,7 +7447,7 @@ CREATE TABLE candidateReviewEvents (
           activate: false,
         });
       } finally {
-        await op.stopOpenCodeAccountControl(secondaryControl);
+        await opAccount.stopOpenCodeAccountControl(secondaryControl);
       }
       const restart = await waiting("Research interrupted by daemon restart");
       const sourceBeforeActive = WorkItemSourceSnapshotSchema.parse(

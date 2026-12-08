@@ -108,7 +108,8 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const unrelated = createRepository("unrelated-settlement");
     const state = tempDir("order-source-settlement-");
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+
       const selectedEffect = ${JSON.stringify(effect)};
       const uncertain = selectedEffect.endsWith("-uncertain");
       const effect = selectedEffect.replace(/-uncertain$/, "");
@@ -147,7 +148,7 @@ describe("daemon control plane", () => {
       const runtime = coord.createCoordinatorRuntime(database,${JSON.stringify(state)},process.env,{
         version:4,model:null,repositoryRoots:[root,otherRoot],referenceRoots:[],
       });
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const manifest = project.readProjectManifestSnapshot(root);
       const sourceRoot = manifest.manifest.workItems.root;
       const recover = () => settings.reconcileExactRepositorySources(owner,root,manifest.sha256);
@@ -257,7 +258,9 @@ describe("daemon control plane", () => {
     const selected = createRepository("root-recovery-selected");
     const other = createRepository("root-recovery-other");
     const state = tempDir("order-root-recovery-");
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const fs = await import("node:fs");
       const path = await import("node:path");
       const sql = await import("./src/shell/sqlite.ts");
@@ -292,8 +295,8 @@ describe("daemon control plane", () => {
       const restarted = newRuntime();
       await settings.reconcileCoherentRepositorySources(restarted,[selected]);
       const isolated = restarted.repositorySourceAttention.has(selected);
-      const owner = settings.createCoordinatorRuntimeOwner(restarted);
-      const states = await settings.connectedRepositoryStates(config,restarted);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(restarted);
+      const states = await settingsReadiness.connectedRepositoryStates(config,restarted);
       const attempt = async (root,hash) => {
         try { await settings.reconcileExactRepositorySources(owner,root,hash); return null; }
         catch(error) { return String(error); }
@@ -1239,7 +1242,8 @@ describe("daemon control plane", () => {
 
     const output = bunEval(
       seedSignoffScript(repository, state) +
-        `
+        `var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
       sql.updateWorkItemLifecycle(database, work, {
         stage: "PLAN",
         status: "ACTIVE",
@@ -1293,7 +1297,7 @@ describe("daemon control plane", () => {
         run: coord.listRuns(runtime, work).find((candidate) => candidate.id === waiting.id),
         events: coord.listRunEvents(runtime, waiting.id),
       };
-      await coord.cancelRun(runtime, waiting.id);
+      await runControl.cancelRun(runtime, waiting.id);
       await coord.reconcileSources(runtime);
       console.log(JSON.stringify({
         rejected,
@@ -1429,8 +1433,9 @@ describe("daemon control plane", () => {
 
     const output = bunEval(
       seedSignoffScript(repository, state) +
-        `
-      const before = await authority.approvalFreshness(runtime, approval);
+        `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
+      const before = await approvalAuthority.approvalFreshness(runtime, approval);
       const current = coord.getWorkItem(runtime, work);
       const currentSource = sourceShell.readWorkItemSource(runtime.config.repositoryRoots[0], current.sourcePath);
       const changed = currentSource.markdown.replace("# fixture", "# changed fixture");
@@ -1438,7 +1443,7 @@ describe("daemon control plane", () => {
         currentSource.sha256,
         changed,
       );
-      const after = await authority.approvalFreshness(runtime, approval);
+      const after = await approvalAuthority.approvalFreshness(runtime, approval);
       await coord.reconcileSources(runtime);
       const updated = coord.getWorkItem(runtime, work);
       const tasks = await coord.listExecutionTasks(runtime, work);

@@ -53,7 +53,8 @@ describe("daemon control plane", () => {
   it("U2-P06-STARTUP-CUSTODY rejects corrupt durable authority before recovery effects", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-durable-startup-");
-    const output = bunEval(`
+    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
       const custody = await import("./src/shell/runtime.ts");
       custody.claimStateRootCustody(${JSON.stringify(state)});
       ${seedSignoffScript(repository, state)}
@@ -61,11 +62,11 @@ describe("daemon control plane", () => {
       const srv = await import("./src/daemon/server.ts");
       const fs = await import("node:fs");
       cfg.writeOrderConfig(runtime.stateRoot, runtime.config);
-      authority.requireDurableCoordinatorOwnership(runtime);
+      approvalAuthority.requireDurableCoordinatorOwnership(runtime);
       // Shared durable validation must not consume unavailable local material.
       const movedRoot = repositoryRoot + ".unavailable";
       fs.renameSync(repositoryRoot, movedRoot);
-      try { authority.requireDurableCoordinatorOwnership(runtime); }
+      try { approvalAuthority.requireDurableCoordinatorOwnership(runtime); }
       finally { fs.renameSync(movedRoot, repositoryRoot); }
       const before = JSON.stringify(coord.getWorkItem(runtime, work));
       const beforeRuns = JSON.stringify(coord.listRuns(runtime, work));
@@ -111,7 +112,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-foreground-loss-");
     ensureFixtureDist();
     const output = bunEval(
-      `
+      `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
       const custody = await import("./src/shell/runtime.ts");
       custody.claimStateRootCustody(${JSON.stringify(state)});
       ${seedSignoffScript(repository, state)}
@@ -121,7 +123,7 @@ describe("daemon control plane", () => {
       const stateRoot = runtime.stateRoot;
       cfg.writeOrderConfig(stateRoot, {...runtime.config,model:null});
       const task = (await coord.listExecutionTasks(runtime, work))[0];
-      const context = await authority.approvalContext(runtime, approval, task, "BUILDER");
+      const context = await approvalAuthority.approvalContext(runtime, approval, task, "BUILDER");
       const abandoned = {
         id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
         stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
@@ -607,7 +609,8 @@ describe("daemon control plane", () => {
       seedSignoffScript(
         repository,
         state,
-        `
+        `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
         const fsForRecovery = await import("node:fs");
         fsForRecovery.writeFileSync(
           repositoryRoot + "/docs/plan.md",
@@ -623,7 +626,7 @@ describe("daemon control plane", () => {
         let error = null;
         let classified = null;
         try {
-          await coord.computeSignoffPackage(runtime, work);
+          await approvalAuthority.computeSignoffPackage(runtime, work);
         } catch (caught) {
           error = caught instanceof Error ? caught.message : String(caught);
           classified = serverForRecovery.classifyHttpFailure(caught);
@@ -723,7 +726,8 @@ describe("daemon control plane", () => {
 
     const output = bunEval(
       seedSignoffScript(repository, state) +
-        `
+        `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
       const fsForFailure = await import("node:fs");
       const server = await import("./src/daemon/server.ts");
       fsForFailure.rmSync((runtime.config.repositoryRoots[0] + "/docs/order/work-items"), { recursive: true, force: true });
@@ -733,7 +737,7 @@ describe("daemon control plane", () => {
       let classification = null;
       let message = "";
       try {
-        verdict = await authority.approvalFreshness(runtime, approval);
+        verdict = await approvalAuthority.approvalFreshness(runtime, approval);
       } catch (error) {
         classification = server.classifyHttpFailure(error);
         message = error instanceof Error ? error.message : String(error);
@@ -782,7 +786,8 @@ describe("daemon control plane", () => {
     mkdirSync(workItemRoot, { recursive: true });
     writeFileSync(join(repository, "docs", "plan.md"), "plan original\n");
 
-    const output = bunEval(`
+    const output = bunEval(`var artifactCommands = artifactCommands ?? await import("./src/daemon/artifact-commands.ts");
+
       const fs = await import("node:fs");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
@@ -853,7 +858,7 @@ describe("daemon control plane", () => {
         coord.getWorkItem(runtime, workItem.id),
         "PLAN",
       );
-      const content = await coord.readArtifactContent(runtime, drafts[0].id);
+      const content = await artifactCommands.readArtifactContent(runtime, drafts[0].id);
       console.log(JSON.stringify({
         count: current.length,
         draftCount: drafts.length,
@@ -887,7 +892,9 @@ describe("daemon control plane", () => {
     writeFileSync(join(repository, "docs", "plan.md"), "plan before\n");
     writeFileSync(join(repository, "docs", "r3.md"), "r3 before\n");
 
-    const output = bunEval(`
+    const output = bunEval(`var artifactCommands = artifactCommands ?? await import("./src/daemon/artifact-commands.ts");
+var stagePromptOwner = stagePromptOwner ?? await import("./src/daemon/stage-prompt.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
       const coord = await import("./src/daemon/coordinator.ts");
@@ -968,7 +975,7 @@ describe("daemon control plane", () => {
         evidence: [],
       });
 
-      const saved = await coord.saveArtifactContent(runtime, plan.id, {
+      const saved = await artifactCommands.saveArtifactContent(runtime, plan.id, {
         expectedSha256: plan.sha256,
         markdown: "plan after\\n",
       });
@@ -982,7 +989,7 @@ describe("daemon control plane", () => {
         "PLAN",
       );
       const contextState = await authority.resolveStageContextState(runtime, after, "PLAN");
-      const prompt = await stageOwner.stagePrompt(
+      const prompt = await stagePromptOwner.stagePrompt(
         after,
         "PLAN",
         contextState.context,
@@ -996,7 +1003,7 @@ describe("daemon control plane", () => {
       );
       let r3Rejected = false;
       try {
-        await coord.saveArtifactContent(runtime, r3.id, {
+        await artifactCommands.saveArtifactContent(runtime, r3.id, {
           expectedSha256: r3.sha256,
           markdown: "r3 after\\n",
         });
@@ -1064,7 +1071,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-proposal-reconcile-");
     ensureFixtureDist();
 
-    const output = bunEval(`
+    const output = bunEval(`var proposalPatch = proposalPatch ?? await import("./src/shell/proposal-patch.ts");
+
       const fs = await import("node:fs");
       const path = await import("node:path");
       const sql = await import("./src/shell/sqlite.ts");
@@ -1157,7 +1165,7 @@ describe("daemon control plane", () => {
         role: "R1",
         authorityLayer: "P1",
         unifiedDiff: diff,
-        rationale: "test proposal",
+        rationale: "test proposal", supersedesProposalEventId: null,
       });
       const absent = coord.readArtifactProposalTarget(runtime, proposal.id);
       if (absent.length !== 0) throw new Error("absent target returned bytes");
@@ -1166,18 +1174,18 @@ describe("daemon control plane", () => {
       try { coord.readArtifactProposalTarget(runtime, proposal.id); } catch { existingRejected = true; }
       if (!existingRejected) throw new Error("pending new target existence concealed");
       fs.rmSync(absoluteProposal);
-      const proof = await repo.verifyProposalPatchAdoption(
+      const proof = await proposalPatch.verifyProposalPatchAdoption(
         ${JSON.stringify(repository)}, proposalPath, null, diff,
       );
       const intentId = rt.newRunEventId();
-      repo.requireProposalIntentStagingAbsent(${JSON.stringify(repository)}, proposalPath, intentId);
+      proposalPatch.requireProposalIntentStagingAbsent(${JSON.stringify(repository)}, proposalPath, intentId);
       const intent = runStore.appendRunEvent(runtime, run.id, {
         tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
         proposalEventId: proposal.id,
         baseGitMode: proof.baseGitMode,
         postimageSha256: proof.postimageSha256,
       }, intentId);
-      await repo.adoptProposalPatch(
+      await proposalPatch.adoptProposalPatch(
         ${JSON.stringify(repository)}, proposalPath, null, diff, intent, proof,
       );
 

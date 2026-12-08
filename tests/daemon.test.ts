@@ -74,7 +74,8 @@ describe("daemon control plane", () => {
     expect(driftConfig.version).toBe(4);
     rmSync(repository, { recursive: true, force: true });
 
-    const drift = bunEval(`
+    const drift = bunEval(`var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const srv = await import("./src/daemon/server.ts");
       const settings = await import("./src/daemon/settings.ts");
       const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") });
@@ -87,7 +88,7 @@ describe("daemon control plane", () => {
         PONTIVUS_ORDER_BIND: "127.0.0.1:" + port,
       });
       try {
-        const repositories = await settings.connectedRepositoryStates(daemon.coordinator.config);
+        const repositories = await settingsReadiness.connectedRepositoryStates(daemon.coordinator.config);
         console.log(JSON.stringify({ repositories, schedulerStopped: daemon.coordinator.schedulerStopped }));
       } finally {
         await daemon.stop();
@@ -108,7 +109,9 @@ describe("daemon control plane", () => {
     const state = tempDir("order-account-removal-");
     const binary = createFakeOpenCode();
 
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const repo = await import("./src/shell/repository.ts");
@@ -133,7 +136,7 @@ describe("daemon control plane", () => {
         config,
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const created = await coord.createWorkItem(runtime, {
         projectId: "account-removal",
         schemaId: "change-v1",
@@ -160,7 +163,7 @@ describe("daemon control plane", () => {
       const removed = await accounts.removeSavedOpenCodeAccount(runtime, "credential_fixture", {
         expectedActiveAccountId: "credential_fixture",
       });
-      const readiness = await settings.installationReadiness(owner);
+      const readiness = await settingsReadiness.installationReadiness(owner);
       console.log(JSON.stringify({ blocked, afterBlocked, removed, readiness }));
       database.close();
     `, providerEnvironment(binary, state)) as {
@@ -183,7 +186,9 @@ describe("daemon control plane", () => {
     const state = tempDir("order-settings-reconnect-");
     const binary = createFakeOpenCode();
 
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/daemon/runtime.ts");
@@ -202,7 +207,7 @@ describe("daemon control plane", () => {
         cfg.readOrderConfig(${JSON.stringify(state)}),
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const created = await coord.createWorkItem(runtime, {
         projectId: "settings-reconnect",
         schemaId: "change-v1",
@@ -221,9 +226,9 @@ describe("daemon control plane", () => {
       await settings.connectRepository(owner, {
         expectedConfigSha256: second.sha256,
         repositoryRoot: ${JSON.stringify(repository)},
-          expectedManifestSha256:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
+          expectedManifestSha256:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)})).manifestSha256,
           createManifestSha256:null,
-          expectedGitIdentity:(await settings.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
+          expectedGitIdentity:(await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)})).gitIdentity,
           authorName:"Order Test", authorEmail:"order@example.invalid",
       });
       const visible = coord.listWorkItems(owner.current).map((item) => item.id);
@@ -246,7 +251,9 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode();
     ensureFixtureDist();
 
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var settingsReadiness = settingsReadiness ?? await import("./src/daemon/settings-readiness.ts");
+
       const cfg = await import("./src/shell/config.ts");
       const sql = await import("./src/shell/sqlite.ts");
       const shellRuntime = await import("./src/shell/runtime.ts");
@@ -263,7 +270,7 @@ describe("daemon control plane", () => {
         cfg.readOrderConfig(${JSON.stringify(state)}),
       );
       initial.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(initial);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(initial);
       const daemonToken = shellRuntime.loadOrCreateDaemonToken(${JSON.stringify(state)});
       const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") });
       const port = probe.port;
@@ -285,7 +292,7 @@ describe("daemon control plane", () => {
         const before = await fetch(origin + "/api/settings/config", { headers: { cookie } }).then(
           (response) => response.json(),
         );
-        const candidate = await settings.inspectRepositoryCandidate(${JSON.stringify(repository)});
+        const candidate = await settingsReadiness.inspectRepositoryCandidate(${JSON.stringify(repository)});
         const readinessPath = origin + "/api/settings/readiness";
         const browserReadiness = await fetch(readinessPath, { headers: { cookie } });
         const bearerReadiness = await fetch(readinessPath, { headers: { authorization: "Bearer " + daemonToken } });
@@ -352,7 +359,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-document-root-migration-");
     const targetRoot = "docs/order/migrated-work-items";
 
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+
       const fs = await import("node:fs");
       const path = await import("node:path");
       const core = await import("./src/core/work-item-source.ts");
@@ -379,7 +387,7 @@ describe("daemon control plane", () => {
         },
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const created = await coord.createWorkItem(runtime, {
         projectId: "document-root",
         schemaId: "change-v1",
@@ -544,7 +552,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-document-root-rollback-");
     const targetRoot = "docs/order/rollback-target";
 
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+
       const fs = await import("node:fs");
       const path = await import("node:path");
       const project = await import("./src/shell/project.ts");
@@ -566,7 +575,7 @@ describe("daemon control plane", () => {
         },
       );
       runtime.schedulerStopped = true;
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const created = await coord.createWorkItem(runtime, {
         projectId: "document-root-rollback",
         schemaId: "change-v1",
@@ -628,7 +637,8 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-http-");
         ensureFixtureDist();
 
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const rt = await import("./src/shell/runtime.ts");
       const coord = await import("./src/daemon/coordinator.ts");
@@ -653,7 +663,7 @@ describe("daemon control plane", () => {
       const port = probe.port;
       probe.stop(true);
       const bind = srv.resolveDaemonBind("127.0.0.1:" + port);
-      const owner = settings.createCoordinatorRuntimeOwner(runtime);
+      const owner = coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
       const http = srv.startDaemonServer(owner, daemonToken, bind);
       const origin = bind.origin;
       try {

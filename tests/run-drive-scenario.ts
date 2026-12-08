@@ -2,11 +2,13 @@
 // test-owned model responses. No synthetic implementations of native tools.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { ArtifactRefSchema } from "../src/core/contracts.ts";
-import { captureCandidate, materializeStageInspectionWorkspace, resolveHeadCommit, readWorkingTreeFile } from "../src/shell/repository.ts";
+import { ArtifactRefSchema, type ProviderDiagnosticRecord } from "../src/core/contracts.ts";
+import { resolveHeadCommit, readWorkingTreeFile } from "../src/shell/repository.ts";
+import { captureCandidate, materializeStageInspectionWorkspace } from "../src/shell/candidate-workspace.ts";
 import { sha256 } from "../src/shell/runtime.ts";
-import { admitProductiveOpenCode, startOpenCodeAccountControl, listOpenCodeAccounts,
-  stopOpenCodeAccountControl, stopOpenCodeServer, runOpenCodeTurn } from "../src/shell/opencode.ts";
+import { admitProductiveOpenCode, listOpenCodeAccounts, stopOpenCodeServer } from "../src/shell/opencode.ts";
+import { startOpenCodeAccountControl, stopOpenCodeAccountControl } from "../src/shell/opencode-account.ts";
+import { runOpenCodeTurn } from "../src/shell/opencode-turn.ts";
 import { driveScenarioSchema, driveSessionReadbackSchema } from "./drive-scenario-contract.ts";
 import { simulationConsoleServer } from "./console-protocol-fixture.ts";
 
@@ -87,13 +89,13 @@ try{
     const events=await runOpenCodeTurn(admission.server,admission.sessionId,
       {id:"run_33333333-3333-4333-8333-333333333333",contextHash:"sha256:"+"b".repeat(64)},
       "event_44444444-4444-4444-8444-444444444444",scenario.role,scenario.task,roots,scenario.prompt,{model:scenario.expectedModel,modelOrigin:"ASSIGNMENT"},
-      record=>{diagnostics.push(record);});
+      (record: ProviderDiagnosticRecord)=>{diagnostics.push(record);});
     const additionalEvents:unknown[]=[];
     for(const turn of scenario.continuations){
       if(turn.prompt.startsWith("Re-encode the immediately preceding answer"))continue;
       additionalEvents.push(await runOpenCodeTurn(admission.server,admission.sessionId,
         {id:"run_33333333-3333-4333-8333-333333333333",contextHash:"sha256:"+"b".repeat(64)},
-        "event_"+crypto.randomUUID(),scenario.role,scenario.task,roots,turn.prompt,{model:scenario.expectedModel,modelOrigin:"ASSIGNMENT"},record=>{diagnostics.push(record);}));
+        "event_"+crypto.randomUUID(),scenario.role,scenario.task,roots,turn.prompt,{model:scenario.expectedModel,modelOrigin:"ASSIGNMENT"},(record: ProviderDiagnosticRecord)=>{diagnostics.push(record);}));
     }
     const rebound=await admission.server.client.session.get({sessionID:admission.sessionId});
     if(JSON.stringify(rebound.permissions)!==JSON.stringify(session.permissions))throw new Error("Final exact session permissions changed");

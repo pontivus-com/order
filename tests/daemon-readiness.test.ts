@@ -72,10 +72,11 @@ describe("daemon control plane", () => {
   it("observes only the exact prospective conformed closure without persisting an Approval", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-prospective-closure-");
-    const output = bunEval(seedSignoffScript(repository, state, `
+    const output = bunEval(seedSignoffScript(repository, state, `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
       const changes = () => database.query("SELECT total_changes() AS n").get().n;
       const before = changes();
-      const prospective = await coord.computeSignoffPackage(runtime, work);
+      const prospective = await approvalAuthority.computeSignoffPackage(runtime, work);
       const members = await coord.observeSignoffPackageArtifacts(runtime, work, prospective.packageHash);
       const again = await coord.observeSignoffPackageArtifacts(runtime, work, prospective.packageHash);
       let mismatch = false;
@@ -83,7 +84,7 @@ describe("daemon control plane", () => {
       catch (error) { mismatch = String(error).includes("identity changed"); }
       const proof = {
         ids: members.map(member => member.id).sort(),
-        expected: [...new Set([outputs.R3.id, ...authority.dependencyClosure(runtime, outputs.R3.id)])].sort(),
+        expected: [...new Set([outputs.R3.id, ...approvalAuthority.dependencyClosure(runtime, outputs.R3.id)])].sort(),
         hasPlan: members.some(member => member.id === outputs.PLAN.id),
         same: JSON.stringify(members) === JSON.stringify(again),
         mismatch,
@@ -349,9 +350,10 @@ describe("daemon control plane", () => {
 
 ## Evidence/references
 `;
-    const output = bunEval(`
+    const output = bunEval(`var stagePromptOwner = stagePromptOwner ?? await import("./src/daemon/stage-prompt.ts");
+
       const stage = await import("./src/daemon/stage.ts");
-      const prompt = await stage.stagePrompt(
+      const prompt = await stagePromptOwner.stagePrompt(
         {
           id: "work_11111111-1111-4111-8111-111111111111",
           projectId: "fixture",

@@ -35,6 +35,7 @@ describe("SQLite shell", () => {
     const root = tempDir();
     const result = bun(`
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const db = s.openOrderDatabase(${JSON.stringify(root)});
       const first = {
         version: db.query("PRAGMA user_version").get().user_version,
@@ -76,6 +77,7 @@ describe("SQLite shell", () => {
     const root = tempDir();
     const result = bun(`
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const root = ${JSON.stringify(root)};
       const id = (prefix, n) => prefix + "_00000000-0000-4000-8000-" + String(n).padStart(12, "0");
       const time = "2026-11-28T00:00:00.000Z";
@@ -131,6 +133,7 @@ describe("SQLite shell", () => {
     const root = tempDir();
     const result = bun(`
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const root = ${JSON.stringify(root)};
       const work = "work_00000000-0000-4000-8000-000000000001";
       const time = "2026-11-28T00:00:00.000Z";
@@ -169,6 +172,7 @@ describe("SQLite shell", () => {
       const { Database } = await import("bun:sqlite");
       const r = await import("./src/shell/runtime.ts");
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const path = r.statePaths(${JSON.stringify(root)}).database;
       const legacy = new Database(path, { create: true, strict: true });
       legacy.exec("CREATE TABLE workItems(repositoryRoot TEXT NOT NULL) STRICT;");
@@ -177,7 +181,7 @@ describe("SQLite shell", () => {
       legacy.exec("PRAGMA user_version = 1;");
       legacy.close();
 
-      const roots = s.readLegacyWorkItemRepositoryRootsForInstall(
+      const roots = idb.readLegacyWorkItemRepositoryRootsForInstall(
         ${JSON.stringify(root)},
       );
       const reopened = new Database(path, { readonly: true, create: false, strict: true });
@@ -197,6 +201,7 @@ describe("SQLite shell", () => {
       const { Database } = await import("bun:sqlite");
       const r = await import("./src/shell/runtime.ts");
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const path = r.statePaths(${JSON.stringify(root)}).database;
       const legacy = new Database(path, { create: true, strict: true });
       legacy.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT;");
@@ -204,13 +209,13 @@ describe("SQLite shell", () => {
       legacy.exec("PRAGMA user_version = 1;");
       legacy.close();
 
-      const archive = s.prepareOrderDatabaseForInstall(${JSON.stringify(root)});
+      const archive = idb.prepareOrderDatabaseForInstall(${JSON.stringify(root)});
       if (archive === null) throw new Error("expected legacy archive");
       const current = s.openOrderDatabase(${JSON.stringify(root)});
       const currentVersion = current.query("PRAGMA user_version").get().user_version;
       current.close();
 
-      s.restoreOrderDatabaseAfterFailedInstall(archive);
+      idb.restoreOrderDatabaseAfterFailedInstall(archive);
       const restored = new Database(path, { readonly: true, create: false, strict: true });
       const restoredVersion = restored.query("PRAGMA user_version").get().user_version;
       const sentinel = restored.query("SELECT value FROM sentinel").get().value;
@@ -233,6 +238,7 @@ describe("SQLite shell", () => {
     const root = tempDir();
     const result = bun(`
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const db = s.openOrderDatabase(${JSON.stringify(root)});
       const work = "work_11111111-1111-4111-8111-111111111111";
       const run = "run_11111111-1111-4111-8111-111111111111";
@@ -244,16 +250,16 @@ describe("SQLite shell", () => {
         .run(run, work, "b".repeat(40), "sha256:" + "c".repeat(64));
       db.close();
 
-      const archive = s.prepareOrderDatabaseForInstall(${JSON.stringify(root)});
+      const archive = idb.prepareOrderDatabaseForInstall(${JSON.stringify(root)});
       if (archive === null) throw new Error("expected v2 rollback archive");
       const paths = new Map([[work, "docs/order/work-items/" + work + "/work-request.md"]]);
-      s.migrateOrderDatabaseV2ToV3(
+      idb.migrateOrderDatabaseV2ToV3(
         ${JSON.stringify(root)},
         paths,
         new Map([[work, true]]),
       );
-      s.migrateOrderDatabaseV3ToV4(archive, s.observeInstallerDatabaseCandidates(archive, true, undefined, true));
-      s.migrateOrderDatabaseV4ToV5(archive, s.observeInstallerDatabaseCandidates(archive, true, undefined, true));
+      idb.migrateOrderDatabaseV3ToV4(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
+      idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
       const migrated = s.openOrderDatabase(${JSON.stringify(root)});
       const version = migrated.query("PRAGMA user_version").get().user_version;
       const sourcePath = migrated.query("SELECT sourcePath FROM workItemSources WHERE workItemId=?1").get(work).sourcePath;
@@ -276,6 +282,7 @@ describe("SQLite shell", () => {
     const root = tempDir();
     const result = bun(`
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const db = s.openOrderDatabase(${JSON.stringify(root)});
       const work = "work_11111111-1111-4111-8111-111111111111";
       db.exec("ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; PRAGMA user_version = 2;");
@@ -283,7 +290,7 @@ describe("SQLite shell", () => {
       db.query("INSERT INTO workItemSources VALUES (?1,'change-v1','legacy.md',?2,NULL)")
         .run(work, "sha256:" + "a".repeat(64));
       db.close();
-      s.readOrderV2MigrationStateForInstall(${JSON.stringify(root)});
+      idb.readOrderV2MigrationStateForInstall(${JSON.stringify(root)});
     `, true);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("prohibited while post-signoff execution is active");
@@ -294,6 +301,7 @@ describe("SQLite shell", () => {
     const result = bun(`
       const { readFileSync } = await import("node:fs");
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const r = await import("./src/shell/runtime.ts");
       const path = r.statePaths(${JSON.stringify(root)}).database;
       const db = s.openOrderDatabase(${JSON.stringify(root)});
@@ -306,17 +314,17 @@ describe("SQLite shell", () => {
       let ordinaryRejected = false;
       try { s.openOrderDatabase(${JSON.stringify(root)}).close(); } catch { ordinaryRejected = true; }
       const bytes = readFileSync(path).toString("base64");
-      const archive = s.prepareOrderDatabaseForInstall(${JSON.stringify(root)});
+      const archive = idb.prepareOrderDatabaseForInstall(${JSON.stringify(root)});
       if (archive === null || !archive.suffix.startsWith(".legacy-v3.")) throw Error("v3 archive missing");
-      const prepared = s.observeInstallerDatabaseCandidates(archive, false);
-      s.migrateOrderDatabaseV3ToV4(archive, prepared);
-      s.migrateOrderDatabaseV4ToV5(archive, s.observeInstallerDatabaseCandidates(archive, true, undefined, true));
+      const prepared = idb.observeInstallerDatabaseCandidates(archive, false);
+      idb.migrateOrderDatabaseV3ToV4(archive, prepared);
+      idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
       const migrated = s.openOrderDatabase(${JSON.stringify(root)});
       const preserved = JSON.stringify(migrated.query("SELECT * FROM workItems").all()) === JSON.stringify(prior);
       const events = migrated.query("SELECT count(*) AS count FROM candidateReviewEvents").get().count;
       const version = migrated.query("PRAGMA user_version").get().user_version;
       migrated.close();
-      s.restoreOrderDatabaseAfterFailedInstall(archive);
+      idb.restoreOrderDatabaseAfterFailedInstall(archive);
       const restored = readFileSync(path).toString("base64") === bytes;
       console.log(JSON.stringify({ ordinaryRejected, preserved, events, version, restored }));
     `);
@@ -331,6 +339,7 @@ describe("SQLite shell", () => {
       const {Database}=await import("bun:sqlite");
       const fs=await import("node:fs");
       const s=await import("./src/shell/sqlite.ts");
+      const idb=await import("./src/shell/installer-database.ts");
       const r=await import("./src/shell/runtime.ts");
       const c=await import("./src/core/canonical.ts");
       const root=${JSON.stringify(root)},path=r.statePaths(root).database;
@@ -386,9 +395,9 @@ describe("SQLite shell", () => {
       const original=fs.readFileSync(path).toString("base64");
       let runtimeRejected=false;
       try{s.openOrderDatabase(root).close()}catch{runtimeRejected=true}
-      const archive=s.prepareOrderDatabaseForInstall(root);
+      const archive=idb.prepareOrderDatabaseForInstall(root);
       if(!archive||!archive.suffix.startsWith(".legacy-v4."))throw Error("genuine v4 not archived");
-      s.migrateOrderDatabaseV4ToV5(archive,s.observeInstallerDatabaseCandidates(archive,false));
+      idb.migrateOrderDatabaseV4ToV5(archive,idb.observeInstallerDatabaseCandidates(archive,false));
       const migrated=s.openOrderDatabase(root);
       const rowsPreserved=canonical(before)===canonical(snapshot(migrated));
       const version=migrated.query("PRAGMA user_version").get().user_version;
@@ -401,7 +410,7 @@ describe("SQLite shell", () => {
       const foreignKeys=migrated.query("PRAGMA foreign_key_check").all();
       const reviewCount=s.loadCandidateReviewEvents(migrated,approval).length;
       migrated.close();
-      s.restoreOrderDatabaseAfterFailedInstall(archive);
+      idb.restoreOrderDatabaseAfterFailedInstall(archive);
       const restored=fs.readFileSync(path).toString("base64")===original;
       const restoredDb=new Database(path,{readonly:true,create:false,strict:true});
       const restoredVersion=restoredDb.query("PRAGMA user_version").get().user_version;
@@ -420,6 +429,7 @@ describe("SQLite shell", () => {
       const { Database } = await import("bun:sqlite");
       const r = await import("./src/shell/runtime.ts");
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const db = new Database(r.statePaths(${JSON.stringify(root)}).database, { create: true });
       db.exec("PRAGMA user_version = 1");
       db.close();
@@ -438,6 +448,7 @@ describe("SQLite shell", () => {
 `;
     const result = bun(`
       const s = await import("./src/shell/sqlite.ts");
+      const idb = await import("./src/shell/installer-database.ts");
       const r = await import("./src/shell/runtime.ts");
       const db = s.openOrderDatabase(${JSON.stringify(root)});
       const work = "work_11111111-1111-4111-8111-111111111111";
@@ -487,15 +498,16 @@ describe("SQLite shell", () => {
 
   it("requires exactly one valid order-tasks block", () => {
     const result = bun(`
-      const s = await import("./src/shell/sqlite.ts");
+      const execution = await import("./src/core/execution.ts");
       const fence = String.fromCharCode(96).repeat(3);
       const text =
         fence + "order-tasks\\n{\\\"version\\\":1,\\\"tasks\\\":[]}\\n" + fence +
         "\\n" +
         fence + "order-tasks\\n{\\\"version\\\":1,\\\"tasks\\\":[]}\\n" + fence;
-      s.parseSignedTaskBlockFromPlan(new TextEncoder().encode(text));
+      execution.parseSignedTaskBlockFromPlan(new TextEncoder().encode(text));
     `, true);
     expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("signed PLAN must contain exactly one order-tasks block");
   });
 
 });

@@ -12,11 +12,11 @@ import {
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
+import { resolveHeadCommit } from "../src/shell/repository.ts";
 import {
   captureCandidate,
   materializeStageInspectionWorkspace,
-  resolveHeadCommit,
-} from "../src/shell/repository.ts";
+} from "../src/shell/candidate-workspace.ts";
 import { GitCommitSchema } from "../src/core/contracts.ts";
 import { canonicalJson } from "../src/core/canonical.ts";
 

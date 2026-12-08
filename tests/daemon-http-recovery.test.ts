@@ -21,7 +21,8 @@ describe("daemon control plane", () => {
   it("U2-P10-SETTLEMENT-HTTP", () => {
     const repository = createRepository();
     const state = tempDir("order-http-exact-settlement-");
-    const output = bunEval(`
+    const output = bunEval(`var artifactCommands = artifactCommands ?? await import("./src/daemon/artifact-commands.ts");
+
       const contracts = await import("./src/core/contracts.ts");
       const server = await import("./src/daemon/server.ts");
       const sql = await import("./src/shell/sqlite.ts");
@@ -43,18 +44,18 @@ describe("daemon control plane", () => {
         const artifact = {id:rt.newArtifactRefId(),workItemId:created.id,repositoryPath:path,role:"PLAN",authorityLayer:"P7",sha256:rt.sha256Text("# before\\n"),gitCommit:null};
         sql.storeArtifact(database,artifact);
         const oldArtifacts = JSON.stringify(sql.loadArtifactsForWorkItem(database,created.id));
-        const stale = await coord.saveArtifactContent(runtime,artifact.id,{expectedSha256:rt.sha256Text("wrong"),markdown:"# forbidden\\n"});
+        const stale = await artifactCommands.saveArtifactContent(runtime,artifact.id,{expectedSha256:rt.sha256Text("wrong"),markdown:"# forbidden\\n"});
         const stalePreserved = fs.readFileSync(root+"/"+path,"utf8")==="# before\\n";
         database.exec("CREATE TEMP TRIGGER refuse_artifact_settlement BEFORE INSERT ON artifactRefs BEGIN SELECT RAISE(ABORT,'fixture artifact rollback'); END;");
         let classified;
-        try { await coord.saveArtifactContent(runtime,artifact.id,{expectedSha256:artifact.sha256,markdown:"# after\\n"}); }
+        try { await artifactCommands.saveArtifactContent(runtime,artifact.id,{expectedSha256:artifact.sha256,markdown:"# after\\n"}); }
         catch(error) { classified=server.classifyHttpFailure(error); }
         const unsettled = {bytes:fs.readFileSync(root+"/"+path,"utf8"),inode:fs.statSync(root+"/"+path).ino,
           ownerUnchanged:JSON.stringify(coord.getWorkItem(runtime,created.id))===JSON.stringify(before),
           artifactsUnchanged:JSON.stringify(sql.loadArtifactsForWorkItem(database,created.id))===oldArtifacts,
           latched:runtime.infrastructureFault!==null};
         database.exec("DROP TRIGGER refuse_artifact_settlement");
-        const retry = await coord.saveArtifactContent(runtime,artifact.id,{expectedSha256:artifact.sha256,markdown:"# after\\n"});
+        const retry = await artifactCommands.saveArtifactContent(runtime,artifact.id,{expectedSha256:artifact.sha256,markdown:"# after\\n"});
         const refusedReplayUnchanged = fs.statSync(root+"/"+path).ino===unsettled.inode;
         await coord.reconcileSources(runtime,[root],true);
         const current = (await coord.listCurrentLifecycleArtifacts(runtime,created.id)).find(a=>a.repositoryPath===path);
@@ -92,7 +93,9 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-http-commit-boundary-");
     ensureFixtureDist();
-    const output = bunEval(`
+    const output = bunEval(`var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/daemon/runtime.ts");
+var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
       const rt = await import("./src/shell/runtime.ts");
@@ -121,7 +124,7 @@ describe("daemon control plane", () => {
       const probe=Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>new Response("probe")});
       const port=probe.port; await probe.stop(true);
       const token="a".repeat(64);
-      const http=server.startDaemonServer(settings.createCoordinatorRuntimeOwner(runtime),token,server.resolveDaemonBind("127.0.0.1:"+port));
+      const http=server.startDaemonServer(coordinatorRuntimeOwner.createCoordinatorRuntimeOwner(runtime),token,server.resolveDaemonBind("127.0.0.1:"+port));
       try {
         const minted=await fetch(http.bind.origin+"/api/auth/connect-token",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:"{}"});
         const {token:connect}=await minted.json();
@@ -141,7 +144,7 @@ describe("daemon control plane", () => {
           event:refuses(()=>runStore.appendRunEvent(runtime,run.id,{tag:"AGENT_MESSAGE_FINAL",text:"late result",evidence:[]})),
           terminal:refuses(()=>runStore.updateRun(runtime,run.id,{status:"FAILED",terminalClassification:"COORDINATOR_INTERRUPTED",endedAt:rt.nowIsoDateTime()})),
           run:refuses(()=>runStore.insertRun(runtime,{...run,id:rt.newRunId(),attempt:2})),
-          evidence:refuses(()=>runStore.writeRunEvidence(runtime,run.id,"late.txt",new TextEncoder().encode("late"),"text/plain")),
+          evidence:refuses(()=>runEvidence.writeRunEvidence(runtime,run.id,"late.txt",new TextEncoder().encode("late"),"text/plain")),
         };
         const second=await cancel();
         const secondBody=await second.json();
@@ -319,7 +322,10 @@ describe("daemon control plane", () => {
   it("reconciles orphan candidate evidence before charging interruption recovery", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-orphan-candidate-");
-    const output = bunEval(`
+    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+var executionCandidate = executionCandidate ?? await import("./src/daemon/execution-candidate.ts");
+var candidateWorkspace = candidateWorkspace ?? await import("./src/shell/candidate-workspace.ts");
+
       ${seedSignoffScript(repository, state)}
       const execution = await import("./src/daemon/execution.ts");
       const tasks = await coord.listExecutionTasks(runtime, work);
@@ -327,7 +333,7 @@ describe("daemon control plane", () => {
       if (!task) throw new Error("missing task");
       sql.setExecutionTaskState(database, task.id, "RUNNING");
       const runningTask = { ...task, state: "RUNNING" };
-      const context = await authority.approvalContext(runtime, approval, runningTask, "BUILDER");
+      const context = await approvalAuthority.approvalContext(runtime, approval, runningTask, "BUILDER");
       const run = execution.createExecutionRun(
         runtime,
         coord.getWorkItem(runtime, work),
@@ -337,10 +343,10 @@ describe("daemon control plane", () => {
         null,
         context.contextHash,
       );
-      const workspace = execution.workspaceForRun(runtime, run.id);
+      const workspace = executionCandidate.workspaceForRun(runtime, run.id);
       await repo.createFreshCheckout(repositoryRoot, workspace, approval.baselineCommit);
       await Bun.write(workspace + "/src/target.ts", "recovered candidate\\n");
-      const capture = await repo.captureCandidate(workspace);
+      const capture = await candidateWorkspace.captureCandidate(workspace);
       rt.writeRunEvidenceBytes(
         ${JSON.stringify(state)},
         run.id,
@@ -376,7 +382,8 @@ describe("daemon control plane", () => {
     const providerStarted = join(binary, "..", "provider-started");
     const providerRelease = join(binary, "..", "provider-release");
 
-    const output = bunEval(`
+    const output = bunEval(`var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
       const sql = await import("./src/shell/sqlite.ts");
       const coord = await import("./src/daemon/coordinator.ts");
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
@@ -417,7 +424,7 @@ describe("daemon control plane", () => {
       await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
       const current = coord.getRun(runtime, run.id);
       if (current.status === "RUNNING" || current.status === "WAITING_FOR_INPUT") {
-        await coord.cancelRun(runtime, run.id);
+        await runControl.cancelRun(runtime, run.id);
       }
       console.log(JSON.stringify({
         returnedBeforeRelease: result.returnedBeforeRelease,
@@ -448,7 +455,8 @@ describe("daemon control plane", () => {
         ...(control===null?[]:[control])];
       const binary=createFakeOpenCodeWithOutputs([JSON.stringify(batch)],mode);
       if (!unoffered) writeFileSync(join(binary, "../evidence-root"), join(state, "evidence"));
-      const output = bunEval(`
+      const output = bunEval(`var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
+
         const sql = await import("./src/shell/sqlite.ts");
         const rt = await import("./src/shell/runtime.ts");
         const coord = await import("./src/daemon/coordinator.ts");
@@ -472,7 +480,7 @@ describe("daemon control plane", () => {
         const failure = before.findLast(e=>e.event.tag==="PROVIDER_FAILED"||e.event.tag==="PRODUCTIVE_INVOCATION_FAILED")?.event;
         const diag = before.flatMap(e=>e.event.tag==="PROVIDER_DIAGNOSTICS_RECORDED"?e.event.evidence:[])
           .findLast(ref=>ref.relativePath.endsWith("/diagnostic.json"));
-        const diagnostic = diag ? JSON.parse(new TextDecoder().decode(runStore.readEvidenceRef(runtime, first.id, diag))) : null;
+        const diagnostic = diag ? JSON.parse(new TextDecoder().decode(runEvidence.readEvidenceRef(runtime, first.id, diag))) : null;
         const path = source.workItemDocumentPath("docs/order/work-items", created.id, "R1");
         const old = fs.existsSync(repository+"/"+path) ? fs.readFileSync(repository+"/"+path,"utf8") : null;
         const lines = old === null ? [] : old.replace(/\\n$/, "").split("\\n");
@@ -482,7 +490,7 @@ describe("daemon control plane", () => {
         const control=${JSON.stringify(control)};
         fs.writeFileSync(${JSON.stringify(join(binary, "../ordered-outputs.json"))}, JSON.stringify([JSON.stringify([
           ${JSON.stringify(message)},
-          control??{tag:"ARTIFACT_PROPOSAL_CREATED",role:"R1",authorityLayer:null,targetPath:path,baseSha256:old===null?null:rt.sha256(new TextEncoder().encode(old)),unifiedDiff:patch,rationale:"Record repository research"},
+          control??{tag:"ARTIFACT_PROPOSAL_CREATED",role:"R1",authorityLayer:null,targetPath:path,baseSha256:old===null?null:rt.sha256(new TextEncoder().encode(old)),unifiedDiff:patch,rationale:"Record repository research", supersedesProposalEventId: null},
         ])]));
         const retry = await coord.startStageRun(runtime, created.id, {mode:"INTERACTIVE",expectedTerminalRunId:first.id});
         await drain();

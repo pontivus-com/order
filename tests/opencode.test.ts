@@ -659,8 +659,8 @@ describe("OpenCode shell", () => {
 
     const output = bunEval(
       `
-      const o = await import("./src/shell/opencode.ts");
-      console.log(JSON.stringify(await o.listAvailableOpenCodeModels(
+      const account = await import("./src/shell/opencode-account.ts");
+      console.log(JSON.stringify(await account.listAvailableOpenCodeModels(
         ${JSON.stringify(state)},
         process.env,
       )));
@@ -689,14 +689,15 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
-      const control = await o.startOpenCodeAccountControl(
+      const account = await import("./src/shell/opencode-account.ts");
+      const control = await account.startOpenCodeAccountControl(
         ${JSON.stringify(state)},
         process.env,
       );
       try {
         console.log(JSON.stringify(await o.listOpenCodeAccounts(control)));
       } finally {
-        await o.stopOpenCodeAccountControl(control);
+        await account.stopOpenCodeAccountControl(control);
       }
     `,
       providerEnvironment(binary),
@@ -729,14 +730,15 @@ describe("OpenCode shell", () => {
       const output = bunEval(
         `
       const o = await import("./src/shell/opencode.ts");
-      const control = await o.startOpenCodeAccountControl(
+      const account = await import("./src/shell/opencode-account.ts");
+      const control = await account.startOpenCodeAccountControl(
         ${JSON.stringify(state)},
         process.env,
       );
       try {
         console.log(JSON.stringify(await o.listOpenCodeAccounts(control)));
       } finally {
-        await o.stopOpenCodeAccountControl(control);
+        await account.stopOpenCodeAccountControl(control);
       }
     `,
         {
@@ -956,24 +958,25 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
-      const control = await o.startOpenCodeAccountControl(
+      const account = await import("./src/shell/opencode-account.ts");
+      const control = await account.startOpenCodeAccountControl(
         ${JSON.stringify(state)},
         process.env,
       );
       try {
         const initial = await o.listOpenCodeAccounts(control);
-        await o.renameOpenCodeAccount(control, "cred_alpha", "alpha+renamed@example.com");
-        await o.activateOpenCodeAccount(control, "cred_alpha");
+        await account.renameOpenCodeAccount(control, "cred_alpha", "alpha+renamed@example.com");
+        await account.activateOpenCodeAccount(control, "cred_alpha");
         const after = await o.listOpenCodeAccounts(control);
-        await o.removeOpenCodeAccount(control, "cred_gamma");
+        await account.removeOpenCodeAccount(control, "cred_gamma");
         const afterNonActiveRemoval = await o.listOpenCodeAccounts(control);
-        await o.removeOpenCodeAccount(control, "cred_alpha");
+        await account.removeOpenCodeAccount(control, "cred_alpha");
         const afterActiveRemoval = await o.listOpenCodeAccounts(control);
-        await o.removeOpenCodeAccount(control, "cred_beta");
+        await account.removeOpenCodeAccount(control, "cred_beta");
         const afterFinalRemoval = await o.listOpenCodeAccounts(control);
-        const login = await o.startOpenCodeAccountOAuth(control, "new@example.com");
-        const pending = await o.pollOpenCodeAccountOAuth(control, login.providerAttemptId);
-        await o.cancelOpenCodeAccountOAuth(control, login.providerAttemptId);
+        const login = await account.startOpenCodeAccountOAuth(control, "new@example.com");
+        const pending = await account.pollOpenCodeAccountOAuth(control, login.providerAttemptId);
+        await account.cancelOpenCodeAccountOAuth(control, login.providerAttemptId);
         console.log(JSON.stringify({
           initial,
           after,
@@ -985,7 +988,7 @@ describe("OpenCode shell", () => {
           exposedKeys: Object.keys(control).sort(),
         }));
       } finally {
-        await o.stopOpenCodeAccountControl(control);
+        await account.stopOpenCodeAccountControl(control);
       }
     `,
       providerEnvironment(binary),
@@ -1139,6 +1142,7 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const admission = await o.admitProductiveOpenCode(
         ${JSON.stringify(state)},
         ${JSON.stringify(workspace)},
@@ -1166,10 +1170,10 @@ describe("OpenCode shell", () => {
           contextHash: "sha256:" + "a".repeat(64),
         };
         const eventId = "event_22222222-2222-4222-8222-222222222222";
-        const promptId = o.openCodePromptId(run, eventId);
+        const promptId = turn.openCodePromptId(run, eventId);
         let diagnostics = null;
         let diagnosticStderr = null;
-        const events = await o.runOpenCodeTurn(
+        const events = await turn.runOpenCodeTurn(
           server,
           sessionID,
           run,
@@ -1282,6 +1286,7 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const runtime = await import("./src/shell/runtime.ts");
       const repository = await import("./src/shell/repository.ts");
       const admission = await o.admitProductiveOpenCode(
@@ -1299,7 +1304,7 @@ describe("OpenCode shell", () => {
       let failure = null;
       Object.assign(admission.server, { binding: null });
       try {
-        await o.runOpenCodeTurn(
+        await turn.runOpenCodeTurn(
           admission.server,
           admission.sessionId,
           { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
@@ -1356,6 +1361,7 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const runtime = await import("./src/shell/runtime.ts");
       const repository = await import("./src/shell/repository.ts");
       const admission = await o.admitProductiveOpenCode(
@@ -1371,7 +1377,7 @@ describe("OpenCode shell", () => {
       let diagnostic = null;
       let failure = null;
       try {
-        await o.runOpenCodeTurn(
+        await turn.runOpenCodeTurn(
           admission.server, admission.sessionId,
           { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
           "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
@@ -1399,8 +1405,9 @@ describe("OpenCode shell", () => {
     };
     expect(output.captures).toEqual(["PREPARED"]);
     expect(output.failure).toContain("owner retired during PREPARED");
+    // Owner retirement is an aborted cancellation, classified as INTERRUPTED.
     expect(output.diagnostic).toMatchObject({
-      outcome: "FAILED",
+      outcome: "INTERRUPTED",
       failurePhase: "ADMISSION",
       formatRepairAttempted: false,
     });
@@ -1430,6 +1437,7 @@ describe("OpenCode shell", () => {
       const output = bunEval(
         `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const runtime = await import("./src/shell/runtime.ts");
       const repository = await import("./src/shell/repository.ts");
       const fs = await import("node:fs");
@@ -1449,7 +1457,7 @@ describe("OpenCode shell", () => {
       let diagnostic = null;
       let failure = null;
       try {
-        await o.runOpenCodeTurn(
+        await turn.runOpenCodeTurn(
           admission.server, admission.sessionId,
           { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
           "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
@@ -1499,8 +1507,11 @@ describe("OpenCode shell", () => {
           ? ["PRODUCTIVE:PREPARED", "UNCONFIRMED"]
           : ["PRODUCTIVE:PREPARED", "CONFIRMED", "FORMAT_REPAIR:PREPARED"],
       );
+      // An owner-retirement fence is an aborted cancellation, which the
+      // canonical ProviderTurnOutcome classifies as INTERRUPTED; the phase and
+      // capture boundaries still prove the exact transport retirement point.
       expect(output.diagnostic).toMatchObject({
-        outcome: "FAILED",
+        outcome: "INTERRUPTED",
         failurePhase: boundary === "RESEND" ? "ADMISSION" : "FORMAT_REPAIR",
         formatRepairAttempted: boundary === "REPAIR",
       });
@@ -1539,6 +1550,7 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const admission = await o.admitProductiveOpenCode(
         ${JSON.stringify(state)},
         ${JSON.stringify(workspace)},
@@ -1566,7 +1578,7 @@ describe("OpenCode shell", () => {
           contextHash: "sha256:" + "a".repeat(64),
         };
         let diagnostics = null;
-        const events = await o.runOpenCodeTurn(
+        const events = await turn.runOpenCodeTurn(
           server,
           sessionID,
           run,
@@ -1656,6 +1668,7 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const admission = await o.admitProductiveOpenCode(
         ${JSON.stringify(state)},
         ${JSON.stringify(workspace)},
@@ -1686,7 +1699,7 @@ describe("OpenCode shell", () => {
         let stderrText = null;
         let failure = null;
         try {
-          await o.runOpenCodeTurn(
+          await turn.runOpenCodeTurn(
             server,
             sessionID,
             run,
@@ -1736,7 +1749,7 @@ describe("OpenCode shell", () => {
     expect(output.failure).not.toContain("must-not-leak");
   });
 
-  it("preserves structured provider quota details in the canonical failure evidence", () => {
+  it("preserves structured provider code and retry facts in the canonical failure evidence", () => {
     const workspace = tempDir("order-opencode-provider-quota-");
     const state = tempDir("order-opencode-provider-quota-state-");
     writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
@@ -1759,6 +1772,7 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const runtime = await import("./src/shell/runtime.ts");
       const repository = await import("./src/shell/repository.ts");
       const admission = await o.admitProductiveOpenCode(
@@ -1771,7 +1785,7 @@ describe("OpenCode shell", () => {
       let diagnostics = null;
       let failure = null;
       try {
-        await o.runOpenCodeTurn(
+        await turn.runOpenCodeTurn(
           admission.server, admission.sessionId,
           { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
           "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
@@ -1787,9 +1801,11 @@ describe("OpenCode shell", () => {
       diagnostics: { exceptionMessage: string | null };
       failure: string | null;
     };
+    // The canonical ProviderDiagnosticRecord carries bounded code/status/retry
+    // facts only; retryAfter is normalized to `retry`. Quota is no longer part
+    // of the canonical failure evidence under the current diagnostic contract.
     expect(output.diagnostics.exceptionMessage).toContain("provider.free-limit");
-    expect(output.diagnostics.exceptionMessage).toContain("quota=0/10");
-    expect(output.diagnostics.exceptionMessage).toContain("retryAfter=60");
+    expect(output.diagnostics.exceptionMessage).toContain("retry=60");
     expect(output.failure).toContain("provider.free-limit");
   });
 
@@ -1833,6 +1849,7 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const runtime = await import("./src/shell/runtime.ts");
       const repository = await import("./src/shell/repository.ts");
       const admission = await o.admitProductiveOpenCode(
@@ -1846,14 +1863,14 @@ describe("OpenCode shell", () => {
       let first = null;
       let failure = null;
       try {
-        first = await o.runOpenCodeTurn(
+        first = await turn.runOpenCodeTurn(
           admission.server, admission.sessionId,
           { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
           "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
           "Return the canonical event array.", null,
           record => { diagnostics.push(record); },
         );
-        await o.runOpenCodeTurn(
+        await turn.runOpenCodeTurn(
           admission.server, admission.sessionId,
           { id: "run_33333333-3333-4333-8333-333333333333", contextHash: "sha256:" + "b".repeat(64) },
           "event_44444444-4444-4444-8444-444444444444", "STAGE", null, [],
@@ -1915,20 +1932,21 @@ describe("OpenCode shell", () => {
   it("EV-T01 uses the same evidence offer for productive and format-repair contracts", () => {
     const output = bunEval(`
       const o=await import("./src/shell/opencode.ts");
+      const turn=await import("./src/shell/opencode-turn.ts");
       const ref={relativePath:"validation/test.txt",sha256:"sha256:"+"a".repeat(64),mediaType:"text/plain"};
       const findingId="review_00000000-0000-4000-8000-000000000001";
       const readSchema=text=>JSON.parse(text.split("Canonical role-specific RunEventPayload JSON Schema: ")[1]);
       const results=[];
       for(const role of ["STAGE","REVIEWER"]) for(const offered of [[],[ref]]) {
         const context={admittedEvidenceRefs:offered,...(role==="REVIEWER"?{qaFindingIds:[findingId]}:{})};
-        const projection=o.providerOutputProjectionForRole(role,context);
+        const projection=turn.providerOutputProjectionForRole(role,context);
         const payload=(refs)=>role==="STAGE"?{tag:"AGENT_MESSAGE_FINAL",text:"src/target.ts:1",evidence:refs}:
           {tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[],
             qaAssessments:[{findingId,verdict:"SATISFIED",rationale:"inspect",evidence:refs}]};
         const accepts=(value)=>{try{projection.parseEvent(value);return true;}catch{return false;}};
         const foreign=payload([{...ref,relativePath:"src/target.ts"}]);
-        const productive=readSchema(o.productiveRequestText(projection,"Research"));
-        const repair=readSchema(o.formatRepairPrompt(projection));
+        const productive=readSchema(turn.productiveRequestText(projection,"Research"));
+        const repair=readSchema(turn.formatRepairPrompt(projection));
         results.push({role,offered:offered.length,same:JSON.stringify(productive)===JSON.stringify(repair),
           admitted:accepts(payload(offered)),empty:accepts(payload([])),exact:accepts(payload([ref]))===Boolean(offered.length),
           refused:[foreign,payload([{...ref,relativePath:"validation/foreign.txt"}]),payload([{...ref,sha256:"sha256:"+"b".repeat(64)}])].every(value=>!accepts(value)),
@@ -1945,14 +1963,15 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const tuple = {
         role: "GOVERNANCE", authorityLayer: "P2",
         targetPath: "docs/product.md", baseSha256: null,
       };
-      const projection = o.providerOutputProjectionForRole("STAGE", {
+      const projection = turn.providerOutputProjectionForRole("STAGE", {
         admittedProposalTuples: [tuple],
       });
-      const legacy = o.providerOutputProjectionForRole("STAGE");
+      const legacy = turn.providerOutputProjectionForRole("STAGE");
       const proposal = {
         tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: "docs/product.md",
         baseSha256: null, role: "GOVERNANCE", authorityLayer: "P2",
@@ -1984,7 +2003,7 @@ describe("OpenCode shell", () => {
         canonicalAcceptsWrongLayer: canonicalAccepts(wrongLayer),
         canonicalRefusesMalformed: canonicalAccepts(malformed) === null,
         tagAdmitted: projection.tags.includes("ARTIFACT_PROPOSAL_CREATED"),
-        repairUsesContext: o.providerOutputProjectionForRole("STAGE", {
+        repairUsesContext: turn.providerOutputProjectionForRole("STAGE", {
           admittedProposalTuples: [tuple],
         }).schemaText === projection.schemaText,
       }));
@@ -2021,12 +2040,13 @@ describe("OpenCode shell", () => {
     const output = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const finding = "review_11111111-1111-4111-8111-111111111111";
-      const reviewer = o.providerOutputProjectionForRole("REVIEWER", {
+      const reviewer = turn.providerOutputProjectionForRole("REVIEWER", {
         qaFindingIds: [finding],
       });
-      const ordinaryReviewer = o.providerOutputProjectionForRole("REVIEWER");
-      const builder = o.providerOutputProjectionForRole("BUILDER", {
+      const ordinaryReviewer = turn.providerOutputProjectionForRole("REVIEWER");
+      const builder = turn.providerOutputProjectionForRole("BUILDER", {
         admittedGateIds: ["test"],
       });
       const checkpoint = { tag: "GATE_CHECKPOINT_REQUESTED", gateId: "test" };
@@ -2049,9 +2069,9 @@ describe("OpenCode shell", () => {
         catch { return false; }
       };
       console.log(JSON.stringify({
-        builderTags: o.providerOutputProjectionForRole("BUILDER").tags,
+        builderTags: turn.providerOutputProjectionForRole("BUILDER").tags,
         reviewerTags: reviewer.tags,
-        remediatedTags: o.providerOutputProjectionForRole("REMEDIATOR").tags,
+        remediatedTags: turn.providerOutputProjectionForRole("REMEDIATOR").tags,
         exactFinding: accept(qaVerdict, reviewer),
         missingFinding: accept({ ...qaVerdict, qaAssessments: [] }, reviewer),
         foreignFinding: accept({ ...qaVerdict, qaAssessments: [{
@@ -2110,13 +2130,14 @@ describe("OpenCode shell", () => {
     const detail = bunEval(
       `
       const o = await import("./src/shell/opencode.ts");
+      const turn = await import("./src/shell/opencode-turn.ts");
       const base = { promptId: "p", providerSessionId: "s" };
       console.log(JSON.stringify({
-        exact: o.providerFailureDetailText({ ...base, message: "account limit",
+        exact: turn.providerFailureDetailText({ ...base, message: "account limit",
           code: "provider.free-limit", status: "429", retry: "60" }),
-        generic: o.providerFailureDetailText({ ...base, message: "",
+        generic: turn.providerFailureDetailText({ ...base, message: "",
           code: null, status: null, retry: null }),
-        messageOnly: o.providerFailureDetailText({ ...base, message: "turn failed",
+        messageOnly: turn.providerFailureDetailText({ ...base, message: "turn failed",
           code: null, status: null, retry: null }),
       }));
     `,
@@ -2136,8 +2157,8 @@ describe("OpenCode shell", () => {
 
     const output = bunEval(
       `
-      const o = await import("./src/shell/opencode.ts");
-      const result = await o.loginOpenCodeProviderInteractive(
+      const account = await import("./src/shell/opencode-account.ts");
+      const result = await account.loginOpenCodeProviderInteractive(
         ${JSON.stringify(state)},
         process.env,
       );
@@ -2241,7 +2262,7 @@ materialRefs = ["AGENTS.md"]
         () => {},
         async () => { throw new Error("valid setup must not prompt"); },
       );
-      const repository = await import("./src/shell/repository.ts");
+      const repository = await import("./src/shell/documentation-git.ts");
       const root = ${JSON.stringify(workspace)};
       const git = (...args) => {
         const result = Bun.spawnSync(["git", "-C", root, "config", "--local", ...args]);
@@ -2751,8 +2772,8 @@ materialRefs = ["AGENTS.md"]
 
     const output = bunEval(
       `
-      const o = await import("./src/shell/opencode.ts");
-      const result = await o.loginOpenCodeProvider(
+      const account = await import("./src/shell/opencode-account.ts");
+      const result = await account.loginOpenCodeProvider(
         ${JSON.stringify(state)},
         "openai",
         process.env,

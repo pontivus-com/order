@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { latestApprovalTasks, stageRunCancellationIsAdmitted, stageRunInteraction } from "../src/core/lifecycle.ts";
+import { stageRunCancellationIsAdmitted, stageRunInteraction } from "../src/core/stage-admission.ts";
+import { latestApprovalTasks } from "../src/core/workflow-observation.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -29,31 +30,37 @@ import {
   sourceDiagnosticsForWorkItem,
   activityDraftCanRebind,
   activityDraftMatches,
-  agentActivityRunEvents,
   verifiedCandidateProofEvents,
-  conversationRunEvents,
   pendingProposalForEvents,
   resolveWorkflowMaterial,
   resolveAcceptanceSelection,
   resolveContextArtifact,
   selectedContextArtifactId,
+  stageCompletionProductLabel,
+  workflowMaterialIdentity,
+  bindProspectiveApprovalSelection,
+  prospectiveApprovalIsSuperseded,
+  exactReadinessPackageDocuments,
+  readinessOutcomeLabel,
+  runStatusLabel,
+  runTerminalClassificationLabel,
+  workOutcomeProductLabel,
+  workflowStepState,
+  type ProposalSelection,
+  type WorkflowMaterial,
+} from "../ui/src/workbench-presentation.ts";
+import {
+  agentActivityRunEvents,
+  conversationRunEvents,
   runEventPlane,
   runEventDisposition,
   agentActivityCategoryLabel,
   chronologyRunEvents,
   runEventPresentation,
   eventEvidence,
-  stageCompletionProductLabel,
-  workflowMaterialIdentity,
-  bindProspectiveApprovalSelection,
-  prospectiveApprovalIsSuperseded,
-  exactReadinessPackageDocuments,
   workflowRunEvents,
-  readinessOutcomeLabel,
-  runStatusLabel,
-  runTerminalClassificationLabel,
-  workOutcomeProductLabel,
-  workflowStepState,
+} from "../ui/src/run-event-presentation.ts";
+import {
   runInstructionEvidence,
   instructionPromptIds,
   parseInstructionBindingEvidence,
@@ -69,14 +76,14 @@ import {
   boundMethodKeyLabel,
   boundSkillSelectionLabel,
   providerSubmissionLabel,
+} from "../ui/src/instruction-presentation.ts";
+import {
   classifyProposalChangeSegments,
   type MarkdownBlockParser,
   type MarkdownStructuralBlock,
   type ProposalChangeRun,
   type ProposalChangeSegment,
-  type ProposalSelection,
-  type WorkflowMaterial,
-} from "../ui/src/workbench-presentation.ts";
+} from "../ui/src/document-change-presentation.ts";
 
 const uuidA = "11111111-1111-4111-8111-111111111111";
 const uuidB = "22222222-2222-4222-8222-222222222222";
@@ -1277,6 +1284,31 @@ describe("RunEvent presentation planes", () => {
       occurredAt: stamp,
       event: payload,
     });
+
+  // GW-FR-237 / §5.5: the presentation boundary shows only the closed activity
+  // category, bounded summary and repository-relative resource basename. Raw
+  // tool/provider material has no canonical field that could reach this row.
+  it("V-07 bounded agent activity exposes only category, summary and repository-relative resource", () => {
+    const resource = "docs/research/notes.md";
+    const activity = event(1, {
+      tag: "AGENT_ACTIVITY_RECORDED",
+      category: "READING",
+      summary: `Reading ${resource} for context`,
+      resource,
+    });
+    expect(runEventPresentation(activity)).toEqual({
+      label: agentActivityCategoryLabel("READING"),
+      subject: "notes.md",
+      detail: "Reading notes.md for context",
+      tone: "neutral",
+    });
+    expect(() =>
+      RunEventSchema.parse({
+        ...activity,
+        event: { ...activity.event, input: "secret", output: "secret", reasoning: "secret" },
+      }),
+    ).toThrow();
+  });
 
   it("projects one chronology into conversation, activity and workflow without duplication", () => {
     const events = [

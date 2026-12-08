@@ -124,7 +124,8 @@ function bun(code: string): unknown {
 }
 function workspaceObservation(root: string, body: string): unknown {
   return bun(
-    "import { materializeStageInspectionWorkspace, resolveHeadCommit, enumerateAgentInstructions, readWorkingTreeFile } from './src/shell/repository.ts';\n" +
+    "import { resolveHeadCommit, enumerateAgentInstructions, readWorkingTreeFile } from './src/shell/repository.ts';\n" +
+      "import { materializeStageInspectionWorkspace } from './src/shell/candidate-workspace.ts';\n" +
       "import { admitProductiveOpenCode, productiveInvocationFailureClassification, assertAgentInstructionsResolved } from './src/shell/opencode.ts';\n" +
       "import { sha256 } from './src/shell/runtime.ts';\n" +
       "import { existsSync, writeFileSync, readFileSync } from 'node:fs';\n" +
@@ -270,7 +271,7 @@ const modelSelectionProofSchema = z.strictObject({
     .min(2),
   shipped: z.strictObject({
     sha256: Sha256Schema,
-    skills: z.literal(12),
+    skills: z.literal(22),
     prompts: z.literal(13),
     assignments: z.literal(22),
     hasModelSelection: z.literal(false),
@@ -2134,7 +2135,7 @@ describe(mandatoryTitle, () => {
     const outcome = workspaceObservation(
       root,
       [
-        "const {captureCandidate}=await import('./src/shell/repository.ts');",
+        "const {captureCandidate}=await import('./src/shell/candidate-workspace.ts');",
         "const {validateChangedPaths}=await import('./src/daemon/validation.ts');",
         "writeFileSync(join(first,'new-AGENTS-placeholder.md'),'ordinary file');",
         "const fs=await import('node:fs');fs.mkdirSync(join(first,'future'));",
@@ -2154,7 +2155,7 @@ describe(mandatoryTitle, () => {
     const outcome = workspaceObservation(
       root,
       [
-        "const {captureCandidate}=await import('./src/shell/repository.ts');",
+        "const {captureCandidate}=await import('./src/shell/candidate-workspace.ts');",
         "const {validateChangedPaths}=await import('./src/daemon/validation.ts');",
         "writeFileSync(join(first,'AGENTS.md'),'changed root');",
         "(await import('node:fs')).unlinkSync(join(first,'nested/AGENTS.md'));",
@@ -3002,7 +3003,7 @@ describe(mandatoryTitle, () => {
     expect(proof.copyValue).toBe("export const value = 2;\n");
   });
   it("OC-56", () => {
-    for (const path of ["src/daemon/stage.ts", "src/daemon/execution.ts"]) {
+    for (const path of ["src/daemon/stage.ts", "src/daemon/execution-turn.ts"]) {
       const source = read(path);
       expect(source).toMatch(/\badmitProductiveOpenCode\s*\(/);
       expect(source).not.toMatch(
@@ -3766,7 +3767,7 @@ describe(mandatoryTitle, () => {
       proof.shipped.skills,
       proof.shipped.prompts,
       proof.shipped.assignments,
-    ]).toEqual([12, 13, 22]);
+    ]).toEqual([22, 13, 22]);
     for (const [name, guard] of Object.entries(proof.refusals)) {
       expect(guard.status, name).toBe(400);
       expect(guard.code, name).toBe("INVALID_REQUEST");

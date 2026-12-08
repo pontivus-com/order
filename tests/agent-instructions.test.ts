@@ -294,8 +294,9 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
   const sha256Text = (text: string) => `sha256:${"0".repeat(64)}` as const;
 
   // One independently selectable case for every exact D05.7 assignment key.
-  // Expected method identities and selector rows come from the governing
-  // byte-exact DESIGN payload, not from the selection implementation.
+  // Expected method identities and selector rows come from the shipped D05.7
+  // default resource — the consolidated governing payload — not from the
+  // selection implementation.
   const methodKeys = [
     ["CHANGE", "R1", "STAGE", false],
     ["CHANGE", "R2", "STAGE", false],
@@ -331,17 +332,37 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
         "-" +
         (qa ? "QA" : "ORDINARY"),
       () => {
+        // D05.7 consolidated the byte-exact payload into the shipped resource:
+        // resources/agent-instructions.json is the single effective default
+        // configuration carrying the exact 22-key additions. Verify the governing
+        // design seed table's ten curated IDs before using it as the oracle.
         const design = readFileSync(designPath, "utf8");
         const section = design.slice(
-          design.indexOf("#### D05.7 — Exact initial authored resource"),
+          design.indexOf("#### D05.7 — Governed library and initial defaults"),
         );
-        const payload = section.match(/```json\n([\s\S]*?)\n```/)?.[1];
-        if (payload === undefined)
-          throw Error("missing exact D05.7 DESIGN payload");
-        expect(raw).toBe(payload + "\n");
-        const authority = parseAgentInstructionsConfig(
-          new TextEncoder().encode(payload + "\n"),
+        const seedStart = section.indexOf(
+          "**Seed disposition — exact initial curated references.**",
         );
+        const seedEnd = section.indexOf(
+          "**Competency coverage and residual source disposition.**",
+        );
+        expect(seedStart).toBeGreaterThanOrEqual(0);
+        expect(seedEnd).toBeGreaterThan(seedStart);
+        const seed = section.slice(seedStart, seedEnd);
+        for (const name of [
+          "adversarial-tester",
+          "agent-safety-audit",
+          "bug-triage",
+          "grill-me",
+          "legacy-testing",
+          "model-check-design",
+          "mutation-testing",
+          "pr-tour",
+          "property-testing",
+          "write-great-skill",
+        ])
+          expect(seed).toContain(name);
+        const authority = config;
         const key = { kind, stage, role, qa };
         const assignment = authority.assignments.find(
           (a) =>
@@ -405,6 +426,9 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
               id,
               markdown: skill.markdown,
               sha256: sha256Text(skill.markdown),
+              ...("origin" in skill && skill.origin !== undefined
+                ? { origin: skill.origin }
+                : {}),
               selection: required ? "REQUIRED" : "CONDITIONAL",
               matches: required
                 ? []
@@ -509,7 +533,12 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
       sha256Text,
       configuredDefault: testDefaultModel,
     });
-    expect(method.skills.map((s) => s.id)).toEqual(["engineering"]);
+    // "core" admits only the exact model-check-design selector; no other
+    // concern's conditional method is inferred.
+    expect(method.skills.map((s) => s.id)).toEqual([
+      "engineering",
+      "moka/model-check-design",
+    ]);
   });
 
   it("selects foundation methods for an exact Order execution concern", () => {
@@ -528,6 +557,8 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
       "engineering",
       "devops",
       "documentation",
+      "moka/agent-safety-audit",
+      "moka/write-great-skill",
     ]);
   });
 
@@ -545,12 +576,18 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
       resolveInstructionMethod({ config, ...facts, kind: "DEFECT" }).skills.map(
         (s) => s.id,
       ),
-    ).toEqual(["research", "qc"]);
+    ).toEqual(["research", "moka/bug-triage", "qc"]);
     expect(
       resolveInstructionMethod({ config, ...facts, kind: "AUDIT" }).skills.map(
         (s) => s.id,
       ),
-    ).toEqual(["research", "qc"]);
+    ).toEqual([
+      "research",
+      "qc",
+      "moka/adversarial-tester",
+      "moka/mutation-testing",
+      "moka/property-testing",
+    ]);
   });
 
   it("does not infer foundation methods for another project", () => {

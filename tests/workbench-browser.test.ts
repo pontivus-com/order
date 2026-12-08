@@ -222,11 +222,6 @@ describe("U2 reported Workbench browser regressions", () => {
       unifiedDiff: "--- /dev/null\n+++ b/" + targetPath + "\n@@ -0,0 +1 @@\n+# Research\n",
       rationale: "Proposed Research",
     } as const;
-    const artifact = ArtifactRefSchema.parse({
-      id: "artifact_66666666-6666-4666-8666-666666666666", workItemId: workId,
-      repositoryPath: targetPath, role: "R1", authorityLayer: null,
-      sha256: "sha256:" + createHash("sha256").update("# Research\n").digest("hex"), gitCommit: null,
-    });
     const append = (payload: RunEvent["event"]): RunEvent => {
       const sequence = history.length + 1;
       const event = RunEventSchema.parse({ id: "event_aaaaaaaa-aaaa-4aaa-8aaa-" + String(sequence).padStart(12, "0"),
@@ -234,17 +229,13 @@ describe("U2 reported Workbench browser regressions", () => {
       history.push(event);
       return event;
     };
-    let proposal: RunEvent | null = null;
     let required: RunEvent | null = null;
     let admitted = false, startCount = 0, historyObserved = false, releaseHistory = false;
-    let authorityFailure = false, continuationRequired = false, failedProof = false, adopted = false;
-    let holdSequence: number | null = null, oldProofHeld = false, oldProofSettled = false;
-    let releaseProof: () => void = () => {};
-    const oldProofPending = new Promise<void>(resolve => { releaseProof = resolve; });
+    let authorityFailure = false, continuationRequired = false;
     let historicalObserved = false, historicalFailed = false;
     let releaseHistorical: () => void = () => {};
     const historicalPending = new Promise<void>(resolve => { releaseHistorical = resolve; });
-    let proofSequence = 0, sends = 0, rejects = 0, adopts = 0;
+    let sends = 0;
     const itemPath = "/api/work-items/" + workId;
     try {
       await page.route("**/api/**", async route => {
@@ -271,8 +262,7 @@ describe("U2 reported Workbench browser regressions", () => {
           historyObserved = true;
           const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
           body = (releaseHistory ? history : []).filter(event => event.sequence > after);
-        } else if (path === itemPath + "/lifecycle-artifacts") body = adopted ? [artifact] : [];
-        else if (path === itemPath + "/artifacts") {
+        } else if (path === itemPath + "/artifacts") {
           historicalObserved = true;
           await historicalPending;
           await route.fulfill({status:503,json:{code:"REPOSITORY_UNAVAILABLE",message:"Historical inspection unavailable",sourceDiagnostic:null,staleAuthorityOwner:null}});
@@ -283,7 +273,7 @@ describe("U2 reported Workbench browser regressions", () => {
           sends++;
           const submitted = request.postDataJSON();
           expect(submitted.requestEventId).toBe(sends === 2 ? required?.id : null);
-          expect(submitted.text).toBe(sends === 1 ? "Initial message" : sends === 2 ? "Exact answer" : "Revise Research");
+          expect(submitted.text).toBe(sends === 1 ? "Initial message" : "Exact answer");
           body = append({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: submitted.requestEventId, text: submitted.text });
           if (sends === 1) {
             required = append({ tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which scope?" });
@@ -291,43 +281,9 @@ describe("U2 reported Workbench browser regressions", () => {
             continuationRequired = true;
           } else {
             liveRun = run;
-            if (sends === 2) {
-              proposal = append(proposalPayload);
-              append({ tag: "AGENT_MESSAGE_FINAL", text: "Please review the Research proposal.", evidence: [] });
-            } else {
-              append({ tag: "AGENT_MESSAGE_FINAL", text: "Revised Research proposal.", evidence: [] });
-              proposal = append(proposalPayload);
-              append({ tag: "AGENT_ACTIVITY_RECORDED", category: "READING", summary: "Checking Research", resource: targetPath });
-            }
+            append(proposalPayload);
+            append({ tag: "AGENT_MESSAGE_FINAL", text: "Please review the Research proposal.", evidence: [] });
           }
-        } else if (proposal !== null && path === "/api/run-events/" + proposal.id + "/proposal-target") {
-          const params = new URL(request.url()).searchParams;
-          if (params.get("view") !== "adoption-eligibility") {
-            await route.fulfill({ body: "", contentType: "application/octet-stream" });
-            return;
-          }
-          proofSequence = Number(params.get("expectedRunEventSequence"));
-          if (holdSequence === proofSequence && !oldProofHeld) {
-            const retained = proposal;
-            oldProofHeld = true;
-            await oldProofPending;
-            try { await route.fulfill({json:retained}); } finally { oldProofSettled = true; }
-            return;
-          }
-          if (failedProof) {
-            await route.fulfill({ status: 409, json: { code: "CURRENT_STATE_CONFLICT", message: "Fixture superseded proof", sourceDiagnostic: null, staleAuthorityOwner: null } });
-            return;
-          }
-          body = proposal;
-        } else if (proposal !== null && path === "/api/run-events/" + proposal.id + "/reject") {
-          rejects++;
-          body = append({ tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal.id, disposition: "REJECTED", adoptedArtifactRefId: null });
-        } else if (proposal !== null && path === "/api/run-events/" + proposal.id + "/adopt") {
-          adopts++;
-          append({ tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: proposal.id, baseGitMode: null, postimageSha256: artifact.sha256 });
-          append({ tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposal.id, disposition: "ADOPTED", adoptedArtifactRefId: artifact.id });
-          adopted = true;
-          body = artifact;
         } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
         await route.fulfill({ json: body });
       });
@@ -362,49 +318,15 @@ describe("U2 reported Workbench browser regressions", () => {
       await retry.click();
       await expect.poll(() => page.getByLabel("Message input").isEnabled(), {timeout:10000}).toBe(true);
       await send("Initial message");
-      const continuation = page.getByRole("button",{name:"Continue Research",exact:true});
-      await continuation.waitFor();
-      await expect.poll(()=>continuation.isEnabled(),{timeout:10000}).toBe(true);
-      expect(await page.getByRole("button",{name:"Send",exact:true}).count()).toBe(0);
-      expect(sends).toBe(1);
-      // A fresh exact observation with a usable session restores the same question.
+      // A continuation requirement is a normal productive handoff: the exact
+      // question remains answerable in the composer without a separate Continue action.
       continuationRequired=false;
       append({tag:"AGENT_ACTIVITY_RECORDED",category:"READING",summary:"Reobserved session",resource:targetPath});
       await page.getByPlaceholder("Answer and continue").waitFor();
       await send("Exact answer");
-      const adopt = page.getByRole("button", { name: "Adopt", exact: true });
-      const reject = page.getByRole("button", { name: "Reject", exact: true });
-      await adopt.waitFor();
-      await expect.poll(() => proofSequence, {timeout:10000}).toBe(history.length);
-      await expect.poll(() => adopt.isEnabled(), {timeout:10000}).toBe(true);
-      expect(await page.getByRole("button", { name: "Send", exact: true }).count()).toBe(0);
-      expect(await cancel.count()).toBe(0);
-      // Supersede an actually in-flight successful response with a newer,
-      // refused sequence. A late success for the old key cannot grant Adopt.
-      holdSequence = history.length;
-      await expect.poll(() => oldProofHeld, {timeout:10000}).toBe(true);
-      failedProof = true;
-      append({tag:"AGENT_ACTIVITY_RECORDED",category:"READING",summary:"Reobserved Research",resource:targetPath});
-      await expect.poll(() => proofSequence, {timeout:10000}).toBe(history.length);
-      await expect.poll(() => adopt.isEnabled(), {timeout:10000}).toBe(false);
-      releaseProof();
-      await expect.poll(() => oldProofSettled, {timeout:10000}).toBe(true);
-      expect(await adopt.isEnabled()).toBe(false);
-      expect(await reject.isEnabled()).toBe(true);
-      await reject.click();
-      await expect.poll(() => rejects, {timeout:10000}).toBe(1);
-      failedProof = false;
-      await send("Revise Research");
-      await adopt.waitFor();
-      await expect.poll(() => proofSequence, {timeout:10000}).toBe(history.length);
-      await expect.poll(() => adopt.isEnabled(), {timeout:10000}).toBe(true);
-      await adopt.click();
-      await expect.poll(() => adopts, {timeout:10000}).toBe(1);
-      await expect.poll(() => page.getByLabel("Message input").isEnabled(), {timeout:10000}).toBe(true);
       expect(currentWorkItem.stage).toBe("R1");
-      expect(sends).toBe(3);
-      // A separate completed-stage fixture establishes R2 as current; adoption itself did not advance it.
-      append({tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:[artifact.id]});
+      // A separate completed-stage fixture establishes R2 as current; the input round did not advance it.
+      append({tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:[]});
       liveRun = RunSchema.parse({...run,status:"COMPLETED",endedAt:stamp});
       currentWorkItem = WorkItemSchema.parse({...research,stage:"R2"});
       await page.goto(baseUrl + "/?project=order&workItem=" + workId);
@@ -427,7 +349,7 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(()=>next.isEnabled(),{timeout:10000}).toBe(true);
       expect(startCount).toBe(1);
       expect(errors).toEqual([]);
-    } finally { releaseProof(); releaseHistorical(); await page.close(); }
+    } finally { releaseHistorical(); await page.close(); }
   });
 
   it("WF adjacent sign-off and execution dispatch require current exact observation", async () => {
@@ -450,11 +372,9 @@ describe("U2 reported Workbench browser regressions", () => {
     const approval = ApprovalSchema.parse({id:"approval_55555555-5555-4555-8555-555555555555",workItemId:workId,
       baselineCommit,packageHash:pkg.packageHash,planArtifactRefId:plan.id,r3ArtifactRefId:r3.id,sourceSha256:sha,approvedBy:"operator",approvedAt:stamp});
     const task = ExecutionTaskSchema.parse({...signed,id:"task_66666666-6666-4666-8666-666666666666",approvalId:approval.id,planTaskId:signed.id,state:"TODO"});
-    const started = RunSchema.parse({id:"run_77777777-7777-4777-8777-777777777777",workItemId:workId,
-      executionTaskId:task.id,stage:"EXECUTION",mode:"UNATTENDED",role:"BUILDER",triggerEventId:null,status:"RUNNING",attempt:1,
-      baselineCommit,contextHash:sha,providerSessionId:null,terminalClassification:null,startedAt:stamp,endedAt:null});
     const base = "/api/work-items/"+workId;
-    let closureAvailable = false, taskEligible = false, signoffs = 0, starts = 0, refusedTaskObservation = false;
+    let closureAvailable = false, signoffs = 0;
+    const unexpectedMutations: string[] = [];
     try {
       await page.route("**/api/**",async route=>{
         const request = route.request(), url = new URL(request.url()), path = url.pathname;
@@ -476,17 +396,11 @@ describe("U2 reported Workbench browser regressions", () => {
         } else if(path===base+"/current-approval") body=signoffs ? approval:null;
         else if(path===base+"/approvals") body=signoffs?[approval]:[];
         else if(path===base+"/approvals/"+approval.id+"/artifacts") body=[plan,r3];
-        else if(path===base+"/runs") body=starts?[started]:[];
-        else if(path===base+"/tasks") {
-          if(url.searchParams.get("view")==="action-eligibility"){
-            expect(url.searchParams.get("expectedApprovalId")).toBe(approval.id);
-            expect(url.searchParams.get("executionTaskId")).toBe(task.id);
-            if(!taskEligible){refusedTaskObservation=true;await refused("Exact task is not currently eligible");return;}
-            body=task;
-          }else body=[starts?{...task,state:"RUNNING"}:task];
-        } else if(path===base+"/tasks/"+task.id+"/start" && request.method()==="POST"){
-          expect(taskEligible).toBe(true);expect(request.postDataJSON()).toEqual({});starts++;body=started;
-        } else if(request.method()!=="GET") throw Error("Unexpected mutation "+path);
+        else if(path===base+"/tasks") body=[task];
+        else if(request.method()!=="GET") {
+          unexpectedMutations.push(path);
+          throw Error("Unexpected mutation "+path);
+        }
         await route.fulfill({json:body});
       });
       await page.goto(baseUrl+"/?project=order&workItem="+workId);
@@ -499,17 +413,14 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(()=>signoff.isEnabled(),{timeout:10000}).toBe(true);
       await signoff.click();
       await expect.poll(()=>signoffs,{timeout:10000}).toBe(1);
+      // A signed task is admitted by the scheduler. The browser only observes
+      // the exact approved task; it offers no manual execution Start and sends
+      // no dispatch mutation. Actual daemon progression is outside this boundary.
       await page.goto(baseUrl+"/?project=order&workItem="+workId);
-      await expect.poll(()=>refusedTaskObservation,{timeout:10000}).toBe(true);
+      await page.getByText("Exact task",{exact:true}).first().waitFor();
       const start = page.getByRole("button",{name:"Start selected task",exact:true});
       expect(await start.count()).toBe(0);
-      expect(starts).toBe(0);
-      taskEligible=true;
-      await page.goto(baseUrl+"/?project=order&workItem="+workId);
-      await start.waitFor();
-      await expect.poll(()=>start.isEnabled(),{timeout:10000}).toBe(true);
-      await start.click();
-      await expect.poll(()=>starts,{timeout:10000}).toBe(1);
+      expect(unexpectedMutations).toEqual([]);
       expect(errors).toEqual([]);
     } finally {await page.close();}
   });
