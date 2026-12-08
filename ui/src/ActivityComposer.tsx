@@ -5,11 +5,13 @@ import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import type { Run, RunEvent } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { activityDraftMatches, type ActivityDraft, type ActivityDraftUpdate } from "./workbench-presentation.ts";
+import { isDurableDecisionRequest } from "../../src/core/stage-admission.ts";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 
 export const ActivityComposer = ({
   run, pending, focusedRequiredInputEventId, mutationsDisabled = false,
   draft, onDraftChange, canReply, canRebindDraft, stateLabel, focusToken = 0,
+  requiredRequestEventId = null,
   onRequiredInputFocused, onSubmitted, onError,
 }: Readonly<{
   run: Run; pending: RunEvent | null;
@@ -21,12 +23,14 @@ export const ActivityComposer = ({
   canRebindDraft: boolean;
   stateLabel?: string | null;
   focusToken?: number;
+  // The exact unresolved request identity from the canonical STAGE interaction.
+  requiredRequestEventId?: RunEvent["id"] | null;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
   onSubmitted: (event: RunEvent) => Promise<void>;
   onError?: (error: unknown) => void | Promise<void>;
 }>) => {
   const regionRef = useRef<HTMLDivElement>(null);
-  const requestId = pending?.event.tag === "HUMAN_INPUT_REQUESTED" ? pending.id : null;
+  const requestId = requiredRequestEventId;
   const matches = draft !== null && activityDraftMatches(draft, run, requestId);
   const message = matches && draft !== null ? draft.text : "";
   const bind = (text: string): ActivityDraft => ({
@@ -75,8 +79,7 @@ export const ActivityComposer = ({
     },
   });
   const required = pending?.event.tag === "HUMAN_INPUT_REQUESTED";
-  const durableDecision = pending?.event.tag === "HUMAN_INPUT_REQUESTED" &&
-    (pending.event.category === "STAGE_CHOICE" || pending.event.category === "AUTHORITY_DECISION" || pending.event.category === "AUTHORITY_CONFLICT");
+  const durableDecision = pending !== null && isDurableDecisionRequest(pending.event);
 
   if (draft !== null && (!canReply || !matches)) {
     return <div ref={regionRef} tabIndex={-1} data-testid="activity-unsent-draft" className="order-activity-composer">

@@ -319,8 +319,19 @@ export const WorkItemWorkspace = ({
     if (currentStageRun !== null && !currentStageEventsPending &&
         !mutationRefreshPending && semanticCoherence === "COHERENT") {
       const interaction = stageRunInteraction(currentStageRun, currentStageEvents);
-      const proposal = deriveProposalDecision(currentStageEvents);
-      const cancellationAdmitted = stageRunCancellationIsAdmitted(currentStageRun, currentStageEvents);
+      const admittedStage =
+        workItem.stage === "R1" || workItem.stage === "R2" ||
+        workItem.stage === "DESIGN" || workItem.stage === "PLAN" || workItem.stage === "R3"
+          ? workItem.stage : null;
+      const draftInput = admittedStage === null ? null : {
+        workItemId: workItem.id, stage: admittedStage, runs,
+        events: [...allRunEvents].sort((left, right) =>
+          left.sequence - right.sequence || left.id.localeCompare(right.id)),
+      };
+      const proposal = draftInput === null
+        ? { tag: "NONE" as const } : deriveProposalDecision(draftInput);
+      const cancellationAdmitted = stageRunCancellationIsAdmitted(
+        currentStageRun, currentStageEvents, draftInput ?? undefined);
       proposalDecision = proposal;
       currentStageInteraction = interaction;
       currentCancellationAdmitted = cancellationAdmitted;
@@ -1437,6 +1448,8 @@ export const WorkItemWorkspace = ({
           <ProposalReview
             workItem={workItem}
             selection={{ runId: material.runId, eventId: material.eventId }}
+            draftInput={{ workItemId: workItem.id, stage: "R3", runs,
+              events: [...allRunEvents].sort((left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id)) }}
             currentRunId={currentStageRun?.id ?? null}
             currentInteraction={currentStageInteraction}
             mutationsDisabled={workflowMutationsDisabled}

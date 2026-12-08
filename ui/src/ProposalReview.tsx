@@ -10,7 +10,7 @@ import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
-import { deriveProposalDecision, stageProposalDecisionIsCurrent, proposalDecisionMatchesPhase, proposalEligibilityMatchesCreated, type StageRunInteraction } from "../../src/core/stage-admission";
+import { deriveProposalDecision, stageProposalDecisionIsCurrent, proposalDecisionMatchesPhase, proposalEligibilityMatchesCreated, type DraftHeadInput, type StageRunInteraction } from "../../src/core/stage-admission";
 
 const failureTitle = (error: unknown): string => {
   if (!api.isOrderHttpRequestFailure(error)) return "Proposal action failed";
@@ -50,11 +50,12 @@ const eligibilityRefusal = (error: unknown, unproved: boolean): string => {
 };
 
 export const ProposalReview = ({
-  workItem, selection, currentRunId, currentInteraction,
+  workItem, selection, currentRunId, currentInteraction, draftInput,
   mutationsDisabled = false, onBack, onDecisionSettled, onMutationError,
 }: Readonly<{
   workItem: WorkItem; selection: ProposalSelection;
   currentRunId: Run["id"] | null; currentInteraction: StageRunInteraction | null;
+  draftInput: DraftHeadInput | null;
   mutationsDisabled?: boolean; onBack: () => void; onDecisionSettled: () => void;
   onMutationError?: (error: unknown) => void;
 }>) => {
@@ -79,7 +80,13 @@ export const ProposalReview = ({
   const disposition = proposal === null
     ? null : proposalDispositionFor(events, selection.eventId);
   const expectedSequence = events.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
-  const currentDecision = deriveProposalDecision(events);
+  // The draft phase is A's canonical decision over the full admitted linked
+  // STAGE lineage, never a bare selected-Run event array.
+  let currentDecision: ReturnType<typeof deriveProposalDecision> = { tag: "NONE" };
+  if (draftInput !== null) {
+    try { currentDecision = deriveProposalDecision(draftInput); }
+    catch { /* an incoherent lineage admits no draft phase */ }
+  }
   const ownsDecision = stageProposalDecisionIsCurrent(workItem, selection.runId, currentRunId,
     currentInteraction, currentDecision, selection.eventId);
   const decisionOpen = ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "PENDING");

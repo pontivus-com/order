@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import type { Run, RunEvent, RunEventId, StageDecision, StageDecisionCommand, WorkItem, WorkStage } from "../../src/core/contracts.ts";
+import type { ArtifactRef, Run, RunEvent, RunEventId, StageDecision, StageDecisionCommand, WorkItem, WorkStage } from "../../src/core/contracts.ts";
 
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
@@ -17,7 +17,7 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
-import { deriveProposalDecision, stageRunInputIsAdmitted, type StageRunInteraction } from "../../src/core/stage-admission";
+import { currentUnacceptedDraftHead, stageAcceptanceIsCurrent, stageDecisionIsAdmitted, stageReturnIsAdmitted, stageRunInputIsAdmitted, type AdmittedDraftStage, type DraftHeadInput, type StageDecisionInput, type StageRunInteraction } from "../../src/core/stage-admission";
 import { type CurrentAttentionTag } from "../../src/core/workflow-observation";
 
 export type PreSignoffStage = "R1" | "R2" | "DESIGN" | "PLAN" | "R3";
@@ -75,12 +75,15 @@ type StageDecisionTarget = Extract<StageDecision, { tag: "ACCEPT" }>["target"];
 // Every dispatch carries fresh owner identity and is independently rechecked by
 // the command owner, so a stale view can never authorize a progression.
 export const StageDecisionRegion = ({
-  workItem, run, events, reachedStages, currentRunId, currentInteraction,
+  workItem, run, runs, events, allEvents, artifacts, reachedStages, currentRunId, currentInteraction,
   currentAttention, mutationsDisabled = false, onMutationRefresh, onMutationError, onRevise,
 }: Readonly<{
   workItem: WorkItem;
   run: Run;
+  runs: readonly Run[];
   events: readonly RunEvent[];
+  allEvents: readonly RunEvent[];
+  artifacts: readonly ArtifactRef[];
   reachedStages: ReadonlySet<WorkStage>;
   currentRunId: Run["id"] | null;
   currentInteraction: StageRunInteraction | null;
@@ -105,11 +108,23 @@ export const StageDecisionRegion = ({
   const activeProposed = proposed !== null &&
     (recordedDecision === null || proposed.sequence > recordedDecision.sequence)
     ? proposed : null;
+  // The canonical draft head is derived over the full admitted linked STAGE
+  // lineage, not a bare event array or a browser-local latest-event scan.
+  const admittedDraftStage: AdmittedDraftStage | null =
+    expectedStage !== null && expectedStage !== "IDEA" && expectedStage !== "AWAITING_SIGNOFF"
+      ? expectedStage : null;
+  const orderedAllEvents = [...allEvents].sort((left, right) =>
+    left.sequence - right.sequence || left.id.localeCompare(right.id));
+  const draftInput: DraftHeadInput | null = admittedDraftStage === null ? null : {
+    workItemId: workItem.id, stage: admittedDraftStage, runs, events: orderedAllEvents,
+  };
   let currentProposalId: RunEventId | null = null;
-  try {
-    const draft = deriveProposalDecision(events);
-    if (draft.tag !== "NONE") currentProposalId = draft.proposalEventId;
-  } catch { /* an incoherent history admits no decision */ }
+  if (draftInput !== null) {
+    try {
+      const head = currentUnacceptedDraftHead(draftInput);
+      if (head !== null) currentProposalId = head.proposal.id;
+    } catch { /* an incoherent history admits no draft head */ }
+  }
   const adopted = events.findLast((event) =>
     event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED") ?? null;
   let target: StageDecisionTarget | null = null;
@@ -123,6 +138,18 @@ export const StageDecisionRegion = ({
     }
   }
 
+  // One canonical admission input per reviewed decision. The daemon rechecks
+  // the same predicate at its commit boundary; the browser only gates controls.
+  const stageDecisionInput: StageDecisionInput | null =
+    draftInput !== null && activeProposed?.event.tag === "STAGE_OUTCOME_PROPOSED"
+      ? {
+          workItem, run, runs, events: orderedAllEvents, artifacts,
+          completion: activeProposed.event.completion,
+          expectedRunEventSequence: latestSequence,
+          draftInput,
+          reachedStages: [...reachedStages],
+        }
+      : null;
   const isCurrent = run.id === currentRunId && expectedStage !== null;
   const settled = currentInteraction?.tag === "OPEN";
   const canDecide = isCurrent && settled && !mutationsDisabled &&
@@ -142,11 +169,23 @@ export const StageDecisionRegion = ({
 
   const dispatch = useMutation({
     mutationFn: async (decision: StageDecision) => {
-      if (!canDecide || expectedStage === null) throw new TypeError("stage decision is not current");
+      if (!canDecide || expectedStage === null || stageDecisionInput === null)
+        throw new TypeError("stage decision is not current");
       if (decision.tag === "ACCEPT" && (!canAccept || activeProposed === null || target === null))
         throw new TypeError("no current reviewed outcome and target");
       if (decision.tag === "RETURN" && (!canReturn || !returnOptions.includes(decision.returnTo) || decision.reason.trim().length === 0))
         throw new TypeError("return owner or reason is not current");
+      // A's pure admission owns the exact owner/run/sequence/outcome/target and
+      // reached-owner checks. Fail closed on incoherent observations.
+      try {
+        const admitted = decision.tag === "ACCEPT"
+          ? stageDecisionIsAdmitted(stageDecisionInput, decision)
+          : stageReturnIsAdmitted(stageDecisionInput, decision);
+        if (!admitted) throw new TypeError("stage decision is no longer admitted");
+      } catch (error) {
+        if (error instanceof TypeError && error.message === "stage decision is no longer admitted") throw error;
+        throw new TypeError("stage decision admission could not be established");
+      }
       // Re-read the exact Run history at dispatch time. A poll that advanced
       // the sequence invalidates this proof; no stale view may submit a
       // decision that was reviewed against an earlier turn.
@@ -177,9 +216,17 @@ export const StageDecisionRegion = ({
 
   const proposedLabel = activeProposed?.event.tag === "STAGE_OUTCOME_PROPOSED"
     ? stageCompletionProductLabel(activeProposed.event.completion) : null;
-  const recordedLabel = recordedDecision?.event.tag === "STAGE_DECISION_RECORDED" &&
+  // A's canonical acceptance-currentness predicate owns whether a recorded
+  // ACCEPT still authorizes progression. A later draft, question or competing
+  // decision invalidates the earlier consent; the browser only projects it.
+  const acceptedOutcomeId = recordedDecision?.event.tag === "STAGE_DECISION_RECORDED" &&
     recordedDecision.event.decision.tag === "ACCEPT"
-    ? "Stage accepted · progressing internally" : null;
+      ? recordedDecision.event.decision.outcomeEventId : null;
+  const acceptedOutcome = acceptedOutcomeId === null ? undefined :
+    events.find((event) => event.id === acceptedOutcomeId);
+  const acceptanceCurrent = acceptedOutcome?.event.tag === "STAGE_OUTCOME_PROPOSED"
+    ? stageAcceptanceIsCurrent(events, acceptedOutcome.event.completion) : false;
+  const recordedLabel = acceptanceCurrent ? "Stage accepted · progressing internally" : null;
 
   return (
     <div className="order-stage-decision" data-testid="stage-decision-region">
@@ -254,7 +301,7 @@ const proposedSourceBody = (events: readonly RunEvent[]): string | null => {
 };
 
 export const StageRunMaterial = ({
-  workItem, reachedStages, stage, runs, runEvents, companion, selectedRunId, currentRunId,
+  workItem, reachedStages, stage, runs, runEvents, artifacts, companion, selectedRunId, currentRunId,
   currentInteraction, currentCancellationAdmitted, currentAttention, focusedRequiredInputEventId,
   stateNotice, stateAction, activityDraft, onActivityDraftChange,
   mutationsDisabled = false, onRequiredInputFocused, onSelectedRunChange,
@@ -263,6 +310,7 @@ export const StageRunMaterial = ({
 }: Readonly<{
   workItem?: WorkItem; reachedStages?: ReadonlySet<WorkStage>;
   stage: PreSignoffStage; runs: readonly Run[]; runEvents: readonly RunEvent[];
+  artifacts?: readonly ArtifactRef[];
   companion?: ReactNode; selectedRunId: Run["id"] | null; currentRunId: Run["id"] | null;
   currentInteraction: StageRunInteraction | null; currentCancellationAdmitted: boolean; currentAttention: CurrentAttentionTag;
   focusedRequiredInputEventId: RunEvent["id"] | null;
@@ -337,13 +385,16 @@ export const StageRunMaterial = ({
   // One current working draft is material beside the dialogue, not an
   // exclusive Review screen. Superseded revisions remain inspection history.
   let draftEvent: RunEvent | null = null;
-  try {
-    const head = deriveProposalDecision(events);
-    if (head.tag !== "NONE") {
-      draftEvent = events.find((event) => event.id === head.proposalEventId &&
-        event.event.tag === "ARTIFACT_PROPOSAL_CREATED") ?? null;
-    }
-  } catch { /* an incoherent history has no current draft */ }
+  if (workItem !== undefined && selectedIsCurrent) {
+    try {
+      const head = currentUnacceptedDraftHead({
+        workItemId: workItem.id, stage, runs,
+        events: [...runEvents].sort((left, right) =>
+          left.sequence - right.sequence || left.id.localeCompare(right.id)),
+      });
+      if (head !== null) draftEvent = head.proposal;
+    } catch { /* an incoherent history has no current draft */ }
+  }
   const draftPreview = draftEvent === null || draftEvent.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
     onOpenProposalReview === undefined ? null : (
       <div className="order-draft-preview" data-testid="current-draft-preview">
@@ -406,7 +457,8 @@ export const StageRunMaterial = ({
   </div>;
 
   const decisionRegion = selectedIsCurrent && workItem !== undefined && workItem.stage === stage ? (
-    <StageDecisionRegion workItem={workItem} run={selectedRun} events={events}
+    <StageDecisionRegion workItem={workItem} run={selectedRun} runs={runs} events={events}
+      allEvents={runEvents} artifacts={artifacts ?? []}
       reachedStages={reachedStages ?? new Set<WorkStage>()} currentRunId={currentRunId}
       currentInteraction={interaction} currentAttention={currentAttention}
       mutationsDisabled={mutationsDisabled} onMutationRefresh={onMutationRefresh}
@@ -449,6 +501,7 @@ export const StageRunMaterial = ({
           draft={activityDraft} onDraftChange={onActivityDraftChange} canReply={canReply}
           canRebindDraft={activityDraft !== null && activityDraftCanRebind(activityDraft, selectedRun, runs, runEvents)}
           focusedRequiredInputEventId={focusedRequiredInputEventId}
+          requiredRequestEventId={interaction?.tag === "REQUIRED_INPUT" ? interaction.requestEventId : null}
           stateLabel={composerStateLabel} focusToken={composerFocusToken}
           mutationsDisabled={mutationsDisabled} onRequiredInputFocused={onRequiredInputFocused}
           onSubmitted={async (event) => { setInputError(null); await onMutationRefresh(event); }}

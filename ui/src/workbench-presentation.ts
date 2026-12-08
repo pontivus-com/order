@@ -799,11 +799,6 @@ export const runIsActive = (
 ): boolean =>
   run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT";
 
-export const runNeedsAttention = (
-  run: Pick<Run, "status">,
-): boolean =>
-  run.status === "BLOCKED" || run.status === "FAILED";
-
 export const runStatusLabel = (status: Run["status"]): string => {
   switch (status) {
     case "RUNNING": return "Running";
@@ -940,28 +935,6 @@ export const verifiedCandidateProofEvents = (
     }
     return result.length === 0 ? null : result;
   } catch { return null; }
-};
-
-export const unresolvedHumanInput = (
-  events: readonly RunEvent[],
-): RunEvent | null => {
-  const received = new Set(
-    events
-      .filter((event) => event.event.tag === "HUMAN_INPUT_RECEIVED")
-      .map((event) =>
-        event.event.tag === "HUMAN_INPUT_RECEIVED"
-          ? event.event.requestEventId
-          : null)
-      .filter((id): id is RunEventId => id !== null),
-  );
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index];
-    if (
-      event?.event.tag === "HUMAN_INPUT_REQUESTED" &&
-      !received.has(event.id)
-    ) return event;
-  }
-  return null;
 };
 
 const lifecycleArtifactRoleOrder: Readonly<Record<ArtifactRef["role"], number>> = {

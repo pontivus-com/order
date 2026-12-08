@@ -148,7 +148,7 @@ export const PreSignoffStageWorkspace = ({
   const primary=(()=>{
     switch(material.kind){
       case "STAGE_RUN": return <StageRunMaterial workItem={workItem} reachedStages={reachedStages}
-        stage={stage} runs={runs} runEvents={runEvents}
+        stage={stage} runs={runs} runEvents={runEvents} artifacts={artifacts}
         companion={dialogueSupport} selectedRunId={material.runId}
         currentRunId={workItem.stage===stage ? currentRunId : null}
         currentInteraction={workItem.stage===stage ? currentInteraction : null}
@@ -183,6 +183,8 @@ export const PreSignoffStageWorkspace = ({
       }
       case "PROPOSAL": return <ProposalReview workItem={workItem}
         selection={{runId:material.runId,eventId:material.eventId}}
+        draftInput={{ workItemId: workItem.id, stage, runs,
+          events: [...runEvents].sort((left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id)) }}
         currentRunId={workItem.stage===stage ? currentRunId : null}
         currentInteraction={workItem.stage===stage ? currentInteraction : null}
         mutationsDisabled={mutationsDisabled}

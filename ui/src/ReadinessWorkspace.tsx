@@ -302,11 +302,13 @@ export const ReadinessWorkspace = ({
               </div>
             );
 
+  // Required-input attention is the canonical current-attention decision; the
+  // browser only combines it with the selected material identity.
   const requiredInputOwnsAttention =
     workItem.stage === "R3" &&
     material.kind === "STAGE_RUN" &&
     material.runId === currentRunId &&
-    currentInteraction?.tag === "REQUIRED_INPUT";
+    currentAttention === "REQUIRED_INPUT";
 
   // An adopted R3 draft is inspectable before conformance. It is not a
   // completed verdict or an exact reviewed package.
@@ -334,6 +336,7 @@ export const ReadinessWorkspace = ({
             stage="R3"
             runs={runs}
             runEvents={runEvents}
+            artifacts={artifacts}
             selectedRunId={material.runId}
             stateNotice={currentDialogue ? reviewNotice : undefined}
             stateAction={currentDialogue ? reviewAction : undefined}
