@@ -80,11 +80,16 @@ const resolvedRepositoryImport = (
 // beneath it belong to that owner. This lets an oversized owner be split into
 // adjacent files without changing authorization or dependency policy. It is a
 // containment rule, not a widening of who may own what.
-const underOwner = (path: string, root: string): boolean =>
-  path === root ||
-  (/\.(ts|tsx)$/.test(root)
+const underOwner = (path: string, root: string): boolean => {
+  if (path === root) return true;
+  // A test owner root covers tests/<name>/** as well as tests/<name>.test.ts.
+  if (root.endsWith(".test.ts")) {
+    return path.startsWith(root.slice(0, -".test.ts".length) + "/");
+  }
+  return /\.(ts|tsx)$/.test(root)
     ? path.startsWith(root.replace(/\.(ts|tsx)$/, "/"))
-    : path.startsWith(root + ".") || path.startsWith(root + "/"));
+    : path.startsWith(root + ".") || path.startsWith(root + "/");
+};
 
 // This campaign sensor distinguishes reviewed specification evidence from candidate
 // conformance. An allowed path is not authorization: the caller must resolve and
