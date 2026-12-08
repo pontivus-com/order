@@ -51,8 +51,10 @@ const rt = await import("./src/shell/runtime.ts");
 const repo = await import("./src/shell/repository.ts");
 const instructionBinding = await import("./src/daemon/instruction-binding.ts");
 const coord = await import("./src/daemon/coordinator.ts");
+const runControl = await import("./src/daemon/run-control.ts");
 const stage = await import("./src/daemon/stage.ts");
 const runStore = await import("./src/daemon/run.ts");
+const runHistory = await import("./src/daemon/run-history.ts");
 const sourceCore = await import("./src/core/work-item-source.ts");
 const database = sql.openOrderDatabase(${JSON.stringify(state)});
 const runtime = coord.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, {
@@ -124,13 +126,13 @@ const conformance = runStore.listRuns(runtime, work.id).find(value => value.id !
 const started = conformance === undefined ? undefined
   : runStore.listRunEvents(runtime, conformance.id).find(value => value.event.tag === "STAGE_STARTED");
 const accepted = conformance === undefined ? null
-  : runStore.acceptedStageConformanceDecision(runtime, conformance);
+  : runHistory.acceptedStageConformanceDecision(runtime, conformance);
 const duplicate = async () => {
   try { await stage.startAcceptedConformanceRun(runtime, recorded.id); return false; }
   catch { return true; }
 };
 const duplicateConformance = await duplicate();
-await coord.cancelRun(runtime, conformance.id);
+await runControl.cancelRun(runtime, conformance.id);
 console.log(JSON.stringify({
   recorded: { tag: payload.tag, owningStage: payload.owningStage,
     outcomeEventId: payload.decision.outcomeEventId,

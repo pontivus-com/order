@@ -541,7 +541,10 @@ export const submitStageDecisionUnlocked = async (
     // admission fails, the recorded ACCEPT is recovered by the existing
     // reconciliation owner; it is never re-recorded or faked.
     const conformance = await startAcceptedConformanceRunUnlocked(runtime, recorded.id, startStageRunUnlocked);
-    const settledEvents = listRunEvents(runtime, run.id);
+    // The adoption request appended by this ACCEPT is its own effect, not a
+    // later competing decision. Check currentness against the decision-time
+    // snapshot including the recorded ACCEPT itself.
+    const settledEvents = [...events, recorded];
     if (!stageAcceptanceIsCurrent(settledEvents, outcome.event.completion))
       throw new TypeError("accepted outcome is no longer current after conformance admission");
     if (conformance.workItemId !== workItemId || !isPreSignoffStage(conformance.stage))

@@ -1,21 +1,40 @@
 import type { Run, RunId } from "../core/contracts.ts";
 import { executionTaskActionIsAdmitted } from "../core/execution.ts";
-import { stageRunCancellationIsAdmitted } from "../core/stage-admission.ts";
+import {
+  type AdmittedDraftStage,
+  type DraftHeadInput,
+  stageRunCancellationIsAdmitted,
+} from "../core/stage-admission.ts";
 import { nowIsoDateTime } from "../shell/runtime.ts";
 import { loadTaskStatesForApproval, withTransaction } from "../shell/sqlite.ts";
 import { signedPlanBytes } from "./approval-authority.ts";
 import { currentApprovalForWorkItem, getWorkItem } from "./authority";
 import { latestRunForTask } from "./execution-history.ts";
 import { applyExecutionBlockDecision, markTaskState } from "./execution-settlement.ts";
-import { getRun, listRunEvents, stopActiveProvider, updateRun } from "./run.ts";
+import { getRun, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+
+// A linked conformance STAGE run's draft chain includes its predecessor run;
+// the single-run default cannot resolve that lineage.
+const stageDraftInputForRun = (runtime: CoordinatorRuntime, run: Run): DraftHeadInput => {
+  const runs = listRuns(runtime, run.workItemId);
+  return {
+    workItemId: run.workItemId,
+    stage: run.stage as AdmittedDraftStage,
+    runs,
+    events: runs.flatMap((value) => listRunEvents(runtime, value.id)),
+  };
+};
 
 const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Promise<Run> => {
   const run = getRun(runtime, runId);
   if (run.status !== "RUNNING" && run.status !== "WAITING_FOR_INPUT") {
     throw new TypeError("Run is not cancellable");
   }
-  if (run.role === "STAGE" && !stageRunCancellationIsAdmitted(run, listRunEvents(runtime, run.id))) {
+  if (
+    run.role === "STAGE" &&
+    !stageRunCancellationIsAdmitted(run, listRunEvents(runtime, run.id), stageDraftInputForRun(runtime, run))
+  ) {
     throw new TypeError("STAGE Run is not cancellable while a proposal owns attention");
   }
   const approval = run.executionTaskId === null ? null : currentApprovalForWorkItem(runtime, run.workItemId);
@@ -25,7 +44,14 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
     if (current.status !== "RUNNING" && current.status !== "WAITING_FOR_INPUT") {
       throw new TypeError("Run stopped being cancellable before Cancel commit");
     }
-    if (current.role === "STAGE" && !stageRunCancellationIsAdmitted(current, listRunEvents(runtime, current.id))) {
+    if (
+      current.role === "STAGE" &&
+      !stageRunCancellationIsAdmitted(
+        current,
+        listRunEvents(runtime, current.id),
+        stageDraftInputForRun(runtime, current),
+      )
+    ) {
       throw new TypeError("STAGE Run proposal state changed before Cancel commit");
     }
     if (current.executionTaskId !== null) {
