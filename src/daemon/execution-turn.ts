@@ -17,7 +17,7 @@ import { createInvocationEvidenceSink, readConfirmedProviderTurnEvidence } from 
 import { hasInstructionBinding, instructionBindingEvidenceForRun, resolveBoundInstructionMethod, resolveRetainedModelForRun, type RetainedModelSelection } from "./instruction-binding.ts";
 import { readRequiredTextEvidence, renderRequiredEventEvidence, renderRequiredQaEvidence, renderArtifacts } from "./run-evidence.ts";
 import { latestProviderDiagnosticEvidence } from "./run-failure.ts";
-import { approvalChangedOwners, approvalClosure, approvalContextForRun, signedPlanBytes } from "./approval-authority.ts";
+import { approvalChangedOwners, approvalClosure, approvalContextForRun, currentMaterialFresh, signedPlanBytes } from "./approval-authority.ts";
 
 import { forecastVariancePaths, preflightExecutionRun, type PendingValidationFailure, runCheckpointGate, runRequiredGates, validateChangedPaths, validationFailure, validationStages, appendValidationPassed } from "./validation.ts";
 import { candidateForRun, loadCandidateCapture, publishCandidate, workspaceForRun } from "./execution-candidate.ts";
@@ -28,7 +28,7 @@ import { productiveInvocationFailure, productiveInvocationFailureClassification,
 import { persistProviderEvents, writeRunEvidence, createAgentActivityRecorder, confirmProviderResultEvidence, offeredProviderEvidence, recordProviderDiagnostics } from "./run-evidence";
 import { getWorkItem } from "./authority";
 import { assertExecutionRunIdentity } from "./execution-candidate";
-import { completeExecutionAggregate, drainRetiredExecutionEffects, executionAuthorityIsFreshForSuccess, settleExecutionRunFailure } from "./execution-settlement";
+import { completeExecutionAggregate, drainRetiredExecutionEffects, settleExecutionRunFailure } from "./execution-settlement";
 
 export const executionPrompt = async (
   workItem: WorkItem,
@@ -557,6 +557,35 @@ export const executeMutatingRun = async (
     await settleExecutionRunFailure(runtime, run, approval, task, classification, error, diagnosticEvidence);
   }
 };
+
+// Final-success authority freshness belongs to the turn that commits success:
+// every caller is a turn function, and its only downstream effect is this
+// owner's reviewFailureReaction. Keeping it here removes the former
+// execution-settlement -> execution-turn import edge and leaves one direction.
+export const executionAuthorityIsFreshForSuccess = async (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  approval: Approval,
+  task: ExecutionTask,
+): Promise<boolean> => {
+  let fresh: boolean;
+  try {
+    fresh = await currentMaterialFresh(runtime, approval);
+  } catch (error) {
+    const failure = validationFailure("V1", "PRECONDITION_FAILED",
+      error instanceof Error ? error.message : String(error));
+    await reviewFailureReaction(runtime, run, approval, task, failure);
+    return false;
+  }
+  if (!runAcceptsFinalization(runtime, run.id, approval.id)) return false;
+  if (fresh) return true;
+
+  const failure = validationFailure("V1", "APPROVAL_STALE",
+    "current material authority changed before execution success could be committed");
+  await reviewFailureReaction(runtime, run, approval, task, failure);
+  return false;
+};
+
 export const reviewFailureReaction = async (
   runtime: CoordinatorRuntime,
   run: Run,

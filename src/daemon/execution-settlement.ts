@@ -7,12 +7,9 @@ import { blockExecutionTasksForApproval, loadCandidateReviewEvents, loadTaskStat
 import { type CoordinatorRuntime, rethrowUnprovedInfrastructureFailure } from "./runtime.ts";
 import { getRun, listRunEvents, listRuns, runAcceptsFinalization, stopActiveProvider, updateRun } from "./run.ts";
 import { signedPlanBytes, verifyApprovalClosureBytes } from "./approval-authority.ts";
-import { currentMaterialFresh } from "./approval-authority.ts";
 import { runFailurePayload, persistRunFailure } from "./run-failure.ts";
-import { validationFailure } from "./validation.ts";
 
 import { executionAdmissionHasCapacity, runHistoryForTask } from "./execution-history.ts";
-import { reviewFailureReaction } from "./execution-turn.ts";
 import { transitionWorkItem } from "../core/lifecycle";
 
 import { currentApprovalForWorkItem, getWorkItem } from "./authority";
@@ -204,28 +201,4 @@ export const drainRetiredExecutionEffects = async (runtime: CoordinatorRuntime, 
     run.status === "CANCELLED" && run.executionTaskId !== null && ids.has(run.executionTaskId));
   for (const run of retired) runtime.executionGateAborts.get(run.id)?.abort();
   await Promise.all(retired.map((run) => stopActiveProvider(runtime, run.id)));
-};
-
-export const executionAuthorityIsFreshForSuccess = async (
-  runtime: CoordinatorRuntime,
-  run: Run,
-  approval: Approval,
-  task: ExecutionTask,
-): Promise<boolean> => {
-  let fresh: boolean;
-  try {
-    fresh = await currentMaterialFresh(runtime, approval);
-  } catch (error) {
-    const failure = validationFailure("V1", "PRECONDITION_FAILED",
-      error instanceof Error ? error.message : String(error));
-    await reviewFailureReaction(runtime, run, approval, task, failure);
-    return false;
-  }
-  if (!runAcceptsFinalization(runtime, run.id, approval.id)) return false;
-  if (fresh) return true;
-
-  const failure = validationFailure("V1", "APPROVAL_STALE",
-    "current material authority changed before execution success could be committed");
-  await reviewFailureReaction(runtime, run, approval, task, failure);
-  return false;
 };
