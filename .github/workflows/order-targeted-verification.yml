@@ -1,0 +1,94 @@
+name: Temporary Order build and packaging verification
+on:
+  pull_request_review:
+    types: [submitted]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order build and packaging for a979d8a45fd82f369e30915d0434d78964d88e42'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout pinned clean candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin a979d8a45fd82f369e30915d0434d78964d88e42
+          git checkout --detach a979d8a45fd82f369e30915d0434d78964d88e42
+          test "$(git rev-parse HEAD)" = "a979d8a45fd82f369e30915d0434d78964d88e42"
+          test "$(git rev-parse HEAD^{tree})" = "08beebae117c7c88f988eb09290602c911b19124"
+          test -z "$(git status --porcelain)"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: dependency-lock
+        run: bun ci
+
+      - name: format:check
+        run: bun run format:check
+
+      - name: lint
+        run: bun run lint
+
+      - name: typecheck
+        run: bun run tsc --noEmit
+
+      - name: build
+        run: node node_modules/vite/bin/vite.js build
+
+      - name: Verify release packager
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun scripts/package-release.ts
+          test -s release/pontivus-order.tar.gz
+          test -s release/pontivus-order.tar.gz.sha256
+          (cd release && sha256sum -c pontivus-order.tar.gz.sha256)
+          tar -xOf release/pontivus-order.tar.gz order/RELEASE.json > "${RUNNER_TEMP}/release.json"
+          RELEASE_MANIFEST="${RUNNER_TEMP}/release.json" bun -e 'const v=JSON.parse(await Bun.file("package.json").text()).version; const r=JSON.parse(await Bun.file(process.env.RELEASE_MANIFEST).text()); if(r.version!==v) process.exit(1);'
+
+      - name: Verify exact packaged identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e 'const fs=require("node:fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(r.gitCommit!==process.argv[2])process.exit(1);console.log(JSON.stringify(r));' "${RUNNER_TEMP}/release.json" "a979d8a45fd82f369e30915d0434d78964d88e42"
+          cat release/pontivus-order.tar.gz.sha256
+          git diff --exit-code
+          git diff --cached --exit-code
+      - name: Retain package verification evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: order-package-proof
+          path: |
+            ${{ runner.temp }}/release.json
+            release/pontivus-order.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
