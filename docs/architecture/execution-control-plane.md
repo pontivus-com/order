@@ -236,7 +236,7 @@ Initial terminal outcomes include:
 - `ENVIRONMENT_BLOCKED`;
 - `PROVIDER_FAILURE`.
 
-`CANDIDATE_DONE` is technical task success. When all signed tasks succeed, the aggregate uses P6 §38 exact proof and automatic QA settlement; all-no-op completes directly only on exact proof. Reuse retained V0–V7, independent signed criterion proof and exact candidate custody. Only an independently evidenced repairable signed defect admits replay/review, bounded remediation and fresh proof; actual unavailable proof holds the QA owner without changing successful tasks. Exact resolved hold Resume consumes the durable hold and requests settlement; stale or exhausted authority returns upstream. Coordinator VERIFIED settles COMPLETE atomically. No additional reviewer merely to repeat proof, no routine human gate, and no downstream delivery.
+`CANDIDATE_DONE` is technical task success. When all signed tasks succeed, the aggregate uses P6 §38 exact proof and automatic QA settlement; all-no-op completes directly only on exact proof. Reuse retained V0–V7, independent signed criterion proof and exact candidate custody. Only an unresolved retained signed finding admitted under P6 §38 initiates targeted replay; the independent V4 classification, not the request, authorizes bounded remediation and fresh proof. Actual unavailable proof holds the QA owner without changing successful tasks. Exact resolved hold Resume consumes the durable hold and requests settlement; stale or exhausted authority returns upstream. Coordinator VERIFIED settles COMPLETE atomically. No additional reviewer merely to repeat proof, no routine human gate, and no downstream delivery.
 
 
 ## 12. Signed in-task verification checkpoints

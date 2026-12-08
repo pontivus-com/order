@@ -401,7 +401,7 @@ const server = Bun.serve({
         if (hasQa) {
           const eventsLine=text.split("\\n").find(line=>line.startsWith("[{")&&(line.includes('"tag":"SUBMIT"')||line.includes('"tag":"QA_REVIEW_REQUESTED"')));
           const submission=JSON.parse(eventsLine)[0];
-          const ids=submission.event.tag==="QA_REVIEW_REQUESTED"?[submission.id]:submission.event.findingIds;
+          const ids=submission.event.findingIds??[submission.id];
           payload.qaAssessments=ids.map(findingId=>({findingId,verdict:payload.tag==="REVIEW_PASSED"?"SATISFIED":"FAIL_REPAIRABLE",rationale:"independent fixture review of "+target,evidence:payload.evidence}));
         }
         output=JSON.stringify([payload]);

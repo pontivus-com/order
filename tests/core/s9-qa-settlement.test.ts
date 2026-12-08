@@ -172,178 +172,50 @@ console.log(JSON.stringify({
 database.close();
 `;
 
-// A current applicant member with an applicable independent FAIL_REPAIRABLE
-// assessment in its exact causal ancestry, and no outstanding correction. The
-// failed reviewer Run descends from the reviewed member's trigger chain; no
-// REPORT/SUBMIT or human disposition is synthesized at the settlement boundary.
-const qaAdmissionScript = (repository: string, state: string): string => `
-${seedSignoffScript(
+// Current QA initiation is derived from an exact retained signed finding.
+// A report is not an independent verdict: replay must prove its disposition.
+const qaAdmissionScript = (repository: string, state: string, eligible: boolean): string => `
+${seedCandidateScript(
   repository,
   state,
-  "",
-  "human",
-  "change-v1",
   fixturePlan.replace('"acceptanceRefs":[]', '"acceptanceRefs":["GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"]'),
+  "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW",
 )}
-const fs = await import("node:fs");
-const execution = await import("./src/daemon/execution.ts");
-const qaSettlement = await import("./src/daemon/qa-settlement.ts");
-const runEvidence = await import("./src/daemon/run-evidence.ts");
-const cv = await import("./src/core/candidate-verification.ts");
-
-const task = (await coord.listExecutionTasks(runtime, work))[0];
-sql.setExecutionTaskState(database, task.id, "RUNNING");
-const running = { ...task, state: "RUNNING" };
-const workItem = coord.getWorkItem(runtime, work);
-const builderCtx = await approvalAuthority.approvalContext(runtime, approval, running, "BUILDER");
-const builder = execution.createExecutionRun(runtime, workItem, running, approval, "BUILDER", null, builderCtx.contextHash);
-const patch = runEvidence.writeRunEvidence(runtime, builder.id, "candidate/patch.diff", new TextEncoder().encode("patch"), "text/x-diff");
-const s0 = runStore.appendRunEvent(runtime, builder.id, { tag: "CANDIDATE_STATE_RECORDED", patch, changedPaths: ["src/target.ts"] });
-runStore.updateRun(runtime, builder.id, { status: "COMPLETED", endedAt: timestamp });
-
-const reviewCtx = await approvalAuthority.approvalContext(runtime, approval, running, "REVIEWER");
-const failedRun = execution.createExecutionRun(runtime, workItem, running, approval, "REVIEWER", s0.id, reviewCtx.contextHash);
-const defectRef = runEvidence.writeRunEvidence(runtime, failedRun.id, "validation/qa-defect.json", new TextEncoder().encode("defect"), "application/json");
-const fid = rt.newCandidateReviewEventId();
-const reviewFailed = runStore.appendRunEvent(runtime, failedRun.id, {
-  tag: "REVIEW_FAILED", classification: "REVIEW_FAILURE", summary: "signed criterion unmet",
-  evidence: [defectRef],
-  qaAssessments: [{ findingId: fid, verdict: "FAIL_REPAIRABLE", rationale: "applicable independent defect", evidence: [defectRef] }],
-});
-const validationFailed = runStore.appendRunEvent(runtime, failedRun.id, {
-  tag: "VALIDATION_FAILED", stage: "V4", classification: "REVIEW_FAILURE", summary: "review failed", evidence: [defectRef],
-});
-runStore.updateRun(runtime, failedRun.id, { status: "FAILED", terminalClassification: "REVIEW_FAILURE", endedAt: timestamp });
-
-const remCtx = await approvalAuthority.approvalContext(runtime, approval, running, "REMEDIATOR");
-const remediator = execution.createExecutionRun(runtime, workItem, running, approval, "REMEDIATOR", validationFailed.id, remCtx.contextHash);
-const patch2 = runEvidence.writeRunEvidence(runtime, remediator.id, "candidate/patch.diff", new TextEncoder().encode("fixed"), "text/x-diff");
-const s1 = runStore.appendRunEvent(runtime, remediator.id, { tag: "CANDIDATE_STATE_RECORDED", patch: patch2, changedPaths: ["src/target.ts"] });
-runStore.updateRun(runtime, remediator.id, { status: "COMPLETED", endedAt: timestamp });
-
-const finalReviewer = execution.createExecutionRun(runtime, workItem, running, approval, "REVIEWER", s1.id, reviewCtx.contextHash);
-const passedGate = runEvidence.writeRunEvidence(runtime, finalReviewer.id, "validation/v3-gate-1-test.json",
-  new TextEncoder().encode(JSON.stringify({gateId:"test",exitCode:0,timedOut:false,cancelled:false,stdout:"fixture verification passed",stderr:""})),
-  "application/json");
-runStore.appendRunEvent(runtime, finalReviewer.id, {tag:"GATE_PASSED",gateId:"test",evidence:[passedGate]});
-const reviewEvidence = runEvidence.writeRunEvidence(runtime, finalReviewer.id, "validation/independent-review.txt",
-  new TextEncoder().encode("Independent assessment of the final candidate."), "text/plain");
-const validations = [];
-for (const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) {
-  if (stage === "V4") runStore.appendRunEvent(runtime, finalReviewer.id, { tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, evidence: [reviewEvidence] });
-  validations.push(runStore.appendRunEvent(runtime, finalReviewer.id, { tag: "VALIDATION_PASSED", stage, evidence: [] }));
-}
-const member = runStore.appendRunEvent(runtime, finalReviewer.id, { tag: "CANDIDATE_RECORDED", candidateStateEventId: s1.id, validationEventIds: validations.map(v => v.id) });
-runStore.updateRun(runtime, finalReviewer.id, { status: "COMPLETED", terminalClassification: "CANDIDATE_DONE", endedAt: timestamp });
-sql.setExecutionTaskState(database, task.id, "CANDIDATE_DONE");
-
-const hash = rt.sha256Text(cv.candidateMembershipCanonicalJson(approval.id, [[task.id, member.id]]));
-const append = (sequence, event, actor, id = rt.newCandidateReviewEventId()) => {
-  const value = { id, approvalId: approval.id, sequence, occurredAt: timestamp, actor, event };
-  sql.storeCandidateReviewEvent(database, value);
-  return value;
-};
-const opened = append(1, { tag: "OPENED", candidateHash: hash }, null);
-append(2, {
-  tag: "REPORT", candidateHash: hash, taskId: task.id, candidateEventId: member.id,
-  acceptanceRefs: task.acceptanceRefs, expected: "x", observed: "y", reproduction: "z", impact: "w", evidence: [s0.id],
-}, "human", fid);
-sql.updateWorkItemLifecycle(database, work, { stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", outcome: null });
-
-const runs = coord.listRuns(runtime, work);
-const runEvents = runs.flatMap(r => runStore.listRunEvents(runtime, r.id));
-const history = sql.loadCandidateReviewEvents(database, approval.id);
-const rounds = cv.reconstructCandidateRounds(approval, [running], runs, runEvents, history);
-const facts = { approval, history, rounds, tasks: [running], runs, runEvents };
-const before = cv.repairableDefectForCurrentRound(facts);
-const settled = await qaSettlement.settleCandidateVerification(runtime, work, approval.id, 2, () => false);
-const after = sql.loadCandidateReviewEvents(database, approval.id);
-const request = after.find(v => v.event.tag === "QA_REVIEW_REQUESTED");
-let duplicateRefused = false;
-try {
-  await qaSettlement.settleCandidateVerification(runtime, work, approval.id, after.length, () => false);
-} catch (error) {
-  if (!(error instanceof TypeError)) throw error;
-  duplicateRefused = true;
-}
-const historyAfterDuplicate = sql.loadCandidateReviewEvents(database, approval.id);
-
-const noEvidence = cv.repairableDefectForCurrentRound({
-  ...facts,
-  runEvents: runEvents.map(e => e.id === reviewFailed.id
-    ? { ...e, event: { ...e.event, qaAssessments: [{ ...e.event.qaAssessments[0], evidence: [] }] } }
-    : e),
-});
-const foreign = cv.repairableDefectForCurrentRound({
-  ...facts,
-  runs: runs.map(r => r.id === failedRun.id ? { ...r, role: "BUILDER" } : r),
-});
-const unrelatedPositive = cv.repairableDefectForCurrentRound({
-  ...facts,
-  runEvents: [...runEvents, {
-    ...reviewFailed, id: rt.newRunEventId(), sequence: 999, runId: builder.id,
-    event: { tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null,
-      evidence: [defectRef], qaAssessments: [{ findingId: fid, verdict: "SATISFIED", rationale: "unrelated success", evidence: [defectRef] }] },
-  }],
-});
-console.log(JSON.stringify({
-  openedId: opened.id, failedId: reviewFailed.id, fid, taskId: task.id, memberId: member.id, hash,
-  before, settled,
-  request: request === undefined ? null : { ...request.event, actor: request.actor },
-  duplicateRefused, noEvidence, foreign, unrelatedPositive: unrelatedPositive !== null,
-  history: after.map(value => value.event.tag),
-  historyAfterDuplicate: historyAfterDuplicate.map(value => value.event.tag),
-  status: coord.getWorkItem(runtime, work).status,
-}));
+const report = {id:rt.newCandidateReviewEventId(),approvalId:approval.id,sequence:2,occurredAt:timestamp,actor:"legacy human",
+  event:{tag:"REPORT",candidateHash:hash,taskId:task.id,candidateEventId:member.id,
+    acceptanceRefs:${eligible} ? task.acceptanceRefs : [],expected:"x",observed:"y",reproduction:"z",impact:"w",evidence:[member.id]}};
+sql.storeCandidateReviewEvent(database,report);
+const settled = await qaSettlement.settleCandidateVerification(runtime,work,approval.id,2,()=>false);
+const history = sql.loadCandidateReviewEvents(database,approval.id);
+const request = history.find(value=>value.event.tag==="QA_REVIEW_REQUESTED");
+let duplicate = false;
+try { duplicate = await qaSettlement.settleCandidateVerification(runtime,work,approval.id,history.length,()=>false); }
+catch (error) { if (!(error instanceof TypeError)) throw error; }
+console.log(JSON.stringify({settled,duplicate,reportId:report.id,memberId:member.id,taskId:task.id,hash,
+  request:request?.event??null,actor:request?.actor??null,history:history.map(value=>value.event.tag),
+  afterDuplicate:sql.loadCandidateReviewEvents(database,approval.id).map(value=>value.event.tag),
+  status:coord.getWorkItem(runtime,work).status}));
 database.close();
 `;
 
-type QaAdmissionOutput = {
-  openedId: string;
-  failedId: string;
-  fid: string;
-  taskId: string;
-  memberId: string;
-  hash: string;
-  before: { rationale: string; evidence: string[] } | null;
-  settled: boolean;
-  request: {
-    tag: string;
-    actor: string | null;
-    roundEventId: string;
-    candidateHash: string;
-    taskId: string;
-    candidateEventId: string;
-    acceptanceRefs: string[];
-    evidence: string[];
-    rationale: string;
-  } | null;
-  duplicateRefused: boolean;
-  history: string[];
-  historyAfterDuplicate: string[];
-  status: string;
-  noEvidence: unknown;
-  foreign: unknown;
-  unrelatedPositive: boolean;
-};
-
 describe("§9 automatic verified settlement", () => {
-  it("R04 admits QA review requests only from current applicable independent evidence", () => {
-    const repository = createRepository();
-    const state = tempDir("order-s9-qa-admission-");
-    const output = bunEval(qaAdmissionScript(repository, state)) as QaAdmissionOutput;
-    // This retained fixture contains a pre-submission assessment of a finding
-    // that did not yet exist. It is not admissible independent QA evidence.
-    expect(output.before).toBeNull();
-    expect(output.settled).toBe(false);
-    expect(output.request).toBeNull();
-    expect(output.duplicateRefused).toBe(true);
-    expect(output.history).toEqual(["OPENED", "REPORT", "VERIFICATION_HELD"]);
-    expect(output.historyAfterDuplicate).toEqual(output.history);
-    expect(output.status).toBe("BLOCKED");
-    expect(output.noEvidence).toBeNull();
-    expect(output.foreign).toBeNull();
-    expect(output.unrelatedPositive).toBe(false);
+  it("R04 admits QA review requests only from exact retained signed obligations", () => {
+    const admitted = bunEval(qaAdmissionScript(createRepository(), tempDir("order-s9-qa-admission-"), true)) as {
+      settled: boolean; duplicate: boolean; reportId: string; memberId: string; taskId: string; hash: string;
+      request: unknown; actor: unknown; history: string[]; afterDuplicate: string[]; status: string;
+    };
+    expect(admitted).toMatchObject({
+      settled: true, duplicate: false, actor: null, status: "ACTIVE",
+      request: {tag:"QA_REVIEW_REQUESTED",findingIds:[admitted.reportId],candidateEventId:admitted.memberId,
+        taskId:admitted.taskId,candidateHash:admitted.hash,evidence:[admitted.memberId],
+        acceptanceRefs:["GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"]},
+      history:["OPENED","REPORT","QA_REVIEW_REQUESTED"],
+      afterDuplicate:["OPENED","REPORT","QA_REVIEW_REQUESTED"],
+    });
+    expect(bunEval(qaAdmissionScript(createRepository(), tempDir("order-s9-qa-ineligible-"), false))).toMatchObject({
+      settled:false,duplicate:false,request:null,status:"BLOCKED",
+      history:["OPENED","REPORT","VERIFICATION_HELD"],afterDuplicate:["OPENED","REPORT","VERIFICATION_HELD"],
+    });
   });
 
   it("settles sign-off alone as coordinator VERIFIED/COMPLETE and cannot duplicate on restart", () => {

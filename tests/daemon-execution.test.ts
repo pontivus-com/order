@@ -626,23 +626,29 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
       const member = originalEvents.find(value=>value.event.tag==="CANDIDATE_RECORDED");
       const independentEvidence = originalEvents.find(value=>value.event.tag==="REVIEW_PASSED");
       if (!member || !independentEvidence || !independentEvidence.event.evidence.length) throw new Error("initial candidate proof missing");
-      // Seed an already-admitted coordinator request at the persistence boundary.
-      // This case proves actual execution of that request, not its initiation.
-      const request = {id:rt.newCandidateReviewEventId(),approvalId:approval.id,sequence:2,occurredAt:timestamp,actor:null,
-        event:{tag:"QA_REVIEW_REQUESTED",roundEventId:opened.id,candidateHash:opened.event.candidateHash,
+      // A retained REPORT is a historical verification obligation, not proof of failure.
+      // The production settlement owner must admit the first targeted request.
+      const report = {id:rt.newCandidateReviewEventId(),approvalId:approval.id,sequence:2,occurredAt:timestamp,actor:"legacy human",
+        event:{tag:"REPORT",candidateHash:opened.event.candidateHash,
           taskId:currentTask.id,candidateEventId:member.id,acceptanceRefs:[${JSON.stringify(criterion)}],
-          evidence:[independentEvidence.id],rationale:"fixture admitted independent criterion challenge"}};
-      sql.storeCandidateReviewEvent(database,request);
+          expected:"fixed behavior",observed:"candidate behavior",reproduction:"inspect signed target",impact:"signed criterion",
+          evidence:[independentEvidence.id]}};
+      sql.storeCandidateReviewEvent(database,report);
+      const qa = await import("./src/daemon/qa-settlement.ts");
+      const initiated = await qa.settleCandidateVerification(runtime,work,approval.id,2,()=>false);
+      const request = sql.loadCandidateReviewEvents(database,approval.id).at(-1);
+      if (!initiated || request?.event.tag!=="QA_REVIEW_REQUESTED" || request.event.findingIds?.[0]!==report.id)
+        throw new Error("production QA admission failed");
       ${driveExecutionFixture}
       await driveExecutionFixture();
       const runs=coord.listRuns(runtime,work).filter(value=>value.executionTaskId===currentTask.id);
       const events=runs.flatMap(value=>runStore.listRunEvents(runtime,value.id));
       const qaHistory=sql.loadCandidateReviewEvents(database,approval.id);
-      const failed=events.find(value=>value.event.tag==="REVIEW_FAILED"&&value.event.qaAssessments?.some(a=>a.findingId===request.id&&a.verdict==="FAIL_REPAIRABLE"&&a.evidence.length>0));
+      const failed=events.find(value=>value.event.tag==="REVIEW_FAILED"&&value.event.qaAssessments?.some(a=>a.findingId===report.id&&a.verdict==="FAIL_REPAIRABLE"&&a.evidence.length>0));
       const validation=events.find(value=>value.runId===failed?.runId&&value.event.tag==="VALIDATION_FAILED"&&value.event.stage==="V4");
       const repair=runs.find(value=>value.role==="REMEDIATOR");
       const finalReview=runs.at(-1);
-      const fixed=events.find(value=>value.runId===finalReview?.id&&value.event.tag==="REVIEW_PASSED"&&value.event.qaAssessments?.some(a=>a.findingId===request.id&&a.verdict==="SATISFIED"&&a.evidence.length>0));
+      const fixed=events.find(value=>value.runId===finalReview?.id&&value.event.tag==="REVIEW_PASSED"&&value.event.qaAssessments?.some(a=>a.findingId===report.id&&a.verdict==="SATISFIED"&&a.evidence.length>0));
       const final=coord.getWorkItem(runtime,work);
       console.log(JSON.stringify({roles:runs.map(value=>value.role),failed:!!failed,exactRepair:!!validation&&repair?.triggerEventId===validation.id,
         exactRequest:repair!==undefined&&cv.linkedSubmission(repair,runs,events,qaHistory)===request.id,positive:!!fixed,
@@ -651,7 +657,7 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     `,providerEnvironment(binary,state));
     expect(result).toMatchObject({roles:["BUILDER","REVIEWER","REVIEWER","REMEDIATOR","REVIEWER"],
       failed:true,exactRepair:true,exactRequest:true,positive:true,
-      history:["OPENED","QA_REVIEW_REQUESTED","REVIEW_STARTED","REVIEW_COMPLETED","VERIFIED"],
+      history:["OPENED","REPORT","QA_REVIEW_REQUESTED","REVIEW_STARTED","REVIEW_COMPLETED","VERIFIED"],
       final:{stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE"}});
   });
 

@@ -1203,6 +1203,7 @@ export const CandidateReviewEventPayloadSchema = z.discriminatedUnion("tag", [
     acceptanceRefs: qaRefs,
     evidence: qaEvidenceIds,
     rationale: qaText,
+    findingIds: qaFindingIds.optional(),
   }),
   z.strictObject({
     tag: z.literal("VERIFIED"),

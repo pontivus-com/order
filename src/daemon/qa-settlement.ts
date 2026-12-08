@@ -2,19 +2,16 @@ import {
   candidateFindingDispositions,
   currentQaRound,
   deriveAcceptanceDecision,
-  repairableDefectForCurrentRound,
+  retainedReviewRequestForCurrentRound,
   verifiedLegacyFindingsForProof,
 } from "../core/candidate-verification.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
   type Approval,
-  type AuthorityRef,
   type CandidateReviewEvent,
   type CandidateReviewEventId,
   type CandidateReviewEventPayload,
   CandidateReviewEventSchema,
-  type ExecutionTaskId,
-  type RunEventId,
   type Sha256,
   type WorkItem,
   type WorkItemId,
@@ -45,8 +42,6 @@ import {
 // entry point; this owner only invokes that same existing function at the
 // existing causal point and propagates its result/error unchanged.
 type QaRefill = (runtime: CoordinatorRuntime) => boolean;
-
-type CandidateReviewProof = Awaited<ReturnType<typeof observeCurrentCandidateReview>>;
 
 type AcceptanceReanalysis = Extract<CandidateReviewEventPayload, { tag: "REANALYSIS_REQUESTED" }>;
 
@@ -129,25 +124,8 @@ export const requestAcceptanceReanalysis = (
     });
   });
 
-// Effect-boundary admission only: the pure current-round decision owns
-// applicability, causality, the one-outstanding-request rule and evidence
-// identity. No independent reconstruction of candidate/reviewer applicability,
-// no "has a request ever existed" test and no unrelated-success suppression.
-const repairableDefectForRequest = (proof: CandidateReviewProof) => repairableDefectForCurrentRound(proof);
-
-// Ordinary human REPORT/SUBMIT/RETEST_FAILED/DISPOSITION/ACCEPT commands and
-// their test-copy path are retired: those decisions are now automatic under
-// §38.3. The one retained human action is the genuine proof-unavailable or
-// no-op reanalysis recovery under §38.2. It re-proves exact unavailable proof
-// and binds the current Approval/sequence before the terminal PLAN return.
-type QaProposal = Readonly<{
-  taskId: ExecutionTaskId;
-  candidateEventId: RunEventId;
-  acceptanceRefs: readonly AuthorityRef[];
-  evidence: readonly RunEventId[];
-  rationale: string;
-}>;
-
+// Retained finding replay consumes the canonical core decision; no synthetic
+// failure, duplicate admission predicate or new ordinary human QA action.
 // All coordinator QA effects share this shape: await the typed proof outside
 // the transaction, then recheck exact WorkItem/Approval/round/sequence and
 // every DB-decidable condition under the existing WorkItem owner guard.
@@ -191,7 +169,7 @@ const requestQaReviewUnlocked = (
   approvalId: Approval["id"],
   sequence: number,
   proof: Awaited<ReturnType<typeof observeCurrentCandidateReview>>,
-  proposal: QaProposal,
+  proposal: NonNullable<ReturnType<typeof retainedReviewRequestForCurrentRound>>,
   requestRefill: QaRefill,
 ): boolean => {
   const { round } = currentQaRound(proof);
@@ -223,9 +201,9 @@ const requestQaReviewUnlocked = (
   return true;
 };
 
-// §38.3 automatic settlement. A queued request, a hold or an unresolved
-// retained finding excludes VERIFIED; an independently evidenced repairable
-// defect queues exactly one reviewer replay instead of a redundant QA phase.
+// §38.3 automatic settlement. A queued request or hold excludes VERIFIED.
+// An unresolved retained signed finding can admit one targeted reviewer
+// replay; only the subsequent independent verdict can authorize repair.
 export const settleCandidateVerification = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -265,9 +243,13 @@ export const settleCandidateVerification = async (
   // authority drift blocks automatic settlement; every other tag defers to its
   // exact owner instead of being reinterpreted as success.
   if (decision.tag !== "NONE") return false;
-  const defect = repairableDefectForRequest(proof);
-  if (defect !== null)
-    return requestQaReviewUnlocked(runtime, workItemId, approvalId, sequence, proof, defect, requestRefill);
+  if (
+    canonicalJson(before) !== canonicalJson(requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence))
+  )
+    return false;
+  const request = retainedReviewRequestForCurrentRound(proof);
+  if (request !== null)
+    return requestQaReviewUnlocked(runtime, workItemId, approvalId, sequence, proof, request, requestRefill);
   const resolvedLegacyFindings = verifiedLegacyFindingsForProof(proof);
   if (resolvedLegacyFindings === null) return false;
   const { round, members } = currentQaRound(proof);
@@ -295,10 +277,6 @@ export const settleCandidateVerification = async (
     proof.runs,
     proof.runEvents,
   );
-  if (
-    canonicalJson(before) !== canonicalJson(requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence))
-  )
-    return false;
   appendQaEvent(runtime, workItemId, approvalId, sequence, event, { tag: "CANDIDATE_VERIFIED" });
   return true;
 };

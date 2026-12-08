@@ -9,7 +9,7 @@ import {
   currentQaRound,
   deriveAcceptanceDecision,
   reconstructCandidateRounds,
-  repairableDefectForCurrentRound,
+  retainedReviewRequestForCurrentRound,
   verifiedLegacyFindingsForProof,
   verifyCandidateRoundHashes,
 } from "../core/candidate-verification";
@@ -101,15 +101,9 @@ export const requireHeldAcceptanceIdentity = (
   approvalId: Approval["id"],
   sequence: number,
 ) => requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence, "BLOCKED");
-// §38.1/§38.3 consumer-side sufficiency fence. The pure gate-count and
-// change-surface-overlap proxies are not proof. At settlement consume the
-// authority-bound criterion resolution against the exact current Approval
-// closure and the actual admitted V0-V7/reviewer proof carried by the current
-// member. If the current carriers cannot establish a signed obligation, refuse
-// settlement (the caller holds the genuine missing proof) rather than inferring
-// PASS. Exact R3/PLAN/task/criterion/gate identities are already bound by C's
-// proof owner; this recheck runs over the same fresh canonical facts before the
-// terminal append.
+// §38.1/§38.3: resolve actual signed criteria and verify current member proof
+// against the same admitted Approval and Run evidence used for observation,
+// settlement and recovery.
 const criterionProofIsSufficient = (
   proof: CandidateProofFacts,
   resolve: Awaited<ReturnType<typeof signedCriterionResolver>>,
@@ -262,7 +256,7 @@ export const observeCurrentCandidateReview = async (
       });
       if (
         (decision.tag === "NONE" || decision.tag === "HELD") &&
-        repairableDefectForCurrentRound(facts) === null &&
+        retainedReviewRequestForCurrentRound(facts) === null &&
         verifiedLegacyFindingsForProof(facts) === null
       )
         throw new TypeError("Exact current independent resolution of a retained finding is unavailable");
