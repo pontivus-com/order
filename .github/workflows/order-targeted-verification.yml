@@ -1,0 +1,121 @@
+name: Temporary Order focused pre-UAT regressions
+on:
+  pull_request_review:
+    types: [submitted]
+permissions:
+  contents: read
+jobs:
+  regression:
+    name: ${{ matrix.id }}
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order pre-UAT focused regressions for 76fcd0c4595f9444c6cc272699539996cf220352'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: "ST-01"
+            suite: "tests/core/s9-conversation-led.test.ts"
+            group: "§9 stage admission"
+            title: "supersedes only the exact current unaccepted head"
+          - id: "ST-02"
+            suite: "tests/core/s9-conversation-led.test.ts"
+            group: "§9 stage admission"
+            title: "R03 admits exact current stage decisions across linked Run histories"
+          - id: "ST-03"
+            suite: "tests/core/s9-daemon-decision.test.ts"
+            group: "§9 operator stage decision at the daemon owner"
+            title: "records one exact ACCEPT and admits the linked internal conformance turn"
+          - id: "ST-04"
+            suite: "tests/core/s9-daemon-decision.test.ts"
+            group: "§9 explicit reached-owner return"
+            title: "settles the unaccepted draft and returns from sign-off to an earlier reached owner"
+          - id: "SG-01"
+            suite: "tests/daemon-authority.test.ts"
+            group: "daemon control plane"
+            title: "R02 admits sign-off with exact committed rematerialized artifact identities"
+          - id: "SG-02"
+            suite: "tests/daemon-authority.test.ts"
+            group: "daemon control plane"
+            title: "R02 binds criterion verification to exact current PLAN and R3 authority"
+          - id: "QA-01"
+            suite: "tests/core/s9-qa-settlement.test.ts"
+            group: "§9 automatic verified settlement"
+            title: "R04 admits QA review requests only from exact retained signed obligations"
+          - id: "QA-02"
+            suite: "tests/daemon-execution.test.ts"
+            group: "daemon control plane"
+            title: "R04 binds QA repair to the exact failed reviewer assessment"
+          - id: "QA-03"
+            suite: "tests/core/s9-qa-settlement.test.ts"
+            group: "§9 automatic verified settlement"
+            title: "settles sign-off alone as coordinator VERIFIED/COMPLETE and cannot duplicate on restart"
+          - id: "QA-04"
+            suite: "tests/core/s9-qa-settlement.test.ts"
+            group: "§9 held QA and exact Resume"
+            title: "holds on unavailable proof, consumes only its hold, then settles without task replay"
+    env:
+      CI: "1"
+      ORDER_REQUIRED_CANDIDATE_SHA: 76fcd0c4595f9444c6cc272699539996cf220352
+    steps:
+      - name: Checkout pinned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin 76fcd0c4595f9444c6cc272699539996cf220352
+          git checkout --detach 76fcd0c4595f9444c6cc272699539996cf220352
+          test "$(git rev-parse HEAD)" = "76fcd0c4595f9444c6cc272699539996cf220352"
+          test "$(git rev-parse HEAD^{tree})" = "08beebae117c7c88f988eb09290602c911b19124"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - name: dependency-lock
+        run: bun ci
+      - name: Exact selected regression
+        shell: bash
+        env:
+          CASE_ID: ${{ matrix.id }}
+          CASE_SUITE: ${{ matrix.suite }}
+          CASE_GROUP: ${{ matrix.group }}
+          CASE_TITLE: ${{ matrix.title }}
+        run: |
+          set -euo pipefail
+          report="${RUNNER_TEMP}/order-exact-report"
+          mkdir -p "$report"
+          pattern="$(node --input-type=module -e 'const e=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"); console.log("^"+[process.env.CASE_SUITE,process.env.CASE_GROUP,process.env.CASE_TITLE].map(e).join("(?: > | )")+"$")')"
+          bun node_modules/vitest/vitest.mjs run "$CASE_SUITE" -t "$pattern" --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=default --reporter=json --outputFile.json="$report/vitest.json"
+          node -e 'const fs=require("node:fs"), crypto=require("node:crypto"), r=JSON.parse(fs.readFileSync(process.argv[1],"utf8")), passed=r.testResults.flatMap(t=>t.assertionResults).filter(a=>a.status==="passed"); if(r.numPassedTests!==1 || r.numFailedTests!==0 || passed.length!==1 || passed[0].title!==process.env.CASE_TITLE || !passed[0].ancestorTitles.includes(process.env.CASE_GROUP)) process.exit(1); const proof={head:process.env.ORDER_REQUIRED_CANDIDATE_SHA,case:process.env.CASE_ID,suite:process.env.CASE_SUITE,actual:passed[0].fullName,reportSha256:crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex")}; fs.writeFileSync(process.argv[1]+".candidate.json",JSON.stringify(proof)); console.log(JSON.stringify(proof))' "$report/vitest.json"
+          test "$(git rev-parse HEAD)" = "$ORDER_REQUIRED_CANDIDATE_SHA"
+      - name: Retain exact selected report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: order-focused-${{ matrix.id }}
+          path: ${{ runner.temp }}/order-exact-report
+          if-no-files-found: warn
+          retention-days: 14
