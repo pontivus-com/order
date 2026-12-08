@@ -163,6 +163,10 @@ jobs:
         if: steps.release-change.outputs.changed == 'true'
         run: bun scripts/verify-release.ts --mode release-commit --base "${{ steps.release-change.outputs.parent }}"
 
+      - name: dependency-lock
+        if: steps.release-change.outputs.changed == 'true'
+        run: bun ci
+
       - name: format:check
         if: steps.release-change.outputs.changed == 'true'
         run: bun run format:check
@@ -170,10 +174,6 @@ jobs:
       - name: lint
         if: steps.release-change.outputs.changed == 'true'
         run: bun run lint
-
-      - name: dependency-lock
-        if: steps.release-change.outputs.changed == 'true'
-        run: bun ci
 
       - name: Install Playwright Chromium
         if: steps.release-change.outputs.changed == 'true'
