@@ -345,6 +345,7 @@ export const readArtifactProposalTarget = (runtime: CoordinatorRuntime, proposal
 export const observeProposalAdoptionEligibility = async (
   runtime: CoordinatorRuntime,
   proposalEventId: RunEventId,
+  expectedRunId: RunId,
   expectedRunEventSequence: number,
 ): Promise<RunEvent> => {
   const proposal = getRunEvent(runtime, proposalEventId);
@@ -353,10 +354,13 @@ export const observeProposalAdoptionEligibility = async (
   }
   const targetPath = proposal.event.targetPath;
   const run = getRun(runtime, proposal.runId);
+  if (operatorStageRunFor(runtime, run).id !== expectedRunId)
+    throw new TypeError("proposal current Run identity is stale");
   const admission = await admitPendingArtifactProposal(runtime, proposal, run, expectedRunEventSequence, true);
   const currentRun = getRun(runtime, run.id);
   if (
-    runLatestSequence(runtime, operatorStageRunFor(runtime, currentRun).id) !== expectedRunEventSequence ||
+    operatorStageRunFor(runtime, currentRun).id !== expectedRunId ||
+    runLatestSequence(runtime, expectedRunId) !== expectedRunEventSequence ||
     proposalAdoptionRequest(runtime, proposal) !== null ||
     proposalDisposition(runtime, proposal) !== null
   ) {

@@ -539,9 +539,9 @@ const resumeSchedulerAfterOpenCodeAccountMutation = async (
   }
 };
 
-const parseProposalEligibilityQuery = (url: URL): number => {
+const parseProposalEligibilityQuery = async (url: URL) => {
   const entries = [...url.searchParams.entries()];
-  const expected = ["view", "expectedRunEventSequence"];
+  const expected = ["view", "expectedRunId", "expectedRunEventSequence"];
   const actual = entries.map(([key]) => key);
   if (
     entries.length !== expected.length ||
@@ -561,7 +561,8 @@ const parseProposalEligibilityQuery = (url: URL): number => {
   if (!Number.isSafeInteger(sequence)) {
     throw badRequest("expectedRunEventSequence must be a safe integer");
   }
-  return sequence;
+  const runId = await parseRequest(() => RunIdSchema.parse(url.searchParams.get("expectedRunId")));
+  return { runId, sequence };
 };
 
 const parseActionEligibilityQuery = async (
@@ -1197,8 +1198,8 @@ const routeApi = async (
   ) {
     const proposalEventId = await parseRequest(() => RunEventIdSchema.parse(parts[2]));
     if (url.searchParams.has("view")) {
-      const sequence = parseProposalEligibilityQuery(url);
-      return jsonResponse(await observeProposalAdoptionEligibility(runtime, proposalEventId, sequence));
+      const { runId, sequence } = await parseProposalEligibilityQuery(url);
+      return jsonResponse(await observeProposalAdoptionEligibility(runtime, proposalEventId, runId, sequence));
     }
     if ([...url.searchParams.keys()].length !== 0) {
       throw badRequest("unsupported proposal-target query");

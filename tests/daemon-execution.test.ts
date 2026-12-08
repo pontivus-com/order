@@ -601,6 +601,60 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     expect(output.runCount).toBe(0);
   });
 
+  it("R04 binds QA repair to the exact failed reviewer assessment", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-qa-repair-");
+    const binary = createFakeOpenCode("qa-repair");
+    const criterion = "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW";
+    const plan = fixturePlan.replace('"acceptanceRefs":[]', `"acceptanceRefs":["${criterion}"]`);
+    const result = bunEval(`
+      ${seedSignoffScript(repository,state,"","human","change-v1",plan)}
+      const execution = await import("./src/daemon/execution.ts");
+      const cv = await import("./src/core/candidate-verification.ts");
+      const first = await execution.startEligibleTask(runtime);
+      if (first === null || first.run.role !== "BUILDER") throw new Error("initial builder not admitted");
+      await execution.executePostSignoffRun(runtime, first.run, first.task, first.approval);
+      const currentTask = (await coord.listExecutionTasks(runtime,work))[0];
+      const reviewer = await execution.continuationForRunningTask(runtime, coord.getWorkItem(runtime,work), currentTask, approval);
+      if (reviewer === null || reviewer.role !== "REVIEWER") throw new Error("initial reviewer not admitted");
+      await execution.executePostSignoffRun(runtime,reviewer,currentTask,approval);
+      const original = coord.getWorkItem(runtime,work);
+      if (original.stage !== "AWAITING_ACCEPTANCE") throw new Error("initial candidate did not open QA");
+      const history = sql.loadCandidateReviewEvents(database,approval.id);
+      const opened = history[0];
+      const originalEvents = runStore.listRunEvents(runtime,reviewer.id);
+      const member = originalEvents.find(value=>value.event.tag==="CANDIDATE_RECORDED");
+      const independentEvidence = originalEvents.find(value=>value.event.tag==="REVIEW_PASSED");
+      if (!member || !independentEvidence || !independentEvidence.event.evidence.length) throw new Error("initial candidate proof missing");
+      // Seed an already-admitted coordinator request at the persistence boundary.
+      // This case proves actual execution of that request, not its initiation.
+      const request = {id:rt.newCandidateReviewEventId(),approvalId:approval.id,sequence:2,occurredAt:timestamp,actor:null,
+        event:{tag:"QA_REVIEW_REQUESTED",roundEventId:opened.id,candidateHash:opened.event.candidateHash,
+          taskId:currentTask.id,candidateEventId:member.id,acceptanceRefs:[${JSON.stringify(criterion)}],
+          evidence:[independentEvidence.id],rationale:"fixture admitted independent criterion challenge"}};
+      sql.storeCandidateReviewEvent(database,request);
+      ${driveExecutionFixture}
+      await driveExecutionFixture();
+      const runs=coord.listRuns(runtime,work).filter(value=>value.executionTaskId===currentTask.id);
+      const events=runs.flatMap(value=>runStore.listRunEvents(runtime,value.id));
+      const qaHistory=sql.loadCandidateReviewEvents(database,approval.id);
+      const failed=events.find(value=>value.event.tag==="REVIEW_FAILED"&&value.event.qaAssessments?.some(a=>a.findingId===request.id&&a.verdict==="FAIL_REPAIRABLE"&&a.evidence.length>0));
+      const validation=events.find(value=>value.runId===failed?.runId&&value.event.tag==="VALIDATION_FAILED"&&value.event.stage==="V4");
+      const repair=runs.find(value=>value.role==="REMEDIATOR");
+      const finalReview=runs.at(-1);
+      const fixed=events.find(value=>value.runId===finalReview?.id&&value.event.tag==="REVIEW_PASSED"&&value.event.qaAssessments?.some(a=>a.findingId===request.id&&a.verdict==="SATISFIED"&&a.evidence.length>0));
+      const final=coord.getWorkItem(runtime,work);
+      console.log(JSON.stringify({roles:runs.map(value=>value.role),failed:!!failed,exactRepair:!!validation&&repair?.triggerEventId===validation.id,
+        exactRequest:repair!==undefined&&cv.linkedSubmission(repair,runs,events,qaHistory)===request.id,positive:!!fixed,
+        history:qaHistory.map(value=>value.event.tag),final:{stage:final.stage,status:final.status,outcome:final.outcome}}));
+      database.close();
+    `,providerEnvironment(binary,state));
+    expect(result).toMatchObject({roles:["BUILDER","REVIEWER","REVIEWER","REMEDIATOR","REVIEWER"],
+      failed:true,exactRepair:true,exactRequest:true,positive:true,
+      history:["OPENED","QA_REVIEW_REQUESTED","REVIEW_STARTED","REVIEW_COMPLETED","VERIFIED"],
+      final:{stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE"}});
+  });
+
   it("executes sign-off through BUILDER, one REMEDIATOR, final REVIEWER V0-V7, and aggregate completion", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-execution-");

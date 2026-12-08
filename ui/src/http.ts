@@ -589,6 +589,7 @@ export const readProposalTarget = async (proposalEventId: RunEventId): Promise<U
 // Raw target inspection above remains a separate, independent observation.
 export const observeProposalAdoptionEligibility = async (
   proposalEventId: RunEventId,
+  expectedRunId: RunId,
   expectedRunEventSequence: number,
 ): Promise<RunEvent> => {
   if (!Number.isInteger(expectedRunEventSequence) || expectedRunEventSequence < 0) {
@@ -596,6 +597,7 @@ export const observeProposalAdoptionEligibility = async (
   }
   const query = new URLSearchParams({
     view: "adoption-eligibility",
+    expectedRunId,
     expectedRunEventSequence: String(expectedRunEventSequence),
   });
   const observed = RunEventSchema.parse(

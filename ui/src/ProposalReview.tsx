@@ -113,7 +113,9 @@ export const ProposalReview = ({
     refetchOnWindowFocus: "always",
   });
   const disposition = proposal === null ? null : proposalDispositionFor(events, selection.eventId);
-  const expectedSequence = events.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
+  const expectedSequence = (draftInput?.events ?? [])
+    .filter((event) => event.runId === currentRunId)
+    .reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
   // The draft phase is A's canonical decision over the full admitted linked
   // STAGE lineage, never a bare selected-Run event array.
   let currentDecision: ReturnType<typeof deriveProposalDecision> = { tag: "NONE" };
@@ -124,9 +126,9 @@ export const ProposalReview = ({
       /* an incoherent lineage admits no draft phase */
     }
   }
-  const ownsDecision = stageProposalDecisionIsCurrent(
+  const ownsDecision = currentRunId !== null && stageProposalDecisionIsCurrent(
     workItem,
-    selection.runId,
+    currentRunId,
     currentRunId,
     currentInteraction,
     currentDecision,
@@ -139,8 +141,11 @@ export const ProposalReview = ({
   // never publication eligibility; the browser does not interpret the patch to
   // grant authority.
   const eligibilityQuery = useQuery({
-    queryKey: workbenchQueryKeys.proposalEligibility(selection.eventId, expectedSequence),
-    queryFn: () => api.observeProposalAdoptionEligibility(selection.eventId, expectedSequence),
+    queryKey: workbenchQueryKeys.proposalEligibility(selection.eventId, currentRunId, expectedSequence),
+    queryFn: () => {
+      if (currentRunId === null) throw new TypeError("proposal owner is unavailable");
+      return api.observeProposalAdoptionEligibility(selection.eventId, currentRunId, expectedSequence);
+    },
     enabled: proposal !== null && decisionOpen && !mutationsDisabled,
     retry: false,
     refetchInterval: 1000,

@@ -118,11 +118,11 @@ export const renderRequiredQaEvidence = (
 ): string =>
   entries
     .flatMap((entry) => {
-      if (entry.event.tag !== "REPORT" && entry.event.tag !== "RETEST_FAILED") return [];
+      if (entry.event.tag !== "REPORT" && entry.event.tag !== "RETEST_FAILED" && entry.event.tag !== "QA_REVIEW_REQUESTED") return [];
       return entry.event.evidence.map((id) => {
         const event = getRunEvent(runtime, id);
         return [
-          `Historical QA evidence for ${entry.event.tag} ${entry.id}: ${canonicalJson(event)}`,
+          `QA evidence for ${entry.event.tag} ${entry.id}: ${canonicalJson(event)}`,
           renderRequiredEventEvidence(runtime, [event], seen),
         ]
           .filter(Boolean)

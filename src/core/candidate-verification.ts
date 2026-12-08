@@ -275,9 +275,10 @@ export const candidateSubmissionEvents = (
 ): readonly CandidateReviewEvent[] => {
   const ordered = orderedCandidateReviewEvents(approvalId, history);
   const submission = requireUnique(
-    ordered.filter((value) => value.id === submissionId && value.event.tag === "SUBMIT"),
+    ordered.filter((value) => value.id === submissionId && (value.event.tag === "SUBMIT" || value.event.tag === "QA_REVIEW_REQUESTED")),
     "QA submission missing or ambiguous",
   );
+  if (submission.event.tag === "QA_REVIEW_REQUESTED") return [submission];
   if (submission.event.tag !== "SUBMIT") throw new TypeError("invalid QA submission");
   const prior = ordered.filter((value) => value.sequence < submission.sequence);
   const taskIds = new Set<ExecutionTaskId>();
@@ -849,8 +850,6 @@ const foldCandidateReview = (
           canonicalJson(event.candidateMembers) !== canonicalJson(members)
         )
           throw new TypeError("verification lacks the exact current round, hash and full membership");
-        if ([...findings.values()].some((value) => value !== "DISPOSED"))
-          throw new TypeError("verification requires every retained finding independently resolved");
         const reportIds = [...reports.keys()];
         const bindings = event.resolvedLegacyFindings;
         if (
@@ -877,6 +876,12 @@ const foldCandidateReview = (
           // state is DISPOSED: a disposition is not independent proof.
           if (match.verdict !== "SATISFIED" && match.verdict !== "NOT_REPRODUCED")
             throw new TypeError("retained finding lacks independent positive verification");
+          const report = reports.get(binding.findingId);
+          const member = members.find(([taskId]) => taskId === report?.taskId);
+          const witness = runEvents.find((value) => value.id === member?.[1]);
+          if (witness === undefined || witness.runId !== assessment.runId || assessment.sequence >= witness.sequence)
+            throw new TypeError("retained finding lacks assessment of the exact current member");
+          findings.set(binding.findingId, "DISPOSED");
         }
         break;
       }

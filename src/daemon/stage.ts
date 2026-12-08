@@ -889,6 +889,7 @@ const startStageRunUnlocked = async (
     throw staleAuthorityFailure(observation.staleStage, "current upstream conformance is missing or stale");
   if (
     linked &&
+    predecessorContext.acceptedDecisionEventId === null &&
     predecessor !== null &&
     activeRunStatuses.has(predecessor.status) &&
     (await stageSessionMaterialIsCurrent(runtime, workItem, predecessor, observation.context))

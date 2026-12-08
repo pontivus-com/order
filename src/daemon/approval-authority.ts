@@ -738,18 +738,12 @@ export const approvalContext = async (
     const rounds = reconstructCandidateRounds(approval, canonicalTasks, runs, events, history);
     const trigger = getRunEvent(runtime, qa.triggerEventId);
     const triggerRun = getRun(runtime, trigger.runId);
-    const request = history.find((value) => value.id === qa.submissionId && value.event.tag === "QA_REVIEW_REQUESTED");
-    // A coordinator request is its own independent issue identity: no REPORT,
-    // SUBMIT or human actor is synthesized for its read-only reviewer replay.
-    const input =
-      request?.event.tag === "QA_REVIEW_REQUESTED"
-        ? [request]
-        : candidateSubmissionEvents(approval.id, history, qa.submissionId);
+    const input = candidateSubmissionEvents(approval.id, history, qa.submissionId);
     if (
       triggerRun.workItemId !== approval.workItemId ||
       triggerRun.executionTaskId !== task.id ||
       triggerRun.baselineCommit !== approval.baselineCommit ||
-      input.some((value) => value.event.tag === "REPORT" && value.event.taskId !== task.id)
+      input.some((value) => (value.event.tag === "REPORT" || value.event.tag === "QA_REVIEW_REQUESTED") && value.event.taskId !== task.id)
     ) {
       throw new TypeError("QA context must bind the exact submitted task and trigger");
     }
@@ -774,9 +768,6 @@ export const approvalContext = async (
         ? trigger.event.tag === "CANDIDATE_STATE_RECORDED"
         : trigger.event.tag === "VALIDATION_FAILED");
     if (!direct && !successor) throw new TypeError("QA context trigger is outside the exact submission lineage");
-    if (request?.event.tag === "QA_REVIEW_REQUESTED") {
-      for (const id of request.event.evidence) getRunEvent(runtime, id);
-    }
     renderRequiredQaEvidence(runtime, input);
     qaContext = { triggerEventId: qa.triggerEventId, events: input };
   }

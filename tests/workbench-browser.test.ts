@@ -220,7 +220,7 @@ describe("U2 reported Workbench browser regressions", () => {
       tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null,
       targetPath, baseSha256: null,
       unifiedDiff: "--- /dev/null\n+++ b/" + targetPath + "\n@@ -0,0 +1 @@\n+# Research\n",
-      rationale: "Proposed Research",
+      rationale: "Proposed Research", supersedesProposalEventId: null,
     } as const;
     const append = (payload: RunEvent["event"]): RunEvent => {
       const sequence = history.length + 1;
@@ -235,7 +235,10 @@ describe("U2 reported Workbench browser regressions", () => {
     let historicalObserved = false, historicalFailed = false;
     let releaseHistorical: () => void = () => {};
     const historicalPending = new Promise<void>(resolve => { releaseHistorical = resolve; });
-    let sends = 0;
+    let sends = 0, accepts = 0;
+    let eligibilityAvailable = false;
+    let proposal: RunEvent | null = null;
+    let outcome: RunEvent | null = null;
     const itemPath = "/api/work-items/" + workId;
     try {
       await page.route("**/api/**", async route => {
@@ -281,9 +284,31 @@ describe("U2 reported Workbench browser regressions", () => {
             continuationRequired = true;
           } else {
             liveRun = run;
-            append(proposalPayload);
+            proposal = append(proposalPayload);
             append({ tag: "AGENT_MESSAGE_FINAL", text: "Please review the Research proposal.", evidence: [] });
+            outcome = append({ tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } });
           }
+        } else if (proposal !== null && path === "/api/run-events/" + proposal.id + "/proposal-target") {
+          const query = new URL(request.url()).searchParams;
+          if (query.get("view") === "adoption-eligibility") {
+            expect(query.get("expectedRunId")).toBe(run.id);
+            expect(query.get("expectedRunEventSequence")).toBe(String(history.at(-1)?.sequence));
+            if (!eligibilityAvailable) {
+              await route.fulfill({status:409,json:{code:"CURRENT_STATE_CONFLICT",message:"Current proposal applicability unavailable",sourceDiagnostic:null,staleAuthorityOwner:null}});
+              return;
+            }
+            body = proposal;
+          } else {
+            await route.fulfill({body:"",contentType:"application/octet-stream"});
+            return;
+          }
+        } else if (path === itemPath + "/stage-decision" && request.method() === "POST") {
+          expect(eligibilityAvailable).toBe(true);
+          expect(request.postDataJSON()).toEqual({expectedStage:"R1",expectedRunId:run.id,
+            expectedRunEventSequence:history.at(-1)?.sequence,decision:{tag:"ACCEPT",outcomeEventId:outcome?.id,
+              target:{tag:"PROPOSAL",proposalEventId:proposal?.id}}});
+          accepts++;
+          body=append({tag:"STAGE_DECISION_RECORDED",owningStage:"R1",decision:request.postDataJSON().decision});
         } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
         await route.fulfill({ json: body });
       });
@@ -325,6 +350,14 @@ describe("U2 reported Workbench browser regressions", () => {
       await page.getByPlaceholder("Answer and continue").waitFor();
       await send("Exact answer");
       expect(currentWorkItem.stage).toBe("R1");
+      const accept = page.getByRole("button", {name:"Accept and continue",exact:true});
+      await accept.waitFor();
+      expect(await accept.isEnabled()).toBe(false);
+      expect(accepts).toBe(0);
+      eligibilityAvailable = true;
+      await expect.poll(()=>accept.isEnabled(),{timeout:10000}).toBe(true);
+      await accept.click();
+      await expect.poll(()=>accepts,{timeout:10000}).toBe(1);
       // A separate completed-stage fixture establishes R2 as current; the input round did not advance it.
       append({tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:[]});
       liveRun = RunSchema.parse({...run,status:"COMPLETED",endedAt:stamp});

@@ -1786,7 +1786,7 @@ var coordinatorRuntimeOwner = coordinatorRuntimeOwner ?? await import("./src/dae
         bytes: fs.readFileSync(repositoryRoot + "/" + target, "utf8"),
         artifacts: JSON.stringify(sql.loadArtifactsForWorkItem(database, workItem.id)) };
       let eligibility = null;
-      try { await proposalPublication.observeProposalAdoptionEligibility(runtime, malformed.id, malformed.sequence); }
+      try { await proposalPublication.observeProposalAdoptionEligibility(runtime, malformed.id, run.id, malformed.sequence); }
       catch (error) { eligibility = error instanceof Error ? error.message : String(error); }
       let refusal = null;
       try { await coord.rejectArtifactProposal(runtime, malformed.id); }
@@ -1886,7 +1886,7 @@ var proposalPublication = proposalPublication ?? await import("./src/daemon/prop
       });
       const before = fs.readFileSync(repositoryRoot + "/docs/plan.md", "utf8");
       let eligibility = null;
-      try { await proposalPublication.observeProposalAdoptionEligibility(runtime, own.proposal.id, own.proposal.sequence); }
+      try { await proposalPublication.observeProposalAdoptionEligibility(runtime, own.proposal.id, own.run.id, own.proposal.sequence); }
       catch (error) { eligibility = error instanceof Error ? error.message : String(error); }
       let rejection = null;
       try { await coord.rejectArtifactProposal(runtime, own.proposal.id); }
@@ -1970,7 +1970,7 @@ var proposalPublication = proposalPublication ?? await import("./src/daemon/prop
       const verified = await proposalPatch.verifyProposalPatchAdoption(repositoryRoot, target, before, proposal.event.unifiedDiff);
       const later = runStore.appendRunEvent(runtime, run.id, {tag:"AGENT_MESSAGE_FINAL", text:"Review the exact proposal", evidence:[]});
       const history = JSON.stringify(coord.listRunEvents(runtime, run.id));
-      const proof = await proposalPublication.observeProposalAdoptionEligibility(runtime, proposal.id, later.sequence);
+      const proof = await proposalPublication.observeProposalAdoptionEligibility(runtime, proposal.id, run.id, later.sequence);
       const proofExact = JSON.stringify(proof) === JSON.stringify(proposal) &&
         JSON.stringify(coord.listRunEvents(runtime, run.id)) === history;
       const agentPath = repositoryRoot + "/AGENTS.md";
@@ -1980,7 +1980,7 @@ var proposalPublication = proposalPublication ?? await import("./src/daemon/prop
       process.env.PATH = ${JSON.stringify(wrapper)} + ":" + process.env.PATH;
       fs.writeFileSync(process.env.WF_ARM, "armed");
       let refused = false;
-      try { await proposalPublication.observeProposalAdoptionEligibility(runtime, proposal.id, later.sequence); }
+      try { await proposalPublication.observeProposalAdoptionEligibility(runtime, proposal.id, run.id, later.sequence); }
       catch (error) { refused = /stale|changed/.test(String(error)); }
       const raceSafe = refused && !fs.existsSync(process.env.WF_ARM) &&
         JSON.stringify(coord.listRunEvents(runtime,run.id)) === history &&

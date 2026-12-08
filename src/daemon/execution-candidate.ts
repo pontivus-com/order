@@ -92,7 +92,7 @@ const reviewerCandidateForRun = (runtime: CoordinatorRuntime, run: Run, approval
     prior.executionTaskId !== run.executionTaskId ||
     prior.baselineCommit !== run.baselineCommit ||
     prior.attempt >= run.attempt ||
-    input.some((value) => value.event.tag === "REPORT" && value.event.taskId !== run.executionTaskId)
+    input.some((value) => (value.event.tag === "REPORT" || value.event.tag === "QA_REVIEW_REQUESTED") && value.event.taskId !== run.executionTaskId)
   ) {
     throw new TypeError("QA replay trigger has foreign candidate lineage");
   }

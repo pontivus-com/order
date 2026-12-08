@@ -340,6 +340,9 @@ const server = Bun.serve({
         } else if (mode === "checkpoint-outside") {
           writeFileSync(join(process.cwd(), "docs", "outside.ts"), "outside\\n");
           output = '[{"tag":"GATE_CHECKPOINT_REQUESTED","gateId":"test"}]';
+        } else if (mode === "qa-repair") {
+          writeFileSync(join(process.cwd(), "src", "target.ts"), "candidate\\n");
+          output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"candidate prepared","evidence":[]}]';
         } else if (mode === "missing-evidence-REVIEWER-pass" || mode === "evidence-review-pass") {
           writeFileSync(join(process.cwd(), "src", "target.ts"), "fixed\\n");
           output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"candidate prepared","evidence":[]}]';
@@ -356,7 +359,7 @@ const server = Bun.serve({
       } else if (text.includes("Coordinator checkpoint result:") && mode === "checkpoint-fail") {
         output = '[{"tag":"STAGE_BLOCKED","reason":"signed checkpoint failed","owningStage":"EXECUTION"}]';
       } else if (text.includes("Order execution role: REMEDIATOR")) {
-        if (mode === "fix" || mode === "checkpoint") {
+        if (mode === "fix" || mode === "checkpoint" || mode === "qa-repair") {
           writeFileSync(join(process.cwd(), "src", "target.ts"), "fixed\\n");
         } else if (mode === "bloat") {
           rmSync(join(process.cwd(), "src", "extra.ts"), { force: true });
@@ -380,13 +383,28 @@ const server = Bun.serve({
             ? '[{"tag":"REVIEW_PASSED","minimumChange":"MINIMUM_SUFFICIENT","minimumChangeSummary":null,"evidence":[]}]'
             : '[{"tag":"REVIEW_FAILED","classification":"REVIEW_FAILURE","summary":"target still needs repair or V4 inputs are incomplete","evidence":[]}]';
         }
-        if (text.includes("Immutable submitted QA events")) {
-          const eventsLine=text.split("\\n").find(line=>line.startsWith("[{")&&line.includes('"tag":"SUBMIT"'));
-          const submission=JSON.parse(eventsLine)[0];
-          const payload=JSON.parse(output)[0];
-          payload.qaAssessments=submission.event.findingIds.map(findingId=>({findingId,verdict:payload.tag==="REVIEW_PASSED"?"SATISFIED":"FAIL_REPAIRABLE",rationale:"independent fixture review",evidence:[]}));
-          output=JSON.stringify([payload]);
+        const hasQa = text.includes("Immutable submitted QA events");
+        if (mode === "qa-repair" && hasV4Inputs && !hasQa && target === "candidate\\n") {
+          output = '[{"tag":"REVIEW_PASSED","minimumChange":"MINIMUM_SUFFICIENT","minimumChangeSummary":null,"evidence":[]}]';
         }
+        const payload=JSON.parse(output)[0];
+        if (mode === "qa-repair") {
+          const prefix = "Canonical role-specific RunEventPayload JSON Schema: ";
+          const schemaLine = text.split("\\n").find(line=>line.startsWith(prefix));
+          const schema = JSON.parse(schemaLine.slice(prefix.length));
+          const branch = schema.anyOf.find(item=>item.properties?.tag?.const===payload.tag);
+          const offered = branch.properties.evidence.items?.anyOf?.map(item=>item.properties)
+            .find(ref=>ref.relativePath.const.startsWith("validation/"));
+          if (!offered) throw new Error("QA fixture lacks an exact offered validation reference");
+          payload.evidence=[{relativePath:offered.relativePath.const,sha256:offered.sha256.const,mediaType:offered.mediaType.const}];
+        }
+        if (hasQa) {
+          const eventsLine=text.split("\\n").find(line=>line.startsWith("[{")&&(line.includes('"tag":"SUBMIT"')||line.includes('"tag":"QA_REVIEW_REQUESTED"')));
+          const submission=JSON.parse(eventsLine)[0];
+          const ids=submission.event.tag==="QA_REVIEW_REQUESTED"?[submission.id]:submission.event.findingIds;
+          payload.qaAssessments=ids.map(findingId=>({findingId,verdict:payload.tag==="REVIEW_PASSED"?"SATISFIED":"FAIL_REPAIRABLE",rationale:"independent fixture review of "+target,evidence:payload.evidence}));
+        }
+        output=JSON.stringify([payload]);
       } else if (mode === "stage-durable-history") {
         writeFileSync(join(own, "durable-history-prompt"), text);
         output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"history captured for inspection","evidence":[]}]';

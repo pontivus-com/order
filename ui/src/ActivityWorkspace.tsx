@@ -1,7 +1,7 @@
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import type {
   ArtifactRef,
@@ -17,6 +17,7 @@ import {
   type AdmittedDraftStage,
   currentUnacceptedDraftHead,
   type DraftHeadInput,
+  proposalEligibilityMatchesCreated,
   type StageDecisionInput,
   type StageRunInteraction,
   stageAcceptanceIsCurrent,
@@ -223,7 +224,27 @@ export const StageDecisionRegion = ({
     !mutationsDisabled &&
     currentAttention !== "CONVERGING" &&
     currentAttention !== "MUTATION_CONFLICT";
-  const canAccept = canDecide && activeProposed !== null && target !== null;
+  const proposalProof = useQuery({
+    queryKey: workbenchQueryKeys.proposalEligibility(currentProposalId, run.id, latestSequence),
+    queryFn: () => {
+      if (currentProposalId === null) throw new TypeError("current proposal is unavailable");
+      return api.observeProposalAdoptionEligibility(currentProposalId, run.id, latestSequence);
+    },
+    enabled: canDecide && activeProposed !== null && target?.tag === "PROPOSAL",
+    retry: false,
+    refetchInterval: 1000,
+  });
+  let canAccept = false;
+  if (canDecide && stageDecisionInput !== null && activeProposed !== null && target !== null) {
+    try {
+      canAccept = stageDecisionIsAdmitted(stageDecisionInput, { tag: "ACCEPT", outcomeEventId: activeProposed.id, target }) &&
+        (target.tag === "ARTIFACT" || (proposalProof.isSuccess && proposalEligibilityMatchesCreated(
+          allEvents.find((event) => event.id === target.proposalEventId), proposalProof.data,
+        )));
+    } catch {
+      // Incomplete or incoherent current observations cannot authorize consent.
+    }
+  }
   const returnOptions: readonly WorkStage[] = RETURN_TARGETS.filter((candidate) => {
     if (stageDecisionInput === null) return false;
     try {
@@ -277,6 +298,11 @@ export const StageDecisionRegion = ({
         expectedRunEventSequence: latestSequence,
         decision,
       };
+      if (decision.tag === "ACCEPT" && decision.target.tag === "PROPOSAL") {
+        const created = allEvents.find((event) => event.id === currentProposalId);
+        const observed = await api.observeProposalAdoptionEligibility(decision.target.proposalEventId, run.id, latestSequence);
+        if (!proposalEligibilityMatchesCreated(created, observed)) throw new TypeError("reviewed proposal changed");
+      }
       return api.submitStageDecision(workItem.id, command);
     },
     onSuccess: async (event, decision) => {
