@@ -146,7 +146,7 @@ The existing interactive STAGE dialogue remains part of the WorkItem workspace.
 
 The UI distinguishes transient conversation from durable Markdown authority.
 
-When material human clarification changes the originating request/P2 intent, downstream promotion cannot rely on the chat message alone under `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`. The workbench must make the required action explicit: update the WorkItem source or the appropriate canonical project authority, save it, then resume/re-run from the lifecycle state selected by canonical freshness rules.
+When clarification materially changes originating intent under GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, present proposed exact source wording from the dialogue in the existing body-only Source editor for operator review/confirmation. Save uses the current complete-file expected hash and exact settled-owner fence under GW-DOC-CANONICAL-CONTRACTS §18/35.8; no automatic write or second editor. Show conflict/dirty state and follow the committed R1 owner internally. Permanent authority changes require separate consent.
 
 The workbench must not silently copy a chat answer into Markdown or silently treat the answer as durable authority.
 
@@ -309,7 +309,7 @@ The Git status/action belongs to the selected WorkItem's Documents/workflow cont
 
 **Required behavior:** interactive human clarification that materially changes durable intent is visibly separated from transient Run conversation and requires an explicit canonical Markdown/authority update before downstream progression may rely on it.
 
-**Acceptance criterion:** provider/session loss never makes a material operator intent decision disappear because the chat message was its sole durable owner.
+**Acceptance criterion:** operator confirms exact source wording through existing body Save, including current expected hash and draft invalidation consequences; the durable source and internally admitted owner retain that intent across provider/session loss. Cancel or conflict cannot silently authorize a write.
 
 **Failure/negative behavior:** the workbench must not silently promote chat text into canonical intent or automatically rewrite WorkItem Markdown from conversational text.
 

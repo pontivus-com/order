@@ -1264,7 +1264,7 @@ For a WorkItem already in `COMPLETE`, inspection/reconciliation does not reinter
 
 #### Direct operator Markdown save versus artifact proposal
 
-Agent-proposed repository-authority mutations remain governed by the existing `ARTIFACT_PROPOSAL_CREATED` -> explicit adopt/reject flow. For lifecycle proposals, the proposal role must equal the current STAGE Run stage, the proposal is admitted only from an OPEN turn, and adoption keeps lifecycle ownership at that same stage while invalidating/re-resolving conformance/context.
+Agent-proposed repository-authority mutations follow GW-DOC-CANONICAL-CONTRACTS §§10–12/18. Lifecycle draft refinement coexists with dialogue; exact human stage acceptance authorizes publication, current conformance and internal successor admission. Permanent authority consent remains distinct. Existing stage/run/authority/repository owners realize one guarded effect path; no new state store or publication mechanism.
 
 A direct human edit made through the Markdown workspace is a different ingress: the operator is explicitly authoring the canonical lifecycle Markdown and presses Save against an exact expected hash. That Save is the explicit human mutation action; no synthetic agent proposal RunEvent is created.
 
@@ -2487,7 +2487,7 @@ The existing `ARTIFACT_PROPOSAL_CREATED` / adoption path is extended rather than
 - The target path must already be selected by the current resolved authority graph for that exact layer; this 0.6.0 design does not authorize creation of a new permanent authority owner.
 - The proposal `baseSha256` must match the current target bytes. Adoption re-resolves the project manifest/authority immediately before mutation and again before disposition.
 - Lifecycle-document proposals retain their current stage-role/path semantics.
-- Lifecycle and permanent-authority proposals share the same one-pending-proposal interaction grammar and disposition state. There is no second proposal queue/state machine.
+- Lifecycle and permanent-authority proposals share the single-head refinement/custody grammar under P6 §11; their consent boundaries differ. No second proposal queue/state machine.
 
 An adopted permanent-authority proposal creates the ordinary immutable `GOVERNANCE` ArtifactRef for the changed bytes and uses existing dependency/freshness invalidation. The WorkItem lifecycle document records only the package consequence; it does not become a second permanent owner.
 

@@ -137,17 +137,17 @@ A prompt cannot compensate for an invalid context package.
 
 ### Interactive stage runs
 
-R1, R2, DESIGN, PLAN and R3 may execute as bounded interactive Runs. R3 may propose only its own canonical output; upstream corrections return to the owning stage. A linked continuation retains the exact admitted feedback and output lineage of its owning stage; an independent attempt does not inherit unrelated interaction, proposals or decisions.
+R1, R2, DESIGN, PLAN and R3 execute as bounded interactive authoring Runs. The human refines the draft through dialogue and explicitly accepts its exact output and proposed typed outcome before conformance/promotion; R3 proposes only its own output and recommendation. Internal linked continuation retains exact admitted feedback, draft and decision lineage; independent attempts do not inherit abandoned dialogue/proposals. GW-DOC-CANONICAL-CONTRACTS §§10–12/18 owns decision, publication and invocation law.
 
 Interactive conversation does not become canonical authority.
 
 When user input supplied through an interactive Run changes an authority artifact, Order must:
 
-1. represent the change as an explicit artifact proposal;
-2. require explicit adoption into the canonical repository artifact;
-3. record the resulting ArtifactRef;
+1. represent the change as the current working draft, without writing during refinement;
+2. require exact human stage acceptance for lifecycle output or distinct permanent-authority consent for governance;
+3. publish only accepted bytes and record the ArtifactRef, or prove unchanged accepted material without a write;
 4. invalidate affected downstream conformance;
-5. re-resolve stage context before the next productive agent turn.
+5. internally re-resolve stage context before the next entitled turn.
 
 The governed Markdown workbench adds one distinct **direct human-authoring ingress** for the exact Markdown surfaces owned by `GW-DOC-MARKDOWN-WORKBENCH-V1`. When the operator explicitly edits an authorized WorkItem/R1/R2/DESIGN/PLAN Markdown document and presses Save against its current expected hash, that Save is itself the explicit canonical human mutation action. It does not create a synthetic artifact-proposal RunEvent. The write does not confer conformance: while the WorkItem is still an unprogressed IDEA, a WorkItem-source save remains IDEA because only explicit Start Research may cross IDEA -> R1; once the WorkItem has progressed beyond IDEA, a material WorkItem-source save follows the canonical source-freshness return to R1. An R1/R2/DESIGN/PLAN artifact save returns the WorkItem to that artifact's already-reached owning stage. Such progressed-source/artifact edits invalidate affected downstream conformance/readiness and require normal stage re-resolution before progression. R3, signed/execution material, unrelated project authority, candidate code/evidence and runtime state remain outside this direct-edit ingress.
 
@@ -520,11 +520,11 @@ For R1/R2/DESIGN/PLAN/R3, the productive prompt makes the applicable stage confo
 
 ### GW-FR-097-STAGE-CONFORMANCE-OUTPUT-CLOSURE
 
-**Required behavior:** promotion from every promotable pre-signoff stage requires exactly one current ArtifactRef for that stage's deterministic WorkItem lifecycle-document path, bound to the exact current repository bytes and admitted by that stage's schema/template policy.
+**Required behavior:** promotion from every promotable pre-signoff stage requires exact human acceptance of its output and typed outcome, plus exactly one current ArtifactRef for that stage's deterministic WorkItem lifecycle-document path, bound to the exact current repository bytes and admitted by that stage's schema/template policy.
 
 **Acceptance criterion:** `STAGE_COMPLETED` cannot promote with zero outputs, multiple outputs, another WorkItem's artifact, the wrong role/path, stale bytes or a v2 stage document missing required template structure, or a v2 R2 `REFERENCE`/`DELTA` owner that cannot resolve through the current project authority map. PLAN additionally cannot promote unless its exact current bytes contain exactly one canonical `order-tasks` block that parses under the signed-task contract. The coordinator, not the model, owns final conformance admission and records `CONFORMANCE_PASSED` only after these checks and the stage-owned semantic conformance result are current.
 
-**Failure/negative behavior:** provider completion text, a structurally valid event, an earlier artifact hash, or an empty `artifactRefIds` array must not create lifecycle promotion or a successful conformance event.
+**Failure/negative behavior:** provider completion text, a structurally valid event, an earlier artifact hash, an empty `artifactRefIds` array or absent/stale human stage acceptance must not create lifecycle promotion or successful conformance.
 
 ## 8. Monotonic obligation propagation
 

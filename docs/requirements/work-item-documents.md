@@ -317,7 +317,7 @@ The exact approval-material representation is P6-owned; this functional requirem
 
 Interactive human input remains non-canonical conversation unless it is adopted into a canonical source.
 
-For a source-backed WorkItem, when a human answer materially changes or clarifies the originating request/P2 intent that later stages would rely on, Order must not promote the work solely from the transient Run input. Before that clarification can become durable work intent, it must be represented in the WorkItem source or an appropriate project-owned authority source and pass normal reconciliation/freshness resolution.
+For a source-backed WorkItem, a material human clarification must be explicitly confirmed in the WorkItem source or appropriate project-owned authority before downstream promotion. The existing source Save/authority consent is the durable ingress; GW-DOC-MARKDOWN-WORKBENCH owns its in-dialogue confirmation and GW-DOC-CANONICAL-CONTRACTS its exact settled-owner guard. Re-resolve affected authority and internally admit the resulting owner; transient input alone is not durable intent.
 
 Human input that supplies ephemeral evidence, answers an operational question, or selects among choices already authorized by current intent need not rewrite the WorkItem source merely because it occurred during an interactive Run.
 

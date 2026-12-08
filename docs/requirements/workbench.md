@@ -394,34 +394,13 @@ A Run must not use proposal adoption to skip lifecycle stages or rewrite an unre
 
 Non-lifecycle/project-authority proposal capability, where permitted by other canonical concerns, remains governed by that authority and must not be represented as a lifecycle-role shortcut.
 
-### 6.2 Adoption does not confer progression
+### 6.2 Exact human stage acceptance
 
-Adopting a lifecycle proposal changes the proposed authority bytes through the canonical mutation path.
-
-It does not by itself:
-
-- prove conformance;
-- complete the stage;
-- advance the lifecycle;
-- authorize implementation.
-
-Normal stage conformance remains required.
+The current stage presents working draft and dialogue together. The operator may refine through conversation, review the exact proposed typed outcome, Accept the exact output, or Return to a reached earlier stage. Accept authorizes publication of reviewed draft or confirmation of unchanged bytes; conformance and successor admission are internal under GW-DOC-CANONICAL-CONTRACTS §§10–12/18. Publication alone is not conformance or execution authority. Permanent-governance adoption retains distinct consent.
 
 ### 6.3 Proposal decision and active Run
 
-Proposal review is Review-class material inside the owning workflow step.
-
-The operator can inspect the full proposal while preserving the Run context. If the Run remains conversationally open, the proposal review does not create a second competing lifecycle context.
-
-Adopt/Reject is serialized with other canonical mutations.
-
-While a lifecycle proposal is pending, proposal disposition owns the current mutation action. The free-form continuation composer is unavailable until that proposal is adopted or rejected; the Run may remain canonically OPEN, but the Workbench does not present proposal disposition and free-form continuation as competing current actions.
-
-Cancel is also unavailable while a lifecycle proposal is pending. To abandon both the proposal and the owning attempt, the operator first Rejects the proposal; only after proposal disposition may ordinary cancellation become available again.
-
-While proposal adoption/reconciliation is in progress, Reject, Cancel, free continuation and competing authority edits are unavailable. The exact accepted proposal remains the mutation owner until application/reconciliation completes or an explicit governed failure/recovery owns attention.
-
-A Run must not close/cancel while leaving a pending proposal with no valid Adopt/Reject owner.
+The unaccepted draft remains accessible alongside transcript/composer; revisions supersede only the current head. No mandatory Review replacement or Adopt/Reject gate blocks conversation. A required question binds the exact answer even with a draft. One current decision region presents Accept/Revise/Return, deliberate discard where applicable and separate authority consent. Actual accepted publication/conformance fences competing mutation, preserving read-only context until settled. Cancel settles the exact unaccepted draft; durable intent cannot be abandoned. Keep transcript/composer mounted across polling and linked continuation, preserve unsent text/focus and never submit it to a changed identity. Historical revisions are inspection only.
 
 ## 7. Direct document editing contract
 
@@ -433,9 +412,7 @@ A canonical Save is a workflow mutation.
 
 ### 7.2 Active-Run exclusion
 
-Order must not canonically save source or lifecycle authority while a Run for that WorkItem is actively processing or waiting for operator input.
-
-The Workbench may allow local drafting, but Save must be unavailable with a specific explanation until the Run is closed/cancelled or canonical policy otherwise releases the mutation boundary.
+Order must not save source/lifecycle authority while a productive turn, unresolved question or durable effect owns mutation. At an admitted settled authoring turn, the operator may explicitly confirm exact source or editable-artifact Save under P6 §18, including the exact unaccepted draft discard if necessary. Show the source wording, hash-conflict and invalidation consequences in the existing editor/dialogue; refuse when identity is unproved. No other active-Run edit exception.
 
 This prevents a later-stage Run from remaining active against authority that has just been moved upstream.
 
@@ -1086,7 +1063,7 @@ For a coherent observation, the Workbench resolves current attention using this 
 
 1. mutation conflict that prevents safe continuation;
 2. unresolved required human input;
-3. pending proposal decision required for progress;
+3. exact stage or separate authority decision, without suppressing lawful draft dialogue;
 4. proposal adoption/reconciliation already in progress;
 5. current canonical blocker;
 6. stale approval/readiness/material ownership, with exact `RECONCILE_AUTHORITY` recovery where applicable;
@@ -1096,7 +1073,7 @@ For a coherent observation, the Workbench resolves current attention using this 
 10. ordinary current document/review/operational material;
 11. historical operator selection.
 
-Only the highest-precedence mutation action is presented as the current workflow action. In particular, a failed current-stage Run exposes its governed Retry/Resume/recovery action and suppresses the generic Start action; a pending lifecycle proposal exposes Adopt/Reject and suppresses free-form continuation; an adoption already in progress exposes no competing Reject/continuation action.
+Resolve one current mutation owner, with dialogue and unaccepted draft material orthogonal. Genuine failure exposes exact Retry/Resume/recovery; a settled draft keeps lawful conversation and decision region accessible. Unsettled accepted publication/conformance fences conflicting actions. Normal internal continuation is processing, not human Continue.
 
 Historical selection may remain displayed, but levels 1–8 must remain visible and directly reachable.
 
@@ -1306,7 +1283,7 @@ Research, Requirements, Solution design and Implementation plan use the same int
 
 PROCESSING -- HUMAN_INPUT_REQUESTED --> REQUIRED HUMAN INPUT
 PROCESSING -- STAGE_BLOCKED ---------> BLOCKED / same lifecycle stage
-PROCESSING -- STAGE_COMPLETED -------> canonical cross-step transition
+PROCESSING -- accepted STAGE_COMPLETED + conformance --> canonical transition
 PROCESSING -- Cancel ----------------> CANCELLED Run / same stage
 OPEN       -- Cancel ----------------> CANCELLED Run / same stage
 REQUIRED   -- Cancel ----------------> CANCELLED Run / same stage
@@ -1323,25 +1300,14 @@ Each STAGE provider turn has exactly one controlling outcome.
 | open continuation | no required-input, block or completion control event | OPEN FOR CONTINUATION |
 | required input | exactly one `HUMAN_INPUT_REQUESTED` | REQUIRED HUMAN INPUT |
 | stage blocked | exactly one `STAGE_BLOCKED` | Run terminal BLOCKED; WorkItem remains at same stage / BLOCKED |
-| stage completed | exactly one `STAGE_COMPLETED` whose stage equals the Run stage | Run closes and the canonical cross-step lifecycle transition is applied |
+| outcome proposed | exact `STAGE_OUTCOME_PROPOSED` | OPEN; no promotion |
+| stage completed | accepted `STAGE_COMPLETED` and current conformance | Run closes; canonical transition and internal successor admission |
 | provider/invocation failure | coordinator-owned failure classification | Run terminal FAILED; same lifecycle stage unless the failure separately owns a canonical blocker/return |
 | provider result rejected by Order | provider turn completed but its combined requested workflow effects violate the closed turn/proposal grammar | none of the rejected result effects apply; Run terminal FAILED; WorkItem remains at the same lifecycle stage; governed Retry/recovery may be offered |
 
-The following combinations are invalid and must be rejected rather than resolved by priority:
+Apply the mutually exclusive controlling-outcome grammar in P6 §10. Reject the entire invalid batch rather than selecting an outcome by priority.
 
-- more than one `HUMAN_INPUT_REQUESTED` in one provider turn;
-- `HUMAN_INPUT_REQUESTED` together with `STAGE_BLOCKED`;
-- `HUMAN_INPUT_REQUESTED` together with `STAGE_COMPLETED`;
-- `STAGE_BLOCKED` together with `STAGE_COMPLETED`;
-- more than one `STAGE_COMPLETED`;
-- more than one `STAGE_BLOCKED`.
-
-A lifecycle `ARTIFACT_PROPOSAL_CREATED` is not itself a controlling outcome. To avoid competing attention/authority states:
-
-- a provider turn may create at most one lifecycle proposal;
-- a Run may have at most one unresolved lifecycle proposal at a time;
-- a turn that creates a lifecycle proposal must otherwise end OPEN FOR CONTINUATION;
-- lifecycle proposal creation cannot coexist in the same turn with required input, stage block or stage completion.
+A lifecycle proposal is material, not a controlling outcome. Apply P6 §§10–11: one current draft head, at most one replacement/creation per turn, permitted alongside a question or proposed outcome; terminal block/completion cannot share the batch. Keep the exact draft accessible during lawful continuation.
 
 Messages, evidence and observations may accompany a valid controlling outcome where their own contracts permit; they do not select workflow state.
 
@@ -1373,39 +1339,7 @@ There is exactly one unresolved required-input owner for a Run. Once its bound a
 
 ### 21.4 Proposal decision statechart
 
-Lifecycle proposal review is a subordinate attention state of an OPEN current-stage Run.
-
-```text
-OPEN FOR CONTINUATION
-        |
-        | one lifecycle proposal P
-        v
-OPEN + PROPOSAL PENDING(P)
-        |
-        +-- Cancel -----------------------> UNAVAILABLE / REJECT / unchanged
-        |
-        +-- Reject(P) --------------------> OPEN / authority unchanged
-        |
-        +-- Adopt(P)
-                |
-                | durable adoption intent recorded
-                v
-OPEN + ADOPTION IN PROGRESS(P)
-        |
-        +-- exact patch applied/reconciled
-        |   + disposition persisted ------> OPEN / canonical bytes changed
-        |                                  same lifecycle stage
-        |                                  downstream conformance invalidated
-        |                                  context must be re-resolved
-        |
-        +-- restart/interruption ----------> same ADOPTION IN PROGRESS(P)
-                                            until the exact durable intent is
-                                            reconciled or explicitly failed
-```
-
-While `ADOPTION_IN_PROGRESS(P)` exists, Reject and free-form continuation are unavailable. The operator sees that the exact accepted proposal is being applied/reconciled; Order does not fall back to PENDING or OPEN merely because the repository effect crossed a process boundary.
-
-Adopt/Reject is serialized with every other WorkItem mutation. A proposal from a historical/non-current stage cannot become a shortcut back into lifecycle authority.
+A current unaccepted draft coexists with OPEN or REQUIRED INPUT and stays visible while processing. Refine, answer or discard under P6 guards; supersession preserves history. Exact Accept is available only for the typed proposed outcome and current reviewed target with no unresolved question. Accepted publication/unchanged-byte proof and conformance are internal processing; no ordinary Continue or stage Start. Genuine failure retains exact intent. Cancel settles the unaccepted head, never unresolved durable intent. See §6 and GW-DOC-CANONICAL-CONTRACTS §§10–12/18.
 
 ### 21.5 Approval statechart
 
@@ -1516,13 +1450,13 @@ Exactly one current-attention category is selected from this ordered set:
 1. **CONVERGING** — canonical dependent observations have not yet converged after a controlling transition; mutation actions are suppressed.
 2. **MUTATION_CONFLICT** — a current optimistic-concurrency/reconciliation conflict prevents safe continuation.
 3. **REQUIRED_INPUT** — one exact unresolved human-input request owns the next response.
-4. **PROPOSAL_DECISION** — one exact proposal awaits Adopt/Reject.
+4. **PROPOSAL_DECISION** — the current exact stage outcome/output awaits human Accept/Revise/Return, or a separate governance proposal requires consent; this attention category does not suppress lawful dialogue.
 5. **PROPOSAL_ADOPTION** — durable adoption intent exists and the exact proposal is being applied/reconciled.
 6. **BLOCKER** — a canonical current-stage/task blocker owns recovery.
 7. **STALE_AUTHORITY** — approval/material or signed source currentness is stale and progression is unavailable; the shared operator recovery presentation is `RECONCILE_AUTHORITY`. In Acceptance the pure decision in P4 §4.8 selects the source or material command; the recovery presentation does not select a command.
 8. **RECOVERY** — a retryable current failure or resumable current-owner condition owns the next action; stale-currentness reconciliation does not collapse into this category.
 9. **PROCESSING** — provider/automatic work is progressing and no higher category owns attention.
-10. **ACTIONABLE** — the current coherent owner exposes its ordinary Start/Continue/Sign-off/Resume-class action or exact Acceptance submit/retest/accept action. Acceptance ACTIONABLE projects ACTION REQUIRED; queued review projects PROCESSING, unavailable proof BLOCKER, stale authority STALE_AUTHORITY.
+10. **ACTIONABLE** — the current coherent owner exposes Start Research, exact sign-off or genuine recovery, or the existing Acceptance submit/retest/accept action; normal pre-signoff continuation is internal. Acceptance ACTIONABLE projects ACTION REQUIRED; queued review projects PROCESSING, unavailable proof BLOCKER, stale authority STALE_AUTHORITY.
 11. **ORDINARY** — current material is inspectable with no workflow action requiring emphasis.
 
 A lower category never exposes a competing primary mutation action while a higher category applies.
@@ -1637,7 +1571,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-208-ACTIVE-RUN-AUTHORITY-EXCLUSION
 
-**Required behavior:** canonical source/lifecycle Save is unavailable while a WorkItem Run owns an active interaction.
+**Required behavior:** canonical source/lifecycle Save cannot move authority beneath a productive turn or durable effect; permit only the exact settled authoring Save under §7.2/P6.
 
 ### GW-FR-209-SOURCE-BLOCKER-ADMISSION
 
@@ -1729,9 +1663,9 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-229-PROVIDER-TURN-CONTROL-EXCLUSIVITY
 
-**Required behavior:** one STAGE provider turn has exactly one controlling outcome under §21.2, with exact single-owner required input and no contradictory completion/block/input/proposal combination.
+**Required behavior:** each STAGE turn obeys the closed §21.2 grammar with exact single-owner required input, one current draft and human-accepted outcome before successful completion.
 
-**Acceptance:** contradictory provider control events are rejected before they can produce Run/WorkItem state, and a lifecycle proposal can exist only as the single pending proposal of an OPEN current-stage Run.
+**Acceptance:** reject contradictory provider events before effects; a required question and current draft coexist, replacement supersedes only its exact head, and provider-only completion does not advance.
 
 ### GW-FR-230-CLOSED-WORKBENCH-INTERACTION-GRAMMAR
 
@@ -1783,9 +1717,9 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-238-PROPOSAL-CANCEL-CLOSURE
 
-**Required behavior:** a pending or applying lifecycle proposal remains the sole mutation owner until explicit disposition/reconciliation; Cancel cannot orphan an unresolved proposal.
+**Required behavior:** an unaccepted draft permits lawful dialogue; Cancel settles that head and cannot abandon durable accepted intent.
 
-**Acceptance:** no admitted cancellation path can produce a closed/cancelled Run with a still-pending proposal that lacks a valid Adopt/Reject owner.
+**Acceptance:** cancellation preserves history, leaves no orphaned current draft and refuses unsettled accepted publication.
 
 ### GW-FR-239-TASK-SCOPED-MANUAL-IMPLEMENTATION
 
@@ -1823,7 +1757,7 @@ At minimum, downstream implementation must prove these scenarios end to end:
 6. Implementation returns to Design/Plan; Approval and prior Implementation remain reached/historical.
 7. Stale Approval package inspection performs no hidden transition.
 8. Source diagnostic blocks Start before the operator invokes it.
-9. Editing upstream authority while a Run is active cannot be canonically saved.
+9. Editing upstream authority during an in-flight turn or unresolved effect cannot be saved; a settled exact authoring Save invalidates affected authority and follows its owner.
 10. A lifecycle proposal from R1 cannot target PLAN/R3 and adoption cannot skip stage conformance.
 11. A blocked execution task is visible even when an older completed task was previously selected.
 12. Final Run completion/failure/conformance events remain visible after terminalization.
@@ -1835,7 +1769,7 @@ At minimum, downstream implementation must prove these scenarios end to end:
 18. Mutation error after a separately observed canonical transition reconciles to the new state rather than presenting stale controls.
 19. Saving/refining an unprogressed Work request remains at IDEA; only explicit Start Research enters R1.
 20. A provider turn containing contradictory controlling events applies none of those returned workflow effects, fails the Run, leaves the WorkItem at the same workflow step and exposes governed Retry/recovery where eligible.
-21. A required-input request cannot coexist with a lifecycle proposal in the same provider turn and cannot be answered twice.
+21. One required question may coexist with the current draft, binds its exact answer and cannot be answered twice.
 22. Returning from R3 or Implementation preserves every previously reached downstream step as historical.
 23. Approval package read can expose stale currentness but cannot itself execute the upstream return.
 24. Rejected/stale commands and historical navigation are proven state-preserving across every workflow step.
@@ -1851,8 +1785,8 @@ At minimum, downstream implementation must prove these scenarios end to end:
 34. System/Light/Dark switching updates the complete application—including overlays, Markdown, code/evidence and source editor—without reload or loss of selected WorkItem/material, dirty buffer, focusable task context or workflow state.
 35. Light and dark render every neutral/current/selected/info/success/warning/danger/focus semantic role distinctly using the same meaning; no feature or specialist renderer exposes a conflicting local palette.
 36. System preference follows effective browser/OS color scheme when no explicit Light/Dark preference exists; explicit Light/Dark remains stable until changed, and preference-storage failure does not affect live theme behavior.
-37. While any Run is active, Work request/title and editable lifecycle-document Save remain unavailable in the browser and rejected by the daemon.
-38. A pending proposal makes Cancel unavailable; rejection restores ordinary open continuation and only then may Cancel become available.
+37. In-flight/question/accepted-effect Save is unavailable/refused; exact settled source-body or editable lifecycle Save uses the existing hash guard and reviewed discard/return; title remains subject to its independent active-Run exclusion.
+38. An unaccepted draft permits lawful continuation; Cancel settles it and refuses unresolved accepted intent.
 39. With two runnable WorkItems/tasks, the manual Implementation current-task action starts exactly the displayed canonical current task and cannot advance the other WorkItem.
 40. A deterministic repository lifecycle draft with no historical Run remains visible as Draft without fabricated reach/completion/conformance/readiness/approval state.
 41. Change/Defect/Investigation/Audit task fixtures render the correct kind-specific Work request/Research information, and shared Change/Defect delivery steps preserve their distinct upstream obligations.

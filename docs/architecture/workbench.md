@@ -122,24 +122,7 @@ The UI and daemon use this same pure function. `Run.status === "RUNNING"` is nev
 
 A pure core function validates the complete provider-result array before any event from that array is persisted.
 
-It enforces `GW-DOC-WORKBENCH-UX-V2 §21.2`:
-
-- provider-result array is non-empty;
-- at most one controlling event exists;
-- at most one `HUMAN_INPUT_REQUESTED`;
-- at most one `STAGE_BLOCKED`;
-- at most one `STAGE_COMPLETED`;
-- required-input/block/completion combinations are mutually exclusive;
-- at most one lifecycle proposal is emitted in a turn;
-- a lifecycle proposal exists only in an OPEN-result turn and cannot coexist with required input, block or completion;
-- no new lifecycle proposal is accepted while an earlier lifecycle proposal on that Run is unresolved;
-- a lifecycle proposal role equals the owning STAGE Run stage;
-- `STAGE_COMPLETED.completion.stage` equals the owning Run stage;
-- at most one `AGENT_MESSAGE_FINAL` exists in one STAGE provider-result batch;
-- every turn with no controlling event contains exactly one non-blank `AGENT_MESSAGE_FINAL`; this includes proposal-producing OPEN turns;
-- a required-input question is itself the reply anchor, so a controlling `HUMAN_INPUT_REQUESTED` turn does not require `AGENT_MESSAGE_FINAL`;
-- block/completion turns do not create a reply surface and therefore do not require `AGENT_MESSAGE_FINAL`;
-- `OBSERVATION_RECORDED` and coordinator-owned operational activity never satisfy the conversational-anchor rule.
+Consume the single P6 §§10–11/25 provider and decision grammar. Validate the complete batch against the exact linked draft head, question, offered material and accepted outcome/turn entitlement. Unaccepted draft coexists with question/dialogue. Provider-only completion, invalid supersession, foreign/stale decision or contradictory control fails before effects.
 
 The shell renders this complete grammar through the single STAGE branch of `providerOutputContract`; `stagePrompt` does not maintain a second partial output grammar. General provider-role/tag admission remains owned by the existing provider-event admission policy. This Workbench rule adds the STAGE turn grammar; it does not create a second event union.
 
@@ -222,17 +205,18 @@ The daemon is authoritative for mutation admission. The browser uses the same pu
 | Action | Required current condition | State effect |
 |---|---|---|
 | Start Research | IDEA / ACTIVE; source valid/current enough; no active Run; observation coherent | explicit IDEA -> R1 + new STAGE Run / PROCESSING |
-| Start current pre-signoff stage | Ordinary independent Start under GW-DOC-CANONICAL-CONTRACTS §18 | new same-stage STAGE Run / PROCESSING; no inherited dialogue |
+| Internal next stage | exact committed predecessor under P6 §§11–12/18 | automatic initial STAGE turn; no routine Start |
 | Retry failed current-stage Run | Exact linked Retry under P6 §18 | linked same-stage Run / PROCESSING; retain predecessor evidence; show actual refusal without substitution |
 | Start new attempt after terminal recovery | Exact independent terminal-attempt Start under P6 §18 | One deliberately selected and confirmed new-attempt command at the recovery owner; preserve history |
-| Continue current stage with fresh material | Exact linked Continue admitted by P6 §18; prior material/session no longer valid or proved | explicit Continue, then new linked same-stage STAGE Run / PROCESSING; preserve unsent text as draft, never automatically submit it |
-| Send free-form continuation | P6 §§10/18 admission; OPEN/NONE and current material/session | append input, same stage / PROCESSING; otherwise exact recovery action, not a failing composer |
-| Answer required input | P6 §§10/18 exact unanswered question, NONE and current material/session | append bound input, same stage / PROCESSING; stale question remains evidence, not a new submission |
-| Cancel STAGE Run | current Run active in PROCESSING/OPEN/REQUIRED_INPUT **and proposal decision is NONE** | terminal CANCELLED Run; same WorkItem stage |
-| Adopt lifecycle proposal | P6 §11 exact current proposal and effect admission | ADOPTION_IN_PROGRESS until disposition; show adopted revision, current-material continuation or linked Continue under §18; suppress Reject/input while intent unresolved |
-| Reject lifecycle proposal | P6 §11 exact current proposal, no persisted adoption intent | close proposal, return to current dialogue or its exact §18 recovery action |
-| Save Work request/source | pre-signoff/AWAITING_SIGNOFF; no active Run; expected hash current | IDEA stays IDEA; progressed work returns R1 |
-| Save lifecycle document | editable already-reached owner; no active Run; expected hash current | return/remain at artifact owner |
+| Internal continuation | exact linked admission under P6 §18 | automatic linked Run; retain draft/question/unsent input; explicit recovery only on genuine failure |
+| Send free-form continuation | P6 §§10/18 OPEN, including unaccepted draft | append input, same stage / PROCESSING; exact recovery if refused |
+| Answer required input | P6 §§10/18 exact unanswered question, including draft | append bound input; stale question remains evidence |
+| Cancel STAGE Run | P6 §11 exact current Run, no unsettled durable intent | settle unaccepted draft, terminal CANCELLED; same stage |
+| Accept stage | P6 §11.1 exact reviewed output/outcome/current identity | durable decision, internal publication/conformance/successor; fence conflicting effects |
+| Return to reached owner | P6 §11.1 exact current owner/target | preserve history, invalidate affected proof, internal admission |
+| Discard draft | P6 §11 exact unaccepted head, no durable intent | close draft; retain dialogue/owner |
+| Save Work request/source | pre-signoff/AWAITING_SIGNOFF; exact hash and P6 §18 no-active or settled authoring fence | IDEA stays IDEA; progressed work returns R1, internally admits owner |
+| Save lifecycle document | reached editable owner; exact hash and P6 §18 no-active or settled authoring fence | return/remain at artifact owner; internally admit owner |
 | Resume pre-signoff blocker | same stage / BLOCKED; blocker proven resolved; no active Run | same stage / ACTIVE |
 | Sign off | AWAITING_SIGNOFF / ACTIVE; exact displayed package still current; no competing mutation | EXECUTION / ACTIVE + Approval/tasks |
 | Reconcile stale material authority | exact current pre-signoff, signoff, idle execution or Acceptance authority observation and identity under GW-DOC-CANONICAL-CONTRACTS §18 | invoke the matching explicit return; reobserve the exact earlier owner, no repository-byte mutation |
@@ -373,6 +357,7 @@ Every mutation of `WorkItem.stage/status/outcome` is attributable to exactly one
 type WorkItemTransitionCause =
   | { readonly tag: "START_RESEARCH" }
   | { readonly tag: "STAGE_COMPLETED"; readonly completion: StageCompletion }
+  | { readonly tag: "STAGE_RETURN"; readonly owner: UpstreamReturnStage }
   | { readonly tag: "SOURCE_AUTHORITY_CHANGED" }
   | {
       readonly tag: "LIFECYCLE_ARTIFACT_CHANGED";
@@ -398,15 +383,15 @@ This is an internal pure decision union, not a persisted event stream. Existing 
 
 Existing specialized transition helpers may remain where they are the minimum clear implementation, but every one is exhaustively traceable to one variant above and no daemon module assigns an alternate lifecycle tuple.
 
-`RECONCILE_AUTHORITY(owner)` implements the admitted pre-signoff, signoff and Acceptance stale-material return in GW-DOC-CANONICAL-CONTRACTS §18; idle EXECUTION uses EXECUTION_RETURN under its existing Approval retirement fence. It changes only the canonical lifecycle tuple to `owner / ACTIVE / null`; it does not rewrite repository bytes, fabricate conformance or replace source reconciliation. Source-boundary conflicts continue to use the existing source reconciliation path. SOURCE_AUTHORITY_CHANGED owns the R1 tuple for the explicitly admitted P6 §38.3 source return, including invalid-source lifecycle-only invalidation; the daemon source owner does not assign an alternate tuple.
+`STAGE_RETURN(owner)` implements P6 §11.1's exact explicit human return to a reached earlier owner; the pure transition returns owner/ACTIVE/null without inventing artifact changes. `RECONCILE_AUTHORITY(owner)` implements the admitted pre-signoff, signoff and Acceptance stale-material return in GW-DOC-CANONICAL-CONTRACTS §18; idle EXECUTION uses EXECUTION_RETURN under its existing Approval retirement fence. It changes only the canonical lifecycle tuple to `owner / ACTIVE / null`; it does not rewrite repository bytes, fabricate conformance or replace source reconciliation. Source-boundary conflicts continue to use the existing source reconciliation path. SOURCE_AUTHORITY_CHANGED owns the R1 tuple for the explicitly admitted P6 §38.3 source return, including invalid-source lifecycle-only invalidation; the daemon source owner does not assign an alternate tuple.
 
 `EXECUTION_COMPLETED(CANDIDATE_DONE)` derives AWAITING_ACCEPTANCE/ACTIVE/null with atomic OPENED or REVIEW_COMPLETED; ALREADY_SATISFIED derives COMPLETE only for all-no-op. `QA_REVIEW_STARTED` derives EXECUTION/ACTIVE/null only with admitted queued submission and exact task Run. `CANDIDATE_ACCEPTED` derives COMPLETE/COMPLETE/CANDIDATE_DONE only with admitted ACCEPT from Acceptance. `EXECUTION_RETURN` also admits the P6 §17 independently proved initial signed-specification invalidation, explicit no-op PLAN challenge or irrecoverable proof reanalysis from Acceptance; explicit idle-execution stale-material and exhausted-budget returns also use EXECUTION_RETURN under GW-DOC-CANONICAL-CONTRACTS §18. Other explicit stale-material returns use RECONCILE_AUTHORITY; changed source uses explicit source reconciliation. Recheck exact diagnostic even when candidate identity is unavailable; queued admission cannot progress through stale/missing proof, and recovery remains reachable. Reject unlisted stage/status combinations.
 
 ### 4.10 Proposal, recovery and execution derivation
 
-`deriveProposalDecision(events)` projects GW-DOC-CANONICAL-CONTRACTS §11's exact decision phase from one current STAGE Run's canonical events. Map absence/disposition to NONE. ADOPTION_IN_PROGRESS suppresses Reject and input across restart until the §11 path settles.
+`deriveProposalDecision` projects P6 §11 exact current head/phase from admitted linked stage events. Supersession/disposition remove old head; PENDING does not suppress lawful dialogue. Derive stage consent and unsettled effect entitlement from canonical events. ADOPTION_IN_PROGRESS fences competing mutations across restart.
 
-Operator-facing recovery derives from canonical failure/block/currentness history as `RETRY_CURRENT_STAGE | START_NEW_STAGE_ATTEMPT | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY | NONE`. Current-attention precedence treats `STALE(owner)` as `STALE_AUTHORITY` before generic `RECOVERY`; `RECONCILE_AUTHORITY` remains its action route. Retry, independent terminal-attempt Start and Resume project through `RECOVERY`. FAILED/BLOCKED initially presents linked Retry; CANCELLED presents Start new attempt. Both consume P6 §18 at the same recovery owner; after linked refusal show the actual reason and allow deliberate selection of independent Start, also available by explicit selection before Retry. Use the existing safety confirmation to disclose the exact predecessor and loss of ordinary linked dialogue; only confirmation submits the identity-bound command. Local choice is presentation only, cleared on identity change; no inferred provider readiness or automatic fallback. Linked Continue derives from current material/session and §18 admission, not a second persisted recovery state. It does not copy the post-signoff automatic replacement/remediation policy owned by `src/core/execution.ts`. When that execution policy admits automatic work, its coherent current observation projects through PROCESSING; a persisted RUNNING fact alone does not prove live work. P6 §§18/21/23 local recovery or capacity refusal displays the actual prerequisite/waiting at the exact current owner without inventing a blocked state, Cancel/Resume eligibility or historical fallback; when policy performs an upstream return, the resulting WorkItem stage becomes the new lifecycle owner. A retry counter/entitlement field is not added.
+Operator-facing recovery derives from canonical failure/block/currentness history as `RETRY_CURRENT_STAGE | START_NEW_STAGE_ATTEMPT | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY | NONE`. Current-attention precedence treats `STALE(owner)` as `STALE_AUTHORITY` before generic `RECOVERY`; `RECONCILE_AUTHORITY` remains its action route. Retry, independent terminal-attempt Start and Resume project through `RECOVERY`. FAILED/BLOCKED initially presents linked Retry; CANCELLED presents Start new attempt. Both consume P6 §18 at the same recovery owner; after linked refusal show the actual reason and allow deliberate selection of independent Start, also available by explicit selection before Retry. Use the existing safety confirmation to disclose the exact predecessor and loss of ordinary linked dialogue; only confirmation submits the identity-bound command. Local choice is presentation only, cleared on identity change; no inferred provider readiness or automatic fallback. Internal linked continuation derives from current material/session and §18 admission; explicit recovery exists only for actual failed admission, not a second state. It does not copy the post-signoff automatic replacement/remediation policy owned by `src/core/execution.ts`. When that execution policy admits automatic work, its coherent current observation projects through PROCESSING; a persisted RUNNING fact alone does not prove live work. P6 §§18/21/23 local recovery or capacity refusal displays the actual prerequisite/waiting at the exact current owner without inventing a blocked state, Cancel/Resume eligibility or historical fallback; when policy performs an upstream return, the resulting WorkItem stage becomes the new lifecycle owner. A retry counter/entitlement field is not added.
 
 `deriveExecutionOwner` and `deriveValidationBoundary` consume current Approval/tasks/Runs/RunEvents. Bind the task observation to that Approval via P6 §18; pending/error or changed identity cannot supply current mutation eligibility. Historical task inspection uses its independently selected Approval and local observation state, never the current query or a current-action input. The validation boundary is candidate-current: stale pass/fail events from an earlier candidate/Run cannot advance the projection.
 
@@ -534,28 +519,14 @@ Cancel interrupts/stops the active provider effect first, then enters a transact
 
 ### 5.6 Proposal disposition
 
-Lifecycle-proposal adoption rechecks:
-
-- proposal belongs to a current STAGE Run;
-- Run stage equals current WorkItem stage;
-- Run interaction is OPEN;
-- proposal is the single unresolved lifecycle proposal for that Run;
-- proposal lifecycle role equals Run stage;
-- deterministic target path matches that same stage;
-- proposal is not already dispositioned/adoption-requested.
-
-Adoption retains the existing durable-intent-before-filesystem-effect pattern.
-
-For lifecycle proposals, successful adoption keeps the WorkItem at the same current owning stage. It stores the new ArtifactRef, invalidates downstream conformance, dispositions the proposal and requires context re-resolution before the next turn. Adoption itself never performs stage progression.
-
-Non-lifecycle proposal capability remains governed by its existing canonical authority and cannot use a lifecycle role/return as a shortcut.
+Apply P6 §§10–12/18 exact draft, human decision, publication and linked continuation through existing pure admission and serialized stage effects. Acceptance binds exact output/outcome, existing publication or unchanged-byte proof and current conformance. Separate governance consent remains distinct. No parallel proposal state, publication owner or trigger; linked STAGE_STARTED carries accepted decision for fresh conformance. Publication is not promotion.
 
 ### 5.7 Direct Markdown/source mutations
 
 Source/title/body and lifecycle-artifact Save:
 
 - execute under the per-WorkItem operator-mutation guard;
-- are rejected while any Run for the WorkItem is active;
+- reject processing, unresolved questions and accepted/undrained effects; only P6 §18's settled authoring source/body or editable artifact Save exception may retire the exact active attempt;
 - use existing expected-hash compare/write semantics;
 - recheck active-Run/current-stage admission immediately before the filesystem effect;
 - read back/hash the exact written bytes;
@@ -754,7 +725,7 @@ Each selected/current canonical state resolves directly to one primary compositi
 
 - current governed material -> Document;
 - current or selected Run -> Dialogue;
-- pending proposal -> direct Review;
+- pending draft -> current Dialogue with accessible draft/decision region;
 - explicit evidence inspection -> Evidence;
 - explicit supporting-document inspection -> the selected read-only Document with a bounded return affordance;
 - unreached/ready-without-material -> the specifically authorized State presentation.
@@ -1477,7 +1448,7 @@ For the current step:
 7. current document;
 8. historical explicit selection.
 
-Historical selection can remain visible, but a compact current-attention surface remains visible and navigates directly to its owner. Only the highest-precedence current mutation owner is rendered: recovery uses §4.10's selected action rather than generic Start, and pending proposal disposition suppresses free-form continuation.
+Historical selection remains inspectable with exact current attention reachable. Unaccepted draft stays within current stage Dialogue; only accepted settlement, processing, stale authority or genuine recovery fences conflicting actions. Normal linked continuation projects processing, not human Continue.
 
 Run/provider plumbing is not a parallel primary information block. The Dialogue surface partitions the same ordered RunEvent chronology into three presentation planes:
 
@@ -1524,8 +1495,8 @@ This directly removes the current duplicated `Workflow action failed` rendering 
 3. STAGE turn-result arrays are validated as one non-empty closed batch before persistence.
 4. provider turn batch + coordinator reaction + Run/WorkItem transition are one SQLite transaction where no filesystem effect intervenes.
 5. required-input request identity/null semantics are exact.
-6. lifecycle proposal role/current-stage/pending/open-turn invariants are exact, including durable `ADOPTION_IN_PROGRESS(P)` derivation from proposal-adoption intent before repository effect/disposition.
-7. source/lifecycle Save is forbidden while a Run is active.
+6. P6 §§10–12 exact linked draft head, stage outcome decision and durable effect/continuation admission use one canonical projection.
+7. source/lifecycle Save uses P6 §18 exact settled authoring fence, otherwise active effects exclude mutation.
 8. Start/Input/Cancel/Proposal/Resume/Sign-off re-check DB-decidable admission at their final transaction boundary.
 9. bounded automatic operational/semantic recovery remains derived from the exact existing action-key/RunEvent history; no retry/recovery entitlement field is added.
 10. current execution owner and validation boundary are derivable only from the current Approval/task/Run/current-candidate event chain; historical UI selection and stale validation events cannot become authority.
@@ -1533,7 +1504,7 @@ This directly removes the current duplicated `Workflow action failed` rendering 
 12. sign-off package/source/lifecycle-artifact GET paths perform no lifecycle/projection mutation.
 13. no new persistence/transport field/table is introduced for reached history, turn interaction, proposal-decision phase, recovery route, execution owner, validation boundary, observation coherence, current attention or rail state.
 14. STAGE producer and consumer bind the same closed complete-array grammar, including at most one final agent message and exactly one non-blank final agent message for every non-controlling turn.
-15. STAGE Cancel is invalid while proposal decision is PENDING or ADOPTION_IN_PROGRESS.
+15. STAGE Cancel settles the unaccepted head and refuses unsettled accepted intent under P6 §11.
 16. `AGENT_ACTIVITY_RECORDED` is one bounded coordinator-owned observational RunEvent with closed category/summary/resource bounds and cannot affect workflow semantics.
 17. post-provider Order STAGE-batch rejection records bounded admission evidence identifying stable rejection code and event tags without raw provider output.
 18. the browser manual execution command identifies the exact current WorkItem/task and returns its canonical BUILDER Run; global `/api/tick` is not the browser task command.

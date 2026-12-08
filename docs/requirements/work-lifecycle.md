@@ -14,7 +14,7 @@ The pre-execution pipeline is therefore intentionally more rigorous than the exe
 
 All packages must satisfy the [GW-DOC-SPECIFICATION-STANDARD](specification-standard.md), every agent stage is governed by [GW-DOC-LIFECYCLE-CONTEXT](lifecycle-context.md), and execution cannot reach `CANDIDATE_DONE` except through the [GW-DOC-VALIDATION-STANDARD-V1](validation-standard.md).
 
-No lifecycle transition is valid merely because the producing agent finished. Every promotable stage output must pass its stage-specific conformance gate against all applicable resolved higher pyramid authority.
+No lifecycle transition is valid merely because the producing agent finished. Each R1/R2/DESIGN/PLAN/R3 stage requires explicit human acceptance of exact output and typed outcome, followed by current conformance against resolved higher authority. Order internally admits the lawful successor; exact sign-off remains separate.
 
 ## 2. Canonical stages
 
@@ -195,19 +195,19 @@ The state notation below is `STAGE / WorkStatus`. `BLOCKED` is an operational co
                                   |
 IDEA / ACTIVE -- Start Research --> R1 / ACTIVE
                                       |
-                                      | CONFIRMED + conformance passed
+                                      | human accepts CONFIRMED + conformance passed
                                       v
                                   R2 / ACTIVE
                                       |
-                                      | requirements accepted + conformance passed
+                                      | human accepts requirements + conformance passed
                                       v
                                  DESIGN / ACTIVE
                                       |
-                                      | design accepted + conformance passed
+                                      | human accepts design + conformance passed
                                       v
                                   PLAN / ACTIVE
                                       |
-                                      | plan accepted + conformance passed
+                                      | human accepts plan + conformance passed
                                       v
                                    R3 / ACTIVE
                  +--------------------+---------------------+---------------------+
@@ -240,7 +240,7 @@ IDEA / ACTIVE -- Start Research --> R1 / ACTIVE
 
 For each pre-signoff nonterminal stage, a canonical owner blocker is represented as S / BLOCKED; explicit Resume after resolution restores S / ACTIVE without advancing the stage. For EXECUTION, blocking and Resume follow the current Approval aggregate below.
 
-A failed or cancelled pre-signoff Run does not advance the WorkItem. Same-stage recovery or independent new work uses the distinct linked Continue/Retry or independent Start admission under GW-DOC-CANONICAL-CONTRACTS §18; abandoned history does not become a linked predecessor.
+A failed or cancelled pre-signoff Run does not advance the WorkItem. Normal continuation, conformance and successor admission are internal. Genuine failure/interruption/cancellation retains only exact lawful recovery or deliberate independent attempt under GW-DOC-CANONICAL-CONTRACTS §18; abandoned history does not become a linked predecessor.
 
 ### 2.2 Cross-step transition closure
 
@@ -250,21 +250,24 @@ The following table is exhaustive for WorkItem-stage changes. A command/event no
 |---|---|---|
 | IDEA | save/edit Work request only | remain IDEA / ACTIVE |
 | IDEA | explicit Start Research | R1 / ACTIVE |
-| R1 | `CONFIRMED` + conformance passed | R2 / ACTIVE |
-| R1 | schema-valid terminal R1 outcome | COMPLETE / COMPLETE with that WorkOutcome |
-| R2 | accepted + conformance passed | DESIGN / ACTIVE |
-| DESIGN | accepted + conformance passed | PLAN / ACTIVE |
-| PLAN | accepted + conformance passed | R3 / ACTIVE |
-| R3 | `READY_FOR_SIGNOFF` + conformance passed | AWAITING_SIGNOFF / ACTIVE |
-| R3 | `RETURN_TO_RESEARCH` | R1 / ACTIVE |
-| R3 | `RETURN_TO_REQUIREMENTS` | R2 / ACTIVE |
-| R3 | `RETURN_TO_DESIGN` | DESIGN / ACTIVE |
-| R3 | `RETURN_TO_PLAN` | PLAN / ACTIVE |
-| any progressed pre-signoff stage or AWAITING_SIGNOFF | accepted Work request mutation/reconciliation changing source authority | R1 / ACTIVE |
-| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | accepted direct edit of an already-reached editable lifecycle artifact | that artifact's canonical owning stage / ACTIVE |
-| current pre-signoff stage | adoption of a current-stage lifecycle proposal | remain at that same owning stage; conformance/context is stale until re-resolved |
+| R1/R2/DESIGN/PLAN/R3 | productive turn, draft/revision, proposed outcome or exact required input | remain current / ACTIVE; no promotion |
+| R1/R2/DESIGN/PLAN/R3 | exact human ACCEPT; publication or unchanged-byte proof and conformance pending | remain current / ACTIVE until conformance settles |
+| R1 | human-accepted schema-valid `CONFIRMED` + conformance passed | R2 / ACTIVE; internal initial turn |
+| R1 | human-accepted schema-valid terminal outcome + conformance passed | COMPLETE / COMPLETE with that WorkOutcome |
+| R2 | human-accepted output + conformance passed | DESIGN / ACTIVE; internal initial turn |
+| DESIGN | human-accepted output + conformance passed | PLAN / ACTIVE; internal initial turn |
+| PLAN | human-accepted output + conformance passed | R3 / ACTIVE; internal initial turn |
+| R3 | human-accepted `READY_FOR_SIGNOFF` + conformance passed | AWAITING_SIGNOFF / ACTIVE |
+| R3 | human-accepted conformant `RETURN_TO_RESEARCH` | R1 / ACTIVE; internal initial turn |
+| R3 | human-accepted conformant `RETURN_TO_REQUIREMENTS` | R2 / ACTIVE; internal initial turn |
+| R3 | human-accepted conformant `RETURN_TO_DESIGN` | DESIGN / ACTIVE; internal initial turn |
+| R3 | human-accepted conformant `RETURN_TO_PLAN` | PLAN / ACTIVE; internal initial turn |
+| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | explicit human Return to exact reached earlier owner | that owner / ACTIVE; affected proof invalidated; internal owner admission |
+| any progressed pre-signoff stage or AWAITING_SIGNOFF | accepted Work request mutation/reconciliation changing source authority | R1 / ACTIVE; internal owner admission |
+| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | accepted direct edit of already-reached editable lifecycle artifact | that artifact's owner / ACTIVE; internal owner admission; not stage acceptance |
+| current pre-signoff stage | separate permanent-authority adoption or lifecycle output publication | same owner pending re-resolution, or exact earliest affected owner on proved authority change |
 | AWAITING_SIGNOFF | inspect/read current or stale package | no transition |
-| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | explicit reconciliation of independently proved earlier stale material authority under GW-DOC-CANONICAL-CONTRACTS §18 | exact earlier owner / ACTIVE |
+| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | proved material authority stale under GW-DOC-CANONICAL-CONTRACTS §18 | exact earliest affected owner / ACTIVE after custody settlement; internal re-resolution |
 | AWAITING_SIGNOFF | explicit sign-off of exact current package | EXECUTION / ACTIVE |
 | EXECUTION or queued AWAITING_ACCEPTANCE | independently established `SPEC_INVALID` in the current signed specification (including before initial Run admission) | PLAN / ACTIVE; old Approval retired, no fabricated Run |
 | EXECUTION | `SCOPE_BREACH` requiring package re-authorization | PLAN / ACTIVE |
@@ -410,7 +413,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 
 **Required behavior:** work progresses only through the canonical IDEA → R1 → R2 → DESIGN → PLAN → R3 → explicit sign-off → execution lifecycle, with each stage constrained to its own decision boundary.
 
-**Acceptance criterion:** no execution task exists before an exact package has passed R3 and explicit sign-off; invalid/incomplete stages return or block rather than being silently promoted.
+**Acceptance criterion:** no R1/R2/DESIGN/PLAN/R3 promotion or R1 terminal result without exact human acceptance and conformance; no execution task before an exact package passes R3 and explicit sign-off. Normal successors start internally; invalid/incomplete stages clarify, return or genuinely block.
 
 **Failure/negative behavior:** conversation, agent completion, or scheduler activity alone must never create execution authority or skip a lifecycle stage.
 
