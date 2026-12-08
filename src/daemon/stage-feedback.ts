@@ -16,7 +16,7 @@ import { latchRuntimeInfrastructureFault, requireRuntimeInfrastructureSound, typ
 
 import { getRun, getRunEvent, listRunEvents, appendRunEvent, listRuns } from "./run.ts";
 import { readEvidenceRef, evidenceRefAtPath, parseStrictJson, providerCaptureAtPath, readRequiredTextEvidence, validatePayloadEvidence } from "./run-evidence.ts";
-import { isProviderTurnTrigger, stageContinuationChain, stageChainEventHistory } from "./run-history.ts";
+import { admittedProviderTurnTrigger, isProviderTurnTrigger, stageContinuationChain, stageChainEventHistory } from "./run-history.ts";
 import { readInstructionBindingRoot, instructionBindingEvidenceForRun, resolveRetainedModelForRun } from "./instruction-binding.ts";
 import { readConfirmedProviderTurnEvidence, createInvocationEvidenceSink } from "./provider-invocation.ts";
 import { isDurableDecisionRequest } from "../core/stage-admission";
@@ -289,6 +289,9 @@ export const readStageConformanceFeedback = (
   );
   // Historical conformance can predate capture or even the retained start event.
   if (trigger === undefined) return null;
+  // Bind the selected trigger to its exact accepted predecessor/admitted
+  // invocation before using its captured request bytes as feedback.
+  admittedProviderTurnTrigger(runtime, run, trigger);
   const promptId = openCodePromptId(run, trigger.id);
   const path = "provider/" + promptId + "/prepared.json";
   const preparedRef = evidenceRefAtPath(runtime, run.id, path);

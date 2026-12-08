@@ -1,5 +1,5 @@
 import { type AgentActivityCategory, type AgentInstructionsConfig, type ApprovalId, type CandidateReviewEvent, type ArtifactRef, EvidencePathSchema, evidenceRefsInPayload, type EvidenceRef, type ExecutionTaskId, type InstructionBinding, InstructionBindingSchema, type InstructionBindingReference, InstructionBindingReferenceSchema, type InstructionMethod, type InstructionStage, type InstructionModelOrigin, ModelSelectionOriginSchema, type ModelSelectionOrigin, OpenCodeModelRefSchema, type OpenCodeModelRef, ProviderDiagnosticRecordSchema, type ProviderDiagnosticRecord, ProviderPreparedRequestSchema, ProviderSubmissionSchema, type Sha256, StageProviderBatchAdmissionDiagnosticSchema, type StageProviderBatchRejectionCode, type Run, type RunEvent, type RunEventId, type RunEventPayload, RunEventPayloadSchema, RunEventSchema, type RunId, type RunRole, RunSchema, type WorkItem, type WorkItemId, type WorkItemKind, type WorkStage } from "../core/contracts.ts";
-import { canonicalJson } from "../core/canonical.ts";
+import { canonicalJson, orderedEvents } from "../core/canonical.ts";
 
 import { findBoundInstructionMethod, resolveEffectiveInstructionModel } from "../core/agent-instructions.ts";
 import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
@@ -15,7 +15,7 @@ import { loadRun, loadApprovalsForWorkItem, loadCandidateReviewEvents, loadTaskS
 import { latchRuntimeInfrastructureFault, requireRuntimeInfrastructureSound, type CoordinatorRuntime } from "./runtime.ts";
 
 import { getRun, getRunEvent, listRuns, listRunEvents } from "./run.ts";
-import { isDurableDecisionRequest } from "../core/stage-admission";
+import { isDurableDecisionRequest, unresolvedInputRequests } from "../core/stage-admission";
 import { linkedSubmission } from "../core/candidate-verification";
 
 /** Only canonical productive-turn triggers can identify provider evidence. */
@@ -30,6 +30,75 @@ export const isProviderTurnTrigger = (run: Run, event: RunEvent): boolean =>
           event.event.title === "EXECUTION_CONTEXT_READY") ||
         event.event.tag === "GATE_PASSED" ||
         event.event.tag === "GATE_FAILED");
+
+/**
+ * Pre-dispatch admission of the exact provider-turn trigger. `isProviderTurnTrigger`
+ * classifies historical triggers by tag; this proves that a trigger is the exact,
+ * current, accepted admission of this Run before any transport or controlling
+ * effect. A stale trigger (superseded by a later turn), a foreign trigger, or a
+ * fabricated trigger with no admitted invocation is rejected here.
+ *
+ * All ordering/identity facts come from A's canonical `orderedEvents` and stage
+ * admission; no parallel trigger or input-admission model is introduced.
+ */
+export const admittedProviderTurnTrigger = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  trigger: RunEvent,
+): void => {
+  if (!isProviderTurnTrigger(run, trigger)) {
+    throw new TypeError("provider turn trigger is not canonical for its Run");
+  }
+  const history = orderedEvents(run, listRunEvents(runtime, run.id));
+  const admitted = history.find((event) => event.id === trigger.id);
+  if (admitted === undefined) {
+    throw new TypeError("provider turn trigger is not a persisted Run event");
+  }
+  // A later admitted trigger supersedes this one; provider evidence from an
+  // older turn cannot be replayed as the current invocation.
+  if (
+    history.some(
+      (event) => event.sequence > trigger.sequence && isProviderTurnTrigger(run, event),
+    )
+  ) {
+    throw new TypeError("provider turn trigger was superseded by a later turn");
+  }
+  const prior = history.filter((event) => event.sequence < trigger.sequence);
+  if (run.role === "STAGE") {
+    if (trigger.event.tag === "STAGE_STARTED") {
+      const starts = history.filter((event) => event.event.tag === "STAGE_STARTED");
+      if (starts.length !== 1 || starts[0]?.id !== trigger.id) {
+        throw new TypeError("provider turn trigger is not the exact STAGE_STARTED");
+      }
+      // An accepted conformance turn binds its exact predecessor decision and
+      // outcome; a stale or foreign acceptedDecisionEventId is rejected.
+      if (
+        "acceptedDecisionEventId" in trigger.event &&
+        typeof trigger.event.acceptedDecisionEventId === "string"
+      ) {
+        acceptedStageConformanceDecision(runtime, run);
+      }
+      return;
+    }
+    if (trigger.event.tag === "HUMAN_INPUT_RECEIVED") {
+      const pending = unresolvedInputRequests(prior);
+      const requestEventId = trigger.event.requestEventId;
+      if (
+        requestEventId === null
+          ? pending.length !== 0
+          : pending.length !== 1 || pending[0]?.id !== requestEventId
+      ) {
+        throw new TypeError(
+          "provider turn input does not answer the exact current request",
+        );
+      }
+      return;
+    }
+  }
+  // REVIEWER and post-signoff triggers have no accepted stage predecessor;
+  // their exact invocation/session/model identity is proved by the caller at
+  // the transport boundary from this same trigger id.
+};
 
 /** The explicit linked stage lineage, ordered from first admission to current Run. */
 export const stageContinuationChain = (
@@ -57,7 +126,7 @@ export const stageContinuationChain = (
       throw new TypeError("cyclic stage feedback continuation");
     seen.add(cursor.id);
     chain.push(cursor);
-    const starts = listRunEvents(runtime, cursor.id).filter(
+    const starts = orderedEvents(cursor, listRunEvents(runtime, cursor.id)).filter(
       (event) =>
         event.event.tag === "STAGE_STARTED" &&
         (cursor.id !== current.id ||
@@ -106,12 +175,10 @@ export const stageChainEventHistory = (
 ): readonly RunEvent[] => {
   const seen = new Set<RunEventId>();
   return stageContinuationChain(runtime, current, throughSequence).flatMap((run) => {
-    const events = listRunEvents(runtime, run.id)
+    const events = orderedEvents(run, listRunEvents(runtime, run.id))
       .filter((event) =>
         run.id !== current.id || throughSequence === undefined ||
-        event.sequence <= throughSequence)
-      .slice()
-      .sort((left, right) => left.sequence - right.sequence);
+        event.sequence <= throughSequence);
     for (const event of events) {
       if (seen.has(event.id))
         throw new TypeError("stage chain has duplicate event identity");

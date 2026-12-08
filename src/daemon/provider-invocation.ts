@@ -16,7 +16,7 @@ import { latchRuntimeInfrastructureFault, requireRuntimeInfrastructureSound, typ
 
 import { getRun, appendRunEvent, getRunEvent, listRunEvents, listRuns } from "./run.ts";
 import { writeRunEvidence, readEvidenceRef, parseStrictJson, providerCaptureAtPath, readRequiredTextEvidence, createAgentActivityRecorder, evidenceRefAtPath } from "./run-evidence.ts";
-import { isProviderTurnTrigger, stageContinuationChain } from "./run-history.ts";
+import { admittedProviderTurnTrigger } from "./run-history.ts";
 import { resolveBoundInstructionMethod, readRunModelSelection, instructionBindingEvidenceForRun, readInstructionBindingRoot, type RetainedModelSelection, assertProviderBindingRoot, assertCapturedModel } from "./instruction-binding.ts";
 import { isDurableDecisionRequest } from "../core/stage-admission";
 import { linkedSubmission } from "../core/candidate-verification";
@@ -38,8 +38,8 @@ export const createInvocationEvidenceSink = (
   assertProviderBindingRoot(runtime, run, approvalId, binding);
   const current = getRun(runtime, run.id);
   const trigger = getRunEvent(runtime, triggeringRunEventId);
+  admittedProviderTurnTrigger(runtime, current, trigger);
   if (
-    !isProviderTurnTrigger(run, trigger) ||
     current.contextHash !== run.contextHash ||
     current.workItemId !== run.workItemId ||
     current.executionTaskId !== run.executionTaskId ||
@@ -212,8 +212,8 @@ export const readConfirmedProviderTurnEvidence = (
   assertProviderBindingRoot(runtime, run, approvalId, binding);
   const current = getRun(runtime, run.id);
   const trigger = getRunEvent(runtime, triggeringRunEventId);
+  admittedProviderTurnTrigger(runtime, current, trigger);
   if (
-    !isProviderTurnTrigger(run, trigger) ||
     current.contextHash !== run.contextHash ||
     current.workItemId !== run.workItemId ||
     current.executionTaskId !== run.executionTaskId ||
