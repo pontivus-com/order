@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ArtifactRef, Run, RunEvent, Sha256, WorkItem } from "../../src/core/contracts.ts";
+import type { ArtifactRef, Run, RunEvent, Sha256, WorkItem, WorkStage } from "../../src/core/contracts.ts";
 import type {
   CurrentAttentionTag, MaterialPresentationState, StageRunInteraction,
 } from "../../src/core/lifecycle.ts";
@@ -40,7 +40,8 @@ const supportingRoles=(stage: SharedPreSignoffStage): readonly ArtifactRef["role
   stage==="R1" ? [] : stage==="R2" ? ["R1"] : stage==="DESIGN" ? ["R2","R1"] : ["DESIGN","R2","R1"];
 
 export const PreSignoffStageWorkspace = ({
-  workItem, stage, runs, runEvents, artifacts, material, materialState, materialStateForArtifact,
+  workItem, reachedStages, onOpenSourceClarification,
+  stage, runs, runEvents, artifacts, material, materialState, materialStateForArtifact,
   documentAttention, historicalReturn, stateNotice, stateAction,
   currentRunId, currentInteraction, currentCancellationAdmitted, currentAttention, focusedRequiredInputEventId,
   activityDraft, onActivityDraftChange,
@@ -49,7 +50,9 @@ export const PreSignoffStageWorkspace = ({
   onOpenProposalReview, onOpenEventDetail, timelineView, onTimelineViewChange, onOpenSupportingMaterial, onReturnFromTransient, onProposalDecisionSettled,
   onContextDocumentChange, onMutationRefresh, onMutationError,
 }: Readonly<{
-  workItem: WorkItem; stage: SharedPreSignoffStage; runs: readonly Run[];
+  workItem: WorkItem; reachedStages: ReadonlySet<WorkStage>;
+  onOpenSourceClarification: (body: string) => void;
+  stage: SharedPreSignoffStage; runs: readonly Run[];
   runEvents: readonly RunEvent[]; artifacts: readonly ArtifactRef[]; material: WorkflowMaterial;
   materialState: MaterialPresentationState | null;
   materialStateForArtifact: (artifact: ArtifactRef) => MaterialPresentationState | null;
@@ -149,7 +152,8 @@ export const PreSignoffStageWorkspace = ({
 
   const primary=(()=>{
     switch(material.kind){
-      case "STAGE_RUN": return <StageRunMaterial stage={stage} runs={runs} runEvents={runEvents}
+      case "STAGE_RUN": return <StageRunMaterial workItem={workItem} reachedStages={reachedStages}
+        stage={stage} runs={runs} runEvents={runEvents}
         companion={dialogueSupport} selectedRunId={material.runId}
         currentRunId={workItem.stage===stage ? currentRunId : null}
         currentInteraction={workItem.stage===stage ? currentInteraction : null}
@@ -160,7 +164,7 @@ export const PreSignoffStageWorkspace = ({
         mutationsDisabled={mutationsDisabled} onRequiredInputFocused={onRequiredInputFocused}
         onSelectedRunChange={(runId)=>onSelectMaterial({kind:"STAGE_RUN",runId})}
         onOpenEvidence={onOpenEvidence} onOpenProposalReview={onOpenProposalReview}
-        onOpenEventDetail={onOpenEventDetail}
+        onOpenEventDetail={onOpenEventDetail} onOpenSourceClarification={onOpenSourceClarification}
         timelineView={timelineView} onTimelineViewChange={onTimelineViewChange}
         onMutationRefresh={onMutationRefresh} onMutationError={onMutationError} />;
       case "STAGE_DOCUMENT": {

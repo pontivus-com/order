@@ -384,17 +384,6 @@ export const ExecutionWorkspace = ({
     await invalidate();
   };
 
-  const start = useMutation({
-    mutationFn: (taskId: ExecutionTaskId) => {
-      if (!canStart || selectedTask?.id !== taskId) throw new TypeError("current task Start is not admitted");
-      return api.startExecutionTask(workItem.id, taskId);
-    },
-    onSuccess: invalidate,
-    onError: (error, taskId) => {
-      if (selectedTaskIdRef.current !== taskId) return;
-      void reportError(error);
-    },
-  });
   const cancel = useMutation({
     mutationFn: (runId: RunId) => {
       if (!canCancel || activeTaskRun?.id !== runId) throw new TypeError("current task Cancel is not admitted");
@@ -425,9 +414,11 @@ export const ExecutionWorkspace = ({
     workItem.stage === "EXECUTION" && currentApprovalId !== null && selectedApprovalId === currentApprovalId &&
     selectedTask?.approvalId === currentApprovalId && !statePending && stateError === null &&
     selectedRun?.id === latestSelectedTaskRun?.id;
+  // Signed tasks are admitted by the scheduler automatically. There is no
+  // browser Start action; only genuine blocked-task Resume remains a human
+  // recovery route.
   const actionKind: ExecutionTaskAction | null = !observationReady || selectedTask === null ? null :
-    selectedState?.tag === "ELIGIBLE_TODO" && executionTaskActionIsAdmitted(workItem, selectedTask, "START", latestSelectedTaskRun, activeTaskRun !== null) ? "START" :
-      executionTaskActionIsAdmitted(workItem, selectedTask, "RESUME", latestSelectedTaskRun, activeTaskRun !== null) ? "RESUME" : null;
+    executionTaskActionIsAdmitted(workItem, selectedTask, "RESUME", latestSelectedTaskRun, activeTaskRun !== null) ? "RESUME" : null;
   const sequence = runEvents.filter(event => event.runId === latestSelectedTaskRun?.id).at(-1)?.sequence ?? 0;
   const selectedEligibility = useQuery({
     queryKey:workbenchQueryKeys.taskAction(workItem.id,selectedTask,actionKind,latestSelectedTaskRun?.id ?? null,sequence),
@@ -461,7 +452,6 @@ export const ExecutionWorkspace = ({
     ...[...runningActionObservations.values()],
   ));
   const admitted = observationReady && !mutationsDisabled && selectedEligibility.isSuccess && !selectedEligibility.isFetching;
-  const canStart = admitted && actionKind === "START";
   const canResume = admitted && actionKind === "RESUME";
   const canCancel = observationReady && !mutationsDisabled && selectedTask !== null &&
     executionTaskActionIsAdmitted(workItem, selectedTask, "CANCEL", latestSelectedTaskRun, activeTaskRun !== null) &&
@@ -500,19 +490,10 @@ export const ExecutionWorkspace = ({
           reason:"RECOVERY_BUDGET_EXHAUSTED",expectedApprovalId:selectedTask.approvalId,
           executionTaskId:selectedTask.id,expectedRunId:latestSelectedTaskRun.id,
         })} />
-    ) : canStart && selectedTask !== null ? (
-      <WorkbenchAction
-        label="Start selected task"
-        tone="primary"
-        loading={start.isPending && start.variables === selectedTask.id}
-        disabled={mutationsDisabled || (start.isPending && start.variables === selectedTask.id)}
-        onClick={() => start.mutate(selectedTask.id)}
-      />
     ) : undefined;
 
   const mutationError =
-    start.error !== null && start.variables === selectedTask?.id ? start.error
-      : cancel.error !== null && cancel.variables === selectedRun?.id ? cancel.error
+    cancel.error !== null && cancel.variables === selectedRun?.id ? cancel.error
         : resume.error !== null && resume.variables === selectedTask?.id ? resume.error
           : returnExhausted.error !== null && returnExhausted.variables?.executionTaskId === selectedTask?.id
             ? returnExhausted.error : null;
@@ -559,13 +540,11 @@ export const ExecutionWorkspace = ({
       <WorkbenchAttention title="Continuation eligible" description="Awaiting coordinator admission of the exact successor." />
     ) : selectedAction === undefined ? undefined : (
       <WorkbenchAttention
-        title={canStart ? "Ready to start selected task" : canCancel ? "Selected task attempt is active" : "Selected task action available"}
+        title={canCancel ? "Selected task attempt is active" : "Selected task action available"}
         description={selectedTask === null ? undefined : (
-          canStart
-            ? selectedTask.objective + " — this exact task is eligible and has no active Run."
-            : canCancel
-              ? selectedTask.objective + " — cancel the exact active attempt."
-              : selectedTask.objective
+          canCancel
+            ? selectedTask.objective + " — cancel the exact active attempt."
+            : selectedTask.objective
         )}
         action={selectedAction}
       />

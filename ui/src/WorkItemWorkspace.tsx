@@ -167,6 +167,7 @@ export const WorkItemWorkspace = ({
   const [mutationRefreshPending, setMutationRefreshPending] = useState(false);
   const [terminalDrainPending, setTerminalDrainPending] = useState(false);
   const [activityDraft, setActivityDraft] = useState<ActivityDraft | null>(null);
+  const [sourceClarificationDraft, setSourceClarificationDraft] = useState<string | null>(null);
   const [unavailableEventDetail, setUnavailableEventDetail] = useState<RunEventDetailSelection | null>(null);
   const [focusedRequiredInputEventId, setFocusedRequiredInputEventId] =
     useState<RunEvent["id"] | null>(null);
@@ -508,13 +509,6 @@ export const WorkItemWorkspace = ({
   const currentStageObservationPending =
     currentStageEventsPending || mutationRefreshPending ||
     (currentStageRun !== null && semanticCoherence !== "COHERENT") || stageObservationError !== null;
-  const pendingProposal: ProposalSelection | null =
-    currentStageRun !== null && proposalDecision.tag !== "NONE"
-      ? {
-          runId: currentStageRun.id,
-          eventId: proposalDecision.proposalEventId,
-        }
-      : null;
   const selectedTaskId =
     explicitMaterial?.kind === "EXECUTION_TASK"
       ? explicitMaterial.taskId
@@ -580,8 +574,11 @@ export const WorkItemWorkspace = ({
     ? authorityCurrentnessQuery.error.orderError : null;
   const observedStaleOwner = authorityError?.code === "STALE_AUTHORITY" ? authorityError.staleAuthorityOwner : null;
   const stageContinuationRequired = stageAuthorityRequired && authorityError?.code === "STAGE_CONTINUATION_REQUIRED";
-  const authorityReady = !authorityRequired || authorityCurrentnessQuery.isSuccess;
-  const authorityRecoveryReady = authorityReady || stageContinuationRequired || observedStaleOwner !== null;
+  // A linked session replacement is normal productive handoff, not a current
+  // failure. The daemon admits the successor internally; observations only
+  // continue to report processing while that converges.
+  const authorityReady = !authorityRequired || authorityCurrentnessQuery.isSuccess || stageContinuationRequired;
+  const authorityRecoveryReady = authorityReady || observedStaleOwner !== null;
   const authorityObservationFailed = authorityRequired && authorityCurrentnessQuery.isError &&
     !stageContinuationRequired && observedStaleOwner === null;
   const changedAuthorityOwners =
@@ -616,7 +613,7 @@ export const WorkItemWorkspace = ({
       validationObservationError = error instanceof Error ? error : new Error(String(error));
     }
   }
-  const recovery = deriveRecoveryDisposition(workItem, runs, currentness,stageContinuationRequired);
+  const recovery = deriveRecoveryDisposition(workItem, runs, currentness);
   const currentStageEventsError =
     currentStageRun === null
       ? null
@@ -750,6 +747,13 @@ export const WorkItemWorkspace = ({
   const interactionMutationsDisabled =
     mutationsDisabled || currentAttention === "MUTATION_CONFLICT";
   const activeRunOwnsAuthoring = runs.some(runIsActive);
+  // CL-SD05: a settled current authoring turn may admit an explicitly reviewed
+  // source write. Only a turn actually processing owns authoring; polling or
+  // an internal linked replacement does not silently lock the editor.
+  const activeProcessingOwnsAuthoring = runs.some((run) => runIsActive(run) &&
+    (run.id !== currentStageRun?.id || currentStageInteraction?.tag === "PROCESSING"));
+  const sourceMutationsDisabled =
+    interactionMutationsDisabled || approvalMembershipUnresolved || sourceSettlement !== null;
   const documentMutationsDisabled =
     interactionMutationsDisabled || activeRunOwnsAuthoring || approvalMembershipUnresolved || sourceSettlement !== null;
   const authoringBlockedReason = activeRunOwnsAuthoring
@@ -783,7 +787,9 @@ export const WorkItemWorkspace = ({
     currentAttention,
     stageInteraction: currentStageInteraction,
     executionOwner: selectedStep === "EXECUTION" && executionApprovalId !== currentApproval?.id ? {tag:"NONE"} : executionOwner,
-    pendingProposal,
+    // A working draft is material beside the dialogue, never a replacement
+    // Review screen. Only deliberate inspection selects the proposal Review.
+    pendingProposal: null,
     approvalPackageAvailable: signoffPackageQuery.data != null,
     tasks: selectedStep === "EXECUTION" ? inspectionTasks : tasks,
     selectedTaskId,
@@ -830,7 +836,7 @@ export const WorkItemWorkspace = ({
     currentAttention,
     stageInteraction: currentStageInteraction,
     executionOwner,
-    pendingProposal,
+    pendingProposal: null,
     approvalPackageAvailable: signoffPackageQuery.data != null,
     tasks: coherenceTasks,
     selectedTaskId: null,
@@ -1040,6 +1046,17 @@ export const WorkItemWorkspace = ({
     setExplicitMaterial(null);
     setReturnSelection(null);
     setReturnFocusName(null);
+    setSourceClarificationDraft(null);
+  };
+
+  // CL-SD05: the proposed wording is opened in the one existing body-only
+  // source editor for explicit operator review and confirmation. No write,
+  // synthetic proposal or second editor is created by this navigation.
+  const openSourceClarification = (body: string): void => {
+    setSourceClarificationDraft(body);
+    setReturnSelection(null);
+    setReturnFocusName(null);
+    setExplicitMaterial({ kind: "SOURCE_DOCUMENT" });
   };
 
   const reportMutationError = (error: unknown): void => {
@@ -1117,7 +1134,7 @@ export const WorkItemWorkspace = ({
   const stageStartReady =
     !interactionMutationsDisabled && sourceSettlement === null &&
     authorityRecoveryReady && currentness.tag !== "STALE" &&
-    validationObservationError === null && proposalDecision.tag === "NONE";
+    validationObservationError === null;
   const canStart =
     stageStartReady && authorityReady && currentAttention === "ACTIONABLE" &&
     ordinaryStageStartIsAdmitted(workItem, runs);
@@ -1434,7 +1451,7 @@ export const WorkItemWorkspace = ({
           }
         : stageObservationError !== null
           ? { status: "error" as const, title: "Workflow observation unavailable", description: stageObservationError.message }
-        : authorityObservationFailed && proposalDecision.tag === "NONE"
+        : authorityObservationFailed
           ? { status: "error" as const, title: "Workflow authority observation unavailable",
               description: authorityCurrentnessQuery.error instanceof Error ? authorityCurrentnessQuery.error.message : String(authorityCurrentnessQuery.error) }
         : currentAttention === "MUTATION_CONFLICT"
@@ -1514,14 +1531,14 @@ export const WorkItemWorkspace = ({
     (materialIdentity !== canonicalCurrentMaterialIdentity && !inspectingCurrentPackage);
 
   const currentOwnerAction =
-    authorityObservationFailed && proposalDecision.tag === "NONE" && !canReconcile ? (
+    authorityObservationFailed && !canReconcile ? (
       <WorkbenchAction label="Retry authority observation" tone="primary"
         loading={authorityCurrentnessQuery.isFetching} disabled={authorityCurrentnessQuery.isFetching}
         onClick={() => { void authorityCurrentnessQuery.refetch(); }} />
     ) : canRetry ? (
       <>
         <WorkbenchAction
-          label={(recovery.tag === "START_NEW_STAGE_ATTEMPT" ? "Start new " : recovery.tag === "CONTINUE_CURRENT_STAGE" ? "Continue " : "Retry ") + workflow.label}
+          label={(recovery.tag === "START_NEW_STAGE_ATTEMPT" ? "Start new " : "Retry ") + workflow.label}
           tone="primary"
           loading={start.isPending}
           disabled={mutationsDisabled || dirty || start.isPending}
@@ -1767,6 +1784,8 @@ export const WorkItemWorkspace = ({
         <Suspense fallback={<WorkbenchState kind="loading" title="Loading workflow step…" />}>
           <PreSignoffStageWorkspace
             workItem={workItem}
+            reachedStages={reachedStages}
+            onOpenSourceClarification={openSourceClarification}
             stage={sharedPreSignoffStage}
             runs={runs}
             runEvents={allRunEvents}
@@ -1811,6 +1830,8 @@ export const WorkItemWorkspace = ({
         <Suspense fallback={<WorkbenchState kind="loading" title="Loading readiness review…" />}>
           <ReadinessWorkspace
             workItem={workItem}
+            reachedStages={reachedStages}
+            onOpenSourceClarification={openSourceClarification}
             runs={runs}
             runEvents={allRunEvents}
             artifacts={inspectionArtifacts}
@@ -1959,11 +1980,17 @@ export const WorkItemWorkspace = ({
             {material.kind === "SOURCE_DOCUMENT" ? (
               <SourceDocumentMaterial
                 workItem={workItem}
-                readOnly={selectedStep !== "IDEA"}
-                authoringLocked={activeRunOwnsAuthoring}
-                mutationsDisabled={documentMutationsDisabled}
+                readOnly={selectedStep !== "IDEA" && sourceClarificationDraft === null}
+                proposedBodyMarkdown={sourceClarificationDraft}
+                authoringLocked={selectedStep === "IDEA" || selectedStep === workItem.stage
+                  ? activeProcessingOwnsAuthoring : activeRunOwnsAuthoring}
+                mutationsDisabled={selectedStep === "IDEA" || selectedStep === workItem.stage
+                  ? sourceMutationsDisabled : documentMutationsDisabled}
                 authoringBlockedReason={authoringBlockedReason}
-                onDirtyChange={setDirtyState}
+                onDirtyChange={(value) => {
+                  setDirtyState(value);
+                  if (!value) setSourceClarificationDraft(null);
+                }}
                 onContextDocumentChange={onContextDocumentChange}
                 onMutationError={reportMutationError}
               />

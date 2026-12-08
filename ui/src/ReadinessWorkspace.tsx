@@ -9,6 +9,7 @@ import {
   type RunEvent,
   type Sha256,
   type WorkItem,
+  type WorkStage,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
@@ -84,6 +85,8 @@ const readinessFindingsMarkdown = (markdown: string): string | null => {
 
 export const ReadinessWorkspace = ({
   workItem,
+  reachedStages,
+  onOpenSourceClarification,
   runs,
   runEvents,
   artifacts,
@@ -113,6 +116,8 @@ export const ReadinessWorkspace = ({
   onMutationError,
 }: Readonly<{
   workItem: WorkItem;
+  reachedStages: ReadonlySet<WorkStage>;
+  onOpenSourceClarification: (body: string) => void;
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
   artifacts: readonly ArtifactRef[];
@@ -347,6 +352,8 @@ export const ReadinessWorkspace = ({
       case "STAGE_RUN":
         return (
           <StageRunMaterial
+            workItem={workItem}
+            reachedStages={reachedStages}
             stage="R3"
             runs={runs}
             runEvents={runEvents}
@@ -374,6 +381,7 @@ export const ReadinessWorkspace = ({
             onOpenEvidence={onOpenEvidence}
             onOpenProposalReview={onOpenProposalReview}
             onOpenEventDetail={onOpenEventDetail}
+            onOpenSourceClarification={onOpenSourceClarification}
             timelineView={timelineView} onTimelineViewChange={onTimelineViewChange}
             onMutationRefresh={onMutationRefresh}
             onMutationError={onMutationError}

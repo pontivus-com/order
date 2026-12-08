@@ -4,12 +4,7 @@ import {
   AgentInstructionsPutSchema,
   AgentInstructionsStateSchema,
   CandidateReviewEventSchema,
-  QaReportCommandSchema,
-  QaSubmitCommandSchema,
-  QaRetestFailedCommandSchema,
-  QaDispositionCommandSchema,
   QaReanalysisCommandSchema,
-  QaAcceptCommandSchema,
   QaPrepareTestCopyCommandSchema,
   ReconcileWorkItemSourcesCommandSchema,
   type CandidateReviewEvent,
@@ -41,6 +36,8 @@ import {
   ReconcileWorkItemAuthoritySchema,
   ResumeWorkItemSchema,
   StartWorkItemRunSchema,
+  StageDecisionCommandSchema,
+  QaResumeCommandSchema,
   RunEventSchema,
   ProjectManifestSchema,
   RunSchema,
@@ -82,6 +79,7 @@ import {
   type OrderConfigState,
   type OrderHttpError,
   type ReconcileWorkItemAuthority,
+  type StageDecisionCommand,
   type StartWorkItemRun,
   type RemoveOpenCodeAccount,
   type RenameOpenCodeAccount,
@@ -381,46 +379,11 @@ export const listCandidateReviewEvents = async (
     signal===undefined?undefined:{signal},
   ));
 
-export const reportCandidateFinding = async (
-  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaReportCommandSchema.parse>,
-): Promise<CandidateReviewEvent> =>
-  CandidateReviewEventSchema.parse(await json(
-    approvalQaPath(workItemId, approvalId) + "/qa/report", mutation("POST", QaReportCommandSchema.parse(command)),
-  ));
-
-export const submitCandidateFindings = async (
-  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaSubmitCommandSchema.parse>,
-): Promise<CandidateReviewEvent> =>
-  CandidateReviewEventSchema.parse(await json(
-    approvalQaPath(workItemId, approvalId) + "/qa/submit", mutation("POST", QaSubmitCommandSchema.parse(command)),
-  ));
-
-export const recordCandidateRetestFailure = async (
-  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaRetestFailedCommandSchema.parse>,
-): Promise<CandidateReviewEvent> =>
-  CandidateReviewEventSchema.parse(await json(
-    approvalQaPath(workItemId, approvalId) + "/qa/retest-failed", mutation("POST", QaRetestFailedCommandSchema.parse(command)),
-  ));
-
-export const recordCandidateDisposition = async (
-  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaDispositionCommandSchema.parse>,
-): Promise<CandidateReviewEvent> =>
-  CandidateReviewEventSchema.parse(await json(
-    approvalQaPath(workItemId, approvalId) + "/qa/disposition", mutation("POST", QaDispositionCommandSchema.parse(command)),
-  ));
-
 export const requestCandidateReanalysis = async (
   workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaReanalysisCommandSchema.parse>,
 ): Promise<CandidateReviewEvent> =>
   CandidateReviewEventSchema.parse(await json(
     approvalQaPath(workItemId, approvalId) + "/qa/reanalysis", mutation("POST", QaReanalysisCommandSchema.parse(command)),
-  ));
-
-export const acceptCandidate = async (
-  workItemId: WorkItemId, approvalId: Approval["id"], command: ReturnType<typeof QaAcceptCommandSchema.parse>,
-): Promise<CandidateReviewEvent> =>
-  CandidateReviewEventSchema.parse(await json(
-    approvalQaPath(workItemId, approvalId) + "/qa/accept", mutation("POST", QaAcceptCommandSchema.parse(command)),
   ));
 
 export const prepareCandidateTestCopy = async (
@@ -527,6 +490,23 @@ export const cancelRun = async (runId: RunId): Promise<Run> =>
     mutation("POST", {}),
   ));
 
+// P6 §10/§11.1/§18: the one human-owned stage progression decision. The
+// browser submits the exact typed value with fresh owner identity; publication,
+// conformance and successor admission are internally entitled daemon effects.
+export const submitStageDecision = async (
+  workItemId: WorkItemId,
+  command: StageDecisionCommand,
+): Promise<RunEvent> => {
+  const event = RunEventSchema.parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/stage-decision`,
+    mutation("POST", StageDecisionCommandSchema.parse(command)),
+  ));
+  if (event.event.tag !== "STAGE_DECISION_RECORDED") {
+    throw new TypeError("stage decision response is not the recorded decision");
+  }
+  return event;
+};
+
 export const resumeWorkItem = async (
   workItemId: WorkItemId,
 ): Promise<WorkItem> =>
@@ -548,6 +528,19 @@ export const resumeExecutionTask = async (
     mutation("POST", ResumeWorkItemSchema.parse({
       executionTaskId, expectedApprovalId, expectedRunId,
     })),
+  ));
+
+// P6 §38/§18: exact coordinator QA hold Resume. The body is the canonical
+// QaResumeCommand identity — Approval, round, hold event and expected sequences.
+// It resumes only the recorded hold; it never accepts or signs on the operator's
+// behalf and never grants current proof from a stale observation.
+export const resumeQaHold = async (
+  workItemId: WorkItemId,
+  command: ReturnType<typeof QaResumeCommandSchema.parse>,
+): Promise<WorkItem> =>
+  WorkItemSchema.parse(await json(
+    `/api/work-items/${encodeURIComponent(workItemId)}/resume`,
+    mutation("POST", QaResumeCommandSchema.parse(command)),
   ));
 
 export const reconcileWorkItemAuthority = async (

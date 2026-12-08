@@ -161,14 +161,24 @@ export const TerminalResult = ({
     qaHistoryQuery.isSuccess && tasksQuery.isSuccess
     ? verifiedCandidateProofEvents(finalApprovalQuery.data, tasksQuery.data, relevantRuns, allEvents, qaHistoryQuery.data)
     : null;
-  const accepted = exactProofEvents === null ? undefined : qaHistoryQuery.data?.find(entry => entry.event.tag === "ACCEPT");
-  const acceptanceProvenance = proofPending
-    ? "Loading acceptance provenance…"
-    : accepted !== undefined && accepted.actor !== null
-      ? "Accepted by " + accepted.actor + " · " + new Date(accepted.occurredAt).toLocaleString()
-      : exactProofEvents !== null
-        ? "Human acceptance not recorded."
-        : "Acceptance provenance unavailable.";
+  // A current candidate is completed by coordinator-only VERIFIED. A retained
+  // human ACCEPT is historical attribution; it cannot replace automatic
+  // verification, nor does it introduce a current human acceptance step.
+  const events = exactProofEvents === null ? undefined : qaHistoryQuery.data;
+  const verified = events?.find(entry => entry.event.tag === "VERIFIED");
+  const accepted = events?.find(entry => entry.event.tag === "ACCEPT");
+  const completionProvenance = proofPending
+    ? "Loading completion proof…"
+    : verified !== undefined
+      ? "Verified automatically · " + new Date(verified.occurredAt).toLocaleString()
+      : accepted !== undefined && accepted.actor !== null
+        ? "Historical human acceptance by " + accepted.actor + " · " + new Date(accepted.occurredAt).toLocaleString()
+        : exactProofEvents !== null
+          ? "Completion proof unavailable."
+          : "Completion provenance unavailable.";
+  const historicalAcceptance = accepted !== undefined && accepted.actor !== null
+    ? "Accepted by " + accepted.actor + " · " + new Date(accepted.occurredAt).toLocaleString()
+    : null;
   const noOpConclusions = (exactProofEvents ?? []).flatMap(event => {
     if (event.event.tag !== "TASK_ALREADY_SATISFIED") return [];
     const run = relevantRuns.find(candidate => candidate.id === event.runId);
@@ -213,7 +223,10 @@ export const TerminalResult = ({
             label="Terminal proof identity"
             items={[
               { id: "final-approval", label: "Final Approval", value: proofPending ? "Loading final Approval…" : finalApprovalId ?? "Unavailable" },
-              { id: "human-acceptance", label: "Human acceptance", value: acceptanceProvenance },
+              { id: "completion-proof", label: "Completion proof", value: completionProvenance },
+              ...(historicalAcceptance === null ? [] : [{
+                id: "historical-acceptance", label: "Historical human acceptance", value: historicalAcceptance,
+              }]),
             ]}
           />
           {noOpConclusions.length === 0 ? null : <WorkbenchResourceList

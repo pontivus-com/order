@@ -311,6 +311,7 @@ const humanKindLabel = (
 export const SourceDocumentMaterial = ({
   workItem,
   readOnly = false,
+  proposedBodyMarkdown = null,
   mutationsDisabled = false,
   authoringLocked = false,
   authoringBlockedReason,
@@ -320,6 +321,10 @@ export const SourceDocumentMaterial = ({
 }: Readonly<{
   workItem: WorkItem;
   readOnly?: boolean;
+  // CL-SD05: exact wording proposed in the current dialogue. It is loaded into
+  // the one body-only editor for explicit review; the editor still saves with
+  // the current complete-file expected hash and its own conflict feedback.
+  proposedBodyMarkdown?: string | null;
   mutationsDisabled?: boolean;
   authoringLocked?: boolean;
   authoringBlockedReason?: string;
@@ -477,11 +482,18 @@ export const SourceDocumentMaterial = ({
         content={
           <>
             {sourceReadOnly ? null : <DocumentationGitFeedback projection={git} />}
+            {proposedBodyMarkdown === null ? null : (
+              <WorkbenchNotice
+                tone="info"
+                title="Proposed wording from the current conversation"
+                description="Review the exact body below and save it explicitly. Nothing has been written and no authority has changed."
+              />
+            )}
             <MarkdownEditor
-              key={"source-" + workItem.id}
+              key={"source-" + workItem.id + (proposedBodyMarkdown === null ? "" : "-proposed")}
               sourceLabel="WorkItem source"
               sha256={source.sha256}
-              markdown={source.bodyMarkdown}
+              markdown={proposedBodyMarkdown ?? source.bodyMarkdown}
               readOnly={sourceReadOnly}
               saveDisabled={mutationsDisabled || git.sourceQuery.isError}
               currentReadbackUnavailable={git.sourceQuery.isError}

@@ -3,6 +3,7 @@ import type {
   ApprovalId,
   Approval,
   CandidateReviewEvent,
+  CandidateReviewEventId,
   WorkItem,
   AuthorityRef,
   ExecutionTaskId,
@@ -37,6 +38,8 @@ export const workbenchQueryKeys = {
   approvalsRoot: ["approvals"] as const,
   runEventsRoot: ["runEvents"] as const,
   proposalEligibilityRoot: ["proposalEligibility"] as const,
+  stageDecisionRoot: ["stageDecision"] as const,
+  qaHoldRoot: ["qaHold"] as const,
 
   workItem: (workItemId: WorkItemId) =>
     ["workItem", workItemId] as const,
@@ -92,6 +95,17 @@ export const workbenchQueryKeys = {
   // and a stale sequence can never supply eligibility for a different read.
   proposalEligibility: (proposalEventId: RunEventId | null, expectedRunEventSequence: number) =>
     ["proposalEligibility", proposalEventId, expectedRunEventSequence] as const,
+  // A recorded stage decision is bound to the exact owner, Run and sequence
+  // that produced it. A later draft, question or sequence invalidates it; a
+  // stale proof can never supply acceptance for a different current material.
+  stageDecision: (workItemId: WorkItemId, stage: WorkItem["stage"], runId: RunId | null, sequence: number) =>
+    ["stageDecision", workItemId, stage, runId, sequence] as const,
+  // The exact QA hold identity consumed by a coordinator Resume. A retained
+  // accepted observation is keyed by Approval, round, hold and review sequence
+  // so an unrelated or superseded hold cannot authorize another Resume.
+  qaHold: (workItemId: WorkItemId, approvalId: ApprovalId | null, roundEventId: CandidateReviewEventId | null,
+    holdEventId: CandidateReviewEventId | null, reviewSequence: number) =>
+    ["qaHold", workItemId, approvalId, roundEventId, holdEventId, reviewSequence] as const,
   artifactContent: (artifactId: ArtifactRefId | null) =>
     ["artifactContent", artifactId] as const,
   evidence: (runId: RunId | null, relativePath: EvidencePath | null) =>
@@ -110,6 +124,8 @@ export const workbenchMutationInvalidationKeys = (
   workbenchQueryKeys.runs(workItemId),
   workbenchQueryKeys.runEventsRoot,
   workbenchQueryKeys.proposalEligibilityRoot,
+  workbenchQueryKeys.stageDecisionRoot,
+  workbenchQueryKeys.qaHoldRoot,
   workbenchQueryKeys.tasks(workItemId),
   workbenchQueryKeys.currentApproval(workItemId),
   workbenchQueryKeys.approvals(workItemId),
@@ -132,6 +148,12 @@ export const invalidateWorkbenchMutation = async (
   const proofRoot=workbenchQueryKeys.qaProofRoot(workItemId);
   await queryClient.cancelQueries({queryKey:proofRoot});
   await queryClient.invalidateQueries({queryKey:proofRoot,refetchType:"none"});
+  // Decision and hold receipts are exact-sequence facts. Drop their retained
+  // observations without refetching an obsolete sequence after a mutation.
+  for (const root of [workbenchQueryKeys.stageDecisionRoot, workbenchQueryKeys.qaHoldRoot]) {
+    await queryClient.cancelQueries({queryKey:root});
+    await queryClient.invalidateQueries({queryKey:root,refetchType:"none"});
+  }
   await Promise.all(
     workbenchMutationInvalidationKeys(workItemId)
       .map((queryKey) => queryClient.invalidateQueries({ queryKey })),

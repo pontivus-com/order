@@ -9,7 +9,7 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 
 export const ActivityComposer = ({
   run, pending, focusedRequiredInputEventId, mutationsDisabled = false,
-  draft, onDraftChange, canReply, canRebindDraft,
+  draft, onDraftChange, canReply, canRebindDraft, stateLabel, focusToken = 0,
   onRequiredInputFocused, onSubmitted, onError,
 }: Readonly<{
   run: Run; pending: RunEvent | null;
@@ -19,6 +19,8 @@ export const ActivityComposer = ({
   onDraftChange: ActivityDraftUpdate;
   canReply: boolean;
   canRebindDraft: boolean;
+  stateLabel?: string | null;
+  focusToken?: number;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
   onSubmitted: (event: RunEvent) => Promise<void>;
   onError?: (error: unknown) => void | Promise<void>;
@@ -38,6 +40,13 @@ export const ActivityComposer = ({
     region.focus({ preventScroll: true });
     onRequiredInputFocused(requestId);
   }, [canReply, focusedRequiredInputEventId, onRequiredInputFocused, requestId]);
+
+  // "Request revision" focuses the retained composer in place. It never
+  // submits a preselected message or rebinds an unsent draft.
+  useEffect(() => {
+    if (focusToken === 0) return;
+    regionRef.current?.focus({ preventScroll: true });
+  }, [focusToken]);
 
   const input = useMutation({
     mutationFn: async (submitted: ActivityDraft) => {
@@ -89,7 +98,22 @@ export const ActivityComposer = ({
       </div>
     </div>;
   }
-  if (!canReply) return null;
+  // Keep the composer slot mounted for the current attempt while a turn is
+  // processing or observations converge. Submission stays unavailable in
+  // place; no action bar appears or disappears because of a background poll.
+  if (!canReply) return <div ref={regionRef} tabIndex={-1} data-testid="activity-composer"
+    className="order-activity-composer" aria-disabled="true">
+    <div className="order-activity-composer-context">
+      <strong>Conversation</strong>
+      <span data-testid="activity-composer-state">{stateLabel ?? "The current turn is not accepting messages."}</span>
+    </div>
+    <form className="order-activity-message-form" onSubmit={(event) => event.preventDefault()}>
+      <TextInput label="Message input" isLabelHidden width="100%" size="sm"
+        value={message} onChange={() => { /* input is unavailable in place */ }}
+        placeholder="Message will be available when the turn settles" isDisabled />
+      <WorkbenchAction label="Send" type="submit" tone="primary" disabled />
+    </form>
+  </div>;
 
   return <div ref={regionRef} tabIndex={-1} data-testid="activity-composer" className="order-activity-composer">
     {input.error && onError === undefined ? <WorkbenchNotice
