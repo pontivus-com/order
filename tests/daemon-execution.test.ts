@@ -798,6 +798,11 @@ describe("daemon control plane", () => {
       }>;
       diagnosticsBeforeProviderEvents: boolean;
       remediationCount: number;
+      acceptance: {
+        final: string; finalOutcome: string; verifiedActor: string | null;
+        verifiedHash: string | null; expectedHash: string; finalApproval: boolean;
+        history: string[]; noReplay: boolean;
+      };
     };
 
     expect(output.tick.result).toBe("STARTED");
