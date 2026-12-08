@@ -503,7 +503,12 @@ export const settledSourceWriteFenceIsAdmitted = (
   }
   try {
     if (stageRunInteraction(run, events).tag !== "OPEN") return false;
-    const decision = deriveProposalDecision(events);
+    const decision = deriveProposalDecision({
+      workItemId: workItem.id,
+      stage: fence.expectedStage,
+      runs,
+      events,
+    });
     if (decision.tag !== "NONE") return false;
     const trigger = events.findLastIndex((event) =>
       event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED");
