@@ -1,4 +1,4 @@
-import { artifactProposalMatchesAdmittedTuple, type AdmittedArtifactProposalTuple, type ArtifactRef, type Run, type RunEvent, type RunId, type RunEventId, type RunEventPayload, type Sha256, type StageCompletion, type StageDecision, type StageProviderBatchRejectionCode, type UpstreamReturnStage, type WorkItem, type WorkItemId, type WorkStage } from "./contracts.ts";
+import { artifactProposalMatchesAdmittedTuple, type AdmittedArtifactProposalTuple, type ArtifactRef, type Run, type RunEvent, type RunId, type RunEventId, type RunEventPayload, type StageCompletion, type StageDecision, type StageProviderBatchRejectionCode, type UpstreamReturnStage, type WorkItem, type WorkItemId, type WorkStage } from "./contracts.ts";
 import { canonicalJson, latestCurrentStageRun, orderedEvents } from "./canonical.ts";
 import { stageRank } from "./lifecycle.ts";
 
@@ -943,9 +943,3 @@ export const authorityReturnIsAdmitted = (
   (!runs.some(run => run.workItemId === workItem.id && activeLifecycleRun(run)) ||
     (!sourceReconciliation && ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(workItem.stage) &&
       (interaction?.tag === "OPEN" || interaction?.tag === "REQUIRED_INPUT")));
-export const signoffOwnerIsAdmitted = (workItem: Pick<WorkItem, "stage" | "status">): boolean =>
-  workItem.stage === "AWAITING_SIGNOFF" && workItem.status === "ACTIVE";
-export const signoffPackageIsAdmitted = (
-  workItem: Pick<WorkItem, "stage" | "status">,
-  expected: Sha256 | null | undefined, observed: Sha256 | null | undefined,
-): boolean => signoffOwnerIsAdmitted(workItem) && expected != null && expected === observed;

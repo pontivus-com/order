@@ -1,5 +1,4 @@
-import { type ArtifactRef, type StageCompletion, type UpstreamReturnStage, type ValidationClassification, type WorkItem, type WorkStage } from "./contracts.ts";
-import { signoffOwnerIsAdmitted } from "./stage-admission.ts";
+import { type ArtifactRef, type Sha256, type StageCompletion, type UpstreamReturnStage, type ValidationClassification, type WorkItem, type WorkStage } from "./contracts.ts";
 export type { UpstreamReturnStage } from "./contracts.ts";
 
 export const directlyEditableArtifactRoles = [
@@ -65,6 +64,19 @@ export const stageOrder: readonly WorkStage[] = [
 ];
 
 export const stageRank = (stage: WorkStage): number => stageOrder.indexOf(stage);
+
+/** P6 §6/§18: sign-off is owned by AWAITING_SIGNOFF / ACTIVE. This stage-order
+ * policy stays with the canonical transition law that consumes it; stage
+ * admission and authority consumers import it downward. */
+export const signoffOwnerIsAdmitted = (
+  workItem: Pick<WorkItem, "stage" | "status">,
+): boolean => workItem.stage === "AWAITING_SIGNOFF" && workItem.status === "ACTIVE";
+
+export const signoffPackageIsAdmitted = (
+  workItem: Pick<WorkItem, "stage" | "status">,
+  expected: Sha256 | null | undefined,
+  observed: Sha256 | null | undefined,
+): boolean => signoffOwnerIsAdmitted(workItem) && expected != null && expected === observed;
 
 export const earliestStage = (stages: readonly WorkStage[]): WorkStage | null => {
   if (stages.length === 0) return null;
