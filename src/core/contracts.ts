@@ -449,11 +449,6 @@ export const ExpectedHashMarkdownWriteSchema = z.strictObject({
   markdown: MarkdownTextSchema,
 });
 
-export const ExpectedHashWorkItemBodyWriteSchema = z.strictObject({
-  expectedSha256: Sha256Schema,
-  bodyMarkdown: MarkdownTextSchema,
-});
-
 export const UpdateWorkItemTitleSchema = z.strictObject({
   expectedSourceSha256: Sha256Schema,
   title: WorkItemTitleSchema,
@@ -567,6 +562,25 @@ export const UpstreamReturnStageSchema = z.enum([
   "DESIGN",
   "PLAN",
   "R3",
+]);
+
+// P6 §§18/35.8: the settled authoring-turn fence travels with the body-only
+// source write as one whole strict branch, never as optional keys.
+export const settledStageWriteFenceFields = {
+  expectedStage: UpstreamReturnStageSchema,
+  expectedRunId: RunIdSchema,
+  expectedRunEventSequence: z.number().int().nonnegative(),
+  discardProposalEventId: RunEventIdSchema.nullable(),
+} as const;
+
+const sourceBodyWriteFields = {
+  expectedSha256: Sha256Schema,
+  bodyMarkdown: MarkdownTextSchema,
+} as const;
+
+export const ExpectedHashWorkItemBodyWriteSchema = z.union([
+  z.strictObject(sourceBodyWriteFields),
+  z.strictObject({ ...sourceBodyWriteFields, ...settledStageWriteFenceFields }),
 ]);
 
 export const ExecutionTaskActionSchema = z.enum(["CONTINUE", "RESUME", "START", "CANCEL", "RETURN_EXHAUSTED"]);

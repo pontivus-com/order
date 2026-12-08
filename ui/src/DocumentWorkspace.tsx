@@ -11,7 +11,12 @@ import {
   type WorkItemSchemaCatalogEntry,
 } from "../../src/core/contracts.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../../src/core/execution.ts";
-import { artifactDirectEditIsAllowed, artifactReturnOwner, type MaterialPresentationState } from "../../src/core/lifecycle.ts";
+import {
+  artifactDirectEditIsAllowed,
+  artifactReturnOwner,
+  latestCurrentStageRun,
+  type MaterialPresentationState,
+} from "../../src/core/lifecycle.ts";
 import * as api from "./http.ts";
 import {
   invalidateWorkbenchMutation,
@@ -354,6 +359,18 @@ export const SourceDocumentMaterial = ({
   });
   const selectedRepositoryPath =
     git.sourceQuery.data?.path ?? workItem.sourcePath;
+  // CL-SD05: the settled-owner fence reuses the Workbench's existing Run/event
+  // observations (same query keys), never a local lifecycle store.
+  const runsQuery = useQuery({
+    queryKey: workbenchQueryKeys.runs(workItem.id),
+    queryFn: () => api.listRuns(workItem.id),
+  });
+  const currentRunId = latestCurrentStageRun(workItem, runsQuery.data ?? [])?.id ?? null;
+  const runEventsQuery = useQuery({
+    queryKey: workbenchQueryKeys.runEvents(currentRunId),
+    queryFn: () => currentRunId === null ? [] : api.listRunEvents(currentRunId, 0),
+    enabled: currentRunId !== null,
+  });
 
   useEffect(() => {
     onContextDocumentChange(
@@ -417,6 +434,24 @@ export const SourceDocumentMaterial = ({
       />
     </span>
   );
+
+  // Only a confirmed conversational wording change carries the four-field
+  // fence; an ordinary Save keeps the historical two-field body shape.
+  const settledFence = proposedBodyMarkdown !== null &&
+    workItem.status === "ACTIVE" &&
+    (workItem.stage === "R1" || workItem.stage === "R2" ||
+      workItem.stage === "DESIGN" || workItem.stage === "PLAN") &&
+    currentRunId !== null && runsQuery.isSuccess && runEventsQuery.isSuccess
+    ? {
+        expectedStage: workItem.stage,
+        expectedRunId: currentRunId,
+        expectedRunEventSequence: (runEventsQuery.data ?? [])
+          .reduce((max, event) => Math.max(max, event.sequence), 0),
+        discardProposalEventId: (runEventsQuery.data ?? []).findLast((event) =>
+          event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+          event.event.disposition === "REJECTED")?.id ?? null,
+      }
+    : null;
 
   return (
     <div className="order-document-material" data-testid="source-document-material">
@@ -504,9 +539,16 @@ export const SourceDocumentMaterial = ({
               }}
               onSave={async (expectedSha256, value) => {
                 try {
+                  if (settledFence === null) {
+                    return await api.saveWorkItemSourceBody(workItem.id, {
+                      expectedSha256,
+                      bodyMarkdown: value,
+                    });
+                  }
                   return await api.saveWorkItemSourceBody(workItem.id, {
                     expectedSha256,
                     bodyMarkdown: value,
+                    ...settledFence,
                   });
                 } catch (error) {
                   onMutationError?.(error);

@@ -15,6 +15,11 @@ import {
   type ExpectedHashMarkdownWrite,
   type ExpectedHashWorkItemBodyWrite,
   type ExpectedHashWriteResult,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type RunId,
+  type UpstreamReturnStage,
   type ProjectId,
   type SetWorkItemArchived,
   type UpdateWorkItemTitle,
@@ -38,7 +43,13 @@ import {
   unresolvedConcernIdsForProject,
   type WorkItemSourceDisposition,
 } from "../core/work-item-source.ts";
-import { admitCurrentAcceptanceIdentity, transitionWorkItem } from "../core/lifecycle.ts";
+import {
+  admitCurrentAcceptanceIdentity,
+  deriveProposalDecision,
+  latestCurrentStageRun,
+  stageRunInteraction,
+  transitionWorkItem,
+} from "../core/lifecycle.ts";
 import {
   loadConfiguredProjects,
   readProjectManifestSnapshot,
@@ -63,6 +74,7 @@ import {
   findArtifactSnapshot,
   loadCurrentApprovalForWorkItem,
   loadCandidateReviewEvents,
+  loadRunEvents,
   loadRunsForWorkItem,
   loadWorkItem,
   loadWorkItems,
@@ -1009,17 +1021,111 @@ const applyObservedSourceChange = (
   withTransaction(runtime.database, () => applyPlan(runtime, plan));
 };
 
+type SettledSourceWriteFence = Readonly<{
+  expectedStage: UpstreamReturnStage;
+  expectedRunId: RunId;
+  expectedRunEventSequence: number;
+  discardProposalEventId: RunEventId | null;
+}>;
+
+const settledAuthoringStages: readonly UpstreamReturnStage[] = ["R1", "R2", "DESIGN", "PLAN"];
+
+/** P6 §§18/35.8: pure settled-authoring fence. The body write may proceed only
+ * while the exact settled turn still owns an ACTIVE pre-signoff WorkItem, with
+ * no unresolved question, competing turn, unaccepted draft or durable intent. */
+export const settledSourceWriteFenceIsAdmitted = (
+  workItem: Pick<WorkItem, "id" | "stage" | "status">,
+  runs: readonly Run[],
+  events: readonly RunEvent[],
+  fence: SettledSourceWriteFence,
+): boolean => {
+  if (workItem.status !== "ACTIVE" || workItem.stage !== fence.expectedStage) return false;
+  if (!settledAuthoringStages.includes(fence.expectedStage)) return false;
+  const run = latestCurrentStageRun(workItem, runs);
+  if (run === null || run.id !== fence.expectedRunId || run.stage !== workItem.stage) return false;
+  if (runs.some((other) => other.id !== run.id &&
+      (other.status === "RUNNING" || other.status === "WAITING_FOR_INPUT"))) return false;
+  if (events.some((event) => event.runId !== run.id)) return false;
+  const latestSequence = events.reduce((max, event) => Math.max(max, event.sequence), 0);
+  if (latestSequence !== fence.expectedRunEventSequence) return false;
+  if (events.some((event) => !Number.isInteger(event.sequence) || event.sequence <= 0)) return false;
+  if (new Set(events.map((event) => event.id)).size !== events.length) return false;
+  let previous = 0;
+  for (const event of [...events].sort((left, right) => left.sequence - right.sequence)) {
+    if (event.sequence <= previous) return false;
+    previous = event.sequence;
+  }
+  try {
+    if (stageRunInteraction(run, events).tag !== "OPEN") return false;
+    const decision = deriveProposalDecision(events);
+    if (decision.tag !== "NONE") return false;
+    const trigger = events.findLastIndex((event) =>
+      event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED");
+    const final = trigger < 0 ? undefined : events.findLast((event) =>
+      event.sequence > (events[trigger]?.sequence ?? 0) &&
+      event.event.tag === "AGENT_MESSAGE_FINAL" && event.event.text.trim().length > 0);
+    if (final === undefined) return false;
+    if (events.some((event) => event.sequence > final.sequence && (
+      event.event.tag === "HUMAN_INPUT_RECEIVED" ||
+      event.event.tag === "HUMAN_INPUT_REQUESTED" ||
+      event.event.tag === "STAGE_STARTED" ||
+      event.event.tag === "STAGE_DECISION_RECORDED" ||
+      event.event.tag === "STAGE_OUTCOME_PROPOSED" ||
+      event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+      event.event.tag === "STAGE_COMPLETED" ||
+      event.event.tag === "STAGE_BLOCKED"
+    ))) return false;
+    if (fence.discardProposalEventId === null) return true;
+    const discard = events.find((event) => event.id === fence.discardProposalEventId);
+    if (discard?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED") return false;
+    if (discard.event.disposition !== "REJECTED") return false;
+    const proposalEventId = discard.event.proposalEventId;
+    const proposal = events.find((event) => event.id === proposalEventId);
+    if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+        discard.sequence <= proposal.sequence) return false;
+    return !events.some((event) =>
+      event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+      event.event.proposalEventId === proposal.id);
+  } catch {
+    return false;
+  }
+};
+
+const requirePersistedSettledSourceMutationOwner = (
+  runtime: CoordinatorRuntime,
+  expected: WorkItem,
+  fence: SettledSourceWriteFence,
+): void => {
+  requireRuntimeInfrastructureSound(runtime);
+  const current = loadWorkItem(runtime.database, expected.id);
+  requireRepositorySourceAvailable(runtime, current.repositoryRoot);
+  requireSelectedRepositorySourcePaths(runtime, current.repositoryRoot);
+  if (JSON.stringify(current) !== JSON.stringify(expected)) throw new TypeError("WorkItem source mutation owner changed");
+  if (current.stage === "EXECUTION" || current.stage === "AWAITING_ACCEPTANCE" || current.stage === "COMPLETE") {
+    throw new TypeError("WorkItem source is read-only in EXECUTION/COMPLETE");
+  }
+  const runs = loadRunsForWorkItem(runtime.database, current.id);
+  const events = loadRunEvents(runtime.database, fence.expectedRunId);
+  if (!settledSourceWriteFenceIsAdmitted(current, runs, events, fence)) {
+    throw new TypeError("settled source write fence is no longer admitted");
+  }
+};
+
 const saveWorkItemSourceUnlocked = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   input: ExpectedHashMarkdownWrite,
+  fence?: SettledSourceWriteFence,
 ): Promise<ExpectedHashWriteResult> => {
   const command = ExpectedHashMarkdownWriteSchema.parse(input);
   const inspected = await inspectWorkItemSource(runtime, workItemId);
+  const requireOwner = (expected: WorkItem): void => fence === undefined
+    ? requirePersistedSourceMutationOwner(runtime, expected)
+    : requirePersistedSettledSourceMutationOwner(runtime, expected, fence);
 
-  requirePersistedSourceMutationOwner(runtime, inspected.workItem);
+  requireOwner(inspected.workItem);
   if (command.expectedSha256 !== inspected.source.sha256) {
-    applyObservedSourceChange(runtime, inspected.plan);
+    if (fence === undefined) applyObservedSourceChange(runtime, inspected.plan);
     return ExpectedHashWriteResultSchema.parse({
       tag: "STALE",
       currentSha256: inspected.source.sha256,
@@ -1046,7 +1152,7 @@ const saveWorkItemSourceUnlocked = async (
     throw new TypeError(classification.detail);
   }
 
-  requirePersistedSourceMutationOwner(runtime, existing);
+  requireOwner(existing);
   const sourceRepositoryRoot = existing.repositoryRoot;
   const sourcePath = existing.sourcePath;
   if (project.repositoryRoot !== sourceRepositoryRoot ||
@@ -1091,7 +1197,7 @@ const saveWorkItemSourceUnlocked = async (
     ...lifecycle,
   });
   settlePublishedSourceMutation(runtime, existing, "source Save", () => {
-    requirePersistedSourceMutationOwner(runtime, existing);
+    requireOwner(existing);
     const observed = readWorkItemSource(sourceRepositoryRoot, sourcePath);
     if (observed.sha256 !== result.sha256 || observed.markdown !== command.markdown ||
         observed.metadata.id !== existing.id)
@@ -1138,11 +1244,20 @@ const saveWorkItemSourceBodyUnlocked = async (
   input: ExpectedHashWorkItemBodyWrite,
 ): Promise<ExpectedHashWriteResult> => {
   const command = ExpectedHashWorkItemBodyWriteSchema.parse(input);
+  const fence: SettledSourceWriteFence | undefined = "expectedStage" in command
+    ? {
+        expectedStage: command.expectedStage,
+        expectedRunId: command.expectedRunId,
+        expectedRunEventSequence: command.expectedRunEventSequence,
+        discardProposalEventId: command.discardProposalEventId,
+      }
+    : undefined;
   const inspected = await inspectWorkItemSource(runtime, workItemId);
 
-  requirePersistedSourceMutationOwner(runtime, inspected.workItem);
+  if (fence === undefined) requirePersistedSourceMutationOwner(runtime, inspected.workItem);
+  else requirePersistedSettledSourceMutationOwner(runtime, inspected.workItem, fence);
   if (command.expectedSha256 !== inspected.source.sha256) {
-    applyObservedSourceChange(runtime, inspected.plan);
+    if (fence === undefined) applyObservedSourceChange(runtime, inspected.plan);
     return ExpectedHashWriteResultSchema.parse({
       tag: "STALE",
       currentSha256: inspected.source.sha256,
@@ -1156,7 +1271,7 @@ const saveWorkItemSourceBodyUnlocked = async (
   return saveWorkItemSourceUnlocked(runtime, workItemId, {
     expectedSha256: command.expectedSha256,
     markdown,
-  });
+  }, fence);
 };
 
 export const saveWorkItemSourceBody = (
