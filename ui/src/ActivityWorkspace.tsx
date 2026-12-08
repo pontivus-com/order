@@ -111,7 +111,7 @@ export const StageDecisionRegion = ({
   // The canonical draft head is derived over the full admitted linked STAGE
   // lineage, not a bare event array or a browser-local latest-event scan.
   const admittedDraftStage: AdmittedDraftStage | null =
-    expectedStage !== null && expectedStage !== "IDEA" && expectedStage !== "AWAITING_SIGNOFF"
+    expectedStage !== null && expectedStage !== "AWAITING_SIGNOFF"
       ? expectedStage : null;
   const orderedAllEvents = [...allEvents].sort((left, right) =>
     left.sequence - right.sequence || left.id.localeCompare(right.id));
