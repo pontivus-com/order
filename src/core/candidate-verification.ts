@@ -1023,6 +1023,9 @@ export const candidateFindingReviewStates = (
     [...review.findings].map(([id, state]) => {
       if (pending.includes(id)) return [id, started ? "CORRECTION_IN_PROGRESS" : "QUEUED"] as const;
       if (state !== "DISPOSED") return [id, state] as const;
+      const terminal = history.at(-1)?.event;
+      if (terminal?.tag === "VERIFIED" && terminal.resolvedLegacyFindings.some((binding) => binding.findingId === id))
+        return [id, "RESOLVED"] as const;
       const disposition = history.findLast(
         (entry) => entry.event.tag === "DISPOSITION" && entry.event.findingId === id,
       );

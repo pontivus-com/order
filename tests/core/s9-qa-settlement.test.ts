@@ -68,6 +68,47 @@ sql.updateWorkItemLifecycle(database, work, { stage: "AWAITING_ACCEPTANCE", stat
 const patchPath = rt.statePaths(runtime.stateRoot).evidence + "/" + builder.id + "/candidate/patch.diff";
 `;
 
+// Retained legacy input is materialized only at the persistence boundary.
+// A current independent positive assessment must close it without a synthetic
+// human DISPOSITION, and the existing Workbench projection must remain readable.
+const legacySettlementScript = (repository: string, state: string): string => `
+${seedCandidateScript(repository,state)}
+const legacy = (sequence, event) => {
+  const entry = {id:rt.newCandidateReviewEventId(),approvalId:approval.id,sequence,occurredAt:timestamp,actor:"legacy human",event};
+  sql.storeCandidateReviewEvent(database,entry);
+  return entry;
+};
+const report = legacy(2,{tag:"REPORT",candidateHash:hash,taskId:task.id,candidateEventId:member.id,
+  acceptanceRefs:task.acceptanceRefs,expected:"x",observed:"y",reproduction:"z",impact:"w",evidence:[candidateState.id]});
+const submission = legacy(3,{tag:"SUBMIT",candidateHash:hash,findingIds:[report.id]});
+sql.setExecutionTaskState(database,task.id,"RUNNING");
+const context = await approvalAuthority.approvalContext(runtime,approval,running,"REVIEWER",{submissionId:submission.id,triggerEventId:member.id});
+const replay = execution.createExecutionRun(runtime,workItem,running,approval,"REVIEWER",member.id,context.contextHash,true);
+append(4,{tag:"REVIEW_STARTED",submissionId:submission.id,runId:replay.id});
+const evidence = runEvidence.writeRunEvidence(runtime,replay.id,"validation/independent-retest.txt",new TextEncoder().encode("Independently reproduced and satisfied"),"text/plain");
+const replayValidations = [];
+for (const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) {
+  if (stage==="V4") runStore.appendRunEvent(runtime,replay.id,{tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",
+    minimumChangeSummary:null,evidence:[evidence],qaAssessments:[{findingId:report.id,verdict:"SATISFIED",rationale:"independent retest",evidence:[evidence]}]});
+  replayValidations.push(runStore.appendRunEvent(runtime,replay.id,{tag:"VALIDATION_PASSED",stage,evidence:[]}));
+}
+const replacement = runStore.appendRunEvent(runtime,replay.id,{tag:"CANDIDATE_RECORDED",candidateStateEventId:candidateState.id,
+  validationEventIds:replayValidations.map(v=>v.id)});
+runStore.updateRun(runtime,replay.id,{status:"COMPLETED",terminalClassification:"CANDIDATE_DONE",endedAt:timestamp});
+sql.setExecutionTaskState(database,task.id,"CANDIDATE_DONE");
+const replacementHash = rt.sha256Text(candidateVerification.candidateMembershipCanonicalJson(approval.id,[[task.id,replacement.id]]));
+append(5,{tag:"REVIEW_COMPLETED",submissionId:submission.id,candidateHash:replacementHash,candidateEventId:replacement.id});
+const settled = await qaSettlement.settleCandidateVerification(runtime,work,approval.id,5,()=>false);
+const history = sql.loadCandidateReviewEvents(database,approval.id);
+const runs = coord.listRuns(runtime,work);
+const runEvents = runs.flatMap(r=>runStore.listRunEvents(runtime,r.id));
+const tasks = await coord.listExecutionTasks(runtime,work);
+const rounds = candidateVerification.reconstructCandidateRounds(approval,tasks,runs,runEvents,history);
+console.log(JSON.stringify({settled,history:history.map(v=>v.event.tag),
+  state:candidateVerification.candidateFindingReviewStates(history,rounds,tasks,runs,runEvents).get(report.id)}));
+database.close();
+`;
+
 type SettlementOutput = {
   settled: boolean;
   history: string[];
@@ -303,6 +344,11 @@ describe("§9 automatic verified settlement", () => {
     expect(insufficient.settled).toBe(true);
     expect(insufficient.history).toEqual(["OPENED", "VERIFICATION_HELD"]);
     expect(insufficient.final).toMatchObject({ stage: "AWAITING_ACCEPTANCE", status: "BLOCKED" });
+
+    expect(bunEval(legacySettlementScript(
+      createRepository(), tempDir("order-s9-qa-legacy-verified-"),
+    ))).toEqual({settled:true,history:["OPENED","REPORT","SUBMIT","REVIEW_STARTED","REVIEW_COMPLETED","VERIFIED"],
+      state:"RESOLVED"});
   });
 });
 
