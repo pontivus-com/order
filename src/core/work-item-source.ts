@@ -1,31 +1,4 @@
-import {
-  AuthorityRefSchema,
-  type AuthorityRef,
-  MarkdownTextSchema,
-  RepositoryPathSchema,
-  WorkItemSchemaCatalogEntrySchema,
-  WorkItemSchemaIdSchema,
-  WorkItemSourceMetadataSchema,
-  WorkItemSourcePathSchema,
-  WorkItemSourceSnapshotSchema,
-  WorkItemTitleSchema,
-  type ConcernId,
-  type ProjectId,
-  type ProjectManifest,
-  type RepositoryPath,
-  type Sha256,
-  type StageCompletion,
-  type WorkItem,
-  type WorkItemKind,
-  type WorkItemSchemaCatalogEntry,
-  type WorkItemSchemaId,
-  type WorkItemSourceDiagnosticCode,
-  type WorkItemSourceMetadata,
-  type WorkItemSourcePath,
-  type WorkItemSourceSnapshot,
-  type WorkItemTitle,
-  type WorkStage,
-} from "./contracts.ts";
+import { AuthorityRefSchema, type AuthorityRef, MarkdownTextSchema, RepositoryPathSchema, WorkItemSchemaCatalogEntrySchema, WorkItemSchemaIdSchema, WorkItemSourceMetadataSchema, WorkItemSourcePathSchema, WorkItemSourceSnapshotSchema, WorkItemTitleSchema, type ConcernId, type ProjectId, type ProjectManifest, type RepositoryPath, type Sha256, type StageCompletion, type WorkItem, type WorkItemKind, type WorkItemSchemaCatalogEntry, type WorkItemSchemaId, type WorkItemSourceDiagnosticCode, type WorkItemSourceMetadata, type WorkItemSourcePath, type WorkItemSourceSnapshot, type WorkItemTitle, type WorkStage } from "./contracts.ts";
 
 export const workItemSchemaCatalog: readonly WorkItemSchemaCatalogEntry[] = Object.freeze([
   WorkItemSchemaCatalogEntrySchema.parse({ schemaId: "change-v1", kind: "CHANGE", authoringDefault: false }),

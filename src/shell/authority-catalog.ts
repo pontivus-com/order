@@ -1,7 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { GitCommitSchema, OrderAuthorityCatalogSchema,
-  type GitCommit, type OrderAuthorityCatalog, type RepositoryPath } from "../core/contracts.ts";
+import { GitCommitSchema, OrderAuthorityCatalogSchema, type GitCommit, type OrderAuthorityCatalog, type RepositoryPath } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import { mandatoryOrderInstallationRefs, orderAuthoritySelectors, selectOrderAuthorityRanges } from "../core/authority-selection.ts";
 import { pinnedOrderAuthoringRefs } from "../core/work-item-source.ts";

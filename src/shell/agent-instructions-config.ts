@@ -1,37 +1,9 @@
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-} from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import {
-  assignmentKey,
-  parseAgentInstructionsConfig,
-  serializeAgentInstructionsConfig,
-  validateSkillSourceRecords,
-} from "../core/agent-instructions.ts";
-import {
-  AgentInstructionsConfigSchema,
-  AgentInstructionsStateSchema,
-  OpenCodeModelRefSchema,
-  Sha256Schema,
-  SkillLibrarySourceCatalogSchema,
-  type CuratedSkillSourceRecord,
-  type SkillLibrarySourceCatalog,
-  type AgentInstructionsConfig,
-  type AgentInstructionsConfigV2,
-  type AgentInstructionsState,
-  type InstructionSkillV2,
-  type Sha256,
-} from "../core/contracts.ts";
-import {
-  createRegularFileExclusive,
-  replaceRegularFileExpectedHash,
-} from "./file-write.ts";
+import { assignmentKey, parseAgentInstructionsConfig, serializeAgentInstructionsConfig, validateSkillSourceRecords } from "../core/agent-instructions.ts";
+import { AgentInstructionsConfigSchema, AgentInstructionsStateSchema, OpenCodeModelRefSchema, Sha256Schema, SkillLibrarySourceCatalogSchema, type CuratedSkillSourceRecord, type SkillLibrarySourceCatalog, type AgentInstructionsConfig, type AgentInstructionsConfigV2, type AgentInstructionsState, type InstructionSkillV2, type Sha256 } from "../core/contracts.ts";
+import { createRegularFileExclusive, replaceRegularFileExpectedHash } from "./file-write.ts";
 import { ensureSupportedStateRoot, sha256, sha256Text } from "./runtime.ts";
 
 const agentInstructionsPath = (stateRoot: string): string =>

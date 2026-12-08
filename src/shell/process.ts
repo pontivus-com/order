@@ -1,11 +1,7 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync, statfsSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
-import {
-  GateIdSchema,
-  type GateId,
-  type ProjectManifest,
-} from "../core/contracts.ts";
+import { GateIdSchema, type GateId, type ProjectManifest } from "../core/contracts.ts";
 import { resolveVerificationGate } from "./project.ts";
 
 export const processOutputLimitBytes = 64 * 1024 * 1024;

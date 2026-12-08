@@ -3,31 +3,22 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import type {
-  Run, RunEvent, RunEventId, StageDecision, StageDecisionCommand, WorkItem, WorkStage,
-} from "../../src/core/contracts.ts";
-import {
-  deriveProposalDecision, stageRunInputIsAdmitted,
-  type CurrentAttentionTag, type StageRunInteraction,
-} from "../../src/core/lifecycle.ts";
+import type { Run, RunEvent, RunEventId, StageDecision, StageDecisionCommand, WorkItem, WorkStage } from "../../src/core/contracts.ts";
+
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { ActivityComposer } from "./ActivityComposer.tsx";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
-import {
-  activityDraftCanRebind, conversationRunEvents, runIsActive, runStatusLabel,
-  selectedRunObservation, stageCompletionProductLabel, workflowPresentation,
-  type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection,
-  type ActivityTimelineViewState, type RunEventDetailSelection,
-} from "./workbench-presentation.ts";
+import { activityDraftCanRebind, runIsActive, runStatusLabel, selectedRunObservation, stageCompletionProductLabel, workflowPresentation, type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection, type RunEventDetailSelection } from "./workbench-presentation.ts";
+import { conversationRunEvents, type ActivityTimelineViewState } from "./run-event-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
-import {
-  WorkbenchDialogue, WorkbenchDialogueMessage, WorkbenchDialogueMessages,
-} from "./primitives/WorkbenchDialogue.tsx";
+import { WorkbenchDialogue, WorkbenchDialogueMessage, WorkbenchDialogueMessages } from "./primitives/WorkbenchDialogue.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
+import { deriveProposalDecision, stageRunInputIsAdmitted, type StageRunInteraction } from "../../src/core/stage-admission";
+import { type CurrentAttentionTag } from "../../src/core/workflow-observation";
 
 export type PreSignoffStage = "R1" | "R2" | "DESIGN" | "PLAN" | "R3";
 

@@ -1,22 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type {
-  ApprovalId,
-  Approval,
-  CandidateReviewEvent,
-  CandidateReviewEventId,
-  WorkItem,
-  AuthorityRef,
-  ExecutionTaskId,
-  ExecutionTask,
-  ExecutionTaskAction,
-  Sha256,
-  ArtifactRefId,
-  EvidencePath,
-  OpenCodeAccountLoginAttemptId,
-  RunEventId,
-  RunId,
-  WorkItemId,
-} from "../../src/core/contracts.ts";
+import type { ApprovalId, Approval, CandidateReviewEvent, CandidateReviewEventId, WorkItem, AuthorityRef, ExecutionTaskId, ExecutionTask, ExecutionTaskAction, Sha256, ArtifactRefId, EvidencePath, OpenCodeAccountLoginAttemptId, RunEventId, RunId, WorkItemId } from "../../src/core/contracts.ts";
 
 export const workbenchQueryKeys = {
   workItems: ["workItems"] as const,

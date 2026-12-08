@@ -2,24 +2,13 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { CodeBlock } from "@astryxdesign/core/CodeBlock";
 import { Markdown } from "@astryxdesign/core/Markdown";
 
-import {
-  MarkdownTextSchema,
-  type ArtifactRef,
-  type RunEvent,
-  type WorkItem,
-  type WorkItemSchemaCatalogEntry,
-} from "../../src/core/contracts.ts";
-import { admittedTerminalR1Artifact } from "../../src/core/lifecycle.ts";
+import { MarkdownTextSchema, type ArtifactRef, type RunEvent, type WorkItem, type WorkItemSchemaCatalogEntry } from "../../src/core/contracts.ts";
+
 import { linkedRemediationIsAllowed } from "../../src/core/work-item-source.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
-import {
-  eventEvidence,
-  runRoleLabel,
-  workOutcomeProductLabel,
-  verifiedCandidateProofEvents,
-  type EvidenceSelection,
-} from "./workbench-presentation.ts";
+import { runRoleLabel, workOutcomeProductLabel, verifiedCandidateProofEvents, type EvidenceSelection } from "./workbench-presentation.ts";
+import { eventEvidence } from "./run-event-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
@@ -27,6 +16,7 @@ import { WorkbenchResult } from "./primitives/WorkbenchResult.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
+import { admittedTerminalR1Artifact } from "../../src/core/stage-admission";
 
 const resultExplanation = (workItem: WorkItem): string => {
   switch (workItem.outcome) {

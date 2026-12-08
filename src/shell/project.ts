@@ -1,21 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, readSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
-import {
-  ConcernIdSchema,
-  GateIdSchema,
-  ProjectIdSchema,
-  ProjectManifestSchema,
-  RepositoryPathSchema,
-  RepositoryPatternSchema,
-  type AuthorityRef,
-  type ConcernId,
-  type GateId,
-  type ProjectManifest,
-  type RepositoryPath,
-  type RepositoryPattern,
-  type Sha256,
-} from "../core/contracts.ts";
+import { ConcernIdSchema, GateIdSchema, ProjectIdSchema, ProjectManifestSchema, RepositoryPathSchema, RepositoryPatternSchema, type AuthorityRef, type ConcernId, type GateId, type ProjectManifest, type RepositoryPath, type RepositoryPattern, type Sha256 } from "../core/contracts.ts";
 import { resolveConcernIds } from "../core/governance.ts";
 import { sha256, sha256Text } from "./runtime.ts";
 import { proveRepositoryRoot, readWorkingTreeFile } from "./repository.ts";

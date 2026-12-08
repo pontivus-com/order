@@ -1,52 +1,14 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 
-import type {
-  Approval,
-  ArtifactRef,
-  CandidateReviewEvent,
-  ExecutionTask,
-  ExecutionTaskId,
-  ExecutionTaskAction,
-  ReconcileWorkItemAuthority,
-  Run,
-  RunEvent,
-  RunId,
-  ValidationStage,
-  WorkItem,
-} from "../../src/core/contracts.ts";
-import {
-  deriveExecutionTaskStates,
-  executionTaskActionIsAdmitted,
-  executionTaskRuns,
-  terminalExecutionFailureEvent,
-  type ExecutionOwner,
-  type ExecutionTaskStateTag,
-  type ValidationBoundary,
-} from "../../src/core/lifecycle.ts";
+import type { Approval, ArtifactRef, CandidateReviewEvent, ExecutionTask, ExecutionTaskId, ExecutionTaskAction, ReconcileWorkItemAuthority, Run, RunEvent, RunId, ValidationStage, WorkItem } from "../../src/core/contracts.ts";
+
 import * as api from "./http.ts";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
-import {
-  invalidateWorkbenchMutation,
-  workbenchQueryKeys,
-} from "./query-keys.ts";
-import {
-  connectivityNoticeRequired,
-  executionQaSubmissionEvents,
-  executionTaskStateLabel,
-  executionTaskStateTone,
-  lifecycleArtifactLabel,
-  retainedRefreshFailureCount,
-  runEventPresentation,
-  runIsActive,
-  runRoleLabel,
-  runStatusLabel,
-  runTerminalClassificationLabel,
-  type EvidenceSelection,
-  type ActivityTimelineViewState, type RunEventDetailSelection,
-  type WorkflowMaterial,
-} from "./workbench-presentation.ts";
+import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
+import { connectivityNoticeRequired, executionQaSubmissionEvents, executionTaskStateLabel, executionTaskStateTone, lifecycleArtifactLabel, retainedRefreshFailureCount, runIsActive, runRoleLabel, runStatusLabel, runTerminalClassificationLabel, type EvidenceSelection, type RunEventDetailSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
+import { runEventPresentation, type ActivityTimelineViewState } from "./run-event-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchAttention } from "./primitives/WorkbenchAttention.tsx";
 import { WorkbenchDisclosure } from "./primitives/WorkbenchDisclosure.tsx";
@@ -60,6 +22,9 @@ import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
 import { WorkbenchTable } from "./primitives/WorkbenchTable.tsx";
+import { deriveExecutionTaskStates, terminalExecutionFailureEvent, type ExecutionOwner, type ExecutionTaskStateTag, type ValidationBoundary } from "../../src/core/workflow-observation";
+import { executionTaskActionIsAdmitted } from "../../src/core/execution";
+import { executionTaskRuns } from "../../src/core/canonical";
 
 const validationStages: readonly ValidationStage[] = [
   "V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7",

@@ -4,26 +4,11 @@ import { Link } from "@astryxdesign/core/Link";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 
-import {
-  WorkItemIdSchema,
-  type ProjectManifest,
-  type CreateWorkItemSource,
-  type ArtifactRef,
-  type Sha256,
-  type WorkItem,
-  type WorkItemId,
-  type WorkItemSchemaId,
-} from "../../src/core/contracts.ts";
+import { WorkItemIdSchema, type ProjectManifest, type CreateWorkItemSource, type ArtifactRef, type Sha256, type WorkItem, type WorkItemId, type WorkItemSchemaId } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { useOpenCodeAccountControl } from "./OpenCodeAccountControl.tsx";
-import type { SettingsSection } from "./SettingsWorkspace.tsx";
-import {
-  sourceDiagnosticsForWorkItem,
-  installationReadinessBlockerText,
-  settingsDestinationForReadinessBlocker,
-  type WorkflowMaterial,
-  type ContextDocumentIdentity,
-} from "./workbench-presentation.ts";
+import type { SettingsSection } from "./settings-queries.ts";
+import { sourceDiagnosticsForWorkItem, installationReadinessBlockerText, settingsDestinationForReadinessBlocker, type WorkflowMaterial, type ContextDocumentIdentity } from "./workbench-presentation.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -32,10 +17,7 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchTaskPanel } from "./primitives/WorkbenchTaskPanel.tsx";
 import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
 import { WorkbenchToolbar } from "./primitives/WorkbenchToolbar.tsx";
-import {
-  WorkbenchEmptyState,
-  WorkbenchErrorState,
-} from "./primitives/WorkbenchState.tsx";
+import { WorkbenchEmptyState, WorkbenchErrorState } from "./primitives/WorkbenchState.tsx";
 
 const CreateWorkItem = lazy(() =>
   import("./CreateWorkItem.tsx").then((module) => ({ default: module.CreateWorkItem })));

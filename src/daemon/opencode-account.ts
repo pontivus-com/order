@@ -1,49 +1,10 @@
 import { randomUUID } from "node:crypto";
 
-import {
-  ActivateOpenCodeAccountSchema,
-  OpenCodeAccountIdSchema,
-  OpenCodeAccountLabelSchema,
-  OpenCodeAccountLoginAttemptIdSchema,
-  OpenCodeAccountLoginAttemptSchema,
-  OpenCodeAccountStateSchema,
-  RemoveOpenCodeAccountSchema,
-  RenameOpenCodeAccountSchema,
-  StartOpenCodeAccountLoginSchema,
-  type ActivateOpenCodeAccount,
-  type OpenCodeAccount,
-  type OpenCodeAccountId,
-  type OpenCodeAccountLoginAttempt,
-  type OpenCodeAccountLoginAttemptId,
-  type OpenCodeAccountMutationBlocker,
-  type OpenCodeAccountState,
-  type RemoveOpenCodeAccount,
-  type RenameOpenCodeAccount,
-  type StartOpenCodeAccountLogin,
-} from "../core/contracts.ts";
-import {
-  activateOpenCodeAccount,
-  cancelOpenCodeAccountOAuth,
-  listOpenCodeAccounts,
-  pollOpenCodeAccountOAuth,
-  removeOpenCodeAccount,
-  renameOpenCodeAccount,
-  startOpenCodeAccountControl,
-  startOpenCodeAccountOAuth,
-  stopOpenCodeAccountControl,
-  withDeadlineSignal,
-  type OpenCodeProviderProcess,
-} from "../shell/opencode.ts";
-import {
-  loadRunsForWorkItem,
-  loadWorkItems,
-} from "../shell/sqlite.ts";
-import {
-  retainUnprovedProcessSettlement,
-  requireRuntimeInfrastructureSound,
-  type CoordinatorRuntime,
-  type OpenCodeAccountLoginControl,
-} from "./runtime.ts";
+import { ActivateOpenCodeAccountSchema, OpenCodeAccountIdSchema, OpenCodeAccountLabelSchema, OpenCodeAccountLoginAttemptIdSchema, OpenCodeAccountLoginAttemptSchema, OpenCodeAccountStateSchema, RemoveOpenCodeAccountSchema, RenameOpenCodeAccountSchema, StartOpenCodeAccountLoginSchema, type ActivateOpenCodeAccount, type OpenCodeAccount, type OpenCodeAccountId, type OpenCodeAccountLoginAttempt, type OpenCodeAccountLoginAttemptId, type OpenCodeAccountMutationBlocker, type OpenCodeAccountState, type RemoveOpenCodeAccount, type RenameOpenCodeAccount, type StartOpenCodeAccountLogin } from "../core/contracts.ts";
+import { listOpenCodeAccounts, withDeadlineSignal, type OpenCodeProviderProcess } from "../shell/opencode.ts";
+import { loadRunsForWorkItem, loadWorkItems } from "../shell/sqlite.ts";
+import { retainUnprovedProcessSettlement, requireRuntimeInfrastructureSound, type CoordinatorRuntime, type OpenCodeAccountLoginControl } from "./runtime.ts";
+import { activateOpenCodeAccount, cancelOpenCodeAccountOAuth, pollOpenCodeAccountOAuth, removeOpenCodeAccount, renameOpenCodeAccount, startOpenCodeAccountControl, startOpenCodeAccountOAuth, stopOpenCodeAccountControl } from "../shell/opencode-account";
 
 const activeRunExists = (runtime: CoordinatorRuntime): boolean =>
   loadWorkItems(runtime.database).some((workItem) =>

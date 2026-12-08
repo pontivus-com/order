@@ -1,41 +1,11 @@
 import { createInterface } from "node:readline/promises";
-import {
-  chmodSync,
-  closeSync,
-  constants,
-  fchmodSync,
-  fstatSync,
-  fsyncSync,
-  openSync,
-  realpathSync,
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, closeSync, constants, fchmodSync, fstatSync, fsyncSync, openSync, realpathSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import type {
-  InstallerConfigPublication,
-  InstallerConfigSnapshot,
-  InstallerManifestCustody,
-  InstallerManifestEffects,
-} from "./shell/setup.ts";
-import type {
-  InstallerDatabaseCustody,
-  LegacyDatabaseArchive,
-} from "./shell/sqlite.ts";
-import type {
-  InstalledServiceContainment,
-  ServiceContainmentEffects,
-} from "./shell/process.ts";
+import type { InstallerConfigPublication, InstallerConfigSnapshot, InstallerManifestCustody, InstallerManifestEffects } from "./shell/setup.ts";
+import type { InstallerDatabaseCustody, LegacyDatabaseArchive } from "./shell/installer-database.ts";
+import type { InstalledServiceContainment, ServiceContainmentEffects } from "./shell/process.ts";
 
 const bunVersion = "1.4.4";
 const nodeVersion = "26.13.0";
@@ -1657,7 +1627,7 @@ export const runInstaller = async (
   rename: typeof renameSync = renameSync,
   remove: typeof rmSync = rmSync,
   databaseEffects?: Parameters<
-    typeof import("./shell/sqlite.ts").prepareOrderDatabaseForInstall
+    typeof import("./shell/installer-database.ts").prepareOrderDatabaseForInstall
   >[2],
   configEffects?: InstallerConfigPublication["effects"],
   writeMarker: (descriptor: number, bytes: string) => void = (
@@ -1766,12 +1736,12 @@ export const runInstaller = async (
   let databaseCandidateEffectsStarted = false;
   let databaseCandidates:
     | ReturnType<
-        typeof import("./shell/sqlite.ts").observeInstallerDatabaseCandidates
+        typeof import("./shell/installer-database.ts").observeInstallerDatabaseCandidates
       >
     | undefined;
   let databaseWriterBaseline: typeof databaseCandidates;
   let databaseRestoreIncomplete = false;
-  let sqliteUpgradeModule: typeof import("./shell/sqlite.ts") | null = null;
+  let sqliteUpgradeModule: typeof import("./shell/installer-database.ts") | null = null;
   let configuredSetup: Awaited<ReturnType<typeof configureOrder>> | null = null;
   const createdProjectManifests = new Map<string, InstallerManifestCustody>();
   const writtenGitIdentities: Parameters<
@@ -1940,9 +1910,9 @@ export const runInstaller = async (
     custody.require(locations.stateRoot);
     sqliteUpgradeModule = (await import(
       pathToFileURL(
-        join(locations.installRoot, "app", "src", "shell", "sqlite.ts"),
+        join(locations.installRoot, "app", "src", "shell", "installer-database.ts"),
       ).href
-    )) as typeof import("./shell/sqlite.ts");
+    )) as typeof import("./shell/installer-database.ts");
     databaseArchive = sqliteUpgradeModule.prepareOrderDatabaseForInstall(
       locations.stateRoot,
       () => {

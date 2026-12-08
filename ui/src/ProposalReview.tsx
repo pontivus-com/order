@@ -1,18 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run, WorkItem } from "../../src/core/contracts.ts";
-import { deriveProposalDecision, stageProposalDecisionIsCurrent, proposalDecisionMatchesPhase, proposalEligibilityMatchesCreated, type StageRunInteraction } from "../../src/core/lifecycle.ts";
+
 import { interpretMarkdownProposal } from "../../src/core/markdown-proposal.ts";
 import * as api from "./http.ts";
 import { DocumentChangeView } from "./DocumentChangeView.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import {
-  connectivityNoticeRequired, lifecycleArtifactLabel, proposalDispositionFor,
-  retainedRefreshFailureCount, type ProposalSelection,
-} from "./workbench-presentation.ts";
+import { connectivityNoticeRequired, lifecycleArtifactLabel, proposalDispositionFor, retainedRefreshFailureCount, type ProposalSelection } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
+import { deriveProposalDecision, stageProposalDecisionIsCurrent, proposalDecisionMatchesPhase, proposalEligibilityMatchesCreated, type StageRunInteraction } from "../../src/core/stage-admission";
 
 const failureTitle = (error: unknown): string => {
   if (!api.isOrderHttpRequestFailure(error)) return "Proposal action failed";

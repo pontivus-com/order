@@ -1,9 +1,6 @@
 import { List } from "@astryxdesign/core/List";
 import type { ReactNode } from "react";
-import {
-  WorkbenchResourceRow,
-  type WorkbenchResourceItem,
-} from "./WorkbenchResourceRow.tsx";
+import { WorkbenchResourceRow, type WorkbenchResourceItem } from "./WorkbenchResourceRow.tsx";
 
 export const WorkbenchResourceList = ({
   label, items, empty = null,

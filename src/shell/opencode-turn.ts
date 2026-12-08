@@ -1,0 +1,1257 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+
+import { OpenCode, type OpenCodeClient, type PermissionRule, type SessionInfo, type SessionMessageInfo } from "@opencode/client";
+import { IsoDateTimeSchema, OpenCodeAccountIdSchema, OpenCodeAccountSchema, OpenCodeModelRefSchema, ModelSelectionOriginSchema, type ModelSelectionOrigin, ProviderDiagnosticRecordSchema, ProviderTurnOutcomeSchema, type ArtifactRef, type ExecutionTask, type OpenCodeAccount, type OpenCodeAccountId, type OpenCodeModelRef, type ProviderDiagnosticRecord, type ProviderTurnOutcome, repositoryPathNamesAgentInstruction, RepositoryPatternSchema, type RepositoryPath, type RepositoryPattern, type Run, type RunEventId, type RunEventPayload, RunEventPayloadSchema, type RunEventPayloadTag, type RunRole } from "../core/contracts.ts";
+import { canonicalJson } from "../core/canonical.ts";
+
+import { enumerateAgentInstructions, readWorkingTreeFile } from "./repository.ts";
+import { processOutputLimitBytes, runProcess, runTerminalProcess, startManagedProcess, type ManagedProcess, type TerminalProcessResult } from "./process.ts";
+import { nowIsoDateTime, secureTokenHex, sha256, sha256TextHex } from "./runtime.ts";
+
+import { productiveInvocationFailure, productiveInvocationFailureClassification, requireSelectedInstructionModel, requireSessionBinding, sleep, withDeadlineSignal, admitProductiveOpenCode, startOpenCodeProviderProcess, providerControlFetch, providerControlRequestHeaders, stopOpenCodeServer, readAdmittedSessionModel, assertAgentInstructionsResolved, requireConfiguredModel, openCodePermissionRules, productiveTurnTimeoutMillis, type OpenCodeServer, type SelectedInstructionModel, type InstructionModelOrigin, type ProductiveInvocationClassification, diagnosticLineCharacterLimit, terminalPollMillis, postInterruptPollMillis, denyAllRule, boundedDiagnosticLine, startupTimeoutMillis } from "./opencode.ts";
+import { type RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
+import { providerEventJsonSchemaTextForRole, providerEventSchemaForRole, providerTagsForRole } from "../core/execution";
+import { proveWorkspaceEscapeConstraints, workspaceSymlinkPaths } from "./candidate-workspace";
+
+export const openCodePromptId = (
+  run: Pick<Run, "id" | "contextHash">,
+  triggeringRunEventId: RunEventId,
+): string =>
+  "msg_" +
+  sha256TextHex(
+    canonicalJson({
+      contextHash: run.contextHash,
+      runEventId: triggeringRunEventId,
+      runId: run.id,
+    }),
+  );
+
+export const formatRepairPromptId = (productivePromptId: string): string =>
+  "msg_" +
+  sha256TextHex(canonicalJson({ kind: "FORMAT_REPAIR", productivePromptId }));
+
+const idleAdvanced = (
+  current: number | undefined,
+  prior: number | undefined,
+): boolean => current !== undefined && (prior === undefined || current > prior);
+
+type ProviderFailurePhase = Exclude<
+  ProviderDiagnosticRecord["failurePhase"],
+  null
+>;
+
+export type ProviderTurnFailure = TypeError &
+  Readonly<{
+    providerOutcome: ProviderTurnOutcome;
+    providerFailurePhase: ProviderFailurePhase;
+    providerCause: unknown;
+  }>;
+
+const providerErrorRecords = (error: unknown): readonly Record<string, unknown>[] => {
+  if (error === null || typeof error !== "object") return [];
+  const records: Record<string, unknown>[] = [];
+  const pending: unknown[] = [error];
+  const seen = new Set<object>();
+  while (pending.length > 0) {
+    const value = pending.shift();
+    if (value === null || typeof value !== "object" || seen.has(value)) continue;
+    seen.add(value);
+    const record = value as Record<string, unknown>;
+    records.push(record);
+    for (const key of ["data", "cause", "error", "response"]) {
+      const nested = record[key];
+      if (nested !== null && typeof nested === "object") pending.push(nested);
+    }
+    const body = (record.response as Record<string, unknown> | undefined)?.body;
+    if (
+      typeof body === "string" &&
+      body.length <= diagnosticLineCharacterLimit
+    ) {
+      try {
+        pending.push(JSON.parse(body));
+      } catch {
+        // Provider response bodies are diagnostic input, not a second protocol.
+      }
+    }
+  }
+  return records;
+};
+
+const providerBaseMessage = (error: unknown): string =>
+  error instanceof Error
+    ? error.message
+    : error !== null &&
+        typeof error === "object" &&
+        typeof (error as Record<string, unknown>).message === "string"
+      ? ((error as Record<string, unknown>).message as string)
+      : String(error);
+
+const providerErrorMessage = (error: unknown): string => {
+  const message = providerBaseMessage(error);
+  const records = providerErrorRecords(error);
+  const details: string[] = [];
+  const detailCharacterLimit = 512;
+  for (const key of [
+    "type",
+    "code",
+    "status",
+    "statusCode",
+    "quota",
+    "quotaLimit",
+    "retryAfter",
+    "retry_after",
+    "retry-after",
+    "retryAfterSeconds",
+    "retryAfterMs",
+  ]) {
+    const value = records.find((record) => record[key] !== undefined)?.[key];
+    if ((typeof value === "string" && value.length > 0) || typeof value === "number") {
+      const text = String(value);
+      details.push(
+        `${key}=${
+          text.length <= detailCharacterLimit
+            ? text
+            : `${text.slice(0, detailCharacterLimit)}...[truncated]`
+        }`,
+      );
+    }
+  }
+  return details.length === 0 ? message : `${message} [${details.join(", ")}]`;
+};
+
+const providerErrorHasStructuredMetadata = (error: unknown): boolean => {
+  const records = providerErrorRecords(error);
+  return records.some((record) =>
+    [
+      "code",
+      "status",
+      "statusCode",
+      "quota",
+      "quotaLimit",
+      "retryAfter",
+      "retry_after",
+      "retry-after",
+      "retryAfterSeconds",
+      "retryAfterMs",
+    ].some((key) => record[key] !== undefined),
+  );
+};
+
+/**
+ * Bounded, redacted provider cause for one admitted turn (P6 §34). Code,
+ * status and retry facts are present only when the pinned protocol actually
+ * supplied them; they are never inferred from neighbouring diagnostics.
+ */
+export type ProviderTurnFailureDetail = Readonly<{
+  promptId: string;
+  providerSessionId: string;
+  message: string;
+  code: string | null;
+  status: string | null;
+  retry: string | null;
+}>;
+
+const providerFailureFact = (error: unknown, key: string): string | null => {
+  const value = providerErrorRecords(error).find(
+    (record) => record[key] !== undefined,
+  )?.[key];
+  if (typeof value === "string") return value.length > 0 ? value : null;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return null;
+};
+
+export const providerFailureDetailText = (
+  detail: ProviderTurnFailureDetail,
+): string => {
+  const facts = [
+    detail.code === null ? null : `code=${detail.code}`,
+    detail.status === null ? null : `status=${detail.status}`,
+    detail.retry === null ? null : `retry=${detail.retry}`,
+  ].filter((fact): fact is string => fact !== null);
+  if (facts.length === 0) {
+    return detail.message.length === 0
+      ? "OpenCode provider turn failed without a supplied diagnostic"
+      : detail.message;
+  }
+  return `${detail.message} [${facts.join(", ")}]`;
+};
+
+const providerTurnFailure = (
+  providerOutcome: ProviderTurnOutcome,
+  providerFailurePhase: ProviderFailurePhase,
+  error: unknown,
+): ProviderTurnFailure => {
+  const message = providerErrorMessage(error);
+  return Object.assign(
+    new TypeError(
+      message.length === 0 ? "OpenCode provider turn failed" : message,
+    ),
+    {
+      providerOutcome,
+      providerFailurePhase,
+      providerCause: error,
+    },
+  );
+};
+
+export const isProviderTurnFailure = (error: unknown): error is ProviderTurnFailure =>
+  error instanceof TypeError &&
+  "providerOutcome" in error &&
+  ProviderTurnOutcomeSchema.safeParse(error.providerOutcome).success &&
+  "providerFailurePhase" in error &&
+  [
+    "ADMISSION",
+    "TRANSPORT",
+    "PROVIDER",
+    "COMPLETION",
+    "PARSE",
+    "FORMAT_REPAIR",
+  ].includes(
+    typeof error.providerFailurePhase === "string"
+      ? error.providerFailurePhase
+      : "",
+  );
+
+const pollForTerminal = async (
+  client: OpenCodeClient,
+  sessionID: string,
+  priorIdle: number | undefined,
+  deadline: number,
+  cancellationSignal?: AbortSignal,
+): Promise<SessionInfo> => {
+  while (Date.now() < deadline) {
+    try {
+      cancellationSignal?.throwIfAborted();
+    } catch (error) {
+      throw providerTurnFailure("INTERRUPTED", "ADMISSION", error);
+    }
+    let session: SessionInfo;
+    try {
+      session = await client.session.get(
+        { sessionID },
+        { signal: cancellationSignal },
+      );
+    } catch (error) {
+      if (cancellationSignal?.aborted)
+        throw providerTurnFailure(
+          "INTERRUPTED",
+          "ADMISSION",
+          cancellationSignal.reason,
+        );
+      throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
+    }
+    if (
+      idleAdvanced(session.time.idle, priorIdle) &&
+      session.outcome !== undefined
+    ) {
+      return session;
+    }
+    await sleep(
+      Math.min(terminalPollMillis, Math.max(1, deadline - Date.now())),
+    );
+  }
+  throw providerTurnFailure(
+    "TIMEOUT",
+    "COMPLETION",
+    new TypeError(
+      "OpenCode productive turn did not reach a terminal projection",
+    ),
+  );
+};
+
+const failStructuredProviderPrompt = async (
+  error: unknown,
+  assertSubmission: () => void,
+  onCapture: ProviderInvocationCapture | undefined,
+  promptId: string,
+  selectedModel: SelectedInstructionModel | undefined,
+): Promise<never> => {
+  const recordUnconfirmed = async (): Promise<void> => {
+    if (onCapture === undefined) return;
+    await onCapture({
+      phase: "UNCONFIRMED",
+      promptId,
+      model: selectedModel?.model,
+      modelOrigin: selectedModel?.modelOrigin,
+    });
+  };
+  try {
+    assertSubmission();
+  } catch (assertionError) {
+    await recordUnconfirmed();
+    if (isProviderTurnFailure(assertionError)) throw assertionError;
+    throw providerTurnFailure("TRANSPORT_ERROR", "ADMISSION", assertionError);
+  }
+  await recordUnconfirmed();
+  throw providerTurnFailure("FAILED", "PROVIDER", error);
+};
+
+const promptWithReconciliation = async (
+  client: OpenCodeClient,
+  sessionID: string,
+  promptId: string,
+  text: string,
+  kind: "PRODUCTIVE" | "FORMAT_REPAIR",
+  admittedModel: OpenCodeModelRef,
+  onCapture?: ProviderInvocationCapture,
+  selectedModel?: SelectedInstructionModel,
+  beforeSubmission?: () => void,
+  cancellationSignal?: AbortSignal,
+): Promise<void> => {
+  const assertSubmission = (): void => {
+    beforeSubmission?.();
+    if (cancellationSignal?.aborted) {
+      throw providerTurnFailure(
+        "INTERRUPTED",
+        "ADMISSION",
+        cancellationSignal.reason,
+      );
+    }
+  };
+  // Check before evidence capture and again synchronously before transport.
+  assertSubmission();
+  if (onCapture !== undefined) {
+    await onCapture({
+      phase: "PREPARED",
+      promptId,
+      kind,
+      providerSessionId: sessionID,
+      text,
+      admittedModel,
+      model: selectedModel?.model,
+      modelOrigin: selectedModel?.modelOrigin,
+    });
+  }
+  assertSubmission();
+  try {
+    await client.session.prompt(
+      { sessionID, id: promptId, text },
+      { signal: cancellationSignal },
+    );
+  } catch (error) {
+    if (providerErrorHasStructuredMetadata(error))
+      return failStructuredProviderPrompt(
+        error,
+        assertSubmission,
+        onCapture,
+        promptId,
+        selectedModel,
+      );
+    try {
+      assertSubmission();
+      await client.session.prompt(
+        { sessionID, id: promptId, text },
+        { signal: cancellationSignal },
+      );
+    } catch (error) {
+      // The first attempt was sent but its outcome is unproved. Retain that
+      // evidence even if retirement now forbids the deterministic resend.
+      if (onCapture !== undefined)
+        await onCapture({
+          phase: "UNCONFIRMED",
+          promptId,
+          model: selectedModel?.model,
+          modelOrigin: selectedModel?.modelOrigin,
+        });
+      if (isProviderTurnFailure(error)) throw error;
+      throw providerTurnFailure("TRANSPORT_ERROR", "ADMISSION", error);
+    }
+  }
+  if (onCapture !== undefined)
+    await onCapture({
+      phase: "CONFIRMED",
+      promptId,
+      model: selectedModel?.model,
+      modelOrigin: selectedModel?.modelOrigin,
+    });
+};
+
+const completedAssistantText = (
+  context: readonly SessionMessageInfo[],
+  promptId: string,
+): string => {
+  const promptIndex = context.findIndex(
+    (message) => message.type === "user" && message.id === promptId,
+  );
+  if (promptIndex === -1) {
+    throw new TypeError(
+      "OpenCode final context does not contain the admitted prompt",
+    );
+  }
+
+  const assistant = [...context.slice(promptIndex + 1)]
+    .reverse()
+    .find((message) => message.type === "assistant");
+  if (assistant === undefined) {
+    throw new TypeError(
+      "OpenCode final context does not contain a completed assistant message",
+    );
+  }
+
+  const text = assistant.content
+    .filter((part) => part.type === "text")
+    .map((part) => part.text)
+    .join("");
+  if (text.length === 0) {
+    throw new TypeError(
+      "OpenCode completed assistant message has no text content",
+    );
+  }
+  return text;
+};
+
+const failedProviderContextError = (
+  context: readonly SessionMessageInfo[],
+  promptId: string,
+  outcome: "failed" | "interrupted",
+  expectedModel: OpenCodeModelRef,
+): unknown | null => {
+  const promptIndex = context.findIndex(
+    (message) => message.type === "user" && message.id === promptId,
+  );
+  if (promptIndex === -1) return null;
+
+  let assistantError: unknown | null = null;
+  for (const message of context.slice(promptIndex + 1)) {
+    if (message.type === "user") break;
+    if (
+      message.type === "idle" &&
+      message.outcome === outcome &&
+      message.error !== undefined
+    ) {
+      return message.error;
+    }
+    if (
+      message.type === "assistant" &&
+      message.model.providerID === expectedModel.providerID &&
+      message.model.id === expectedModel.id &&
+      message.error !== undefined
+    ) {
+      assistantError = message.error;
+    }
+  }
+  return assistantError;
+};
+
+const failFromTerminalProviderContext = async (
+  client: OpenCodeClient,
+  sessionID: string,
+  promptId: string,
+  outcome: "failed" | "interrupted",
+  expectedModel: OpenCodeModelRef,
+  cancellationSignal?: AbortSignal,
+): Promise<never> => {
+  let context: readonly SessionMessageInfo[] | null = null;
+  try {
+    context = await client.session.context(
+      { sessionID },
+      { signal: cancellationSignal },
+    );
+  } catch {
+    if (cancellationSignal?.aborted)
+      throw providerTurnFailure(
+        "INTERRUPTED",
+        "ADMISSION",
+        cancellationSignal.reason,
+      );
+  }
+  const providerError =
+    context === null
+      ? null
+      : failedProviderContextError(
+          context,
+          promptId,
+          outcome,
+          expectedModel,
+        );
+  throw providerTurnFailure(
+    outcome === "interrupted" ? "INTERRUPTED" : "FAILED",
+    "PROVIDER",
+    providerError ??
+      new TypeError(`OpenCode productive turn ended with outcome ${outcome}`),
+  );
+};
+
+const parseProviderJsonArray = (text: string): readonly unknown[] => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new SyntaxError("OpenCode assistant output is not JSON", {
+      cause: error,
+    });
+  }
+  if (!Array.isArray(parsed)) {
+    throw new SyntaxError("OpenCode assistant output is not a JSON array");
+  }
+  return parsed;
+};
+
+/**
+ * The exact contextual projection owned by the canonical core (Lane A) and
+ * consumed unchanged at the shell transport boundary. It carries the role,
+ * the admitted tag set, the projected canonical JSON Schema text and the
+ * matching runtime parser; the shell never rebuilds a full-union contract or
+ * a role-only tag selector of its own.
+ */
+export type ProviderOutputProjection = Readonly<{
+  role: RunRole;
+  /** Exact admitted contextual inputs used for both schema text and parser. */
+  context: RunEventPayloadJsonSchemaOptions;
+  tags: readonly RunEventPayloadTag[];
+  schemaText: string;
+  /** Role-agnostic canonical payload parse only: the canonical union, with no
+   * role projection and no admittedProposalTuples/qaFindingIds. Only a value
+   * that fails canonical encoding may take the one deny-all repair turn; a
+   * valid-shaped forbidden-role event is left to contextual admission. */
+  canonicalParseEvent: (value: unknown) => RunEventPayload;
+  /** Contextual admission parse: foreign tuples/findings fail here, after the
+   * repair boundary, as a distinct admission refusal with no repair turn. */
+  parseEvent: (value: unknown) => RunEventPayload;
+}>;
+
+/** Build the shell projection from Lane A's exact contextual core projection.
+ * The context carries the admitted proposal tuples for STAGE and the submitted
+ * QA finding IDs for REVIEWER; it is supplied by the owning daemon call site. */
+export const providerOutputProjectionForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+): ProviderOutputProjection =>
+  Object.freeze({
+    role,
+    // STAGE carries admittedProposalTuples; REVIEWER carries qaFindingIds.
+    // The same context drives the rendered schema and the runtime parser, and
+    // is carried here so confirmation readers cannot substitute a different
+    // (role-only) contract for the admitted turn.
+    context: Object.freeze({ ...context, admittedEvidenceRefs: context.admittedEvidenceRefs ?? [] }),
+    tags: providerTagsForRole(role),
+    schemaText: providerEventJsonSchemaTextForRole(role, context),
+    canonicalParseEvent: (value: unknown): RunEventPayload =>
+      RunEventPayloadSchema.parse(value),
+    parseEvent: (value: unknown): RunEventPayload =>
+      providerEventSchemaForRole(role, context).parse(value),
+  });
+
+const asProviderOutputProjection = (
+  value: ProviderOutputProjection | RunRole,
+): ProviderOutputProjection =>
+  typeof value === "string"
+    ? providerOutputProjectionForRole(value, {})
+    : value;
+
+const parseCanonicalProviderEvents = (
+  text: string,
+  projection: ProviderOutputProjection,
+): readonly RunEventPayload[] =>
+  parseProviderJsonArray(text).map((value) => projection.canonicalParseEvent(value));
+
+const validateProviderAdmission = (
+  projection: ProviderOutputProjection,
+  events: readonly RunEventPayload[],
+): readonly RunEventPayload[] => {
+  for (const event of events) {
+    if (!projection.tags.includes(event.tag)) {
+      throw new TypeError(
+        `OpenCode emitted an event not admitted for role ${projection.role}: ${event.tag}`,
+      );
+    }
+    try {
+      // Contextual constraints (admittedProposalTuples / qaFindingIds) are the
+      // decisive core predicates. They are applied only here, after the single
+      // deny-all format-repair boundary: a valid-shaped but wrong-identity
+      // proposal is an admission refusal, never a coercion or a repair turn.
+      projection.parseEvent(event);
+    } catch (error) {
+      // Carry the core's discriminating rejection reason (which tuple/finding
+      // was refused) into providerCause, so it reaches the bounded/redacted
+      // INVALID_OUTPUT / ADMISSION detail. No new taxonomy or repair path.
+      const reason =
+        error instanceof Error ? error.message : String(error);
+      throw new TypeError(
+        `contextual admission refusal for ${projection.role} event ${event.tag}: ${
+          reason.length === 0 ? "core predicate rejected the event" : reason
+        } (no format repair)`,
+        { cause: error },
+      );
+    }
+  }
+  return events;
+};
+
+const providerOutputContract = (projection: ProviderOutputProjection): string =>
+  [
+    "Output contract:",
+    "Return only a JSON array. Every array item must satisfy the canonical RunEventPayload JSON Schema below.",
+    `For role ${projection.role}, only these event tags are admitted: ${projection.tags.join(", ")}.`,
+    "Do not rename fields, add wrapper keys, or substitute synonyms.",
+    "Evidence references are immutable same-Run identities supplied by Order. Use only exact offered references in the schema (empty arrays when none are offered), including nested QA assessments. Cite repository files, lines and revisions in narrative or artifact content; never invent Run evidence paths or hashes.",
+    projection.role === "STAGE"
+      ? [
+          "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, STAGE_BLOCKED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
+          "HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, STAGE_OUTCOME_PROPOSED, and STAGE_COMPLETED are mutually exclusive controlling events; each occurs at most once.",
+          "STAGE_OUTCOME_PROPOSED carries only { completion }, the StageCompletion allowed by the owning stage and pinned schema. It is nonterminal: propose the intended outcome here; do not self-promote to STAGE_COMPLETED on an ordinary authoring turn.",
+          "STAGE_COMPLETED is admissible only on the internally entitled conformance turn after an exact human ACCEPT, with matching accepted outcome and output; a provider assertion never authorizes completion.",
+          "ARTIFACT_PROPOSAL_CREATED is a working draft, not a turn lock: it may accompany HUMAN_INPUT_REQUESTED or STAGE_OUTCOME_PROPOSED, never STAGE_BLOCKED or STAGE_COMPLETED.",
+          "ARTIFACT_PROPOSAL_CREATED carries supersedesProposalEventId = null for the first draft, or the exact current unaccepted head event id for a replacement; each replacement is a complete diff against the same proved base, not a patch chain.",
+          "A non-controlling turn and a STAGE_OUTCOME_PROPOSED each require exactly one non-blank AGENT_MESSAGE_FINAL stating the rationale. STAGE_COMPLETED also requires exactly one non-blank AGENT_MESSAGE_FINAL explaining the stage-owned disposition of the selected inputs and exact offered output. HUMAN_INPUT_REQUESTED is itself the conversational anchor; STAGE_BLOCKED does not require an agent message.",
+          "OBSERVATION_RECORDED is observational and never satisfies the conversational-anchor rule.",
+          "For ARTIFACT_PROPOSAL_CREATED, unifiedDiff must be a complete Git unified diff whose decoded string ends with LF (U+000A); in JSON encode that final LF as \\n immediately before the closing quote. Do not omit it and do not rely on Order to append or normalize patch bytes.",
+        ].join(" ")
+      : "",
+    `Canonical role-specific RunEventPayload JSON Schema: ${projection.schemaText}`,
+  ]
+    .filter((value) => value.length > 0)
+    .join("\n");
+
+export type AgentActivityEvent = Extract<
+  RunEventPayload,
+  { tag: "AGENT_ACTIVITY_RECORDED" }
+>;
+
+export type AgentActivitySink = (activity: AgentActivityEvent) => void | Promise<void>;
+
+/**
+ * Order-owned capture at the final session.prompt transport boundary (D05.4a).
+ * D06.3: PREPARED carries the exact observed session model separately from
+ * retained selection. Submission phases identify the prepared request;
+ * a retry reuses that request without re-resolution.
+ */
+export type ProviderInvocationCapture = (
+  event:
+    | {
+        phase: "PREPARED";
+        promptId: string;
+        kind: "PRODUCTIVE" | "FORMAT_REPAIR";
+        providerSessionId: string;
+        text: string;
+        admittedModel: OpenCodeModelRef;
+        model?: OpenCodeModelRef;
+        modelOrigin?: InstructionModelOrigin;
+      }
+    | {
+        phase: "CONFIRMED" | "UNCONFIRMED";
+        promptId: string;
+        model?: OpenCodeModelRef;
+        modelOrigin?: InstructionModelOrigin;
+      },
+) => void | Promise<void>;
+
+const activityForToolName = (name: string): AgentActivityEvent | null => {
+  const normalized = name.toLowerCase();
+  const category =
+    normalized === "read" || normalized.includes("read")
+      ? "READING"
+      : normalized === "grep" ||
+          normalized === "glob" ||
+          normalized.includes("search") ||
+          normalized.includes("find")
+        ? "SEARCHING"
+        : normalized.includes("edit") ||
+            normalized.includes("write") ||
+            normalized.includes("patch")
+          ? "EDITING"
+          : normalized.includes("bash") ||
+              normalized.includes("shell") ||
+              normalized.includes("execute") ||
+              normalized.includes("test")
+            ? "RUNNING_CHECKS"
+            : null;
+  if (category === null) return null;
+  const summary =
+    category === "READING"
+      ? "Reading repository material"
+      : category === "SEARCHING"
+        ? "Searching repository material"
+        : category === "EDITING"
+          ? "Editing candidate files"
+          : "Running repository checks";
+  return {
+    tag: "AGENT_ACTIVITY_RECORDED",
+    category,
+    summary,
+    resource: null,
+  };
+};
+
+const recordTerminalContextActivity = async (
+  context: readonly SessionMessageInfo[],
+  promptId: string,
+  onActivity: AgentActivitySink,
+): Promise<void> => {
+  const promptIndex = context.findIndex(
+    (message) => message.type === "user" && message.id === promptId,
+  );
+  if (promptIndex === -1) return;
+  for (const message of context.slice(promptIndex + 1)) {
+    if (message.type !== "assistant") continue;
+    for (const part of message.content) {
+      if (part.type !== "tool") continue;
+      const activity = activityForToolName(part.name);
+      if (activity !== null) await onActivity(activity);
+      if (
+        activity !== null &&
+        (part.state.status === "completed" || part.state.status === "error")
+      ) {
+        await onActivity({
+          tag: "AGENT_ACTIVITY_RECORDED",
+          category: "REVIEWING_RESULTS",
+          summary: "Reviewing tool result",
+          resource: null,
+        });
+      }
+    }
+  }
+};
+
+const assertTransportOwner = (
+  server: OpenCodeServer,
+  sessionID: string,
+  model: OpenCodeModelRef,
+): void => {
+  const binding = server.binding;
+  if (
+    binding === null ||
+    binding.sessionId !== sessionID ||
+    canonicalJson(server.model) !== canonicalJson(model) ||
+    binding.permissions.length === 0
+  ) {
+    throw providerTurnFailure(
+      "FAILED",
+      "ADMISSION",
+      new TypeError("OpenCode transport owner is no longer admitted"),
+    );
+  }
+};
+
+const consumeLiveActivity = async (
+  client: OpenCodeClient,
+  sessionID: string,
+  signal: AbortSignal,
+  onActivity: AgentActivitySink,
+): Promise<void> => {
+  const toolNames = new Map<string, string>();
+  for await (const event of client.event.subscribe({ signal })) {
+    if (signal.aborted) return;
+    if (
+      "data" in event &&
+      event.data !== null &&
+      typeof event.data === "object" &&
+      "sessionID" in event.data &&
+      event.data.sessionID !== sessionID
+    ) {
+      continue;
+    }
+    switch (event.type) {
+      case "session.step.started":
+        if (event.data.sessionID === sessionID) {
+          await onActivity({
+            tag: "AGENT_ACTIVITY_RECORDED",
+            category: "PREPARING_CONTEXT",
+            summary: "Preparing agent step",
+            resource: null,
+          });
+        }
+        break;
+      case "session.tool.input.started":
+        if (event.data.sessionID === sessionID) {
+          toolNames.set(event.data.id, event.data.name);
+          const activity = activityForToolName(event.data.name);
+          if (activity !== null) await onActivity(activity);
+        }
+        break;
+      case "session.tool.success":
+      case "session.tool.failed":
+        if (event.data.sessionID === sessionID) {
+          const name = toolNames.get(event.data.id);
+          if (name !== undefined && activityForToolName(name) !== null) {
+            await onActivity({
+              tag: "AGENT_ACTIVITY_RECORDED",
+              category: "REVIEWING_RESULTS",
+              summary: "Reviewing tool result",
+              resource: null,
+            });
+          }
+        }
+        break;
+      case "session.retry.scheduled":
+        if (event.data.sessionID === sessionID) {
+          await onActivity({
+            tag: "AGENT_ACTIVITY_RECORDED",
+            category: "RETRYING",
+            summary: "Retrying provider request",
+            resource: null,
+          });
+        }
+        break;
+      default:
+        break;
+    }
+  }
+};
+
+const runPromptToText = async (
+  client: OpenCodeClient,
+  sessionID: string,
+  promptId: string,
+  prompt: string,
+  timeoutMillis: number,
+  expectedModel: OpenCodeModelRef,
+  expectedPermissions: readonly PermissionRule[],
+  onActivity?: AgentActivitySink,
+  kind: "PRODUCTIVE" | "FORMAT_REPAIR" = "PRODUCTIVE",
+  onCapture?: ProviderInvocationCapture,
+  selectedModel?: SelectedInstructionModel,
+  beforeSubmission?: () => void,
+  cancellationSignal?: AbortSignal,
+): Promise<string> => {
+  let before: SessionInfo;
+  try {
+    before = await client.session.get(
+      { sessionID },
+      { signal: cancellationSignal },
+    );
+  } catch (error) {
+    if (cancellationSignal?.aborted)
+      throw providerTurnFailure(
+        "INTERRUPTED",
+        "ADMISSION",
+        cancellationSignal.reason,
+      );
+    throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
+  }
+
+  let observedModel: OpenCodeModelRef;
+  try {
+    if (before.id !== sessionID)
+      throw new TypeError("OpenCode readback belongs to another session");
+    observedModel = requireSessionBinding(
+      before,
+      expectedModel,
+      expectedPermissions,
+    );
+  } catch (error) {
+    throw providerTurnFailure("FAILED", "ADMISSION", error);
+  }
+
+  const deadline = Date.now() + timeoutMillis;
+  const activityController =
+    onActivity === undefined ? null : new AbortController();
+  if (activityController !== null && onActivity !== undefined) {
+    void consumeLiveActivity(
+      client,
+      sessionID,
+      activityController.signal,
+      onActivity,
+    ).catch(() => undefined);
+  }
+  try {
+    await promptWithReconciliation(
+      client,
+      sessionID,
+      promptId,
+      prompt,
+      kind,
+      observedModel,
+      onCapture,
+      selectedModel,
+      beforeSubmission,
+      cancellationSignal,
+    );
+
+    let terminal: SessionInfo;
+    try {
+      terminal = await pollForTerminal(
+        client,
+        sessionID,
+        before.time.idle,
+        deadline,
+        cancellationSignal,
+      );
+    } catch (error) {
+      if (
+        !isProviderTurnFailure(error) ||
+        error.providerOutcome !== "TIMEOUT"
+      ) {
+        throw error;
+      }
+      try {
+        await client.session.interrupt(
+          { sessionID, resume: false },
+          { signal: cancellationSignal },
+        );
+      } catch {
+        // The timeout remains the governing failure if interruption cannot be confirmed.
+      }
+      const interruptDeadline = Date.now() + postInterruptPollMillis;
+      const afterInterrupt = await pollForTerminal(
+        client,
+        sessionID,
+        before.time.idle,
+        interruptDeadline,
+        cancellationSignal,
+      ).catch(() => undefined);
+      if (afterInterrupt?.outcome !== "succeeded") throw error;
+      terminal = afterInterrupt;
+    }
+
+    try {
+      if (terminal.id !== sessionID)
+        throw new TypeError("OpenCode terminal readback belongs to another session");
+      requireSessionBinding(terminal, expectedModel, expectedPermissions);
+    } catch (error) {
+      throw providerTurnFailure("FAILED", "ADMISSION", error);
+    }
+
+    const terminalOutcome = terminal.outcome;
+    if (terminalOutcome === undefined) {
+      throw providerTurnFailure(
+        "FAILED",
+        "COMPLETION",
+        new TypeError("OpenCode terminal readback omitted its outcome"),
+      );
+    }
+    if (terminalOutcome !== "succeeded")
+      await failFromTerminalProviderContext(
+        client,
+        sessionID,
+        promptId,
+        terminalOutcome,
+        expectedModel,
+        cancellationSignal,
+      );
+
+    let context: readonly SessionMessageInfo[];
+    try {
+      context = await client.session.context(
+        { sessionID },
+        { signal: cancellationSignal },
+      );
+    } catch (error) {
+      throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
+    }
+    try {
+      if (onActivity !== undefined) {
+        await recordTerminalContextActivity(context, promptId, onActivity);
+      }
+      return completedAssistantText(context, promptId);
+    } catch (error) {
+      throw providerTurnFailure("FAILED", "COMPLETION", error);
+    }
+  } finally {
+    activityController?.abort();
+  }
+};
+
+export const productiveRequestText = (
+  projection: ProviderOutputProjection | RunRole,
+  prompt: string,
+): string => [prompt, providerOutputContract(asProviderOutputProjection(projection))].join("\n\n");
+
+export const formatRepairPrompt = (
+  projection: ProviderOutputProjection | RunRole,
+): string =>
+  [
+    "Re-encode the immediately preceding answer without changing its meaning.",
+    "Return only a valid JSON array. Do not add commentary, markdown fences, or new substantive content.",
+    providerOutputContract(asProviderOutputProjection(projection)),
+  ].join("\n\n");
+
+export const runOpenCodeTurn = async (
+  server: OpenCodeServer,
+  sessionID: string,
+  run: Pick<Run, "id" | "contextHash">,
+  triggeringRunEventId: RunEventId,
+  role: RunRole,
+  task: ExecutionTask | null,
+  referenceRoots: readonly string[],
+  prompt: string,
+  selectedModel: SelectedInstructionModel | null | undefined = undefined,
+  onDiagnostics: (
+    record: ProviderDiagnosticRecord,
+    stderr: Uint8Array | null,
+  ) => void | Promise<void>,
+  onActivity: AgentActivitySink = () => undefined,
+  onCapture?: ProviderInvocationCapture,
+  assertAdmittedOwner?: () => void,
+  cancellationSignal?: AbortSignal,
+  projection?: ProviderOutputProjection | RunRole,
+): Promise<readonly RunEventPayload[]> => {
+  const output = asProviderOutputProjection(projection ?? role);
+  const requiredPermissions = openCodePermissionRules(
+    role,
+    task,
+    referenceRoots,
+  );
+  const promptId = openCodePromptId(run, triggeringRunEventId);
+  const startedAt = nowIsoDateTime();
+  server.diagnosticStderr.reset();
+
+  // D06.2/D06.3: daemon invocations carry the retained effective selection.
+  // The separately admitted direct shell caller uses its exact server binding.
+  const retainedModel = requireSelectedInstructionModel(selectedModel);
+  const admittedModel =
+    retainedModel === null ? server.model : retainedModel.model;
+  const assertOwner = (): void => {
+    assertTransportOwner(server, sessionID, admittedModel);
+    try {
+      assertAdmittedOwner?.();
+      cancellationSignal?.throwIfAborted();
+    } catch (error) {
+      if (cancellationSignal?.aborted)
+        throw providerTurnFailure(
+          "INTERRUPTED",
+          "ADMISSION",
+          cancellationSignal.reason,
+        );
+      throw providerTurnFailure("FAILED", "ADMISSION", error);
+    }
+  };
+
+  let events: readonly RunEventPayload[] | null = null;
+  let failure: ProviderTurnFailure | null = null;
+  let localFailure: ProductiveInvocationClassification | null = null;
+  let formatRepairAttempted = false;
+  let formatRepairSucceeded: boolean | null = null;
+
+  try {
+    // Provider readback must equal the immutable envelope admitted for this
+    // session; an unexpectedly broadened live profile is not a restoration source.
+    const binding = server.binding;
+    if (
+      binding === null ||
+      binding.sessionId !== sessionID ||
+      requiredPermissions.some(
+        (rule) =>
+          !binding.permissions.some(
+            (actual) => canonicalJson(actual) === canonicalJson(rule),
+          ),
+      )
+    ) {
+      throw providerTurnFailure(
+        "FAILED",
+        "ADMISSION",
+        new TypeError("OpenCode session has no matching admitted permissions"),
+      );
+    }
+    const productivePermissions = binding.permissions;
+    assertOwner();
+    try {
+      const observed = await server.client.mcp.list(
+        { location: { directory: server.workspace } },
+        { signal: AbortSignal.timeout(startupTimeoutMillis) },
+      );
+      const names = [
+        ...new Set(observed.data.map((value) => value.name)),
+      ].sort();
+      if (canonicalJson(names) !== canonicalJson(binding.mcpServerNames)) {
+        throw new TypeError(
+          "OpenCode MCP server names changed after admission",
+        );
+      }
+      if (retainedModel !== null) {
+        // Prove the retained selection is actually available on the admitted
+        // server (no fallback to the configured default), then bind the
+        // admitted provider session to that exact reference. Both are existing
+        // Order-owned admission APIs; no adapter or alternate transport is used.
+        await requireConfiguredModel(
+          server.client,
+          server.workspace,
+          admittedModel,
+          Date.now() + startupTimeoutMillis,
+        );
+        assertOwner();
+        await server.client.session.switchModel(
+          { sessionID, model: admittedModel },
+          { signal: AbortSignal.timeout(startupTimeoutMillis) },
+        );
+      }
+      requireSessionBinding(
+        await server.client.session.get(
+          { sessionID },
+          { signal: AbortSignal.timeout(startupTimeoutMillis) },
+        ),
+        admittedModel,
+        productivePermissions,
+      );
+    } catch (error) {
+      await stopOpenCodeServer(server).catch(() => undefined);
+      throw providerTurnFailure("FAILED", "ADMISSION", error);
+    }
+    const text = await runPromptToText(
+      server.client,
+      sessionID,
+      promptId,
+      productiveRequestText(output, prompt),
+      productiveTurnTimeoutMillis,
+      admittedModel,
+      productivePermissions,
+      onActivity,
+      "PRODUCTIVE",
+      onCapture,
+      retainedModel ?? undefined,
+      assertOwner,
+      cancellationSignal,
+    );
+
+    try {
+      events = parseCanonicalProviderEvents(text, output);
+    } catch {
+      formatRepairAttempted = true;
+      formatRepairSucceeded = false;
+      try {
+        assertOwner();
+        await server.client.session.update({
+          sessionID,
+          permissions: [denyAllRule()],
+        });
+        requireSessionBinding(
+          await server.client.session.get({ sessionID }),
+          admittedModel,
+          [denyAllRule()],
+        );
+        assertOwner();
+      } catch (error) {
+        throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
+      }
+
+      const repairedText = await runPromptToText(
+        server.client,
+        sessionID,
+        formatRepairPromptId(promptId),
+        formatRepairPrompt(output),
+        productiveTurnTimeoutMillis,
+        admittedModel,
+        [denyAllRule()],
+        undefined,
+        "FORMAT_REPAIR",
+        onCapture,
+        retainedModel ?? undefined,
+        assertOwner,
+        cancellationSignal,
+      ).catch((error: unknown) => {
+        if (isProviderTurnFailure(error)) {
+          throw providerTurnFailure(
+            error.providerOutcome,
+            "FORMAT_REPAIR",
+            error,
+          );
+        }
+        throw providerTurnFailure("FAILED", "FORMAT_REPAIR", error);
+      });
+
+      try {
+        assertOwner();
+        await server.client.session.update({
+          sessionID,
+          permissions: productivePermissions,
+        });
+        const rebound = await server.client.session.get({ sessionID });
+        requireSessionBinding(rebound, admittedModel, productivePermissions);
+      } catch (error) {
+        throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
+      }
+
+      try {
+        events = parseCanonicalProviderEvents(repairedText, output);
+      } catch (error) {
+        throw providerTurnFailure("INVALID_OUTPUT", "FORMAT_REPAIR", error);
+      }
+    }
+
+    if (events === null) {
+      throw providerTurnFailure(
+        "INVALID_OUTPUT",
+        "PARSE",
+        new TypeError("OpenCode provider turn produced no canonical events"),
+      );
+    }
+    assertOwner();
+    try {
+      events = validateProviderAdmission(output, events);
+    } catch (error) {
+      throw providerTurnFailure("INVALID_OUTPUT", "ADMISSION", error);
+    }
+    if (formatRepairAttempted) formatRepairSucceeded = true;
+  } catch (error) {
+    localFailure = productiveInvocationFailureClassification(error);
+    failure = isProviderTurnFailure(error)
+      ? error
+      : providerTurnFailure("FAILED", localFailure === null ? "PROVIDER" : "ADMISSION", error);
+  }
+
+  const endedAt = nowIsoDateTime();
+  // Retain the actual pinned-protocol cause of this exact admitted turn. Facts
+  // are read only from the failure's own error graph, bounded and redacted with
+  // the same capture rules as stderr. A failure that supplies no code/status/
+  // retry stays an honest generic failure rather than a fabricated detail.
+  const failureDetail: ProviderTurnFailureDetail | null =
+    failure === null
+      ? null
+      : (() => {
+          const cause = failure.providerCause;
+          const redactedFact = (key: string): string | null => {
+            const value = providerFailureFact(cause, key);
+            return value === null
+              ? null
+              : boundedDiagnosticLine(server.diagnosticStderr.redact(value));
+          };
+          return {
+            promptId,
+            providerSessionId: sessionID,
+            message: boundedDiagnosticLine(
+              server.diagnosticStderr.redact(providerBaseMessage(cause)),
+            ),
+            code: redactedFact("code"),
+            status: redactedFact("status") ?? redactedFact("statusCode"),
+            retry: [
+              "retryAfter",
+              "retry_after",
+              "retry-after",
+              "retryAfterSeconds",
+              "retryAfterMs",
+            ]
+              .map((key) => redactedFact(key))
+              .find((value): value is string => value !== null) ?? null,
+          };
+        })();
+  const safeFailureMessage =
+    failureDetail === null
+      ? null
+      : boundedDiagnosticLine(providerFailureDetailText(failureDetail));
+  const diagnostic = ProviderDiagnosticRecordSchema.parse({
+    providerId: admittedModel.providerID,
+    modelId: admittedModel.id,
+    providerSessionId: sessionID,
+    promptId,
+    startedAt,
+    endedAt,
+    outcome: failure?.providerOutcome ?? "SUCCEEDED",
+    formatRepairAttempted,
+    formatRepairSucceeded,
+    failurePhase: failure?.providerFailurePhase ?? null,
+    exceptionMessage: safeFailureMessage,
+  });
+
+  await sleep(0);
+  await onDiagnostics(diagnostic, server.diagnosticStderr.snapshot());
+
+  if (failureDetail !== null) {
+    if (localFailure !== null) throw productiveInvocationFailure(localFailure,
+      new TypeError(safeFailureMessage ?? "required local evidence unavailable", { cause: failure?.providerCause }));
+    throw Object.assign(
+      new TypeError(
+        safeFailureMessage === null || safeFailureMessage.length === 0
+          ? "OpenCode provider turn failed"
+          : safeFailureMessage,
+      ),
+      { providerFailureDetail: failureDetail },
+    );
+  }
+  if (events === null) {
+    throw new TypeError(
+      "OpenCode provider turn completed without canonical events",
+    );
+  }
+  return events;
+};

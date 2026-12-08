@@ -1,9 +1,4 @@
-import {
-  forwardRef,
-  useEffect,
-  useImperativeHandle,
-  useRef,
-} from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { redo, undo } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -11,10 +6,7 @@ import { Compartment } from "@codemirror/state";
 import { basicSetup, EditorView } from "codemirror";
 import { tags } from "@lezer/highlight";
 
-import {
-  applyMarkdownFormat,
-  type MarkdownFormatCommand,
-} from "./markdown-source-formatting.ts";
+import { applyMarkdownFormat, type MarkdownFormatCommand } from "./markdown-source-formatting.ts";
 
 export type MarkdownSourceEditorHandle = Readonly<{
   focus: () => void;

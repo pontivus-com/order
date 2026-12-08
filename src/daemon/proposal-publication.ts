@@ -1,0 +1,600 @@
+import { type CoordinatorRuntime, requireRepositoryMutationAvailable, rethrowUnprovedInfrastructureFailure, withRepositoryMutation, withWorkItemOperatorMutation, withWorkItemOperatorMutationSync } from "./runtime.ts";
+import { type ArtifactRef, ArtifactRefSchema, type RepositoryPath, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunId, type Sha256, type WorkItem, artifactProposalMatchesAdmittedTuple } from "../core/contracts.ts";
+import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun } from "./run.ts";
+import { type PreSignoffStage, type ResolvedProjectAuthority, artifactRoleForStage, authorityLayerForManifestLayer, authorityLayersForStage, isPreSignoffStage, permanentAuthorityProposalIsAdmitted, permanentAuthorityProposalLayerIsAdmitted, resolvedAuthoritySourcePaths } from "../core/governance.ts";
+import { loadValidatedProjectManifest } from "../shell/project.ts";
+import { workItemDocumentPath } from "../core/work-item-source.ts";
+import { newArtifactRefId, newRunEventId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
+import { canonicalJson } from "../core/canonical.ts";
+import { type ProposalPatchVerification, adoptProposalPatch, readProposalBase, requireProposalIntentPostimage, requireProposalIntentStagingAbsent, verifyProposalPatchAdoption } from "../shell/proposal-patch.ts";
+import { readWorkingTreeFileIfPresent } from "../shell/repository.ts";
+import { getWorkItem, resolveCurrentStageAuthority, resolveStageContextState, staleAuthorityFailure } from "./authority.ts";
+import { productiveInvocationFailure } from "../shell/opencode.ts";
+import { artifactReturnOwner, transitionWorkItem } from "../core/lifecycle.ts";
+import { loadWorkItems, storeArtifact, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
+import { type AdmittedProposalTuple } from "./stage-prompt.ts";
+import { deriveProposalDecision, proposalDecisionMatchesPhase, stageProposalDecisionIsCurrent, stageRunInteraction } from "../core/stage-admission";
+import { latestCurrentStageRun } from "../core/canonical";
+
+export const proposalDisposition = (
+  runtime: CoordinatorRuntime,
+  proposal: RunEvent,
+): RunEvent | null =>
+  listRunEvents(runtime, proposal.runId)
+    .find((event) =>
+      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      event.event.proposalEventId === proposal.id
+    ) ?? null;
+export const proposalAdoptionRequest = (
+  runtime: CoordinatorRuntime,
+  proposal: RunEvent,
+): RunEvent | null =>
+  listRunEvents(runtime, proposal.runId)
+    .find((event) =>
+      event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+      event.event.proposalEventId === proposal.id
+    ) ?? null;
+export const admittedProposalTuples = async (
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  authority: ResolvedProjectAuthority,
+  project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
+  material: readonly ArtifactRef[] = [],
+): Promise<readonly AdmittedProposalTuple[]> => {
+  const tuples: AdmittedProposalTuple[] = [];
+  const lifecyclePath = workItemDocumentPath(
+    project.workItems.root,
+    workItem.id,
+    stage,
+  );
+  const lifecycleRole = artifactRoleForStage(stage);
+  const projectArtifactFor = (
+    path: RepositoryPath,
+    role: ArtifactRef["role"],
+    authorityLayer: ArtifactRef["authorityLayer"],
+  ): ArtifactRef | undefined => material.find((artifact) =>
+    artifact.repositoryPath === path &&
+    artifact.role === role &&
+    artifact.authorityLayer === authorityLayer &&
+    artifact.orderSource === undefined,
+  );
+  const boundLifecycle = projectArtifactFor(lifecyclePath, lifecycleRole, null);
+  tuples.push(Object.freeze({
+    role: lifecycleRole,
+    authorityLayer: null,
+    targetPath: lifecyclePath,
+    // When material is supplied, bind to the exact bytes rendered for the
+    // provider. Absence is established only when no material and no file exist.
+    baseSha256: boundLifecycle !== undefined
+      ? boundLifecycle.sha256
+      : exactBaseHash(workItem.repositoryRoot, lifecyclePath),
+  }));
+  for (const layer of authorityLayersForStage(stage)) {
+    const authorityLayer = authorityLayerForManifestLayer(layer);
+    if (
+      permanentAuthorityProposalLayerIsAdmitted(stage, {
+        role: "GOVERNANCE",
+        authorityLayer,
+      }) === false
+    ) continue;
+    for (const targetPath of resolvedAuthoritySourcePaths(authority, layer)) {
+      const bound = projectArtifactFor(targetPath, "GOVERNANCE", authorityLayer);
+      // With captured material, only an exact project-origin admitted artifact
+      // proves a GOVERNANCE target; Order-source and unproved targets are excluded.
+      const baseSha256 = material.length === 0
+        ? exactBaseHash(workItem.repositoryRoot, targetPath)
+        : bound?.sha256 ?? null;
+      if (baseSha256 === null) continue;
+      tuples.push(Object.freeze({
+        role: "GOVERNANCE" as const,
+        authorityLayer,
+        targetPath,
+        baseSha256,
+      }));
+    }
+  }
+  const seen = new Set<string>();
+  return Object.freeze(tuples.filter((tuple) => {
+    const key = canonicalJson(tuple);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }));
+};
+const exactBaseHash = (
+  repositoryRoot: string,
+  path: RepositoryPath,
+): Sha256 | null => {
+  const bytes = readWorkingTreeFileIfPresent(repositoryRoot, path);
+  return bytes === null ? null : sha256(bytes);
+};
+const lifecycleProposalRole = (
+  role: ArtifactRef["role"],
+): role is PreSignoffStage =>
+  role === "R1" ||
+  role === "R2" ||
+  role === "DESIGN" ||
+  role === "PLAN" ||
+  role === "R3";
+export const proposalTupleIsAdmitted = (
+  tuples: readonly AdmittedProposalTuple[],
+  proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
+): boolean => artifactProposalMatchesAdmittedTuple(proposal, tuples);
+const proposalCurrentDrift = (error: unknown): boolean =>
+  error instanceof Error && (
+    error.message === "artifact proposal baseSha256 is stale" ||
+    error.message === "new proposal target already exists" ||
+    error.message.startsWith("repository path component does not exist:") ||
+    error.message === "repository target may not traverse a symlink" ||
+    error.message === "repository target must be a regular file" ||
+    error.message === "repository target parent must be a directory"
+  );
+export const verifyStageProposalApplicability = async (
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  authority: Awaited<ReturnType<typeof resolveCurrentStageAuthority>>[1],
+  project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
+  proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
+  tuples: readonly AdmittedProposalTuple[],
+): Promise<ProposalPatchVerification> => {
+  if (!proposalTupleIsAdmitted(tuples, proposal)) {
+    throw new TypeError(
+      "artifact proposal is not an admitted correlated role/layer/path/base tuple",
+    );
+  }
+  if (lifecycleProposalRole(proposal.role)) {
+    if (proposal.authorityLayer !== null) {
+      throw new TypeError("lifecycle artifact proposal must not carry an authority layer");
+    }
+    if (proposal.role !== artifactRoleForStage(stage)) {
+      throw new TypeError("lifecycle proposal role must equal owning Run stage");
+    }
+    const expectedPath = workItemDocumentPath(
+      project.workItems.root,
+      workItem.id,
+      stage,
+    );
+    if (proposal.targetPath !== expectedPath) {
+      throw new TypeError(
+        `lifecycle artifact proposal must target deterministic path ${expectedPath}`,
+      );
+    }
+  } else {
+    if (
+      proposal.role !== "GOVERNANCE" ||
+      !permanentAuthorityProposalIsAdmitted(stage, proposal, authority)
+    ) {
+      throw new TypeError(
+        "permanent authority proposal target is not admitted by current resolved authority",
+      );
+    }
+    if (proposal.baseSha256 === null) {
+      throw new TypeError(
+        "permanent authority proposal requires the current target baseSha256",
+      );
+    }
+  }
+
+  try {
+    return await verifyProposalPatchAdoption(
+      workItem.repositoryRoot,
+      proposal.targetPath,
+      proposal.baseSha256,
+      proposal.unifiedDiff,
+    );
+  } catch (error) {
+    if (proposalCurrentDrift(error)) {
+      throw productiveInvocationFailure("PRECONDITION_FAILED", error);
+    }
+    throw error;
+  }
+};
+const requireCurrentProposalDecision = (
+  runtime: CoordinatorRuntime,
+  proposal: RunEvent,
+  run: Run,
+): ReturnType<typeof deriveProposalDecision> => {
+  const currentRun = getRun(runtime, run.id);
+  if (proposal.runId !== currentRun.id || proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposal does not belong to the current STAGE Run");
+  }
+  const workItem = getWorkItem(runtime, currentRun.workItemId);
+  if (
+    workItem.stage !== currentRun.stage ||
+    workItem.status !== "ACTIVE"
+  ) {
+    throw new TypeError("proposal Run no longer owns the current WorkItem stage");
+  }
+  const events = listRunEvents(runtime, currentRun.id);
+  const decision = deriveProposalDecision(events);
+  if (!stageProposalDecisionIsCurrent(workItem, currentRun.id,
+      latestCurrentStageRun(workItem, listRuns(runtime, workItem.id))?.id ?? null,
+      stageRunInteraction(currentRun, events), decision, proposal.id))
+    throw new TypeError("proposal is not the single current proposal decision");
+  // Decision ownership only. Role/layer/path/base applicability, Git proof and
+  // publication availability belong to pending-adoption admission, never to
+  // Reject: a retained malformed proposal must remain rejectable (P6 §11).
+  return decision;
+};
+type PendingAdmission = Readonly<{
+  workItem: WorkItem;
+  project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>;
+  authority: ResolvedProjectAuthority;
+  tuples: readonly AdmittedProposalTuple[];
+  verification: ProposalPatchVerification;
+}>;
+const admitPendingArtifactProposal = async (
+  runtime: CoordinatorRuntime,
+  proposal: RunEvent,
+  run: Run,
+  expectedRunEventSequence: number | null,
+  checkPublicationAvailability: boolean,
+): Promise<PendingAdmission> => {
+  const proposalPayload = proposal.event;
+  if (proposalPayload.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  }
+  if (!isPreSignoffStage(run.stage)) {
+    throw new TypeError("artifact proposals are pre-signoff only");
+  }
+  if (
+    expectedRunEventSequence !== null &&
+    (listRunEvents(runtime, run.id).at(-1)?.sequence ?? 0) !== expectedRunEventSequence
+  ) {
+    throw new TypeError("proposal Run sequence is stale");
+  }
+  const decision = requireCurrentProposalDecision(runtime, proposal, run);
+  if (!proposalDecisionMatchesPhase(decision, proposal.id, "PENDING")) {
+    throw new TypeError("proposal is not the single current PENDING decision");
+  }
+  const workItem = getWorkItem(runtime, run.workItemId);
+  const project = await loadValidatedProjectManifest(workItem.repositoryRoot);
+  // Read-only resolution: the same captured material that backs current
+  // admission, never a fresh current-tree substitution for admitted identity.
+  const state = await resolveStageContextState(
+    runtime, workItem, run.stage, false,
+  );
+  if (state.staleStage !== null) throw staleAuthorityFailure(state.staleStage, "current upstream stage authority is stale");
+  const authority = state.context.authority;
+  const tuples = await admittedProposalTuples(
+    workItem, run.stage, authority, project, state.context.artifacts,
+  );
+  const verification = await verifyStageProposalApplicability(
+    workItem, run.stage, authority, project, proposalPayload, tuples,
+  );
+  // Re-resolve the same authority and exact tuple after the awaited Git proof.
+  const currentWorkItem = getWorkItem(runtime, run.workItemId);
+  const currentProject = await loadValidatedProjectManifest(currentWorkItem.repositoryRoot);
+  const currentState = await resolveStageContextState(runtime, currentWorkItem, run.stage, false);
+  if (currentState.staleStage !== null)
+    throw staleAuthorityFailure(currentState.staleStage, "current upstream stage authority is stale");
+  const currentTuples = await admittedProposalTuples(currentWorkItem, run.stage,
+    currentState.context.authority, currentProject, currentState.context.artifacts);
+  if (canonicalJson(currentWorkItem) !== canonicalJson(workItem) ||
+      currentState.context.contextHash !== state.context.contextHash ||
+      canonicalJson(currentState.context.authority) !== canonicalJson(authority) ||
+      !proposalTupleIsAdmitted(currentTuples, proposalPayload) ||
+      exactBaseHash(currentWorkItem.repositoryRoot, proposalPayload.targetPath) !== proposalPayload.baseSha256)
+    throw new TypeError("proposal authority or material changed during eligibility proof");
+  if (checkPublicationAvailability) {
+    requireRepositoryMutationAvailable(
+      runtime, workItem.repositoryRoot, [proposalPayload.targetPath], proposal.id,
+    );
+  }
+  return { workItem, project, authority, tuples, verification };
+};
+export const readArtifactProposalTarget = (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+): Uint8Array => {
+  const proposal = getRunEvent(runtime, proposalEventId);
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  }
+  const run = getRun(runtime, proposal.runId);
+  const workItem = getWorkItem(runtime, run.workItemId);
+  return readProposalBase(workItem.repositoryRoot, proposal.event.targetPath,
+    proposal.event.baseSha256) ?? new Uint8Array();
+};
+export const observeProposalAdoptionEligibility = async (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+  expectedRunEventSequence: number,
+): Promise<RunEvent> => {
+  const proposal = getRunEvent(runtime, proposalEventId);
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  }
+  const targetPath = proposal.event.targetPath;
+  const run = getRun(runtime, proposal.runId);
+  const admission = await admitPendingArtifactProposal(
+    runtime, proposal, run, expectedRunEventSequence, true,
+  );
+  const currentRun = getRun(runtime, run.id);
+  if (
+    (listRunEvents(runtime, currentRun.id).at(-1)?.sequence ?? 0) !== expectedRunEventSequence ||
+    proposalAdoptionRequest(runtime, proposal) !== null ||
+    proposalDisposition(runtime, proposal) !== null
+  ) {
+    throw new TypeError("proposal decision changed during eligibility proof");
+  }
+  const currentDecision = requireCurrentProposalDecision(runtime, proposal, currentRun);
+  if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "PENDING")) {
+    throw new TypeError("proposal decision changed during eligibility proof");
+  }
+  // Recheck read-only publication availability after every await; the observer
+  // still never acquires custody, persists intent or changes durable state.
+  requireRepositoryMutationAvailable(
+    runtime, admission.workItem.repositoryRoot, [targetPath], proposal.id,
+  );
+  return proposal;
+};
+export const adoptArtifactProposalUnlocked = async (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+  recovering: boolean,
+): Promise<ArtifactRef> => {
+  const proposal = getRunEvent(runtime, proposalEventId);
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  }
+  if (proposalDisposition(runtime, proposal) !== null) {
+    throw new TypeError("artifact proposal is already dispositioned");
+  }
+  const run = getRun(runtime, proposal.runId);
+  const workItem = getWorkItem(runtime, run.workItemId);
+  if (!isPreSignoffStage(run.stage)) {
+    throw new TypeError("artifact proposals are pre-signoff only");
+  }
+  const initialDecision = requireCurrentProposalDecision(runtime, proposal, run);
+  let adoptionRequest = proposalAdoptionRequest(runtime, proposal);
+  const adoptionRequested = adoptionRequest !== null;
+  if (
+    adoptionRequested !== (initialDecision.tag === "ADOPTION_IN_PROGRESS")
+  ) {
+    throw new TypeError("proposal adoption intent does not match current proposal decision");
+  }
+  if (
+    workItem.stage === "EXECUTION" ||
+    workItem.stage === "COMPLETE"
+  ) {
+    throw new TypeError("artifact proposal cannot mutate authority after sign-off");
+  }
+
+  let verification: ProposalPatchVerification | undefined;
+  if (!adoptionRequested) {
+    // One pending-adoption applicability meaning, shared with the read-only
+    // eligibility observer. Durable intent reconciliation does not repeat it:
+    // its authority is the intent, and the original base need not be readable.
+    const admitted = (await admitPendingArtifactProposal(
+      runtime, proposal, run, null, false,
+    )).verification;
+    verification = admitted;
+    const intentId = newRunEventId();
+    requireProposalIntentStagingAbsent(workItem.repositoryRoot, proposal.event.targetPath, intentId);
+    adoptionRequest = withTransaction(runtime.database, () => {
+      const currentRun = getRun(runtime, run.id);
+      const currentDecision = requireCurrentProposalDecision(
+        runtime,
+        proposal,
+        currentRun,
+      );
+      if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "PENDING")) {
+        throw new TypeError("proposal is no longer pending before adoption intent commit");
+      }
+      if (proposalDisposition(runtime, proposal) !== null) {
+        throw new TypeError("artifact proposal was dispositioned before adoption intent commit");
+      }
+      if (proposalAdoptionRequest(runtime, proposal) !== null) {
+        throw new TypeError("artifact proposal adoption intent was already recorded");
+      }
+      return appendRunEvent(runtime, currentRun.id, {
+        tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+        proposalEventId: proposal.id,
+        baseGitMode: admitted.baseGitMode,
+        postimageSha256: admitted.postimageSha256,
+      }, intentId);
+    });
+  }
+
+  if (adoptionRequest === null) throw new TypeError("proposal adoption lacks durable intent");
+  const admittedIntent = adoptionRequest;
+  const resultingHash = await adoptProposalPatch(
+    workItem.repositoryRoot,
+    proposal.event.targetPath,
+    proposal.event.baseSha256,
+    proposal.event.unifiedDiff,
+    admittedIntent,
+    verification,
+  );
+  if (proposal.event.role === "GOVERNANCE") {
+    const [, currentAuthority] = await resolveCurrentStageAuthority(
+      workItem,
+      run.stage,
+    );
+    if (
+      !permanentAuthorityProposalIsAdmitted(
+        run.stage,
+        proposal.event,
+        currentAuthority,
+      )
+    ) {
+      throw new TypeError(
+        "permanent authority proposal target stopped being admitted before disposition",
+      );
+    }
+  }
+
+  const artifact = ArtifactRefSchema.parse({
+    id: newArtifactRefId(),
+    workItemId: workItem.id,
+    repositoryPath: proposal.event.targetPath,
+    role: proposal.event.role,
+    authorityLayer: proposal.event.authorityLayer,
+    sha256: resultingHash,
+    gitCommit: null,
+  });
+
+  withTransaction(runtime.database, () => {
+    if (proposalDisposition(runtime, proposal) !== null) {
+      throw new TypeError("artifact proposal was dispositioned during adoption");
+    }
+    const currentRun = getRun(runtime, run.id);
+    const currentDecision = requireCurrentProposalDecision(
+      runtime,
+      proposal,
+      currentRun,
+    );
+    if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "ADOPTION_IN_PROGRESS")) {
+      throw new TypeError("proposal adoption is no longer the current decision");
+    }
+    requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
+    const currentWorkItem = getWorkItem(runtime, workItem.id);
+    const transition = transitionWorkItem(currentWorkItem, {
+      tag: "LIFECYCLE_ARTIFACT_CHANGED",
+      owner: artifactReturnOwner(artifact),
+    });
+    storeArtifact(runtime.database, artifact);
+    appendRunEvent(runtime, run.id, {
+      tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+      proposalEventId: proposal.id,
+      disposition: "ADOPTED",
+      adoptedArtifactRefId: artifact.id,
+    });
+    updateWorkItemLifecycle(runtime.database, workItem.id, transition);
+    if (recovering) settleInterruptedStageRun(runtime, run.id);
+  });
+  return artifact;
+};
+const settleArtifactProposal = (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+  recovering: boolean,
+): Promise<ArtifactRef> => {
+  const proposal = getRunEvent(runtime, proposalEventId);
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  const run = getRun(runtime, proposal.runId);
+  const workItem = getWorkItem(runtime, run.workItemId);
+  const target = proposal.event.targetPath;
+  return withWorkItemOperatorMutation(
+    runtime,
+    run.workItemId,
+    () => withRepositoryMutation(runtime, workItem.repositoryRoot, [target],
+      () => adoptArtifactProposalUnlocked(runtime, proposalEventId, recovering), proposal.id),
+  );
+};
+export const adoptArtifactProposal = (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+): Promise<ArtifactRef> => settleArtifactProposal(runtime, proposalEventId, false);
+export const reconcilePendingArtifactProposals = async (
+  runtime: CoordinatorRuntime,
+  repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
+): Promise<void> => {
+  for (const workItem of loadWorkItems(runtime.database)) {
+    if (!repositoryRoots.includes(workItem.repositoryRoot) || runtime.repositorySourceEffects.has(workItem.repositoryRoot) ||
+        runtime.repositorySourceAttention.has(workItem.repositoryRoot)) continue;
+    if (workItem.stage === "EXECUTION" || workItem.stage === "COMPLETE") continue;
+    for (const run of listRuns(runtime, workItem.id)) {
+      for (const event of listRunEvents(runtime, run.id)) {
+        if (event.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED") continue;
+        const proposal = getRunEvent(runtime, event.event.proposalEventId);
+        if (proposalDisposition(runtime, proposal) !== null) continue;
+        try {
+          await settleArtifactProposal(runtime, proposal.id, true);
+        } catch (error) {
+          // Shared transaction or physical-settlement uncertainty is not a
+          // task-local proposal conflict and must stop productive admission.
+          rethrowUnprovedInfrastructureFailure(runtime, error);
+          if (runtime.infrastructureFault !== null) throw runtime.infrastructureFault;
+          // An unresolved local intent is retained as an actionable conflict.
+          // Cold recovery must not retire its owning Run or fabricate a result.
+        }
+      }
+    }
+  }
+};
+export const hasUnresolvedArtifactProposal = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+): boolean => listRunEvents(runtime, runId).some((event) =>
+  event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+  (() => {
+    const proposal = getRunEvent(runtime, event.event.proposalEventId);
+    return proposalDisposition(runtime, proposal) === null;
+  })()
+);
+export const settleInterruptedStageRun = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+): void => {
+  const run = getRun(runtime, runId);
+  if (run.role !== "STAGE" || run.status !== "RUNNING" ||
+      hasUnresolvedArtifactProposal(runtime, run.id) ||
+      runtime.stageTurnTasks.has(run.id) || runtime.activeProviders.has(run.id) ||
+      runtime.activeProviderDrains.has(run.id)) return;
+  updateRun(runtime, run.id, {
+    status: "FAILED",
+    terminalClassification: "COORDINATOR_INTERRUPTED",
+    endedAt: nowIsoDateTime(),
+    providerSessionId: null,
+  });
+};
+const rejectArtifactProposalUnlocked = (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+): RunEvent => {
+  const proposal = getRunEvent(runtime, proposalEventId);
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
+  }
+  if (proposalDisposition(runtime, proposal) !== null) {
+    throw new TypeError("artifact proposal is already dispositioned");
+  }
+  if (proposalAdoptionRequest(runtime, proposal) !== null) {
+    throw new TypeError("artifact proposal adoption is already in progress");
+  }
+  const run = getRun(runtime, proposal.runId);
+  const decision = requireCurrentProposalDecision(runtime, proposal, run);
+  if (!proposalDecisionMatchesPhase(decision, proposal.id, "PENDING")) {
+    throw new TypeError("proposal is not pending for rejection");
+  }
+  return withTransaction(runtime.database, () => {
+    const currentRun = getRun(runtime, run.id);
+    const currentDecision = requireCurrentProposalDecision(
+      runtime,
+      proposal,
+      currentRun,
+    );
+    if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "PENDING")) {
+      throw new TypeError("proposal is no longer pending before rejection commit");
+    }
+    return appendRunEvent(runtime, proposal.runId, {
+      tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+      proposalEventId: proposal.id,
+      disposition: "REJECTED",
+      adoptedArtifactRefId: null,
+    });
+  });
+};
+export const rejectArtifactProposal = (
+  runtime: CoordinatorRuntime,
+  proposalEventId: RunEventId,
+): RunEvent => {
+  const proposal = getRunEvent(runtime, proposalEventId);
+  const run = getRun(runtime, proposal.runId);
+  return withWorkItemOperatorMutationSync(
+    runtime,
+    run.workItemId,
+    () => {
+      if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
+        throw new TypeError("proposalEventId does not identify an artifact proposal");
+      // Reject is a decision only: publication identity, Git proof and target
+      // availability are deliberately not prerequisites (P6 §11). The shared
+      // state-mutation guard and the transaction recheck below still refuse a
+      // competing intent, competing state or unsound infrastructure.
+      return rejectArtifactProposalUnlocked(runtime, proposalEventId);
+    },
+  );
+};

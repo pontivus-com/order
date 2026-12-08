@@ -1,7 +1,8 @@
 import type { WorkStage } from "../../src/core/contracts.ts";
-import type { WorkflowRailItem } from "../../src/core/lifecycle.ts";
+
 import { workflowPresentation } from "./workbench-presentation.ts";
 import { WorkbenchRail, type WorkbenchRailItem as RailPresentationItem } from "./primitives/WorkbenchRail.tsx";
+import type { WorkflowRailItem } from "../../src/core/workflow-observation";
 
 // Translate the canonical marker without deriving workflow or command policy.
 const markerPresentation = (marker: WorkflowRailItem["marker"]): Pick<RailPresentationItem, "statusLabel" | "statusTone" | "markerSymbol"> => {

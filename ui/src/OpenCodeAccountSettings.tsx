@@ -3,13 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@astryxdesign/core/Link";
 import { TextInput } from "@astryxdesign/core/TextInput";
 
-import {
-  OpenCodeAccountLabelSchema,
-  type OpenCodeAccount,
-  type OpenCodeAccountId,
-  type OpenCodeAccountLoginAttemptId,
-  type OpenCodeAccountMutationBlocker,
-} from "../../src/core/contracts.ts";
+import { OpenCodeAccountLabelSchema, type OpenCodeAccount, type OpenCodeAccountId, type OpenCodeAccountLoginAttemptId, type OpenCodeAccountMutationBlocker } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";

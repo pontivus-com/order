@@ -1,25 +1,5 @@
-import {
-  SignedTaskBlockSchema,
-  qaAssessmentsAreAdmitted,
-  runEventPayloadJsonSchemaTextForTags,
-  runEventPayloadSchemaForTags,
-  type RunEventPayloadJsonSchemaOptions,
-  type CandidateReviewEventId,
-  type ApprovalId,
-  type ExecutionTask,
-  type ExecutionTaskId,
-  type ExecutionTaskState,
-  type Run,
-  type RunEvent,
-  type RunEventId,
-  type RunEventPayload,
-  type RunEventPayloadTag,
-  type RunRole,
-  type SignedTaskBlock,
-  type ValidationClassification,
-  type WorkItem,
-  type WorkOutcome,
-} from "./contracts.ts";
+import { SignedTaskBlockSchema, qaAssessmentsAreAdmitted, type CandidateReviewEventId, type ApprovalId, type AuthorityRef, type ExecutionTask, type ExecutionTaskAction, type ExecutionTaskId, type ExecutionTaskState, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunEventPayloadTag, type RepositoryPath, type RunRole, type SignedTaskBlock, type ValidationClassification, type WorkItem, type WorkOutcome } from "./contracts.ts";
+import { runEventPayloadJsonSchemaTextForTags, runEventPayloadSchemaForTags, type RunEventPayloadJsonSchemaOptions } from "./provider-contract.ts";
 
 export const successfulTaskStates = new Set<ExecutionTaskState>([
   "CANDIDATE_DONE",
@@ -584,4 +564,50 @@ export const admitSignedTaskBlockForSchema = (
     }
   }
   return block;
+};
+
+/** Only shared canonical owner/state conditions; execution entitlement and effects remain separate. */
+export const executionTaskActionIsAdmitted = (
+  workItem: Pick<WorkItem, "stage" | "status">,
+  task: Pick<ExecutionTask, "state">, action: ExecutionTaskAction,
+  latestRun: Run | null, active: boolean,
+): boolean => {
+  if (workItem.stage !== "EXECUTION") return false;
+  switch (action) {
+    case "START": return workItem.status === "ACTIVE" && task.state === "TODO" && !active;
+    case "CONTINUE": return workItem.status === "ACTIVE" && task.state === "RUNNING" && latestRun !== null && !active;
+    case "CANCEL": return workItem.status === "ACTIVE" && task.state === "RUNNING" && latestRun !== null && active;
+    case "RESUME": return task.state === "BLOCKED" && latestRun !== null && !active;
+    case "RETURN_EXHAUSTED": return workItem.status === "BLOCKED" && task.state === "BLOCKED" && latestRun !== null && !active;
+  }
+};
+
+type SignedTaskForSufficiency = Readonly<{
+  id: string;
+  acceptanceRefs: readonly AuthorityRef[];
+  gateIds: readonly string[];
+  changeSurface: readonly RepositoryPath[];
+}>;
+
+export const assertCriterionVerificationSufficiency = (
+  tasks: readonly SignedTaskForSufficiency[],
+): void => {
+  for (const task of tasks) {
+    if (task.acceptanceRefs.length > 0 && task.gateIds.length === 0)
+      throw deterministicTaskBlockFailure(
+        `signed task ${task.id} has acceptance criteria without an executable verification gate`);
+  }
+  for (let index = 0; index < tasks.length; index++) {
+    for (let other = index + 1; other < tasks.length; other++) {
+      const left = tasks[index]!;
+      const right = tasks[other]!;
+      const shared = left.acceptanceRefs.filter(ref => right.acceptanceRefs.includes(ref));
+      if (shared.length === 0) continue;
+      const leftCumulative = right.changeSurface.every(path => left.changeSurface.includes(path));
+      const rightCumulative = left.changeSurface.every(path => right.changeSurface.includes(path));
+      if (!leftCumulative && !rightCumulative)
+        throw deterministicTaskBlockFailure(
+          `signed criterion ${shared[0]} has unproved cross-task integration`);
+    }
+  }
 };

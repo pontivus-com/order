@@ -1,17 +1,4 @@
-import {
-  AgentInstructionsConfigSchema,
-  SkillLibrarySourceCatalogSchema,
-  type AgentInstructionsConfig,
-  type CuratedSkillSourceRecord,
-  type InstructionAssignment,
-  type InstructionMethod,
-  type InstructionModelOrigin,
-  type InstructionSkill,
-  type InstructionSkillOrigin,
-  type OpenCodeModelRef,
-  type Sha256,
-  type SkillLibrarySourceCatalog,
-} from "./contracts.ts";
+import { AgentInstructionsConfigSchema, SkillLibrarySourceCatalogSchema, type AgentInstructionsConfig, type CuratedSkillSourceRecord, type InstructionAssignment, type InstructionMethod, type InstructionModelOrigin, type InstructionSkill, type InstructionSkillOrigin, type OpenCodeModelRef, type Sha256, type SkillLibrarySourceCatalog } from "./contracts.ts";
 import { canonicalJson } from "./canonical.ts";
 import type { ConcernId, ProjectId, WorkItemKind, InstructionStage, RunRole } from "./contracts.ts";
 

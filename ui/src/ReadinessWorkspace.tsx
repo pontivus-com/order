@@ -2,47 +2,24 @@ import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Markdown } from "@astryxdesign/core/Markdown";
 
-import {
-  MarkdownTextSchema,
-  type ArtifactRef,
-  type Run,
-  type RunEvent,
-  type Sha256,
-  type WorkItem,
-  type WorkStage,
-} from "../../src/core/contracts.ts";
+import { MarkdownTextSchema, type ArtifactRef, type Run, type RunEvent, type Sha256, type WorkItem, type WorkStage } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
-import { admittedStageCompletion } from "../../src/core/lifecycle.ts";
-import type {
-  CurrentAttentionTag,
-  MaterialPresentationState,
-  StageRunInteraction,
-} from "../../src/core/lifecycle.ts";
+
+
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
-import {
-  eventEvidence,
-  exactReadinessPackageDocuments,
-  lifecycleArtifactLabel,
-  materialPresentationStateLabel,
-  readinessOutcomeLabel,
-  runIsActive,
-  runStatusLabel,
-  type ActivityDraft,
-  type ActivityDraftUpdate,
-  type EvidenceSelection,
-  type ProposalSelection,
-  type ActivityTimelineViewState, type RunEventDetailSelection,
-  type WorkflowMaterial,
-} from "./workbench-presentation.ts";
+import { exactReadinessPackageDocuments, lifecycleArtifactLabel, materialPresentationStateLabel, readinessOutcomeLabel, runIsActive, runStatusLabel, type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection, type RunEventDetailSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
+import { eventEvidence, type ActivityTimelineViewState } from "./run-event-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
+import { admittedStageCompletion, type StageRunInteraction } from "../../src/core/stage-admission";
+import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
 
 const decodeCanonicalMarkdown = (bytes: Uint8Array): string | null => {
   try {

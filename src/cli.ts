@@ -2,24 +2,12 @@ import { createInterface } from "node:readline/promises";
 
 import { orderVersion } from "./version.ts";
 
-import {
-  claimStateRootCustody,
-  loadDaemonToken,
-  resolveStateRoot,
-  settleStateRootCustody,
-} from "./shell/runtime.ts";
-import {
-  loginOpenCodeProvider,
-} from "./shell/opencode.ts";
+import { claimStateRootCustody, loadDaemonToken, resolveStateRoot, settleStateRootCustody } from "./shell/runtime.ts";
+
 import { processSettlementUnproved } from "./shell/process.ts";
-import {
-  runGuidedSetup,
-  type SetupQuestion,
-} from "./shell/setup.ts";
-import {
-  resolveDaemonBind,
-  startOrderDaemon,
-} from "./daemon/server.ts";
+import { runGuidedSetup, type SetupQuestion } from "./shell/setup.ts";
+import { resolveDaemonBind, startOrderDaemon } from "./daemon/server.ts";
+import { loginOpenCodeProvider } from "./shell/opencode-account";
 
 const jsonHeaders = {
   "Content-Type": "application/json",

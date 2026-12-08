@@ -1,22 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import {
-  type Approval, type ArtifactRef, type AuthorityRef, type CandidateReviewEvent,
-  type ExecutionTask, type RunEvent, type WorkItem,
-} from "../../src/core/contracts.ts";
-import {
-  candidateFindingReviewStates, candidateReviewProofMatchesHistory,
-  deriveAcceptanceDecision, reconstructCandidateRounds,
-} from "../../src/core/lifecycle.ts";
+import { type Approval, type ArtifactRef, type AuthorityRef, type CandidateReviewEvent, type ExecutionTask, type RunEvent, type WorkItem } from "../../src/core/contracts.ts";
+
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import {
-  acceptanceRoundEntries, connectivityNoticeRequired,
-  eventEvidence, lifecycleArtifactLabel, retainedRefreshFailureCount,
-  resolveAcceptanceSelection,
-  type EvidenceSelection, type WorkflowMaterial,
-} from "./workbench-presentation.ts";
+import { acceptanceRoundEntries, connectivityNoticeRequired, lifecycleArtifactLabel, retainedRefreshFailureCount, resolveAcceptanceSelection, type EvidenceSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
+import { eventEvidence } from "./run-event-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
 import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
@@ -24,6 +14,7 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchReview, type WorkbenchReviewProps } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
+import { candidateFindingReviewStates, candidateReviewProofMatchesHistory, deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/candidate-verification";
 
 type Material = Extract<WorkflowMaterial, { kind: "ACCEPTANCE_REVIEW" }>;
 

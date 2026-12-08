@@ -1,43 +1,16 @@
-import {
-  repositoryPathNamesAgentInstruction,
-  type Approval,
-  type EvidenceRef,
-  type ExecutionTask,
-  type GateId,
-  type RepositoryPath,
-  type Run,
-  type RunEvent,
-  type RunEventPayload,
-  type RunId,
-  type ValidationStage,
-} from "../core/contracts.ts";
+import { repositoryPathNamesAgentInstruction, type Approval, type EvidenceRef, type ExecutionTask, type GateId, type RepositoryPath, type Run, type RunEvent, type RunEventPayload, type RunId, type ValidationStage } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import {
-  dependencyIsSatisfied,
-} from "../core/execution.ts";
-import {
-  repositoryPatternMatches,
-  resolveGovernanceGateIds,
-} from "../shell/project.ts";
-import {
-  proveRepositoryRoot,
-  resolveHeadCommit,
-} from "../shell/repository.ts";
+import { dependencyIsSatisfied } from "../core/execution.ts";
+import { repositoryPatternMatches, resolveGovernanceGateIds } from "../shell/project.ts";
+import { proveRepositoryRoot, resolveHeadCommit } from "../shell/repository.ts";
 import { workspacePathForRun } from "../shell/runtime.ts";
-import {
-  runVerificationGate,
-  processSettlementUnproved,
-} from "../shell/process.ts";
+import { runVerificationGate, processSettlementUnproved } from "../shell/process.ts";
 import { withTransaction } from "../shell/sqlite.ts";
 import { rethrowUnprovedInfrastructureFailure, type CoordinatorRuntime } from "./runtime.ts";
-import { appendRunEvent, listRunEvents, runAcceptsFinalization, writeRunEvidence } from "./run.ts";
-import {
-  canonicalTasksForApproval,
-  currentMaterialFresh,
-  getWorkItem,
-  signedManifestForClosure,
-  verifyApprovalClosureBytes,
-} from "./authority.ts";
+import { appendRunEvent, listRunEvents, runAcceptsFinalization } from "./run.ts";
+import { getWorkItem } from "./authority.ts";
+import { writeRunEvidence } from "./run-evidence";
+import { canonicalTasksForApproval, currentMaterialFresh, signedManifestForClosure, verifyApprovalClosureBytes } from "./approval-authority";
 
 export const validationStages = [
   "V0",

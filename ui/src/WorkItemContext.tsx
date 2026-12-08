@@ -1,63 +1,19 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { WorkItem } from "../../src/core/contracts.ts";
-import { reconstructCandidateRounds, candidateFindingDispositions } from "../../src/core/lifecycle.ts";
+
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
-import {
-  runRoleLabel,
-  runStatusLabel,
-  eventEvidence,
-  workflowMaterialLabel,
-  workflowMaterialRunId,
-  workflowPresentation,
-  selectedContextArtifactId,
-  resolveContextArtifact,
-  resolveAcceptanceSelection,
-  instructionBindingReferencePath,
-  runInstructionEvidence,
-  instructionPromptId,
-  instructionPromptIds,
-  parseInstructionBindingEvidence,
-  parseInstructionBindingReferenceEvidence,
-  parsePreparedRequestEvidence,
-  parseProviderSubmissionEvidence,
-  validInstructionBindingReference,
-  validInstructionBindingRoot,
-  boundInstructionMethods,
-  boundMethodKeyLabel,
-  boundSkillSelectionLabel,
-  providerSubmissionLabel,
-  modelOriginLabel,
-  modelRefLabel,
-  readBindingModelSelections,
-  readTurnModelSelection,
-  type BoundInstructionMethodKey,
-  type ContextDocumentIdentity,
-  type EvidenceSelection,
-  type WorkflowMaterial,
-} from "./workbench-presentation.ts";
+import { runRoleLabel, runStatusLabel, workflowMaterialLabel, workflowMaterialRunId, workflowPresentation, selectedContextArtifactId, resolveContextArtifact, resolveAcceptanceSelection, type ContextDocumentIdentity, type EvidenceSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
+import { eventEvidence } from "./run-event-presentation.ts";
+import { instructionBindingReferencePath, runInstructionEvidence, instructionPromptId, instructionPromptIds, parseInstructionBindingEvidence, parseInstructionBindingReferenceEvidence, parsePreparedRequestEvidence, parseProviderSubmissionEvidence, validInstructionBindingReference, validInstructionBindingRoot, boundInstructionMethods, boundMethodKeyLabel, boundSkillSelectionLabel, providerSubmissionLabel, modelOriginLabel, modelRefLabel, readBindingModelSelections, readTurnModelSelection, type BoundInstructionMethodKey } from "./instruction-presentation.ts";
+import { readExactEvidence, validateTurnEvidence } from "./instruction-evidence.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchContextPanel } from "./primitives/WorkbenchContextPanel.tsx";
 import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
-
-const readExactEvidence = async (
-  runId: string,
-  path: string,
-  expectedSha256: string,
-): Promise<Uint8Array> => {
-  const bytes = await api.readEvidence(runId, path);
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes.slice());
-  const actual = "sha256:" + [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-  if (actual !== expectedSha256) {
-    throw new TypeError("linked historical evidence bytes do not match their recorded identity");
-  }
-  return bytes;
-};
+import { reconstructCandidateRounds, candidateFindingDispositions } from "../../src/core/candidate-verification";
 
 export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDocument,onClose,onOpenEvidence}:Readonly<{
   workItem:WorkItem;selectedStep:WorkItem["stage"]|null;selectedMaterial:WorkflowMaterial|null;
@@ -639,46 +595,4 @@ export const WorkItemContext=({workItem,selectedStep,selectedMaterial,selectedDo
   ];
 
   return <WorkbenchContextPanel title="Technical context" onClose={onClose} sections={sections}/>;
-};
-
-const validateTurnEvidence = <
-  TRef extends Readonly<{relativePath:string;sha256:string}>,
-  TPrepared extends Readonly<{
-    runId:string;promptId:string;rootRunId:string;bindingSha256:string;
-    providerSessionId:string;triggeringRunEventId:string;request?:TRef;
-  }>,
-  TSubmission extends Readonly<{runId:string;promptId:string;preparedSha256:string}>,
->({
-  promptId,runId,rootRunId,rootExpectedSha,preparedRef,prepared,submissionRef,submission,requests,
-  requestBytes,providerSessionId,triggerEventIds,
-}:Readonly<{
-  promptId:string;runId:string;rootRunId:string|null;rootExpectedSha:string|null;
-  preparedRef:TRef|null;prepared:TPrepared|null;submissionRef:TRef|null;submission:TSubmission|null;
-  requests:readonly TRef[];requestBytes?:Uint8Array;providerSessionId:string|null;
-  triggerEventIds:readonly string[];
-}>):Readonly<{prepared:TPrepared|null;submission:TSubmission|null;requestRef:TRef|null}>=>{
-  const preparedPathIsValid=preparedRef!==null&&instructionPromptId(preparedRef.relativePath)===promptId;
-  const preparedIsValid=preparedPathIsValid&&
-    prepared?.runId===runId&&prepared?.promptId===promptId&&
-    prepared?.rootRunId===rootRunId&&prepared?.bindingSha256===rootExpectedSha&&
-    prepared?.providerSessionId===providerSessionId&&
-    triggerEventIds.includes(prepared?.triggeringRunEventId??"");
-  const validPrepared=preparedIsValid?prepared:null;
-  const preparedRequest=validPrepared?.request;
-  const requestRef=preparedRequest!==undefined
-    ?instructionPromptId(preparedRequest.relativePath)===promptId && requestBytes!==undefined
-      ?requests.find(ref=>ref.relativePath===preparedRequest.relativePath&&
-        ref.sha256===preparedRequest.sha256)??null
-      :null
-    :null;
-  const submissionPathIsValid=submissionRef!==null&&
-    instructionPromptId(submissionRef.relativePath)===promptId;
-  const submissionIsValid=preparedIsValid&&submissionPathIsValid&&
-    submission?.runId===runId&&submission?.promptId===promptId&&
-    submission?.preparedSha256===preparedRef?.sha256;
-  return {
-    prepared:validPrepared,
-    submission:submissionIsValid?submission:null,
-    requestRef,
-  };
 };

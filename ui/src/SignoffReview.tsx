@@ -2,16 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { TextInput } from "@astryxdesign/core/TextInput";
 
-import type {
-  Approval,
-  ArtifactRef,
-  ExecutionTask,
-  Sha256,
-  SignoffPackage,
-  SignedTaskDefinition,
-  WorkItem,
-} from "../../src/core/contracts.ts";
-import { signoffOwnerIsAdmitted, signoffPackageIsAdmitted, type MaterialPresentationState } from "../../src/core/lifecycle.ts";
+import type { Approval, ArtifactRef, ExecutionTask, Sha256, SignoffPackage, SignedTaskDefinition, WorkItem } from "../../src/core/contracts.ts";
+
 import * as api from "./http.ts";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { invalidateWorkbenchMutation } from "./query-keys.ts";
@@ -22,10 +14,9 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
-import {
-  WorkbenchErrorState,
-  WorkbenchState,
-} from "./primitives/WorkbenchState.tsx";
+import { WorkbenchErrorState, WorkbenchState } from "./primitives/WorkbenchState.tsx";
+import { signoffOwnerIsAdmitted, signoffPackageIsAdmitted } from "../../src/core/stage-admission";
+import { type MaterialPresentationState } from "../../src/core/workflow-observation";
 
 type ApprovalSelection = Extract<WorkflowMaterial, {kind:"APPROVAL_PACKAGE"}>;
 

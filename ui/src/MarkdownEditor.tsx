@@ -1,29 +1,13 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Markdown } from "@astryxdesign/core/Markdown";
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@astryxdesign/core/SegmentedControl";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 
 import { type ExpectedHashWriteResult, type Sha256 } from "../../src/core/contracts.ts";
-import {
-  MarkdownSourceEditor,
-  type MarkdownSourceEditorHandle,
-} from "./MarkdownSourceEditor.tsx";
+import { MarkdownSourceEditor, type MarkdownSourceEditorHandle } from "./MarkdownSourceEditor.tsx";
 import { isCurrentStateConflict, sourceSettlementDiagnostic } from "./http.ts";
 import type { MarkdownFormatCommand } from "./markdown-source-formatting.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
-import {
-  WorkbenchIcon,
-  type WorkbenchIconName,
-} from "./primitives/WorkbenchIcon.tsx";
+import { WorkbenchIcon, type WorkbenchIconName } from "./primitives/WorkbenchIcon.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { useWorkbenchResponsiveClass } from "./primitives/workbench-responsive.ts";

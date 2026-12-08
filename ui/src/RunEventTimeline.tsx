@@ -1,15 +1,9 @@
 import type { Run, RunEvent } from "../../src/core/contracts.ts";
 import { useLayoutEffect } from "react";
-import {
-  chronologyRunEvents, eventEvidence, runEventDisposition,
-  runEventPresentation, runRoleLabel,
-  type ActivityViewFilter, type ActivityTimelineViewState, type EvidenceSelection, type ProposalSelection,
-  type RunEventDetailSelection,
-} from "./workbench-presentation.ts";
+import { runRoleLabel, type EvidenceSelection, type ProposalSelection, type RunEventDetailSelection } from "./workbench-presentation.ts";
+import { chronologyRunEvents, eventEvidence, runEventDisposition, runEventPresentation, type ActivityViewFilter, type ActivityTimelineViewState } from "./run-event-presentation.ts";
 import type { WorkbenchCommand, WorkbenchControlledChoice } from "./primitives/WorkbenchForm.tsx";
-import {
-  WorkbenchTimeline, type WorkbenchTimelineItem,
-} from "./primitives/WorkbenchTimeline.tsx";
+import { WorkbenchTimeline, type WorkbenchTimelineItem } from "./primitives/WorkbenchTimeline.tsx";
 
 /** Local view state only: never persisted workflow state or RunEvent meaning. */
 export type RunEventTimelineView = ActivityViewFilter;

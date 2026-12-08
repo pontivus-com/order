@@ -2,13 +2,7 @@ import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import {
-  WorkItemSchemaIdSchema,
-  type ProjectManifest,
-  type WorkItem,
-  type WorkItemSchemaCatalogEntry,
-  type WorkItemSchemaId,
-} from "../../src/core/contracts.ts";
+import { WorkItemSchemaIdSchema, type ProjectManifest, type WorkItem, type WorkItemSchemaCatalogEntry, type WorkItemSchemaId } from "../../src/core/contracts.ts";
 
 const humanKindLabel = (
   kind: WorkItemSchemaCatalogEntry["kind"] | undefined,

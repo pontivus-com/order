@@ -1,29 +1,12 @@
-import {
-  CommitWorkItemDocumentationSchema,
-  WorkItemDocumentationCommitSchema,
-  WorkItemDocumentationGitStatusSchema,
-  type CommitWorkItemDocumentation,
-  type RepositoryPath,
-  type WorkItemDocumentationCommit,
-  type WorkItemDocumentationExpectedPath,
-  type WorkItemDocumentationGitBlocker,
-  type WorkItemDocumentationGitStatus,
-  type WorkItemId,
-} from "../core/contracts.ts";
+import { CommitWorkItemDocumentationSchema, WorkItemDocumentationCommitSchema, WorkItemDocumentationGitStatusSchema, type CommitWorkItemDocumentation, type RepositoryPath, type WorkItemDocumentationCommit, type WorkItemDocumentationExpectedPath, type WorkItemDocumentationGitBlocker, type WorkItemDocumentationGitStatus, type WorkItemId } from "../core/contracts.ts";
 import { workItemArchiveMarkerPath } from "../core/work-item-source.ts";
 import { resolveConfiguredProject } from "../shell/project.ts";
-import {
-  commitDocumentationPaths,
-  inspectDocumentationGit,
-} from "../shell/repository.ts";
+
 import { loadRunsForWorkItem } from "../shell/sqlite.ts";
-import {
-  currentLifecycleArtifacts,
-  getWorkItem,
-  requireSelectedRepositorySourcePaths,
-} from "./authority.ts";
+import { currentLifecycleArtifacts, getWorkItem, requireSelectedRepositorySourcePaths } from "./authority.ts";
 import { requireRepositorySourceAvailable, withRepositoryMutation, withWorkItemOperatorMutation, type CoordinatorRuntime } from "./runtime.ts";
 import { sourceSettlementFailure } from "./work-item-source.ts";
+import { commitDocumentationPaths, inspectDocumentationGit } from "../shell/documentation-git";
 
 const eligibleStages = new Set([
   "IDEA",

@@ -1,34 +1,8 @@
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
-import {
-  MarkdownTextSchema,
-  WorkItemIdSchema,
-  WorkItemSourceDiagnosticSchema,
-  WorkItemSourcePathSchema,
-  type ExpectedHashWriteResult,
-  type ProjectId,
-  type RepositoryPath,
-  type Sha256,
-  type WorkItemSourceDiagnostic,
-  type WorkItemSourcePath,
-  type WorkItemSourceSnapshot,
-  type WorkItemTitle,
-} from "../core/contracts.ts";
-import {
-  isUnsupportedWorkItemSchemaFailure,
-  parseWorkItemSourceMarkdown,
-  workItemArchiveMarkerPath,
-  workItemSourcePathForId,
-} from "../core/work-item-source.ts";
+import { MarkdownTextSchema, WorkItemIdSchema, WorkItemSourceDiagnosticSchema, WorkItemSourcePathSchema, type ExpectedHashWriteResult, type ProjectId, type RepositoryPath, type Sha256, type WorkItemSourceDiagnostic, type WorkItemSourcePath, type WorkItemSourceSnapshot, type WorkItemTitle } from "../core/contracts.ts";
+import { isUnsupportedWorkItemSchemaFailure, parseWorkItemSourceMarkdown, workItemArchiveMarkerPath, workItemSourcePathForId } from "../core/work-item-source.ts";
 import { createRegularFileExclusive, fsyncParent, removeRegularFileExpectedHash, replaceRegularFileExpectedHash } from "./file-write.ts";
 export { isFilePublicationUncertain } from "./file-write.ts";
 import { sha256 } from "./runtime.ts";

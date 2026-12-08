@@ -1,34 +1,11 @@
-import {
-  chmodSync,
-  constants,
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-} from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import {
-  ProjectManifestSchema,
-  RepositoryPathSchema,
-  Sha256Schema,
-  type ProjectManifest,
-  type RepositoryPath,
-  type Sha256,
-} from "../core/contracts.ts";
-import {
-  parseProjectManifestText,
-  validateProjectManifestResolution,
-} from "./project.ts";
-import {
-  gitOperationActive,
-  proveRepositoryRoot,
-  replaceWorkingTreeFile,
-} from "./repository.ts";
+import { ProjectManifestSchema, RepositoryPathSchema, Sha256Schema, type ProjectManifest, type RepositoryPath, type Sha256 } from "../core/contracts.ts";
+import { parseProjectManifestText, validateProjectManifestResolution } from "./project.ts";
+import { proveRepositoryRoot, replaceWorkingTreeFile } from "./repository.ts";
 import { sha256, sha256Text } from "./runtime.ts";
+import { gitOperationActive } from "./documentation-git";
 
 export type PreparedWorkItemsRootMigration = Readonly<{
   repositoryRoot: string;

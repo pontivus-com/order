@@ -1,25 +1,11 @@
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { TextInput } from "@astryxdesign/core/TextInput";
 
-import type {
-  Approval,
-  ExecutionTask,
-  WorkItem,
-  WorkItemId,
-  WorkItemSchemaCatalogEntry,
-  WorkItemSourceDiagnostic,
-} from "../../src/core/contracts.ts";
-import { deriveExecutionTaskStates } from "../../src/core/lifecycle.ts";
+import type { Approval, ExecutionTask, WorkItem, WorkItemId, WorkItemSchemaCatalogEntry, WorkItemSourceDiagnostic } from "../../src/core/contracts.ts";
+
 import * as api from "./http.ts";
-import {
-  invalidateWorkbenchMutation,
-  workbenchQueryKeys,
-} from "./query-keys.ts";
-import {
-  sourceDiagnosticsForWorkItem,
-  workOutcomeProductLabel,
-  workflowPresentation,
-} from "./workbench-presentation.ts";
+import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
+import { sourceDiagnosticsForWorkItem, workOutcomeProductLabel, workflowPresentation } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
@@ -28,6 +14,7 @@ import { WorkbenchEmptyState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
 import { WorkbenchTable } from "./primitives/WorkbenchTable.tsx";
+import { deriveExecutionTaskStates } from "../../src/core/workflow-observation";
 
 const humanKindLabel = (
   kind: WorkItemSchemaCatalogEntry["kind"] | undefined,

@@ -1,25 +1,20 @@
 import type { ReactNode } from "react";
 import type { ArtifactRef, Run, RunEvent, Sha256, WorkItem, WorkStage } from "../../src/core/contracts.ts";
-import type {
-  CurrentAttentionTag, MaterialPresentationState, StageRunInteraction,
-} from "../../src/core/lifecycle.ts";
+
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
-import {
-  LifecycleDocumentMaterial, ReadOnlyLifecycleDocumentMaterial, SourceDocumentMaterial,
-} from "./DocumentWorkspace.tsx";
+import { LifecycleDocumentMaterial, ReadOnlyLifecycleDocumentMaterial, SourceDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
 import { ProposalReview } from "./ProposalReview.tsx";
-import {
-  lifecycleArtifactLabel, materialPresentationStateLabel, runStatusLabel,
-  type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection,
-  type ActivityTimelineViewState, type RunEventDetailSelection, type WorkflowMaterial,
-} from "./workbench-presentation.ts";
+import { lifecycleArtifactLabel, materialPresentationStateLabel, runStatusLabel, type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection, type RunEventDetailSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
+import { type ActivityTimelineViewState } from "./run-event-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
+import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
+import type { StageRunInteraction } from "../../src/core/stage-admission";
 
 export type SharedPreSignoffStage = "R1" | "R2" | "DESIGN" | "PLAN";
 

@@ -1,27 +1,7 @@
-import {
-  closeSync,
-  constants,
-  fchmodSync,
-  fsyncSync,
-  fstatSync,
-  lstatSync,
-  linkSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { closeSync, constants, fchmodSync, fsyncSync, fstatSync, lstatSync, linkSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import {
-  ExpectedHashWriteResultSchema,
-  RunEventIdSchema,
-  Sha256Schema,
-  type ExpectedHashWriteResult,
-  type RunEventId,
-  type Sha256,
-} from "../core/contracts.ts";
+import { ExpectedHashWriteResultSchema, RunEventIdSchema, Sha256Schema, type ExpectedHashWriteResult, type RunEventId, type Sha256 } from "../core/contracts.ts";
 import { byteEqual, sha256 } from "./runtime.ts";
 
 const enoent = (error: unknown): boolean =>

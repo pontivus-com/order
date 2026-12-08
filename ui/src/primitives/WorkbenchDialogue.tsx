@@ -1,11 +1,5 @@
 import type { ReactNode } from "react";
-import {
-  ChatLayout,
-  ChatMessage,
-  ChatMessageBubble,
-  ChatMessageList,
-  ChatMessageMetadata,
-} from "@astryxdesign/core/Chat";
+import { ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatMessageMetadata } from "@astryxdesign/core/Chat";
 
 export const WorkbenchDialogueMessage = ({
   sender,

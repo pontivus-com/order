@@ -1,4 +1,6 @@
-import { defaultRuleIds, type AuthorityRef, type ArtifactRef, type OrderAuthorityCatalog, type WorkStage } from "./contracts.ts";
+import { defaultRuleIds, type ArtifactRef, type ArtifactRefId, type AuthorityRef, type CommittedTreeEntry, type ExecutionTask, type GitCommit, type OrderAuthorityCatalog, type ProjectManifest, type RepositoryPath, type RepositoryPattern, type WorkItemId, type WorkStage } from "./contracts.ts";
+import { artifactSemanticIdentityKey } from "./canonical.ts";
+import { authorityLayerForManifestLayer, deduplicateArtifactsPreservingOrder, projectAuthorityLayers, resolveSourceAwareAuthorityRefs, selectSignedAuthorityMember, type ResolvedProjectAuthority } from "./governance.ts";
 
 type Range = readonly [number,number];
 type Selector = Readonly<{ kind:"heading"|"paragraph"; exact:string }>;
@@ -244,3 +246,238 @@ export const applicableOrderSource = (entry:OrderAuthorityCatalog["entries"][num
   ranges:coalesceAuthorityRanges([...entry.orderSource.ranges,...entry.conditional
     .filter(value=>value.requiresDefaults.every(id=>inherited.includes(id))).flatMap(value=>value.ranges)]),
 });
+
+
+// Exact declared authority refs for one signed lifecycle output. Named once so
+// the daemon producer and the pure selector share one immutable input shape.
+export type StageAuthorityDeclarations = Readonly<{
+  mandatory: readonly AuthorityRef[];
+  explicit: readonly AuthorityRef[];
+  projectOnly: readonly AuthorityRef[];
+}>;
+
+export type SignedClosure = Readonly<{
+  plan: ArtifactRef;
+  r3: ArtifactRef;
+  material: readonly ArtifactRef[];
+}>;
+
+// Resolve explicit signed membership with the immutable manifest's actual
+// pattern/layer law, not a current manifest, working tree or catalog. The
+// matcher is the shell's existing deterministic glob rule, injected by the
+// daemon composition boundary; core never imports shell or Bun.
+export const signedAuthorityMember = (
+  manifest: ProjectManifest, signed: readonly ArtifactRef[], ref: AuthorityRef,
+  matcher: (pattern: RepositoryPattern, path: RepositoryPath) => boolean,
+): ArtifactRef => {
+  const path = manifest.refs[ref];
+  const layers = path === undefined ? [] :
+    (["p1","p2","p3","p4","p5","p6"] as const)
+      .filter(layer => manifest.authority[layer].some(pattern => matcher(pattern,path)))
+      .map(authorityLayerForManifestLayer);
+  return selectSignedAuthorityMember(ref,path,layers,signed);
+};
+
+export const assertSignedClosureMembers = (
+  workItemId: WorkItemId,
+  baselineCommit: GitCommit,
+  closure: SignedClosure,
+): readonly ArtifactRef[] => {
+  const signed = [closure.plan, closure.r3, ...closure.material];
+  if (closure.plan.role !== "PLAN" || closure.r3.role !== "R3" ||
+      closure.plan.orderSource !== undefined || closure.r3.orderSource !== undefined ||
+      closure.plan.workItemId !== workItemId || closure.r3.workItemId !== workItemId ||
+      closure.plan.gitCommit !== baselineCommit || closure.r3.gitCommit !== baselineCommit ||
+      closure.plan.id === closure.r3.id) {
+    throw new TypeError("signed Approval roots are foreign, partial, or outside the baseline");
+  }
+  const identities = new Set<string>();
+  signed.forEach((artifact, index) => {
+    if (artifact.workItemId !== workItemId) {
+      throw new TypeError("signed closure contains an artifact from another WorkItem");
+    }
+    if (index >= 2 && (artifact.role === "PLAN" || artifact.role === "R3")) {
+      throw new TypeError("signed closure contains an unbound PLAN or R3 member");
+    }
+    if (artifact.orderSource === undefined) {
+      if (artifact.gitCommit !== baselineCommit) {
+        throw new TypeError("signed project artifact is outside the Approval baseline");
+      }
+    } else if (artifact.role !== "GOVERNANCE" || artifact.gitCommit === null ||
+        artifact.authorityLayer === null ||
+        !["P1", "P3", "P4", "P6"].includes(artifact.authorityLayer)) {
+      throw new TypeError("signed Order authority member is partial or malformed");
+    }
+    const identity = artifactSemanticIdentityKey(artifact);
+    if (identities.has(identity)) {
+      throw new TypeError("signed closure contains duplicate artifact identity");
+    }
+    identities.add(identity);
+  });
+  return signed;
+};
+
+// Runtime semantics are pinned by Order-origin versioned membership, not by
+// template references or a same-spelled project binding.
+export const signedContextUsesV4 = (material: readonly ArtifactRef[]): boolean => {
+  const prefix = "GW-DOC-LIFECYCLE-CONTEXT";
+  const pins = material.filter(value => value.orderSource?.ref === prefix + "-V3" ||
+    value.orderSource?.ref === prefix + "-V4");
+  if (pins.length !== 1 || pins[0]!.orderSource!.ref !== pins[0]!.orderSource!.ownerVersion)
+    throw new TypeError("signed execution lifecycle-context runtime pin is absent or ambiguous");
+  return pins[0]!.orderSource!.ref === prefix + "-V4";
+};
+
+export type SignedPromptSelectionInput = Readonly<{
+  workItemId: WorkItemId;
+  closure: SignedClosure;
+  manifest: ProjectManifest;
+  task: ExecutionTask;
+  /** The existing shell glob rule, passed at the daemon composition boundary. */
+  matcher: (pattern: RepositoryPattern, path: RepositoryPath) => boolean;
+  v4?: Readonly<{
+    authority: ResolvedProjectAuthority;
+    declarations: readonly StageAuthorityDeclarations[];
+    baselineTree: readonly CommittedTreeEntry[];
+    tasks: readonly ExecutionTask[];
+  }>;
+}>;
+
+export const comparePromptArtifacts = (left: ArtifactRef, right: ArtifactRef): number => {
+  if (left.repositoryPath !== right.repositoryPath) return left.repositoryPath < right.repositoryPath ? -1 : 1;
+  if (left.role !== right.role) return left.role < right.role ? -1 : 1;
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+};
+
+// Pure prompt-payload selector. It consumes only the already-verified signed
+// closure and immutable manifest/task facts; it never expands the working tree
+// or the current Order catalog, and it never rewrites stored identity. The
+// complete closure remains available for protection and verification.
+export const selectSignedExecutionPromptMaterial = (
+  input: SignedPromptSelectionInput,
+): readonly ArtifactRef[] => {
+  const { workItemId, closure, manifest, task, matcher } = input;
+  if (closure.plan.gitCommit === null) {
+    throw new TypeError("signed PLAN has no immutable baseline binding");
+  }
+  const signed = assertSignedClosureMembers(workItemId, closure.plan.gitCommit, closure);
+  const resolve = (ref: AuthorityRef): ArtifactRef => signedAuthorityMember(manifest, signed, ref, matcher);
+  const ordered = [...signed].sort(comparePromptArtifacts);
+  const selected: ArtifactRef[] = [];
+  const add = (artifact: ArtifactRef): void => { selected.push(artifact); };
+
+  if (input.v4 !== undefined) {
+    const { authority, declarations, baselineTree, tasks } = input.v4;
+    const orderMembers = ordered.filter(value => value.orderSource !== undefined);
+    const replaced = new Set<AuthorityRef>(authority.overrides.map(rule => rule.defaultRuleId));
+    const catalogRefs = orderMembers.map(value => value.orderSource!.ref).filter(ref => !replaced.has(ref));
+    const mandatory = [...signedV4RuntimeRefs(), ...authority.inheritedDefaultRuleIds,
+      ...declarations.flatMap(value => value.mandatory)];
+    const explicit = [...Object.values(manifest.stageAuthorityRefs).flatMap(refs => refs ?? []),
+      ...declarations.flatMap(value => value.explicit)];
+    const projectOnly = [...authority.overrides.map(rule => rule.authorityRef),
+      ...authority.extensions.map(rule => rule.authorityRef), ...declarations.flatMap(value => value.projectOnly)];
+    const common = ordered.filter(value => value.id !== closure.r3.id &&
+      (value.role !== "GOVERNANCE" || value.authorityLayer === "P1"));
+    const patternMembers = (pattern: string, concern: boolean): readonly ArtifactRef[] => {
+      const entries = baselineTree.filter(entry => matcher(pattern, entry.repositoryPath));
+      if (entries.length === 0) throw new TypeError("signed pattern has no baseline members: " + pattern);
+      return entries.map(entry => {
+        if (entry.type !== "blob" || (entry.mode !== "100644" && entry.mode !== "100755"))
+          throw new TypeError("signed pattern contains nonregular baseline member: " + entry.repositoryPath);
+        const layers = projectAuthorityLayers.filter(layer =>
+          manifest.authority[layer].some(value => matcher(value, entry.repositoryPath)))
+          .map(authorityLayerForManifestLayer);
+        const members = ordered.filter(value => value.orderSource === undefined &&
+          value.repositoryPath === entry.repositoryPath &&
+          (concern ? value.role === "GOVERNANCE" &&
+            (value.authorityLayer === null ? layers.length === 0 : layers.includes(value.authorityLayer))
+            : value.role === "VERIFICATION_MATERIAL" && value.authorityLayer === null));
+        if (members.length !== 1)
+          throw new TypeError("signed pattern member absent or ambiguous: " + entry.repositoryPath);
+        return members[0]!;
+      });
+    };
+    const selectTask = (candidate: ExecutionTask): ReadonlySet<ArtifactRefId> => {
+      const members = [...common];
+      const refs = resolveSourceAwareAuthorityRefs(authority, catalogRefs, manifest.refDependencies,
+        mandatory, [...explicit, ...candidate.authorityRefs, ...candidate.acceptanceRefs], projectOnly);
+      for (const ref of refs.projectRefs) members.push(resolve(ref));
+      for (const ref of refs.orderRefs) {
+        const matches = orderMembers.filter(value => value.orderSource!.ref === ref);
+        if (matches.length !== 1) throw new TypeError("signed Order reference absent or ambiguous: " + ref);
+        members.push(matches[0]!);
+      }
+      for (const id of candidate.concernIds) {
+        const concern = manifest.concerns[id];
+        if (concern === undefined) throw new TypeError("unresolved signed concern: " + id);
+        for (const pattern of concern.authority) members.push(...patternMembers(pattern, true));
+      }
+      for (const id of candidate.gateIds) {
+        const gate = manifest.verification[id];
+        if (gate === undefined) throw new TypeError("unresolved signed gate: " + id);
+        for (const pattern of gate.materialRefs) members.push(...patternMembers(pattern, false));
+      }
+      return new Set(members.map(value => value.id));
+    };
+    const own = selectTask(task);
+    const siblingOnly = new Set(tasks.filter(candidate => candidate.id !== task.id)
+      .flatMap(candidate => [...selectTask(candidate)]));
+    // Retain unknown provenance conservatively; omit only proved sibling-only
+    // members. This is the single final ordered V4 projection.
+    return deduplicateArtifactsPreservingOrder(ordered.filter(value => value.id !== closure.r3.id &&
+      (own.has(value.id) || !siblingOnly.has(value.id))));
+  }
+
+  // Whole signed lifecycle outputs. R3 is the approval root, not injected
+  // merely for membership.
+  for (const role of ["R1","R2","DESIGN","PLAN"] as const) {
+    for (const artifact of ordered.filter((value) => value.role === role)) add(artifact);
+  }
+
+  // The signed manifest and every admitted stage's signed stage refs.
+  for (const artifact of ordered.filter((value) => value.role === "PROJECT_MANIFEST")) add(artifact);
+  for (const stage of ["R1","R2","DESIGN","PLAN","R3"] as const) {
+    for (const ref of manifest.stageAuthorityRefs[stage] ?? []) add(resolve(ref));
+  }
+
+  // Conservative common set: every signed P1 governance member, including
+  // repository instructions (AGENTS.md) and inherited/override/extension law.
+  for (const artifact of ordered.filter((value) =>
+    value.role === "GOVERNANCE" && value.authorityLayer === "P1")) add(artifact);
+
+  // The exact task's authority declarations. Missing or ambiguous membership
+  // fails closed in signedAuthorityMember/selectSignedAuthorityMember.
+  for (const ref of [...task.authorityRefs, ...task.acceptanceRefs]) add(resolve(ref));
+
+  // Applicable concern authority: match immutable manifest patterns against
+  // signed project governance paths only, never a current-tree expansion.
+  const projectGovernance = ordered.filter((value) =>
+    value.role === "GOVERNANCE" && value.orderSource === undefined);
+  for (const concernId of task.concernIds) {
+    const concern = manifest.concerns[concernId];
+    if (concern === undefined) throw new TypeError(`signed task references unresolved concern: ${concernId}`);
+    for (const pattern of concern.authority) {
+      const matches = projectGovernance.filter((value) =>
+        matcher(pattern, value.repositoryPath));
+      if (matches.length === 0)
+        throw new TypeError(`signed concern authority is absent from verified closure: ${concernId}`);
+      for (const match of matches) add(match);
+    }
+  }
+
+  // Explicit verification material for the task's signed gates.
+  for (const gateId of task.gateIds) {
+    const gate = manifest.verification[gateId];
+    if (gate === undefined) throw new TypeError(`signed task references unresolved gate: ${gateId}`);
+    for (const pattern of gate.materialRefs) {
+      const matches = ordered.filter((value) =>
+        value.orderSource === undefined && matcher(pattern, value.repositoryPath));
+      if (matches.length === 0)
+        throw new TypeError(`signed gate material is absent from verified closure: ${gateId}`);
+      for (const match of matches) add(match);
+    }
+  }
+
+  return deduplicateArtifactsPreservingOrder(selected);
+};

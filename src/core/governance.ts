@@ -1,25 +1,5 @@
-import {
-  type ArtifactRef,
-  type ArtifactRefId,
-  type AuthorityRef,
-  type ConcernId,
-  defaultRuleIds,
-  type DefaultRuleId,
-  type GateId,
-  type GovernanceRule,
-  type ProjectManifest,
-  type RepositoryPath,
-  type Run,
-  type RunEventPayload,
-  type WorkItemId,
-  type WorkStage,
-} from "./contracts.ts";
-import {
-  artifactSemanticIdentityKey,
-  canonicalJson,
-  compareArtifactSemanticIdentity,
-  currentArtifactIdentity,
-} from "./canonical.ts";
+import { type ArtifactRef, type ArtifactRefId, type AuthorityRef, type ConcernId, defaultRuleIds, type DefaultRuleId, type GateId, type GovernanceRule, type ProjectManifest, type RepositoryPath, type Run, type RunEventPayload, type WorkItemId, type WorkStage } from "./contracts.ts";
+import { artifactSemanticIdentityKey, canonicalJson, compareArtifactSemanticIdentity, currentArtifactIdentity } from "./canonical.ts";
 
 export type PreSignoffStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
 

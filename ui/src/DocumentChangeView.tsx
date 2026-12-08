@@ -5,13 +5,7 @@ import { useMemo } from "react";
 
 import type { MarkdownProposalInterpretation } from "../../src/core/markdown-proposal.ts";
 
-import {
-  classifyProposalChangeSegments,
-  type MarkdownBlockParser,
-  type MarkdownStructuralBlock,
-  type ProposalChangeRun,
-  type ProposalChangeSegment,
-} from "./workbench-presentation.ts";
+import { classifyProposalChangeSegments, type MarkdownBlockParser, type MarkdownStructuralBlock, type ProposalChangeRun, type ProposalChangeSegment } from "./document-change-presentation.ts";
 import { WorkbenchDisclosure } from "./primitives/WorkbenchDisclosure.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 

@@ -1,29 +1,11 @@
-import {
-  Database,
-} from "bun:sqlite";
-import {
-  RepositoryPathSchema,
-  type RepositoryPath,
-  type RunEventId,
-  type OpenCodeAccountId,
-  type OpenCodeAccountLabel,
-  type OpenCodeAccountLoginAttempt,
-  type OpenCodeAccountLoginAttemptId,
-  type ExecutionTaskId,
-  type OrderConfig,
-  type Run,
-  type RunId,
-  type Sha256,
-  type WorkItemId,
-} from "../core/contracts.ts";
-import {
-  type OpenCodeProviderProcess,
-  type OpenCodeServer,
-} from "../shell/opencode.ts";
+import { Database } from "bun:sqlite";
+import { RepositoryPathSchema, type RepositoryPath, type RunEventId, type OpenCodeAccountId, type OpenCodeAccountLabel, type OpenCodeAccountLoginAttempt, type OpenCodeAccountLoginAttemptId, type ExecutionTaskId, type OrderConfig, type Run, type RunId, type Sha256, type WorkItemId } from "../core/contracts.ts";
+import { type OpenCodeProviderProcess, type OpenCodeServer } from "../shell/opencode.ts";
 
 import { processSettlementUnproved } from "../shell/process.ts";
 import { loadWorkItems, loadRunsForWorkItem, loadRunEvents, transactionRollbackProved, transactionSettlementUnproved } from "../shell/sqlite.ts";
-import { deriveProposalDecision } from "../core/lifecycle.ts";
+import { deriveProposalDecision } from "../core/stage-admission";
+
 
 export type ActiveProvider = Readonly<{
   server: OpenCodeServer;
@@ -103,6 +85,18 @@ export const createCoordinatorRuntime = (
   schedulerTimer: null,
   schedulerStopped: false,
   infrastructureFault: null,
+});
+
+export type CoordinatorRuntimeOwner = {
+  current: CoordinatorRuntime;
+  settingsMutationActive: boolean;
+};
+
+export const createCoordinatorRuntimeOwner = (
+  current: CoordinatorRuntime,
+): CoordinatorRuntimeOwner => ({
+  current,
+  settingsMutationActive: false,
 });
 
 export const latchRuntimeInfrastructureFault = (runtime: CoordinatorRuntime, error: unknown): Error => {

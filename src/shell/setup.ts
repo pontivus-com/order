@@ -1,70 +1,25 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 
-import {
-  InstallationReadinessSchema,
-  admittedGitIdentityValue,
-  gitIdentityValueStatus,
-  GitIdentityValueSchema,
-  OrderConfigSchema,
-  type InstallationReadiness,
-  type RepositoryGitIdentity,
-  type LegacyOrderConfigV2,
-  type OrderConfig,
-  type RepositoryPath,
-  type WorkItemSourcePath,
-} from "../core/contracts.ts";
-import {
-  duplicateWorkItemSourceIds,
-  workItemDocumentPath,
-} from "../core/work-item-source.ts";
+import { InstallationReadinessSchema, admittedGitIdentityValue, gitIdentityValueStatus, GitIdentityValueSchema, OrderConfigSchema, type InstallationReadiness, type RepositoryGitIdentity, type LegacyOrderConfigV2, type OrderConfig, type RepositoryPath, type WorkItemSourcePath } from "../core/contracts.ts";
+import { duplicateWorkItemSourceIds, workItemDocumentPath } from "../core/work-item-source.ts";
 
-import {
-  buildOrderConfig,
-  readOrderConfig,
-  proveConfiguredDirectoryRoots,
-  readInstallerConfigForUpgrade,
-  type InstallerConfigPublication,
-  type InstallerConfigSnapshot,
-  readOrderConfigIfPresent,
-  writeOrderConfig,
-} from "./config.ts";
-import {
-  listAvailableOpenCodeModels,
-  loginOpenCodeProviderInteractive,
-  observeSavedOpenCodeAccounts,
-  usableActiveOpenCodeAccount,
-} from "./opencode.ts";
+import { buildOrderConfig, readOrderConfig, proveConfiguredDirectoryRoots, readInstallerConfigForUpgrade, type InstallerConfigPublication, type InstallerConfigSnapshot, readOrderConfigIfPresent, writeOrderConfig } from "./config.ts";
+import { usableActiveOpenCodeAccount } from "./opencode.ts";
 import { processSettlementUnproved } from "./process.ts";
-import {
-  loadConfiguredProjects,
-  prepareProjectRootForInstall,
-  type InstallerManifestCustody,
-  type InstallerManifestEffects,
-} from "./project.ts";
-import {
-  createWorkingTreeFileExclusive,
-  readWorkingTreeFile,
-  repositoryLocalIdentity,
-  repairRepositoryLocalIdentity,
-  restoreRepositoryLocalIdentity,
-} from "./repository.ts";
+import { loadConfiguredProjects, prepareProjectRootForInstall, type InstallerManifestCustody, type InstallerManifestEffects } from "./project.ts";
+import { createWorkingTreeFileExclusive, readWorkingTreeFile } from "./repository.ts";
 import { loadDaemonToken, resolveStateRoot, sha256 } from "./runtime.ts";
-import {
-  migrateOrderDatabaseV2ToV3,
-  readLegacyWorkItemRepositoryRootsForInstall,
-  readOrderV2MigrationStateForInstall,
-} from "./sqlite.ts";
-import {
-  readWorkItemArchived,
-  scanLegacyV2WorkItemSourcesForInstall,
-} from "./work-item-source.ts";
+import { migrateOrderDatabaseV2ToV3, readLegacyWorkItemRepositoryRootsForInstall, readOrderV2MigrationStateForInstall } from "./installer-database.ts";
+import { readWorkItemArchived, scanLegacyV2WorkItemSourcesForInstall } from "./work-item-source.ts";
+import { listAvailableOpenCodeModels, loginOpenCodeProviderInteractive, observeSavedOpenCodeAccounts } from "./opencode-account";
+import { repositoryLocalIdentity, repairRepositoryLocalIdentity, restoreRepositoryLocalIdentity } from "./documentation-git";
 
 // The installed setup boundary exposes the existing config owner’s rollback effects.
 export { captureInstallerConfigSnapshot, releaseInstallerConfigSnapshot, restoreInstallerConfig, requireInstallerConfigPublication } from "./config.ts";
 export type { InstallerConfigPublication, InstallerConfigSnapshot } from "./config.ts";
 export { requireInstallerManifest, restoreInstallerManifest } from "./project.ts";
-export { repositoryLocalIdentity, restoreRepositoryLocalIdentity } from "./repository.ts";
+export { repositoryLocalIdentity, restoreRepositoryLocalIdentity } from "./documentation-git.ts";
 export type { InstallerManifestCustody, InstallerManifestEffects } from "./project.ts";
 
 export type SetupQuestion = (prompt: string) => Promise<string>;

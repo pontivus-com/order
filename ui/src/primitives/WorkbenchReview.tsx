@@ -1,12 +1,6 @@
 import type { ReactNode } from "react";
-import {
-  WorkbenchReviewSection,
-  type WorkbenchReviewSectionProps,
-} from "./WorkbenchReviewSection.tsx";
-import {
-  WorkbenchReviewVerdict,
-  type WorkbenchReviewVerdictProps,
-} from "./WorkbenchReviewVerdict.tsx";
+import { WorkbenchReviewSection, type WorkbenchReviewSectionProps } from "./WorkbenchReviewSection.tsx";
+import { WorkbenchReviewVerdict, type WorkbenchReviewVerdictProps } from "./WorkbenchReviewVerdict.tsx";
 
 export type WorkbenchReviewProps = Readonly<{
   title: string;

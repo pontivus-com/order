@@ -1,17 +1,4 @@
-import {
-  EvidencePathSchema,
-  IsoDateTimeSchema,
-  RepositoryPathSchema,
-  RepositoryPatternSchema,
-  type ArtifactRef,
-  type EvidencePath,
-  type GitCommit,
-  type IsoDateTime,
-  type RepositoryPath,
-  type RepositoryPattern,
-  type Sha256,
-  type WorkItemId,
-} from "./contracts.ts";
+import { EvidencePathSchema, IsoDateTimeSchema, RepositoryPathSchema, RepositoryPatternSchema, type ArtifactRef, type ExecutionTaskId, type Run, type RunEvent, type RunEventId, type ValidationStage, type EvidencePath, type GitCommit, type IsoDateTime, type RepositoryPath, type RepositoryPattern, type Sha256, type WorkItem, type WorkItemId } from "./contracts.ts";
 
 export type CanonicalJsonValue =
   | null
@@ -199,3 +186,55 @@ export const buildApprovalPackageProjection = (input: Readonly<{
 export const canonicalApprovalPackageJson = (
   input: Parameters<typeof buildApprovalPackageProjection>[0],
 ): string => canonicalJson(buildApprovalPackageProjection(input));
+
+// Shared exact RunEvent ordering used by STAGE admission and candidate verification.
+export const orderedEvents = (
+  run: Pick<Run, "id">,
+  events: readonly RunEvent[],
+): readonly RunEvent[] => {
+  let prior = 0;
+  const ids = new Set<RunEventId>();
+  for (const event of events) {
+    if (event.runId !== run.id) {
+      throw new TypeError("RunEvent belongs to another Run");
+    }
+    if (event.sequence <= prior || ids.has(event.id)) {
+      throw new TypeError("RunEvent history is not strictly ordered");
+    }
+    prior = event.sequence;
+    ids.add(event.id);
+  }
+  return events;
+};
+
+// Shared deterministic Run selection used by stage admission and observation.
+export const latestCurrentStageRun = (
+  workItem: Pick<WorkItem, "id" | "stage">,
+  runs: readonly Run[],
+): Run | null =>
+  [...runs]
+    .filter((run) =>
+      run.workItemId === workItem.id &&
+      run.role === "STAGE" &&
+      run.stage === workItem.stage,
+    )
+    .sort(
+      (left, right) =>
+        right.attempt - left.attempt ||
+        right.startedAt.localeCompare(left.startedAt) ||
+        right.id.localeCompare(left.id),
+    )
+    .at(0) ?? null;
+
+// Shared deterministic task-Run selection used by candidate membership and observation.
+export const executionTaskRuns = (
+  taskId: ExecutionTaskId,
+  runs: readonly Run[],
+): readonly Run[] => [...runs]
+  .filter((run) => run.executionTaskId === taskId && run.stage === "EXECUTION" && run.role !== "STAGE")
+  .sort((left, right) => left.attempt - right.attempt || left.id.localeCompare(right.id));
+
+// Shared V0-V7 validation order, owned once for candidate proof and observation.
+export const validationOrder: readonly ValidationStage[] = [
+  "V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7",
+];
