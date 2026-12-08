@@ -175,10 +175,6 @@ jobs:
         if: steps.release-change.outputs.changed == 'true'
         run: bun run tsc --noEmit
 
-      - name: architecture
-        if: steps.release-change.outputs.changed == 'true'
-        run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
-
       - name: test
         id: required_verification
         if: steps.release-change.outputs.changed == 'true'

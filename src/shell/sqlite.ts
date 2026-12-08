@@ -8,7 +8,7 @@ import { canonicalJson } from "../core/canonical.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { workItemSourcePathForId } from "../core/work-item-source.ts";
 import { ensureSupportedStateRoot, settleStateRootCustody, sha256, statePaths } from "./runtime.ts";
-import { candidateReviewEventIsTerminal } from "../core/candidate-verification";
+import { candidateReviewEventIsTerminal, orderedCandidateReviewEvents } from "../core/candidate-verification.ts";
 
 export const orderSourceColumnSql = "orderSourceJson TEXT CHECK (orderSourceJson IS NULL OR (json_valid(orderSourceJson) AND role='GOVERNANCE' AND authorityLayer IS NOT NULL AND gitCommit IS NOT NULL))";
 
@@ -671,29 +671,27 @@ export const loadCandidateReviewEvents = (
   const rows = database.query(
     "SELECT id, approvalId, sequence, occurredAt, actor, eventJson FROM candidateReviewEvents WHERE approvalId=?1 ORDER BY sequence;",
   ).all(id);
-  return rows.map((value, index) => {
+  const parsed = rows.map((value) => {
     const row = recordRow(value);
     const event = CandidateReviewEventSchema.parse({
       id: row.id, approvalId: row.approvalId, sequence: row.sequence, occurredAt: row.occurredAt,
       actor: row.actor, event: persistedJson(row.eventJson),
     });
-    if (event.approvalId !== id || event.sequence !== index + 1 || event.actor !== row.actor ||
-        canonicalJson(event.event) !== row.eventJson) {
+    if (event.actor !== row.actor || canonicalJson(event.event) !== row.eventJson) {
       throw new TypeError("persisted CandidateReviewEvent stream is not canonical");
     }
     return event;
   });
+  // P6 §38.2: exact Approval identity, contiguous sequence and unique ids are
+  // owned by A's pure stream orderer, not a second storage-side decision.
+  return orderedCandidateReviewEvents(id, parsed);
 };
 
-// P6 §38.2: the pure fold owns the one canonical terminal classification; this
-// writer imports and re-exports the same value so a fresh id/next sequence can
-// never reopen a stream closed by ACCEPT, VERIFIED or REANALYSIS_REQUESTED.
-export { candidateReviewEventIsTerminal };
-
-// Call inside the existing owning WorkItem transaction. The append checks
-// sequence, terminal fence and exact canonical carrier; FK and UNIQUE remain
-// enforced by SQL. A fresh id with the next sequence cannot reopen a terminal
-// stream.
+// Call inside the existing owning WorkItem transaction. The append fences the
+// canonical terminal classification at the actual writer: a fresh id with the
+// next sequence cannot reopen a stream closed by ACCEPT, VERIFIED or
+// REANALYSIS_REQUESTED. FK and UNIQUE remain enforced by SQL; the appended
+// event is read back before the owning transaction may commit.
 export const storeCandidateReviewEvent = (
   database: Database, input: CandidateReviewEvent,
 ): void => {
@@ -704,9 +702,15 @@ export const storeCandidateReviewEvent = (
       history.some(entry => entry.id === event.id || candidateReviewEventIsTerminal(entry.event.tag))) {
     throw new TypeError("CandidateReviewEvent append identity or sequence conflict");
   }
+  const eventJson = canonicalJson(event.event);
   database.query(
     "INSERT INTO candidateReviewEvents(id, approvalId, sequence, occurredAt, actor, eventJson) VALUES (?1,?2,?3,?4,?5,?6);",
-  ).run(event.id, event.approvalId, event.sequence, event.occurredAt, event.actor, canonicalJson(event.event));
+  ).run(event.id, event.approvalId, event.sequence, event.occurredAt, event.actor, eventJson);
+  const stored = loadCandidateReviewEvents(database, event.approvalId);
+  if (stored.length !== history.length + 1 ||
+      canonicalJson(stored.at(-1)) !== canonicalJson(event)) {
+    throw new TypeError("CandidateReviewEvent append readback differs");
+  }
 };
 
 export const storeRun = (

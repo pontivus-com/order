@@ -96,9 +96,6 @@ jobs:
       - name: typecheck
         run: bun run tsc --noEmit
 
-      - name: architecture
-        run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
-
       - name: Install Playwright Chromium
         run: node node_modules/@playwright/test/cli.js install --with-deps chromium
 
