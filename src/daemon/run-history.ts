@@ -1,6 +1,6 @@
 import { orderedEvents } from "../core/canonical.ts";
 import type { Run, RunEvent, RunEventId, RunId } from "../core/contracts.ts";
-import { unresolvedInputRequests } from "../core/stage-admission";
+import { unresolvedInputRequests, type AdmittedDraftStage } from "../core/stage-admission";
 import { getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
 import type { CoordinatorRuntime } from "./runtime.ts";
 
@@ -116,6 +116,45 @@ export const stageContinuationChain = (
     }
     cursor = predecessor;
   }
+};
+
+/**
+ * The complete applicable draft history of one STAGE Run: the exact admitted
+ * linked attempts and all of their events. This is the single fact set every
+ * current-draft consumer folds. A WorkItem-wide Run scan is not a substitute:
+ * unrelated attempts and terminal historical Runs do not inherit a draft.
+ * Runs without a STAGE_STARTED (retained terminal history) own only themselves.
+ */
+export const linkedDraftHistoryForRun = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+): Readonly<{ runs: readonly Run[]; events: readonly RunEvent[] }> => {
+  if (run.role !== "STAGE" || !["R1", "R2", "DESIGN", "PLAN", "R3"].includes(run.stage)) {
+    throw new TypeError("linked draft history requires a pre-signoff STAGE Run");
+  }
+  const ownEvents = listRunEvents(runtime, run.id);
+  if (ownEvents.filter((event) => event.event.tag === "STAGE_STARTED").length !== 1) {
+    return Object.freeze({ runs: [run], events: ownEvents });
+  }
+  const chain = stageContinuationChain(runtime, run);
+  return Object.freeze({
+    runs: chain,
+    events: chain.flatMap((member) => listRunEvents(runtime, member.id)),
+  });
+};
+
+/** The current draft head input for an operator-interaction STAGE Run. */
+export const draftInputForStageRun = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+): Readonly<{
+  workItemId: Run["workItemId"];
+  stage: AdmittedDraftStage;
+  runs: readonly Run[];
+  events: readonly RunEvent[];
+}> => {
+  const { runs, events } = linkedDraftHistoryForRun(runtime, run);
+  return { workItemId: run.workItemId, stage: run.stage as AdmittedDraftStage, runs, events };
 };
 
 /**

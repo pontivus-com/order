@@ -1169,15 +1169,98 @@ export const reviewerRunIdsForRound = (
     if (member === undefined) continue;
     for (const runId of candidateEvidenceLineage(member, runs, runEvents)) allowed.add(runId);
   }
+  // A newly admitted QA replay descends from the reviewed member rather than
+  // appearing in that member's backward ancestry. Bind it by its exact
+  // REVIEW_STARTED submission/request, current member and successor trigger —
+  // never by all historical reviewer Runs or Run-local event sequences.
+  for (const entry of history) {
+    if (entry.event.tag !== "REVIEW_STARTED") continue;
+    // The payload union is read-only, so discriminated narrowing is syntactic only;
+    // the tag check above is the runtime admission and this is its exact shape.
+    const started = entry.event as { submissionId: CandidateReviewEventId; runId: Run["id"] };
+    const run = runs.find((value) => value.id === started.runId);
+    if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null) continue;
+    const member = members.find(([taskId]) => taskId === run.executionTaskId);
+    if (member === undefined) continue;
+    const submission = history.find((value) => value.id === started.submissionId && value.sequence < entry.sequence);
+    if (
+      submission === undefined ||
+      (submission.event.tag !== "QA_REVIEW_REQUESTED" && submission.event.tag !== "SUBMIT")
+    )
+      continue;
+    const memberEvent = runEvents.find((value) => value.id === member[1]);
+    const memberRun = memberEvent === undefined ? undefined : runs.find((value) => value.id === memberEvent.runId);
+    if (
+      run.triggerEventId === member[1] ||
+      (memberRun !== undefined && runIsCausalSuccessor(run, memberRun, runs, runEvents))
+    )
+      allowed.add(run.id);
+  }
   return allowed;
 };
 
 export const currentReviewerRunIds = (proof: CandidateProofFacts): ReadonlySet<Run["id"]> =>
   reviewerRunIdsForRound(proof.history, proof.rounds, proof.runs, proof.runEvents);
 
-// Bind every retained REPORT to one admitted independent assessment in the
-// exact current reviewer lineage. An unresolved or stale obligation returns
-// null so settlement cannot fabricate a disposition or waive a signed finding.
+// RunEvent.sequence is Run-local: a later event number in a different Run is
+// not later in the workflow. The one applicable current assessment is the
+// maximal Run in the exact causal trigger chain — never a competing local
+// comparison of RunEvent identities or sequences across Runs.
+const runIsCausalSuccessor = (
+  later: Run,
+  earlier: Run,
+  runs: readonly Run[],
+  runEvents: readonly RunEvent[],
+): boolean => {
+  let cursor = later;
+  const seen = new Set<Run["id"]>();
+  while (cursor.triggerEventId !== null) {
+    if (seen.has(cursor.id)) return false;
+    seen.add(cursor.id);
+    const trigger = requireUnique(
+      runEvents.filter((event) => event.id === cursor.triggerEventId),
+      "QA causal lineage trigger missing",
+    );
+    const prior = requireUnique(
+      runs.filter((value) => value.id === trigger.runId),
+      "QA causal lineage Run missing",
+    );
+    if (prior.id === earlier.id) return true;
+    cursor = prior;
+  }
+  return false;
+};
+
+const maximalCausalAssessment = (
+  candidates: readonly RunEvent[],
+  runs: readonly Run[],
+  runEvents: readonly RunEvent[],
+): RunEvent | null => {
+  const maximal = candidates.filter((value) => {
+    const valueRun = requireUnique(
+      runs.filter((run) => run.id === value.runId),
+      "assessment Run missing",
+    );
+    return !candidates.some((other) => {
+      if (other.id === value.id) return false;
+      const otherRun = requireUnique(
+        runs.filter((run) => run.id === other.runId),
+        "assessment Run missing",
+      );
+      return runIsCausalSuccessor(otherRun, valueRun, runs, runEvents);
+    });
+  });
+  return maximal.length === 1 ? maximal[0]! : null;
+};
+
+// Bind every retained REPORT to one applicable independent assessment in the
+// exact current reviewer lineage. A single canonical determination selects the
+// maximal causally applicable assessment: a genuinely later negative prevents
+// resolution, an unrelated or historically inapplicable negative cannot
+// invalidate current positive proof, and no cross-Run RunEvent sequence is
+// compared. An unresolved obligation returns null so settlement cannot fabricate
+// a disposition, waive a signed finding or pick an earlier positive and then
+// apply a competing local chronology heuristic.
 export const verifiedLegacyFindingsForProof = (
   proof: CandidateProofFacts,
 ): readonly { findingId: CandidateReviewEventId; assessmentEventId: RunEventId }[] | null => {
@@ -1186,31 +1269,33 @@ export const verifiedLegacyFindingsForProof = (
   const allowed = currentReviewerRunIds(proof);
   const bindings: { findingId: CandidateReviewEventId; assessmentEventId: RunEventId }[] = [];
   for (const findingId of findingIds) {
-    // §38.2/38.3: only an exact independent positive verdict with applicable
-    // evidence on the same assessment discharges a retained finding. Negative,
-    // foreign, stale, superseded or inapplicable assessments cannot prove it.
     const admitted = proof.runEvents.filter(
       (value) =>
         (value.event.tag === "REVIEW_PASSED" || value.event.tag === "REVIEW_FAILED") &&
         allowed.has(value.runId) &&
         value.event.qaAssessments?.some(
-          (assessment) =>
-            assessment.findingId === findingId &&
-            (assessment.verdict === "SATISFIED" || assessment.verdict === "NOT_REPRODUCED") &&
-            assessment.evidence.length > 0,
+          (assessment) => assessment.findingId === findingId && assessment.evidence.length > 0,
         ),
     );
     if (admitted.length === 0) return null;
-    bindings.push({ findingId, assessmentEventId: admitted.at(-1)!.id });
+    const current = maximalCausalAssessment(admitted, proof.runs, proof.runEvents);
+    if (current === null || (current.event.tag !== "REVIEW_PASSED" && current.event.tag !== "REVIEW_FAILED"))
+      return null;
+    const match = current.event.qaAssessments?.find(
+      (value) => value.findingId === findingId && value.evidence.length > 0,
+    );
+    if (match === undefined || (match.verdict !== "SATISFIED" && match.verdict !== "NOT_REPRODUCED")) return null;
+    bindings.push({ findingId, assessmentEventId: current.id });
   }
   return bindings;
 };
 
-// A coordinator QA review request is admitted only from independently evidenced
-// FAIL_REPAIRABLE review output inside the exact current reviewer lineage, with
-// no later successful correction for the same round. No REPORT/SUBMIT/failure
-// is synthesized and a no-op or material defect has no such evidence.
-export const repairableQaDefect = (
+// One pure initiation decision for a coordinator QA_REVIEW_REQUESTED: derive
+// repairability only from the exact current Approval round/member and an
+// applicable independently evidenced failed assessment. The effect boundary in
+// qa-settlement.ts consumes this; no REPORT/SUBMIT/failure/human disposition is
+// synthesized and no speculative duplicate initiator is retained.
+export const repairableDefectForCurrentRound = (
   proof: CandidateProofFacts,
 ): Readonly<{
   taskId: ExecutionTaskId;
@@ -1219,66 +1304,85 @@ export const repairableQaDefect = (
   evidence: readonly RunEventId[];
   rationale: string;
 }> | null => {
-  const request = currentQaReviewRequest(
-    proof.approval.id,
-    proof.history,
-    proof.rounds,
-    proof.tasks,
-    proof.runs,
-    proof.runEvents,
-  );
-  if (request === null || request.event.tag !== "QA_REVIEW_REQUESTED") return null;
-  const allowed = currentReviewerRunIds(proof);
-  const { members } = currentQaRound(proof);
-  // Causality is exact: the failed assessment belongs to the direct REVIEWER
-  // Run started for this request, carries the request identity as its finding,
-  // replays the exact current member and has its own independent evidence.
-  const failed = proof.runEvents.findLast(
-    (value) =>
-      value.event.tag === "REVIEW_FAILED" &&
-      allowed.has(value.runId) &&
+  const ordered = orderedCandidateReviewEvents(proof.approval.id, proof.history);
+  const review = foldCandidateReview(ordered, proof.rounds, proof.tasks, proof.runs, proof.runEvents);
+  // One outstanding correction per Approval: a current request, hold or queued
+  // submission excludes a second one. A completed request is consumed by the
+  // review fold and is not mistaken for an outstanding one.
+  if (review.request !== null || review.hold !== null || review.submission !== null) return null;
+  const { members } = currentQaRound({ ...proof, history: ordered });
+  // Ancestors of the exact current members plus direct QA replay Runs bound by
+  // REVIEW_STARTED/submission and the exact member trigger. Never use all
+  // historical reviewer Runs or a historical completed request.
+  const allowed = new Set(reviewerRunIdsForRound(ordered, proof.rounds, proof.runs, proof.runEvents));
+  for (const entry of ordered) {
+    if (entry.event.tag !== "REVIEW_STARTED") continue;
+    const started = entry.event as { runId: Run["id"] };
+    const run = proof.runs.find((value) => value.id === started.runId);
+    if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null) continue;
+    if (members.some(([taskId]) => taskId === run.executionTaskId)) allowed.add(run.id);
+  }
+  const applicable = proof.runEvents.filter((value) => {
+    if (value.event.tag !== "REVIEW_FAILED" || !allowed.has(value.runId)) return false;
+    const run = proof.runs.find((candidate) => candidate.id === value.runId);
+    if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null) return false;
+    const member = members.find(([taskId]) => taskId === run.executionTaskId);
+    if (member === undefined) return false;
+    const memberRun = proof.runs.find(
+      (candidate) => candidate.id === proof.runEvents.find((event) => event.id === member[1])?.runId,
+    );
+    const exactRelation =
+      run.triggerEventId === member[1] ||
+      (memberRun !== undefined && runIsCausalSuccessor(memberRun, run, proof.runs, proof.runEvents));
+    return (
+      exactRelation &&
       value.event.qaAssessments?.some(
         (assessment) =>
-          assessment.findingId === request.id &&
           assessment.verdict === "FAIL_REPAIRABLE" &&
-          assessment.evidence.length > 0,
-      ),
-  );
-  if (failed === undefined || failed.event.tag !== "REVIEW_FAILED") return null;
+          assessment.evidence.length > 0 &&
+          assessment.rationale.trim().length > 0 &&
+          ordered.some(
+            (carrier) =>
+              carrier.id === assessment.findingId &&
+              (carrier.event.tag === "REPORT" || carrier.event.tag === "QA_REVIEW_REQUESTED"),
+          ),
+      ) === true
+    );
+  });
+  const failed = maximalCausalAssessment(applicable, proof.runs, proof.runEvents);
+  if (failed === null || failed.event.tag !== "REVIEW_FAILED") return null;
   const assessment = failed.event.qaAssessments?.find(
-    (value) => value.findingId === request.id && value.verdict === "FAIL_REPAIRABLE" && value.evidence.length > 0,
+    (value) => value.verdict === "FAIL_REPAIRABLE" && value.evidence.length > 0 && value.rationale.trim().length > 0,
   );
   if (assessment === undefined) return null;
-  const started = proof.history.find(
-    (value) =>
-      value.event.tag === "REVIEW_STARTED" &&
-      value.event.submissionId === request.id &&
-      value.event.runId === failed.runId,
+  // Only a genuinely superseding success through its actual admitted causal
+  // completion may suppress redundant work. An unrelated or earlier success,
+  // or a Run-local sequence comparison, never suppresses this defect.
+  const superseded = ordered.some((entry) => {
+    if (entry.event.tag !== "REVIEW_COMPLETED") return false;
+    const completed = entry.event as { submissionId: CandidateReviewEventId };
+    const submission = ordered.find((value) => value.id === completed.submissionId && value.sequence < entry.sequence);
+    return submission?.event.tag === "QA_REVIEW_REQUESTED"
+      ? submission.id === assessment.findingId
+      : submission?.event.tag === "SUBMIT"
+        ? submission.event.findingIds.includes(assessment.findingId)
+        : false;
+  });
+  if (superseded) return null;
+  const run = requireUnique(
+    proof.runs.filter((value) => value.id === failed.runId),
+    "applicable QA assessment Run missing",
   );
-  if (started === undefined || started.event.tag !== "REVIEW_STARTED") return null;
-  // A genuinely superseding success is admitted only through its exact causal
-  // successor completion in the CandidateReviewEvent domain. No RunEvent
-  // chronology and no unrelated earlier success can suppress a needed repair.
-  if (proof.history.some((value) => value.event.tag === "REVIEW_COMPLETED" && value.event.submissionId === request.id))
-    return null;
-  const run = proof.runs.find((value) => value.id === failed.runId);
-  if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null || run.triggerEventId === null)
-    return null;
   const task = proof.tasks.find((value) => value.id === run.executionTaskId);
-  const member = members.find((value) => value[0] === run.executionTaskId);
-  if (
-    task === undefined ||
-    member === undefined ||
-    task.acceptanceRefs.length === 0 ||
-    member[1] !== run.triggerEventId ||
-    !request.event.acceptanceRefs.every((ref) => task.acceptanceRefs.includes(ref))
-  )
-    return null;
+  const member = members.find(([taskId]) => taskId === run.executionTaskId);
+  if (task === undefined || member === undefined || task.acceptanceRefs.length === 0) return null;
   return {
     taskId: task.id,
     candidateEventId: member[1],
-    acceptanceRefs: request.event.acceptanceRefs,
-    evidence: request.event.evidence,
-    rationale: request.event.rationale,
+    acceptanceRefs: task.acceptanceRefs,
+    // Request evidence is the exact existing RunEvent identity; the nested
+    // assessment's EvidenceRef[] stays in its own carrier and is never mixed.
+    evidence: [failed.id],
+    rationale: assessment.rationale,
   };
 };

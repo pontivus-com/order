@@ -891,7 +891,16 @@ export const executeReviewerRun = async (
         new TypeError("review turn requires exact retained binding and model"),
       );
     const submission = context.qa?.events[0];
-    const submitted = submission?.event.tag === "SUBMIT" ? submission.event.findingIds : null;
+    // A coordinator QA_REVIEW_REQUESTED is its own governed finding identity:
+    // no REPORT or SUBMIT is synthesized, but the replay's nested assessment
+    // must still bind that exact request id in the one projection used for
+    // transport schema, same-turn confirmation and whole-batch admission.
+    const submitted =
+      submission?.event.tag === "SUBMIT"
+        ? submission.event.findingIds
+        : submission?.event.tag === "QA_REVIEW_REQUESTED"
+          ? [submission.id]
+          : null;
     // QA-linked REVIEWER binds the exact submitted finding IDs in the one
     // projection used for both transport schema and same-turn confirmation.
     const projection: ProviderOutputProjection = providerOutputProjectionForRole("REVIEWER", {

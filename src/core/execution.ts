@@ -8,12 +8,14 @@ import {
   type ExecutionTaskAction,
   type ExecutionTaskId,
   type ExecutionTaskState,
+  type GitCommit,
   qaAssessmentsAreAdmitted,
   type Run,
   type RunEvent,
   type RunEventId,
   type RunEventPayload,
   type RunEventPayloadTag,
+  type RunId,
   type RunRole,
   type Sha256,
   type SignedTaskBlock,
@@ -585,105 +587,153 @@ export const executionTaskActionIsAdmitted = (
   }
 };
 
-/** P6 §38.1/§12: readiness and sign-off bind exact canonical identities. No
- * criterion registry, gate-count proxy, change-surface overlap heuristic or
- * inferred integration carrier is introduced. The resolver and material proof
- * remain owned by C; this pure owner only admits what those exact inputs prove. */
+/** P6 §38.1/§12: readiness and sign-off bind exact canonical identities. The
+ * conformed R3 output, its applicable conformed PLAN dependency, the original
+ * conformed material closure and the committed rematerialized closure are
+ * distinct identity domains. The producer proves the committed bytes and the
+ * one-to-one conformed -> committed correspondence; this pure owner admits
+ * only those exact proved facts. Semantic criterion adequacy is R3's independent
+ * determination, not a gate-count, path-overlap or criterion-registry proxy. */
+type ConformedArtifactIdentity = Readonly<{ id: string; role: ArtifactRef["role"]; sha256: Sha256 }>;
+
 export type CriterionVerificationSignoff = Readonly<{
   tasks: readonly Readonly<{
     id: string;
     acceptanceRefs: readonly AuthorityRef[];
     gateIds: readonly string[];
   }>[];
-  plan: Readonly<{ id: string; role: ArtifactRef["role"]; sha256: Sha256 }>;
-  r3: Readonly<{ id: string; role: ArtifactRef["role"]; sha256: Sha256 }>;
-  r3ConformanceOutputArtifactRefIds: readonly string[];
+  conformedR3: ConformedArtifactIdentity;
+  conformedPlan: ConformedArtifactIdentity;
+  conformedClosureArtifactRefIds: readonly string[];
+  committedR3: ConformedArtifactIdentity;
+  committedPlan: ConformedArtifactIdentity;
+  committedClosureArtifactRefIds: readonly string[];
+  /** Proved conformed ArtifactRefId -> committed ArtifactRefId correspondence,
+   * built from the actual committed-byte rematerialization, never re-derived
+   * here from path/hash equality. */
+  rematerializedFrom: ReadonlyMap<string, string>;
+  baselineCommit: string;
   resolvedAcceptanceRefs: ReadonlySet<AuthorityRef>;
   workItemSourceBound: boolean;
-  cumulativeBoundaries?: Readonly<Record<AuthorityRef, string>>;
 }>;
 
 export const assertCriterionVerificationSufficiency = (input: CriterionVerificationSignoff): void => {
+  const conformed = [input.conformedR3, input.conformedPlan];
+  const committed = [input.committedR3, input.committedPlan];
+  for (const identity of [...conformed, ...committed]) {
+    if (identity.id.length === 0 || identity.sha256.length === 0) {
+      throw deterministicTaskBlockFailure("criterion verification requires exact conformed and committed identities");
+    }
+  }
   if (
-    input.plan.role !== "PLAN" ||
-    input.r3.role !== "R3" ||
-    input.plan.id.length === 0 ||
-    input.r3.id.length === 0 ||
-    input.plan.sha256.length === 0 ||
-    input.r3.sha256.length === 0 ||
-    !input.workItemSourceBound ||
-    !input.r3ConformanceOutputArtifactRefIds.includes(input.plan.id)
+    input.conformedR3.role !== "R3" ||
+    input.conformedPlan.role !== "PLAN" ||
+    input.committedR3.role !== "R3" ||
+    input.committedPlan.role !== "PLAN" ||
+    input.baselineCommit.length === 0 ||
+    !input.workItemSourceBound
   ) {
     throw deterministicTaskBlockFailure(
-      "criterion verification requires exact current PLAN/R3, source and conformance binding",
+      "criterion verification requires exact current PLAN/R3 roles, baseline and source binding",
     );
   }
+  // The exact applicable conformed PLAN dependency and the conformed R3 output
+  // are both members of the original conformed closure. The committed domain is
+  // checked separately through the proved rematerialization mapping.
+  if (
+    !input.conformedClosureArtifactRefIds.includes(input.conformedR3.id) ||
+    !input.conformedClosureArtifactRefIds.includes(input.conformedPlan.id)
+  ) {
+    throw deterministicTaskBlockFailure("conformed R3 output or PLAN dependency is outside the conformed closure");
+  }
+  const conformedIds = new Set(input.conformedClosureArtifactRefIds);
+  const committedIds = new Set(input.committedClosureArtifactRefIds);
+  if (
+    conformedIds.size !== input.conformedClosureArtifactRefIds.length ||
+    committedIds.size !== input.committedClosureArtifactRefIds.length ||
+    input.rematerializedFrom.size !== conformedIds.size ||
+    committedIds.size !== conformedIds.size
+  ) {
+    throw deterministicTaskBlockFailure("committed closure must correspond one-to-one to the conformed closure");
+  }
+  const mappedCommitted = new Set<string>();
+  for (const conformedId of conformedIds) {
+    const committedId = input.rematerializedFrom.get(conformedId);
+    if (committedId === undefined || !committedIds.has(committedId) || mappedCommitted.has(committedId)) {
+      throw deterministicTaskBlockFailure("conformed material lacks a unique committed rematerialization identity");
+    }
+    mappedCommitted.add(committedId);
+  }
+  if (
+    input.rematerializedFrom.get(input.conformedR3.id) !== input.committedR3.id ||
+    input.rematerializedFrom.get(input.conformedPlan.id) !== input.committedPlan.id
+  ) {
+    throw deterministicTaskBlockFailure("committed R3/PLAN identities are not the rematerialized conformed roots");
+  }
   const taskIds = new Set<string>();
-  const ownersByRef = new Map<AuthorityRef, string>();
   for (const task of input.tasks) {
     if (task.id.length === 0 || taskIds.has(task.id))
       throw deterministicTaskBlockFailure("criterion verification requires unique signed task identities");
     taskIds.add(task.id);
     for (const ref of task.acceptanceRefs) {
-      // The existing canonical resolver is the sole admission authority for a
+      // The canonical signed resolver is the sole admission authority for a
       // criterion; an unresolved or ambiguous carrier cannot establish the
       // proposition and refuses readiness/sign-off.
       if (!input.resolvedAcceptanceRefs.has(ref))
         throw deterministicTaskBlockFailure(`signed criterion ${ref} does not resolve through signed authority`);
-      const owner = ownersByRef.get(ref);
-      if (owner !== undefined && owner !== task.id) {
-        const boundary = input.cumulativeBoundaries?.[ref];
-        if (boundary === undefined || !taskIds.has(boundary))
-          throw deterministicTaskBlockFailure(
-            `signed criterion ${ref} lacks one exact cumulative implementation boundary`,
-          );
-      } else {
-        ownersByRef.set(ref, task.id);
-      }
     }
     if (task.acceptanceRefs.length > 0 && task.gateIds.length === 0)
       throw deterministicTaskBlockFailure(
         `signed task ${task.id} has acceptance criteria without an executable verification gate`,
       );
   }
-  for (const [ref, boundary] of Object.entries(input.cumulativeBoundaries ?? {})) {
-    if (!taskIds.has(boundary))
-      throw deterministicTaskBlockFailure(`cumulative verification boundary names no signed task for ${ref}`);
-    if (
-      !input.tasks.some(
-        (task) => task.id === boundary && task.acceptanceRefs.includes(ref as AuthorityRef) && task.gateIds.length > 0,
-      )
-    )
-      throw deterministicTaskBlockFailure(
-        `cumulative verification boundary lacks exact criterion/gate identity for ${ref}`,
-      );
-  }
 };
 
-/** P6 §38.1/38.3: final settlement admits a criterion only from actual
- * admitted independent proof inputs over exact existing canonical identities. */
+/** P6 §38.1/38.3: final settlement validates the mechanical authority/evidence
+ * boundary over actual current facts. Every signed criterion resolves through
+ * the canonical resolver, every signed gate has evidence on the exact candidate
+ * run, and the current independent reviewer evidence comes from that same run
+ * with its actual identity. Semantic sufficiency is R3's sign-off determination;
+ * this predicate never infers coverage from a green gate or a generic reviewer. */
 export const criterionProofIsAdmitted = (
   input: Readonly<{
     task: Pick<ExecutionTask, "id" | "acceptanceRefs" | "gateIds">;
-    acceptanceRef: AuthorityRef;
-    gate: Readonly<{ gateId: string; evidence: readonly EvidenceRef[] }> | null;
-    review: Readonly<{
+    resolvedAcceptanceRefs: ReadonlySet<AuthorityRef>;
+    member: Readonly<{ executionTaskId: ExecutionTaskId; candidateEventId: RunEventId; runId: RunId }>;
+    candidate: Readonly<{ runId: RunId; eventId: RunEventId }>;
+    gates: readonly Readonly<{ runId: RunId; gateId: string; evidence: readonly EvidenceRef[] }>[];
+    reviewer: Readonly<{
+      runId: RunId;
+      eventId: RunEventId;
       role: RunRole;
       workItemId: WorkItemId;
       executionTaskId: ExecutionTaskId | null;
+      baselineCommit: GitCommit;
       evidence: readonly EvidenceRef[];
     }> | null;
+    workItemId: WorkItemId;
+    baselineCommit: GitCommit;
   }>,
 ): boolean => {
-  if (!input.task.acceptanceRefs.includes(input.acceptanceRef)) return false;
-  if (input.gate === null || !input.task.gateIds.includes(input.gate.gateId) || input.gate.evidence.length === 0)
+  const refs = input.task.acceptanceRefs;
+  if (refs.length === 0 || new Set(refs).size !== refs.length) return false;
+  if (!refs.every((ref) => input.resolvedAcceptanceRefs.has(ref))) return false;
+  if (input.member.executionTaskId !== input.task.id) return false;
+  if (input.candidate.runId !== input.member.runId || input.candidate.eventId !== input.member.candidateEventId)
     return false;
-  if (
-    input.review === null ||
-    input.review.role !== "REVIEWER" ||
-    input.review.executionTaskId !== input.task.id ||
-    input.review.evidence.length === 0
-  )
-    return false;
+  if (input.task.gateIds.length === 0 || new Set(input.task.gateIds).size !== input.task.gateIds.length) return false;
+  for (const gateId of input.task.gateIds) {
+    if (
+      !input.gates.some(
+        (gate) => gate.runId === input.candidate.runId && gate.gateId === gateId && gate.evidence.length > 0,
+      )
+    )
+      return false;
+  }
+  const reviewer = input.reviewer;
+  if (reviewer === null || reviewer.role !== "REVIEWER") return false;
+  if (reviewer.workItemId !== input.workItemId || reviewer.baselineCommit !== input.baselineCommit) return false;
+  if (reviewer.executionTaskId !== input.task.id || reviewer.runId !== input.candidate.runId) return false;
+  if (reviewer.evidence.length === 0) return false;
   return true;
 };

@@ -3,6 +3,7 @@ import {
   currentQaRound,
   currentReviewerRunIds,
   deriveAcceptanceDecision,
+  repairableDefectForCurrentRound,
   verifiedLegacyFindingsForProof,
 } from "../core/candidate-verification.ts";
 import { canonicalJson } from "../core/canonical.ts";
@@ -13,6 +14,7 @@ import {
   type CandidateReviewEventId,
   type CandidateReviewEventPayload,
   CandidateReviewEventSchema,
+  type EvidenceRef,
   type ExecutionTaskId,
   type RunEventId,
   type Sha256,
@@ -154,78 +156,18 @@ const resolvedLegacyFindingBindings = (
         value.evidence.length > 0,
     );
     if (positive === undefined) return null;
-    // A later independent assessment of the same finding in that exact lineage
-    // with a failure verdict supersedes the earlier positive resolution.
-    const superseded = proof.runEvents.some(
-      (value) =>
-        value.id !== assessmentEventId &&
-        value.sequence > assessment.sequence &&
-        allowed.has(value.runId) &&
-        (value.event.tag === "REVIEW_PASSED" || value.event.tag === "REVIEW_FAILED") &&
-        value.event.qaAssessments?.some(
-          (candidate) =>
-            candidate.findingId === findingId &&
-            (candidate.verdict === "FAIL_REPAIRABLE" || candidate.verdict === "UPSTREAM"),
-        ),
-    );
-    if (superseded) return null;
+    // The single canonical determination in verifiedLegacyFindingsForProof has
+    // already selected the maximal causally applicable assessment. Do not
+    // re-apply a second chronology heuristic over Run-local event sequences.
   }
   return bindings;
 };
 
-// Admit one coordinator QA_REVIEW_REQUESTED from an independently evidenced
-// repairable defect. A's repairableQaDefect now drains an already-admitted
-// request, so initiation is a narrow effect-boundary admission over A's
-// released exact current-round lineage (reviewerRunIdsForRound/currentQaRound)
-// and the current independent REVIEW_FAILED, not a broader historical scan.
-// A failed, foreign, stale or already re-proved finding cannot start a repair.
-const repairableDefectForRequest = (proof: CandidateReviewProof) => {
-  const allowed = currentReviewerRunIds(proof);
-  const { members } = currentQaRound(proof);
-  const failed = proof.runEvents.findLast(
-    (value) =>
-      value.event.tag === "REVIEW_FAILED" &&
-      allowed.has(value.runId) &&
-      value.event.qaAssessments?.some(
-        (assessment) => assessment.verdict === "FAIL_REPAIRABLE" && assessment.evidence.length > 0,
-      ),
-  );
-  if (failed === undefined || failed.event.tag !== "REVIEW_FAILED") return null;
-  // One outstanding coordinator request per Approval; A's review fold already
-  // closes a round on REVIEW_COMPLETED. Never compare a CandidateReviewEvent
-  // sequence or identity with a RunEvent one.
-  if (proof.history.some((value) => value.event.tag === "QA_REVIEW_REQUESTED")) return null;
-  const run = proof.runs.find((value) => value.id === failed.runId);
-  if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null) return null;
-  const task = proof.tasks.find((value) => value.id === run.executionTaskId);
-  const member = members.find(([taskId]) => taskId === run.executionTaskId);
-  if (task === undefined || member === undefined || task.acceptanceRefs.length === 0) return null;
-  const assessment = failed.event.qaAssessments?.find(
-    (value) => value.verdict === "FAIL_REPAIRABLE" && value.evidence.length > 0,
-  );
-  if (assessment === undefined) return null;
-  if (
-    proof.runEvents.some(
-      (value) =>
-        value.id !== failed.id &&
-        value.event.tag === "REVIEW_PASSED" &&
-        allowed.has(value.runId) &&
-        value.event.qaAssessments?.some(
-          (candidate) =>
-            candidate.findingId === assessment.findingId &&
-            (candidate.verdict === "SATISFIED" || candidate.verdict === "NOT_REPRODUCED"),
-        ),
-    )
-  )
-    return null;
-  return {
-    taskId: task.id,
-    candidateEventId: member[1],
-    acceptanceRefs: task.acceptanceRefs,
-    evidence: [failed.id],
-    rationale: failed.event.summary,
-  };
-};
+// Effect-boundary admission only: the pure current-round decision owns
+// applicability, causality, the one-outstanding-request rule and evidence
+// identity. No independent reconstruction of candidate/reviewer applicability,
+// no "has a request ever existed" test and no unrelated-success suppression.
+const repairableDefectForRequest = (proof: CandidateReviewProof) => repairableDefectForCurrentRound(proof);
 
 // Ordinary human REPORT/SUBMIT/RETEST_FAILED/DISPOSITION/ACCEPT commands and
 // their test-copy path are retired: those decisions are now automatic under
@@ -333,42 +275,94 @@ const criterionProofIsSufficient = async (
     const resolve = await signedCriterionResolver(runtime, proof.approval, closure);
     const tasks = await canonicalTasksForApproval(runtime, proof.approval);
     const { members } = currentQaRound(proof);
+    if (tasks.length === 0 || new Set(tasks.map((task) => task.id)).size !== tasks.length) return false;
+    if (tasks.length !== members.length) return false;
+    const byId = new Map(tasks.map((task) => [task.id, task] as const));
+    // Every signed criterion resolves through the canonical resolver against
+    // this exact current Approval before any proof object is constructed. An
+    // unresolved, ambiguous or foreign criterion is unavailable proof, never
+    // an expected value filled in to obtain a green result.
+    const resolvedAcceptanceRefs = new Set<AuthorityRef>();
     for (const task of tasks) {
-      for (const ref of task.acceptanceRefs) resolve(ref);
+      if (task.approvalId !== proof.approval.id) return false;
+      for (const ref of task.acceptanceRefs) {
+        if (resolvedAcceptanceRefs.has(ref)) continue;
+        if (resolve(ref).workItemId !== proof.approval.workItemId) return false;
+        resolvedAcceptanceRefs.add(ref);
+      }
+    }
+    for (const [taskId, memberEventId] of members) {
+      const task = byId.get(taskId);
+      if (task === undefined || task.approvalId !== proof.approval.id) return false;
       if (task.acceptanceRefs.length === 0) continue;
-      const member = members.find(([taskId]) => taskId === task.id);
-      if (member === undefined) return false;
-      const witness = proof.runEvents.find((value) => value.id === member[1]);
+      // No Acceptance round is invented for an all-no-op outcome: a no-op
+      // member carries no candidate/reviewer/gate proof to consume.
+      const witness = proof.runEvents.find((value) => value.id === memberEventId);
       if (witness === undefined || witness.event.tag !== "CANDIDATE_RECORDED") return false;
-      // Consume A's authority-bound final-settlement predicate over actual
-      // admitted gate and independent reviewer proof on the exact member Run.
-      // Gate existence, dependency or path overlap alone establishes nothing.
-      const gateEvents = proof.runEvents.filter(
-        (value) => value.runId === witness.runId && value.event.tag === "GATE_PASSED",
-      );
+      const memberRun = proof.runs.find((value) => value.id === witness.runId);
+      if (
+        memberRun === undefined ||
+        memberRun.workItemId !== proof.approval.workItemId ||
+        memberRun.executionTaskId !== task.id
+      )
+        return false;
       const review = proof.runEvents.find(
-        (value) => value.runId === witness.runId && value.event.tag === "REVIEW_PASSED",
+        (value) =>
+          value.runId === witness.runId &&
+          value.event.tag === "REVIEW_PASSED" &&
+          value.event.minimumChange === "MINIMUM_SUFFICIENT",
       );
       if (review === undefined || review.event.tag !== "REVIEW_PASSED") return false;
+      // The reviewer Run identity is observed from admitted proof, never
+      // manufactured from the expected task or Approval identity.
       const reviewerRun = proof.runs.find((value) => value.id === review.runId);
-      if (reviewerRun === undefined || reviewerRun.role !== "REVIEWER") return false;
-      const reviewProof = {
-        role: reviewerRun.role,
-        workItemId: proof.approval.workItemId,
-        executionTaskId: task.id,
-        evidence: review.event.evidence,
-      };
+      if (
+        reviewerRun === undefined ||
+        reviewerRun.role !== "REVIEWER" ||
+        reviewerRun.executionTaskId !== task.id ||
+        reviewerRun.workItemId !== proof.approval.workItemId
+      )
+        return false;
+      const gates = proof.runEvents
+        .filter((value) => value.runId === witness.runId && value.event.tag === "GATE_PASSED")
+        .map((value) => {
+          const gate = value.event as { gateId: string; evidence: readonly EvidenceRef[] };
+          return { runId: value.runId, gateId: gate.gateId, evidence: gate.evidence };
+        });
+      const reviewEvidence = (review.event as { evidence: readonly EvidenceRef[] }).evidence;
+      if (
+        !criterionProofIsAdmitted({
+          task,
+          resolvedAcceptanceRefs,
+          member: { executionTaskId: task.id, candidateEventId: memberEventId, runId: witness.runId },
+          candidate: { runId: witness.runId, eventId: memberEventId },
+          gates,
+          reviewer: {
+            runId: reviewerRun.id,
+            eventId: review.id,
+            role: reviewerRun.role,
+            workItemId: reviewerRun.workItemId,
+            executionTaskId: reviewerRun.executionTaskId,
+            baselineCommit: reviewerRun.baselineCommit,
+            evidence: reviewEvidence,
+          },
+          workItemId: proof.approval.workItemId,
+          baselineCommit: memberRun.baselineCommit,
+        })
+      )
+        return false;
       for (const ref of task.acceptanceRefs) {
+        // Bind the exact signed criterion bytes to admitted gate or independent
+        // reviewer evidence. Generic evidence cannot substitute for the
+        // applicable proof of this criterion.
+        const criterion = resolve(ref);
+        const discharges = (evidence: readonly EvidenceRef[]) =>
+          evidence.some(
+            (value) => value.relativePath.endsWith(criterion.repositoryPath) && value.sha256 === criterion.sha256,
+          );
         if (
-          !gateEvents.some(
-            (value) =>
-              value.event.tag === "GATE_PASSED" &&
-              criterionProofIsAdmitted({
-                task,
-                acceptanceRef: ref,
-                gate: { gateId: value.event.gateId, evidence: value.event.evidence },
-                review: reviewProof,
-              }),
+          !gates.some(
+            (gate) => task.gateIds.includes(gate.gateId) && (discharges(gate.evidence) || discharges(reviewEvidence)),
           )
         )
           return false;

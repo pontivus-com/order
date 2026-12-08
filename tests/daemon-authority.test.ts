@@ -3393,6 +3393,138 @@ var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
     expect(output.tasks).toBeGreaterThan(0);
   });
 
+  it("R02 admits sign-off with exact committed rematerialized artifact identities", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-committed-signoff-");
+    // Establish conformance at the first baseline, then advance HEAD with an
+    // unrelated commit: rematerialization must produce new committed IDs while
+    // preserving the exact original material bytes.
+    const newBaseline = `
+      await Bun.write(repositoryRoot + "/docs/unrelated.txt", "unrelated material\\n");
+      if (Bun.spawnSync(["git", "add", "--", "docs/unrelated.txt"], { cwd: repositoryRoot }).exitCode !== 0)
+        throw new TypeError("fixture add failed");
+      if (Bun.spawnSync(["git", "commit", "-qm", "advance baseline"], { cwd: repositoryRoot }).exitCode !== 0)
+        throw new TypeError("fixture commit failed");
+    `;
+    const signoffSeed = seedSignoffScript(repository, state, newBaseline);
+    const signoffMarker = "  const prepared = await approvalAuthority.computeSignoffPackage(runtime, work);";
+    const preSignoff = signoffSeed.split(signoffMarker)[0]!;
+    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+
+      ${preSignoff}
+      const before = sql.loadApprovalsForWorkItem(database, work).length;
+      const prepared = await approvalAuthority.computeSignoffPackage(runtime, work);
+      const afterObservation = sql.loadApprovalsForWorkItem(database, work).length;
+      const approval = await approvalAuthority.signOffWorkItem(runtime, work, prepared.packageHash, "fixture-reviewer");
+      let stale = null;
+      try {
+        await approvalAuthority.signOffWorkItem(runtime, work, "sha256:" + "0".repeat(64), "other-reviewer");
+      } catch (error) { stale = error instanceof Error ? error.message : String(error); }
+      console.log(JSON.stringify({
+        before, afterObservation,
+        distinctR3: prepared.conformedR3.id !== prepared.r3.id,
+        distinctPlan: prepared.conformedPlan.id !== prepared.plan.id,
+        conformedRoles: [prepared.conformedR3.role, prepared.conformedPlan.role],
+        committedRoles: [prepared.r3.role, prepared.plan.role],
+        mappingR3: prepared.rematerializedFrom.get(prepared.conformedR3.id) ?? null,
+        mappingPlan: prepared.rematerializedFrom.get(prepared.conformedPlan.id) ?? null,
+        mappingSize: prepared.rematerializedFrom.size,
+        conformedSize: prepared.conformedClosure.length,
+        committedSize: [prepared.r3, prepared.plan, ...prepared.material].length,
+        sameBytes: prepared.conformedClosure.length === prepared.material.length + 2 &&
+          prepared.conformedClosure.every((artifact) => {
+            const committed = [...[prepared.r3, prepared.plan, ...prepared.material]]
+              .find((value) => value.id === prepared.rematerializedFrom.get(artifact.id));
+            return committed !== undefined && committed.sha256 === artifact.sha256 &&
+              committed.repositoryPath === artifact.repositoryPath && committed.role === artifact.role;
+          }),
+        approvalWorkItem: approval.workItemId, approvalPackage: approval.packageHash === prepared.packageHash,
+        stale,
+      }));
+    `) as {
+      before: number; afterObservation: number; distinctR3: boolean; distinctPlan: boolean;
+      conformedRoles: string[]; committedRoles: string[];
+      mappingR3: string | null; mappingPlan: string | null;
+      mappingSize: number; conformedSize: number; committedSize: number; sameBytes: boolean;
+      approvalWorkItem: string; approvalPackage: boolean; stale: string | null;
+    };
+    expect(output.before).toBe(0);
+    expect(output.afterObservation).toBe(0); // observation alone mutates nothing
+    expect(output.distinctR3).toBe(true);
+    expect(output.distinctPlan).toBe(true);
+    expect(output.conformedRoles).toEqual(["R3", "PLAN"]);
+    expect(output.committedRoles).toEqual(["R3", "PLAN"]);
+    expect(output.mappingR3).toBeDefined();
+    expect(output.mappingPlan).toBeDefined();
+    expect(output.mappingSize).toBe(output.conformedSize);
+    expect(output.committedSize).toBe(output.conformedSize);
+    expect(output.sameBytes).toBe(true);
+    expect(output.approvalWorkItem).toBe("work_11111111-1111-4111-8111-111111111111");
+    expect(output.approvalPackage).toBe(true);
+    expect(output.stale).not.toBeNull();
+  });
+
+  it("R02 binds criterion verification to exact current PLAN and R3 authority", () => {
+    const criterion = "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW";
+    const governed = fixturePlan.replace('"acceptanceRefs":[]', `"acceptanceRefs":["${criterion}"]`);
+    const task = (id: string) =>
+      `{"id":"${id}","objective":"${id} task","dependsOn":[],"scope":["src/target.ts"],"exclusions":[],"acceptanceRefs":["${criterion}"],"changeSurface":["src/target.ts"],"gateIds":["test"],"authorityRefs":[],"concernIds":["shell"]}`;
+    const shared = governed.replace(
+      /"tasks":\[.*\]/,
+      `"tasks":[${task("T1")},${task("T2")}]`,
+    );
+    const unresolvedCriterion = governed.replace(criterion, "GW-NO-SUCH-CRITERION");
+    const unresolvedGate = governed.replace('"gateIds":["test"]', '"gateIds":["missing-gate"]');
+
+    type Attempt = {
+      ok: boolean; taskCount?: number; refs?: string[]; gates?: string[];
+      conformedPlanRole?: string; committedPlanRole?: string; message?: string;
+    };
+    const attempt = (label: string, plan: string): Attempt => {
+      const repository = createRepository();
+      const state = tempDir(`order-daemon-criterion-${label}-`);
+      const seed = seedSignoffScript(repository, state, "", "human", "change-v1", plan);
+      const marker = "  const prepared = await approvalAuthority.computeSignoffPackage(runtime, work);";
+      if (seed.split(marker).length !== 2) throw new Error("sign-off seed boundary changed");
+      const preSignoff = seed.split(marker)[0]!;
+      try {
+        const out = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
+          ${preSignoff}
+          const prepared = await approvalAuthority.computeSignoffPackage(runtime, work);
+          console.log(JSON.stringify({
+            ok: true,
+            taskCount: prepared.taskBlock.tasks.length,
+            refs: prepared.taskBlock.tasks.flatMap((value) => value.acceptanceRefs),
+            gates: prepared.taskBlock.tasks.flatMap((value) => value.gateIds),
+            conformedPlanRole: prepared.conformedPlan.role,
+            committedPlanRole: prepared.plan.role,
+          }));
+        `) as {
+          ok: boolean; taskCount: number; refs: string[]; gates: string[];
+          conformedPlanRole: string; committedPlanRole: string;
+        };
+        return out;
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+    };
+
+    const accepted = attempt("governed", governed);
+    expect(accepted, JSON.stringify(accepted)).toMatchObject({
+      ok: true, taskCount: 1, refs: [criterion], gates: ["test"],
+      conformedPlanRole: "PLAN", committedPlanRole: "PLAN",
+    });
+    const sharedOutcome = attempt("shared", shared);
+    expect(sharedOutcome, JSON.stringify(sharedOutcome)).toMatchObject({ ok: true, taskCount: 2 });
+    expect(sharedOutcome.refs).toEqual([criterion, criterion]);
+    const badCriterion = attempt("criterion", unresolvedCriterion);
+    expect(badCriterion.ok).toBe(false);
+    expect(badCriterion.message ?? "").toContain("unresolved AuthorityRef");
+    const badGate = attempt("gate", unresolvedGate);
+    expect(badGate.ok).toBe(false);
+    expect(badGate.message ?? "").toContain("unresolved gate");
+  });
+
   it("rejects sign-off when material authority changes after R3", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-signoff-stale-");

@@ -1013,6 +1013,10 @@ export const rematerializeCommittedApprovalClosure = async (
     plan: ArtifactRef;
     r3: ArtifactRef;
     material: readonly ArtifactRef[];
+    /** Proved conformed id -> committed id identity for every closure member.
+     * Each pair comes from the actual committed-byte rematerialization below,
+     * not from a later path/hash re-derivation. */
+    rematerializedFrom: ReadonlyMap<ArtifactRefId, ArtifactRefId>;
   }>
 > => {
   const priorIds = [priorR3.id, ...dependencyClosure(runtime, priorR3.id)];
@@ -1024,12 +1028,14 @@ export const rematerializeCommittedApprovalClosure = async (
   const priorPlan = priorPlans[0];
   if (priorPlan === undefined) throw new TypeError("R3 closure PLAN root is missing");
   const idMap = new Map<ArtifactRefId, ArtifactRef>();
+  const rematerializedFrom = new Map<ArtifactRefId, ArtifactRefId>();
 
   for (const prior of priorArtifacts) {
     if (prior.orderSource !== undefined) {
       if (prior.workItemId !== workItem.id) throw new TypeError("foreign WorkItem authority in closure");
       readRetainedOrderAuthority(runtime.stateRoot, prior);
       idMap.set(prior.id, prior);
+      rematerializedFrom.set(prior.id, prior.id);
       continue;
     }
     const bytes = await readCommittedFile(workItem.repositoryRoot, baselineCommit, prior.repositoryPath);
@@ -1060,6 +1066,7 @@ export const rematerializeCommittedApprovalClosure = async (
         : existing;
 
     idMap.set(prior.id, committed);
+    rematerializedFrom.set(prior.id, committed.id);
   }
 
   const r3 = idMap.get(priorR3.id);
@@ -1071,34 +1078,52 @@ export const rematerializeCommittedApprovalClosure = async (
     .filter((id) => id !== priorPlan.id && id !== priorR3.id)
     .map((id) => idMap.get(id))
     .filter((artifact): artifact is ArtifactRef => artifact !== undefined);
-  return { plan, r3, material };
+  return { plan, r3, material, rematerializedFrom };
 };
-/** RF07: R3 and PLAN are the authority for criterion verification/review
- * adequacy and the single cumulative implementation/verification boundary.
- * Every acceptanceRef is bound by the existing signed resolver to its exact
- * applicable authority; no gate-count, path-overlap proxy or criterion
- * registry decides sufficiency. D's final-settlement proof consumes the same
- * bound identities at QA settlement. */
+/** RF07/F02/F05: R3 and PLAN are the authority for criterion verification and
+ * review adequacy. The conformed R3 output, its applicable conformed PLAN
+ * dependency and the original conformed closure are distinct from the committed
+ * rematerialized closure; the proved conformed -> committed correspondence is
+ * supplied by the rematerialization producer. Every acceptanceRef is bound by
+ * the canonical signed resolver; no gate-count, path-overlap proxy, criterion
+ * registry or unsupported cumulative-boundary carrier decides sufficiency. */
 const verifySignoffCriterionAdequacy = async (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
   closure: SignedClosure,
   manifest: ProjectManifest,
   taskBlock: ReturnType<typeof parseSignedTaskBlockFromPlan>,
-  r3: ArtifactRef,
-  plan: ArtifactRef,
-  conformanceOutputArtifactRefIds: readonly ArtifactRefId[],
+  conformed: Readonly<{ r3: ArtifactRef; plan: ArtifactRef; closure: readonly ArtifactRef[] }>,
+  committed: Readonly<{
+    r3: ArtifactRef;
+    plan: ArtifactRef;
+    material: readonly ArtifactRef[];
+    rematerializedFrom: ReadonlyMap<ArtifactRefId, ArtifactRefId>;
+  }>,
   workItemSourceBound: boolean,
+  baselineCommit: GitCommit,
 ): Promise<void> => {
-  if (plan.workItemId !== workItem.id || plan.role !== "PLAN" || r3.workItemId !== workItem.id || r3.role !== "R3")
-    throw new TypeError("sign-off criterion authority requires exact PLAN and R3 identities");
-  if (plan.gitCommit === null || r3.gitCommit !== plan.gitCommit)
-    throw new TypeError("sign-off criterion authority is not committed at one baseline");
+  const { r3, plan } = committed;
+  for (const artifact of [conformed.r3, conformed.plan, r3, plan]) {
+    if (artifact.workItemId !== workItem.id)
+      throw new TypeError("sign-off criterion authority requires same-WorkItem PLAN and R3 identities");
+  }
+  if (conformed.r3.role !== "R3" || conformed.plan.role !== "PLAN" || r3.role !== "R3" || plan.role !== "PLAN")
+    throw new TypeError("sign-off criterion authority requires exact conformed and committed PLAN/R3 roles");
+  if (plan.gitCommit !== baselineCommit || r3.gitCommit !== baselineCommit)
+    throw new TypeError("sign-off criterion authority is not committed at the selected baseline");
+  const conformedPlans = conformed.closure.filter((artifact) => artifact.role === "PLAN");
+  if (conformedPlans.length !== 1 || conformedPlans[0]?.id !== conformed.plan.id) {
+    throw new TypeError("conformed R3 closure must contain exactly its applicable PLAN dependency");
+  }
+  if (!conformed.closure.some((artifact) => artifact.id === conformed.r3.id)) {
+    throw new TypeError("conformed R3 output is outside its own material closure");
+  }
   const resolve = await signedCriterionResolver(
     runtime,
     {
       workItemId: workItem.id,
-      baselineCommit: plan.gitCommit,
+      baselineCommit,
     },
     closure,
   );
@@ -1115,17 +1140,20 @@ const verifySignoffCriterionAdequacy = async (
         throw new TypeError(`signed task ${task.id} references unresolved verification gate ${gateId}`);
     }
   }
-  // The canonical pure owner decides adequacy from exact current identities.
-  // No gate-count/path-overlap proxy or criterion registry is introduced here.
   assertCriterionVerificationSufficiency({
     tasks: taskBlock.tasks.map((task) => ({
       id: task.id,
       acceptanceRefs: task.acceptanceRefs,
       gateIds: task.gateIds,
     })),
-    plan: { id: plan.id, role: plan.role, sha256: plan.sha256 },
-    r3: { id: r3.id, role: r3.role, sha256: r3.sha256 },
-    r3ConformanceOutputArtifactRefIds: conformanceOutputArtifactRefIds,
+    conformedR3: { id: conformed.r3.id, role: conformed.r3.role, sha256: conformed.r3.sha256 },
+    conformedPlan: { id: conformed.plan.id, role: conformed.plan.role, sha256: conformed.plan.sha256 },
+    conformedClosureArtifactRefIds: conformed.closure.map((artifact) => artifact.id),
+    committedR3: { id: r3.id, role: r3.role, sha256: r3.sha256 },
+    committedPlan: { id: plan.id, role: plan.role, sha256: plan.sha256 },
+    committedClosureArtifactRefIds: [r3, plan, ...committed.material].map((artifact) => artifact.id),
+    rematerializedFrom: committed.rematerializedFrom,
+    baselineCommit,
     resolvedAcceptanceRefs,
     workItemSourceBound,
   });
@@ -1144,6 +1172,9 @@ export const computeSignoffPackage = async (
     material: readonly ArtifactRef[];
     taskBlock: ReturnType<typeof parseSignedTaskBlockFromPlan>;
     conformedR3: ArtifactRef;
+    conformedPlan: ArtifactRef;
+    conformedClosure: readonly ArtifactRef[];
+    rematerializedFrom: ReadonlyMap<ArtifactRefId, ArtifactRefId>;
   }>
 > => {
   const validatedSource = await revalidateWorkItemSource(runtime, workItemId);
@@ -1187,7 +1218,12 @@ export const computeSignoffPackage = async (
   }
 
   const committedClosure = await rematerializeCommittedApprovalClosure(runtime, workItem, baselineCommit, r3Root);
-  const { plan, r3, material } = committedClosure;
+  const { plan, r3, material, rematerializedFrom } = committedClosure;
+  const conformedPlans = conformedClosure.filter((artifact) => artifact.role === "PLAN");
+  if (conformedPlans.length !== 1 || conformedPlans[0] === undefined) {
+    throw new TypeError("conformed R3 closure must contain exactly one applicable PLAN dependency");
+  }
+  const conformedPlan = conformedPlans[0];
 
   for (const artifact of [plan, r3, ...material]) {
     if (artifact.orderSource !== undefined) {
@@ -1217,10 +1253,10 @@ export const computeSignoffPackage = async (
     { plan, r3, material },
     manifest,
     taskBlock,
-    r3,
-    plan,
-    conformedClosure.map((artifact) => artifact.id),
+    { r3: r3Root, plan: conformedPlan, closure: conformedClosure },
+    { r3, plan, material, rematerializedFrom },
     sha256(committedSource) === workItem.sourceSha256,
+    baselineCommit,
   );
   const packageHash = sha256Text(
     canonicalApprovalPackageJson({
@@ -1241,6 +1277,9 @@ export const computeSignoffPackage = async (
     material,
     taskBlock,
     conformedR3: r3Root,
+    conformedPlan,
+    conformedClosure,
+    rematerializedFrom,
   };
 };
 const persistCommittedApprovalClosure = (
@@ -1250,22 +1289,23 @@ const persistCommittedApprovalClosure = (
     plan: ArtifactRef;
     r3: ArtifactRef;
     material: readonly ArtifactRef[];
+    rematerializedFrom: ReadonlyMap<ArtifactRefId, ArtifactRefId>;
   }>,
 ): void => {
   const priorIds = [priorR3.id, ...dependencyClosure(runtime, priorR3.id)];
   const priorArtifacts = priorIds.map((id) => getArtifact(runtime, id));
   const committedArtifacts = [committed.plan, committed.r3, ...committed.material];
+  const committedById = new Map(committedArtifacts.map((artifact) => [artifact.id, artifact] as const));
 
+  // Use the actual conformed -> committed identity proved by rematerialization,
+  // never a path/hash re-derivation of the correspondence.
   const committedForPrior = (prior: ArtifactRef): ArtifactRef => {
-    const matches = committedArtifacts.filter(
-      (artifact) =>
-        artifactSemanticIdentityKey(artifact) === artifactSemanticIdentityKey(prior) &&
-        materialIdentity(artifact) === materialIdentity(prior),
-    );
-    if (matches.length !== 1 || matches[0] === undefined) {
+    const committedId = committed.rematerializedFrom.get(prior.id);
+    const match = committedId === undefined ? undefined : committedById.get(committedId);
+    if (committedId === undefined || match === undefined) {
       throw new TypeError("committed sign-off closure does not map one-to-one to conformed material");
     }
-    return matches[0];
+    return match;
   };
 
   for (const artifact of committedArtifacts) {

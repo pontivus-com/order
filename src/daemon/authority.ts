@@ -660,7 +660,7 @@ export const currentLifecycleArtifacts = async (
   });
 };
 
-const currentProducingStageArtifact = async (
+export const currentProducingStageArtifact = async (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
   manifest: ProjectManifest,

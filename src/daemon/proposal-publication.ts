@@ -26,12 +26,13 @@ import {
 } from "../core/governance.ts";
 import { artifactReturnOwner, transitionWorkItem } from "../core/lifecycle.ts";
 import {
-  type AdmittedDraftStage,
+  currentUnacceptedDraftHead,
   deriveProposalDecision,
   proposalDecisionMatchesPhase,
   stageProposalDecisionIsCurrent,
   stageRunInteraction,
 } from "../core/stage-admission";
+import { draftInputForStageRun } from "./run-history.ts";
 import { workItemDocumentPath } from "../core/work-item-source.ts";
 import { productiveInvocationFailure } from "../shell/opencode.ts";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
@@ -205,32 +206,47 @@ export const verifyStageProposalApplicability = async (
     throw error;
   }
 };
+/** The Run that currently owns the operator interaction is distinct from the
+ * Run that owns the proposal event and from the Run that carries its durable
+ * intent/disposition. Resolve it once from the canonical current-stage owner. */
+const operatorStageRunFor = (runtime: CoordinatorRuntime, run: Run): Run => {
+  const workItem = getWorkItem(runtime, run.workItemId);
+  return latestCurrentStageRun(workItem, listRuns(runtime, workItem.id)) ?? run;
+};
+const runLatestSequence = (runtime: CoordinatorRuntime, runId: RunId): number =>
+  listRunEvents(runtime, runId).reduce((latest, event) => Math.max(latest, event.sequence), 0);
+
 const requireCurrentProposalDecision = (
   runtime: CoordinatorRuntime,
   proposal: RunEvent,
   run: Run,
 ): ReturnType<typeof deriveProposalDecision> => {
-  const currentRun = getRun(runtime, run.id);
-  if (proposal.runId !== currentRun.id || proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
-    throw new TypeError("proposal does not belong to the current STAGE Run");
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
+    throw new TypeError("proposalEventId does not identify an artifact proposal");
   }
-  const workItem = getWorkItem(runtime, currentRun.workItemId);
-  if (workItem.stage !== currentRun.stage || workItem.status !== "ACTIVE") {
+  const workItem = getWorkItem(runtime, run.workItemId);
+  if (workItem.stage !== run.stage || workItem.status !== "ACTIVE") {
     throw new TypeError("proposal Run no longer owns the current WorkItem stage");
   }
-  const events = listRunEvents(runtime, currentRun.id);
-  const decision = deriveProposalDecision({
-    workItemId: workItem.id,
-    stage: currentRun.stage as AdmittedDraftStage,
-    runs: listRuns(runtime, workItem.id),
-    events,
-  });
+  const operatorRun = operatorStageRunFor(runtime, run);
+  const draftInput = draftInputForStageRun(runtime, operatorRun);
+  // The proposal may be inherited from an admitted predecessor, but never
+  // from an unrelated, superseded or foreign attempt.
+  if (!draftInput.runs.some((member) => member.id === run.id)) {
+    throw new TypeError("proposal does not belong to the admitted linked draft lineage");
+  }
+  const head = currentUnacceptedDraftHead(draftInput);
+  if (head === null || head.proposal.id !== proposal.id) {
+    throw new TypeError("proposal is not the single current draft head");
+  }
+  const events = listRunEvents(runtime, operatorRun.id);
+  const decision = deriveProposalDecision(draftInput);
   if (
     !stageProposalDecisionIsCurrent(
       workItem,
-      currentRun.id,
-      latestCurrentStageRun(workItem, listRuns(runtime, workItem.id))?.id ?? null,
-      stageRunInteraction(currentRun, events),
+      operatorRun.id,
+      latestCurrentStageRun(workItem, draftInput.runs)?.id ?? null,
+      stageRunInteraction(operatorRun, events),
       decision,
       proposal.id,
     )
