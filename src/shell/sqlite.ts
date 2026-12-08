@@ -1510,8 +1510,19 @@ export const loadCandidateReviewEvents = (
   });
 };
 
+// P6 §38.2: one canonical terminal classification shared by the pure fold and
+// this writer. A terminal ACCEPT, VERIFIED or REANALYSIS_REQUESTED closes the
+// Approval review stream; VERIFICATION_HELD is not terminal because its exact
+// VERIFICATION_RESUMED must still be admitted.
+export const candidateReviewEventIsTerminal = (
+  tag: CandidateReviewEvent["event"]["tag"],
+): boolean =>
+  tag === "ACCEPT" || tag === "VERIFIED" || tag === "REANALYSIS_REQUESTED";
+
 // Call inside the existing owning WorkItem transaction. The append checks
-// sequence and exact canonical carrier; FK and UNIQUE remain enforced by SQL.
+// sequence, terminal fence and exact canonical carrier; FK and UNIQUE remain
+// enforced by SQL. A fresh id with the next sequence cannot reopen a terminal
+// stream.
 export const storeCandidateReviewEvent = (
   database: Database, input: CandidateReviewEvent,
 ): void => {
@@ -1519,7 +1530,7 @@ export const storeCandidateReviewEvent = (
   const history = loadCandidateReviewEvents(database, event.approvalId);
   if (event.sequence !== history.length + 1 ||
       (history.length === 0) !== (event.event.tag === "OPENED") ||
-      history.some(entry => entry.id === event.id || entry.event.tag === "ACCEPT" || entry.event.tag === "REANALYSIS_REQUESTED")) {
+      history.some(entry => entry.id === event.id || candidateReviewEventIsTerminal(entry.event.tag))) {
     throw new TypeError("CandidateReviewEvent append identity or sequence conflict");
   }
   database.query(

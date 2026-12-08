@@ -877,6 +877,80 @@ export const stageContinuationChain = (
   }
 };
 
+/**
+ * Ordered canonical events of the exact linked stage-attempt chain. Only Runs
+ * reached through STAGE_STARTED.continuedFromRunId contribute; unrelated
+ * attempts and independently admitted terminal attempts cannot inherit a draft,
+ * outcome or decision from this chain.
+ */
+export const stageChainEventHistory = (
+  runtime: CoordinatorRuntime,
+  current: Run,
+  throughSequence?: number,
+): readonly RunEvent[] => {
+  const seen = new Set<RunEventId>();
+  return stageContinuationChain(runtime, current, throughSequence).flatMap((run) => {
+    const events = listRunEvents(runtime, run.id)
+      .filter((event) =>
+        run.id !== current.id || throughSequence === undefined ||
+        event.sequence <= throughSequence)
+      .slice()
+      .sort((left, right) => left.sequence - right.sequence);
+    for (const event of events) {
+      if (seen.has(event.id))
+        throw new TypeError("stage chain has duplicate event identity");
+      seen.add(event.id);
+    }
+    return events;
+  });
+};
+
+/**
+ * The exact accepted stage decision that entitles an internal conformance
+ * turn. The linked STAGE_STARTED trigger is the trigger identity already
+ * consumed by isProviderTurnTrigger; this only proves which decision it
+ * continues, and never manufactures a HUMAN_INPUT_RECEIVED.
+ */
+export const acceptedStageConformanceDecision = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+): Readonly<{ decision: RunEvent; outcome: RunEvent }> => {
+  if (run.role !== "STAGE" || run.executionTaskId !== null)
+    throw new TypeError("stage conformance requires its exact owning Run");
+  const started = listRunEvents(runtime, run.id).filter(
+    (event) => event.event.tag === "STAGE_STARTED",
+  );
+  if (started.length !== 1 || started[0]?.event.tag !== "STAGE_STARTED")
+    throw new TypeError("stage conformance requires one exact STAGE_STARTED");
+  const payload = started[0].event;
+  if (
+    !("acceptedDecisionEventId" in payload) ||
+    payload.continuedFromRunId === undefined
+  )
+    throw new TypeError("stage Run is not an accepted conformance turn");
+  const predecessor = getRun(runtime, payload.continuedFromRunId);
+  if (predecessor.workItemId !== run.workItemId || predecessor.stage !== run.stage ||
+      predecessor.endedAt === null || predecessor.endedAt > run.startedAt)
+    throw new TypeError("accepted conformance predecessor is foreign or unretired");
+  const decision = getRunEvent(runtime, payload.acceptedDecisionEventId);
+  if (decision.runId !== predecessor.id || decision.event.tag !== "STAGE_DECISION_RECORDED" ||
+      decision.event.decision.tag !== "ACCEPT" ||
+      decision.sequence > (listRunEvents(runtime, predecessor.id).at(-1)?.sequence ?? 0))
+    throw new TypeError("accepted conformance decision is not the exact current predecessor decision");
+  const outcome = getRunEvent(runtime, decision.event.decision.outcomeEventId);
+  if (outcome.runId !== predecessor.id || outcome.event.tag !== "STAGE_OUTCOME_PROPOSED" ||
+      outcome.sequence >= decision.sequence)
+    throw new TypeError("accepted conformance outcome does not bind its decision");
+  const laterDecision = listRunEvents(runtime, predecessor.id).find((event) =>
+    event.sequence > decision.sequence &&
+    (event.event.tag === "STAGE_DECISION_RECORDED" ||
+      event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
+      event.event.tag === "HUMAN_INPUT_RECEIVED"));
+  if (laterDecision !== undefined)
+    throw new TypeError("accepted conformance decision was superseded");
+  return { decision, outcome };
+};
+
 /** Exact committed feedback, shared by the productive prompt and R3 readback. */
 export const stageDecisionEvidence = (
   runtime: CoordinatorRuntime,
@@ -1015,6 +1089,13 @@ export const stageDecisionEvidence = (
           "stage feedback disposition lacks its exact proposal",
         );
       }
+      causalIds.add(event.id);
+    } else if (
+      payload.tag === "STAGE_OUTCOME_PROPOSED" ||
+      payload.tag === "STAGE_DECISION_RECORDED"
+    ) {
+      // Nonterminal typed outcome and the one human decision are canonical
+      // feedback for the accepted conformance turn, never consent by themselves.
       causalIds.add(event.id);
     }
   }

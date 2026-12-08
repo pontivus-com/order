@@ -1237,6 +1237,12 @@ export const runEventDisposition = (
       return technicalOnly("Provider diagnostics");
     case "STAGE_STARTED":
       return chronological("Workflow step started", "WORKFLOW");
+    case "STAGE_OUTCOME_PROPOSED":
+      // A nonterminal typed outcome awaiting the one human decision. It is
+      // authority material, not a conversational substitute.
+      return chronological("Outcome proposed for review", "WORKFLOW");
+    case "STAGE_DECISION_RECORDED":
+      return chronological("Stage decision recorded", "WORKFLOW");
     case "STAGE_COMPLETED":
       return chronological("Workflow step completed", "WORKFLOW");
     case "STAGE_BLOCKED":
@@ -1410,6 +1416,20 @@ export const runEventPresentation = (
         subject: proposalSubject(payload.proposalEventId),
         detail: "",
         tone: payload.disposition === "ADOPTED" ? "success" : "neutral",
+      };
+    case "STAGE_OUTCOME_PROPOSED":
+      return {
+        label: "Outcome proposed for your review",
+        subject: workflowPresentation(payload.completion.stage).label,
+        detail: stageCompletionProductLabel(payload.completion),
+        tone: "neutral",
+      };
+    case "STAGE_DECISION_RECORDED":
+      return {
+        label: payload.decision.tag === "ACCEPT" ? "Stage accepted" : "Return recorded",
+        subject: workflowPresentation(payload.owningStage).label,
+        detail: payload.decision.tag === "RETURN" ? payload.decision.reason : "",
+        tone: payload.decision.tag === "ACCEPT" ? "success" : "warning",
       };
     case "STAGE_COMPLETED":
       return {
