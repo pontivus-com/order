@@ -21,6 +21,7 @@ import {
   RunSchema,
   type Sha256,
   type StageCompletion,
+  type StageDecisionCommand,
   SignedTaskBlockJsonSchemaText,
   type WorkItem,
   type WorkItemId,
@@ -60,6 +61,7 @@ import {
   transitionWorkItem,
   durableDecisionCompletionIsAdmitted,
   validateStageProviderTurn,
+  stageAcceptanceIsCurrent,
 } from "../core/lifecycle.ts";
 import {
   allowedR1CompletionsForSchema,
@@ -1788,6 +1790,128 @@ export const submitRunInput = (
     () => submitRunInputUnlocked(runtime, runId, text, requestEventId),
   );
 };
+
+const preSignoffRank: Readonly<Record<"R1" | "R2" | "DESIGN" | "PLAN" | "R3", number>> = {
+  R1: 0, R2: 1, DESIGN: 2, PLAN: 3, R3: 4,
+};
+
+/**
+ * P6 §11.1/§18: the one human progression decision. A chat answer, provider
+ * assertion or adoption intent is never stage acceptance. The decision binds
+ * the exact current owner, latest event sequence and reviewed outcome/target;
+ * it is recorded once before any publication/conformance effect. RETURN is an
+ * explicit owner transition, not a fabricated artifact change.
+ */
+const submitStageDecisionUnlocked = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  command: StageDecisionCommand,
+): Promise<RunEvent> => {
+  const run = getRun(runtime, command.expectedRunId);
+  if (run.workItemId !== workItemId || run.role !== "STAGE")
+    throw new TypeError("stage decision requires the exact current STAGE Run");
+  const workItem = getWorkItem(runtime, workItemId);
+  if (workItem.stage !== command.expectedStage || workItem.status !== "ACTIVE")
+    throw new TypeError("stage decision requires the exact current active owner");
+  if (command.expectedStage === "AWAITING_SIGNOFF" || !isPreSignoffStage(workItem.stage))
+    throw new TypeError("stage decision requires a pre-signoff owner");
+
+  const owningStage = workItem.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3";
+  const events = listRunEvents(runtime, run.id);
+  const latest = events.at(-1)?.sequence ?? 0;
+  if (command.expectedRunEventSequence !== latest)
+    throw new TypeError("stage decision event sequence is stale");
+  if (stageRunInteraction(run, events).tag !== "OPEN")
+    throw new TypeError("stage decision requires a settled OPEN interaction");
+  if (runtime.stageTurnTasks.has(run.id))
+    throw new TypeError("stage decision cannot precede an owning turn");
+  if (deriveProposalDecision(events).tag === "ADOPTION_IN_PROGRESS")
+    throw new TypeError("a durable publication intent must be reconciled before a stage decision");
+  // A still-open required question must be answered before acceptance.
+  if (events.some((event) => event.event.tag === "HUMAN_INPUT_REQUESTED" &&
+      !events.some((answer) => answer.sequence > event.sequence &&
+        answer.event.tag === "HUMAN_INPUT_RECEIVED" &&
+        (answer.event.requestEventId === null || answer.event.requestEventId === event.id))))
+    throw new TypeError("stage decision requires the outstanding question to be answered");
+
+  const decision = command.decision;
+  const acceptedTarget = decision.tag === "ACCEPT" ? decision.target : null;
+  const returnTo = decision.tag === "RETURN" ? decision.returnTo : null;
+  if (decision.tag === "ACCEPT" && acceptedTarget !== null) {
+    const outcome = events.find((event) => event.id === decision.outcomeEventId);
+    if (outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED" || outcome.runId !== run.id ||
+        outcome.event.completion.stage !== workItem.stage)
+      throw new TypeError("ACCEPT requires the still-current typed outcome of this stage");
+    if (events.some((event) => event.sequence > outcome.sequence && (
+        event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
+        event.event.tag === "HUMAN_INPUT_RECEIVED" ||
+        event.event.tag === "STAGE_DECISION_RECORDED")))
+      throw new TypeError("the accepted outcome was superseded by later material");
+    if (acceptedTarget.tag === "PROPOSAL") {
+      const proposalId = acceptedTarget.proposalEventId;
+      const proposal = events.find((event) => event.id === proposalId);
+      if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || proposal.runId !== run.id)
+        throw new TypeError("ACCEPT requires an exact current draft of this Run");
+    } else {
+      const artifactId = acceptedTarget.artifactRefId;
+      const artifact = getArtifact(runtime, artifactId);
+      if (artifact.workItemId !== workItemId)
+        throw new TypeError("ACCEPT requires an exact ArtifactRef of this WorkItem");
+    }
+    return withTransaction(runtime.database, () => {
+      const current = listRunEvents(runtime, run.id);
+      if ((current.at(-1)?.sequence ?? 0) !== command.expectedRunEventSequence)
+        throw new TypeError("stage decision owner changed before commit");
+      return appendRunEvent(runtime, run.id, {
+        tag: "STAGE_DECISION_RECORDED",
+        owningStage,
+        decision,
+      });
+    });
+  }
+
+  if (returnTo === null)
+    throw new TypeError("stage decision requires an ACCEPT or RETURN outcome");
+  const target: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" = returnTo;
+  if (preSignoffRank[target] >= preSignoffRank[workItem.stage])
+    throw new TypeError("RETURN requires an exact earlier reached owner");
+  return withTransaction(runtime.database, () => {
+    const current = listRunEvents(runtime, run.id);
+    if ((current.at(-1)?.sequence ?? 0) !== command.expectedRunEventSequence)
+      throw new TypeError("stage decision owner changed before commit");
+    const recorded = appendRunEvent(runtime, run.id, {
+      tag: "STAGE_DECISION_RECORDED",
+      owningStage,
+      decision,
+    });
+    // Settle the exact unaccepted head; a durable intent was fenced above.
+    const draft = current.findLast((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
+    if (draft?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+        proposalDisposition(runtime, draft) === null) {
+      appendRunEvent(runtime, run.id, {
+        tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+        proposalEventId: draft.id,
+        disposition: "REJECTED",
+        adoptedArtifactRefId: null,
+      });
+    }
+    updateRun(runtime, run.id, { status: "CANCELLED" });
+    updateWorkItemLifecycle(runtime.database, workItemId,
+      transitionWorkItem(workItem, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: target }));
+    return recorded;
+  });
+};
+
+export const submitStageDecision = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  command: StageDecisionCommand,
+): Promise<RunEvent> =>
+  withWorkItemOperatorMutation(
+    runtime,
+    workItemId,
+    () => submitStageDecisionUnlocked(runtime, workItemId, command),
+  );
 
 export const proposalDisposition = (
   runtime: CoordinatorRuntime,

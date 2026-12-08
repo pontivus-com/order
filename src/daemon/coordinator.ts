@@ -2128,6 +2128,7 @@ export {
   rejectArtifactProposal,
   startStageRun,
   submitRunInput,
+  submitStageDecision,
   observeStageAuthorityCurrentness,
   reconcileStageAuthority,
 } from "./stage.ts";

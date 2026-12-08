@@ -51,6 +51,7 @@ import {
   RunIdSchema,
   ResumeWorkItemSchema,
   StartWorkItemRunSchema,
+  StageDecisionCommandSchema,
   Sha256Schema,
   WorkItemIdSchema,
   type WorkItemId,
@@ -123,6 +124,7 @@ import {
   pauseCoordinatorScheduler,
   stopCoordinatorScheduler,
   submitRunInput,
+  submitStageDecision,
   observeExecutionTaskActionEligibility,
   updateTitle,
   type CoordinatorRuntime,
@@ -1174,6 +1176,11 @@ const routeApi = async (
         }
         default: throw badRequest("unknown QA command");
       }
+    }
+    if (parts[3] === "stage-decision" && parts.length === 4 && request.method === "POST") {
+      const body = await readJsonBody(request);
+      const command = await parseRequest(() => StageDecisionCommandSchema.parse(body));
+      return jsonResponse(await submitStageDecision(runtime, workItemId, command));
     }
     if (parts[3] === "tasks" && parts.length === 4 && request.method === "GET") {
       const entries = [...url.searchParams.entries()];
