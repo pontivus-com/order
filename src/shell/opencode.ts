@@ -2145,10 +2145,13 @@ const providerOutputContract = (projection: ProviderOutputProjection): string =>
     "Evidence references are immutable same-Run identities supplied by Order. Use only exact offered references in the schema (empty arrays when none are offered), including nested QA assessments. Cite repository files, lines and revisions in narrative or artifact content; never invent Run evidence paths or hashes.",
     projection.role === "STAGE"
       ? [
-          "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
-          "HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, and STAGE_COMPLETED are mutually exclusive controlling events.",
-          "A lifecycle proposal may coexist with exactly one non-blank AGENT_MESSAGE_FINAL, but may not coexist with a controlling event.",
-          "A non-controlling turn and STAGE_COMPLETED each require exactly one non-blank AGENT_MESSAGE_FINAL. For completion, the message must explain the stage-owned disposition of the selected inputs and exact offered output. HUMAN_INPUT_REQUESTED is itself the conversational anchor. STAGE_BLOCKED does not require an agent message.",
+          "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, STAGE_BLOCKED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
+          "HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, STAGE_OUTCOME_PROPOSED, and STAGE_COMPLETED are mutually exclusive controlling events; each occurs at most once.",
+          "STAGE_OUTCOME_PROPOSED carries only { completion }, the StageCompletion allowed by the owning stage and pinned schema. It is nonterminal: propose the intended outcome here; do not self-promote to STAGE_COMPLETED on an ordinary authoring turn.",
+          "STAGE_COMPLETED is admissible only on the internally entitled conformance turn after an exact human ACCEPT, with matching accepted outcome and output; a provider assertion never authorizes completion.",
+          "ARTIFACT_PROPOSAL_CREATED is a working draft, not a turn lock: it may accompany HUMAN_INPUT_REQUESTED or STAGE_OUTCOME_PROPOSED, never STAGE_BLOCKED or STAGE_COMPLETED.",
+          "ARTIFACT_PROPOSAL_CREATED carries supersedesProposalEventId = null for the first draft, or the exact current unaccepted head event id for a replacement; each replacement is a complete diff against the same proved base, not a patch chain.",
+          "A non-controlling turn and a STAGE_OUTCOME_PROPOSED each require exactly one non-blank AGENT_MESSAGE_FINAL stating the rationale. STAGE_COMPLETED also requires exactly one non-blank AGENT_MESSAGE_FINAL explaining the stage-owned disposition of the selected inputs and exact offered output. HUMAN_INPUT_REQUESTED is itself the conversational anchor; STAGE_BLOCKED does not require an agent message.",
           "OBSERVATION_RECORDED is observational and never satisfies the conversational-anchor rule.",
           "For ARTIFACT_PROPOSAL_CREATED, unifiedDiff must be a complete Git unified diff whose decoded string ends with LF (U+000A); in JSON encode that final LF as \\n immediately before the closing quote. Do not omit it and do not rely on Order to append or normalize patch bytes.",
         ].join(" ")
