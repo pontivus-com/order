@@ -6754,27 +6754,31 @@ CREATE TABLE candidateReviewEvents (
       // Only an identity whose proposition declares execution evidence runs this
       // phase. The locals are hoisted so the full lifecycle payload can still read
       // them after the scoped block; case-local scopes unwind before the block.
-      let accepted: any,
-        actor: any,
+      let actor: any,
         allExecutionHistory: any,
         copy: any,
-        duplicateAccept: any;
+        duplicateAccept: any,
+        duplicateTick: any;
       let executionPayload: any,
         executionTraces: any,
         finalQaHistory: any,
-        finalQaSequence: any;
+        finalQaSequence: any,
+        finalRunIds: any;
       let finalWork: any,
         firstTick: any,
-        member: any,
-        premature: any,
-        qaBase: any,
-        qaExpected: any;
-      let qaTick: any,
-        qaTrace: any,
-        report: any,
+        manualStart: any,
+        member: any;
+      let qaBase: any,
+        qaExpected: any,
+        retiredAccept: any,
+        retiredDisposition: any,
+        retiredReport: any,
+        retiredRetest: any,
+        retiredSubmit: any,
+        runsBeforeSettlement: any,
         stages: any,
         staleQaObservation: any,
-        staleSubmit: any;
+        verified: any;
       let executionEvidence: Record<string, unknown> | undefined;
       if (
         caseScope === "full" ||
@@ -6865,18 +6869,25 @@ CREATE TABLE candidateReviewEvents (
           ],
           [pass],
         );
+        // Sign-off and each completed execution drive arm a coalesced refill.
+        // Retry only its in-flight-pass refusal; any other tick failure remains
+        // authoritative, and no tick is used to synthesize QA settlement.
         const tick = async () => {
-          const response = await request(
-            "POST",
-            "/api/tick",
-            {},
-            { Authorization: "Bearer " + token },
-          );
-          if (response.status !== 200)
-            throw new Error(
-              "Actual execution tick failed: " + (await response.text()),
+          const deadline = Date.now() + 10_000;
+          while (Date.now() < deadline) {
+            const response = await request(
+              "POST",
+              "/api/tick",
+              {},
+              { Authorization: "Bearer " + token },
             );
-          return response.json();
+            if (response.status === 200) return response.json();
+            const body = await response.text();
+            if (!body.includes("TICK_ALREADY_ACTIVE"))
+              throw new Error("Actual execution tick failed: " + body);
+            await Bun.sleep(50);
+          }
+          throw new Error("Coordinator tick did not become available");
         };
         const firstTick = await tick();
         const executionTraces = await Promise.all(
@@ -7019,99 +7030,73 @@ CREATE TABLE candidateReviewEvents (
           "canonical target was mutated",
         );
         const actor = "certification operator";
-        const report = CandidateReviewEventSchema.parse(
-          await json("POST", qaBase + "/qa/report", {
-            ...qaExpected,
-            actor,
-            taskId: task.id,
-            candidateEventId: member.id,
-            acceptanceRefs: ["GW-FR-CERTIFICATION"],
-            expected: "The export is 2",
-            observed:
-              "Operator requests independent reproduction of a suspected incorrect export",
-            reproduction: "Read src/value.ts in the isolated candidate",
-            impact: "Signed export criterion",
-            evidence: [],
-          }),
-        );
-        const premature = await request("POST", qaBase + "/qa/accept", {
-          ...qaExpected,
-          expectedReviewSequence: report.sequence,
-          actor,
-        });
-        assert(
-          premature.status >= 400,
-          "unresolved finding did not block acceptance",
-        );
-        const staleSubmit = await request("POST", qaBase + "/qa/submit", {
-          ...qaExpected,
-          actor,
-          findingIds: [report.id],
-        });
-        assert(staleSubmit.status >= 400, "stale QA sequence was admitted");
-        const submitted = CandidateReviewEventSchema.parse(
-          await json("POST", qaBase + "/qa/submit", {
-            ...qaExpected,
-            expectedReviewSequence: report.sequence,
-            actor,
-            findingIds: [report.id],
-          }),
-        );
-        const qaReviewer = executionCase(
-          "REVIEWER",
-          [readValue(2)],
-          [
-            {
-              ...pass,
-              qaAssessments: [
-                {
-                  findingId: report.id,
-                  verdict: "NOT_REPRODUCED",
-                  rationale:
-                    "Read exact replay: export is 2; signed test passes.",
-                  evidence: [],
-                },
-              ],
-            },
-          ],
-        );
-        const qaTick = await tick();
-        const qaTrace = await settle(qaReviewer);
-        const round = (await qaHistory()).findLast(
-          (event) => event.event.tag === "REVIEW_COMPLETED",
-        );
-        if (
-          round?.event.tag !== "REVIEW_COMPLETED" ||
-          round.event.submissionId !== submitted.id
-        )
-          throw new Error("Missing exact completed QA round");
-        const resolved = CandidateReviewEventSchema.parse(
-          await json("POST", qaBase + "/qa/disposition", {
-            expectedCandidateHash: round.event.candidateHash,
-            expectedReviewSequence: round.sequence,
-            actor,
-            findingId: report.id,
-            outcome: "RESOLVED",
-            rationale: "Independent reproduction confirmed the signed export",
-            followupWorkItemId: null,
-            withdrawalAttestation: null,
-          }),
-        );
-        const accepted = CandidateReviewEventSchema.parse(
-          await json("POST", qaBase + "/qa/accept", {
-            expectedCandidateHash: round.event.candidateHash,
-            expectedReviewSequence: resolved.sequence,
-            actor,
-          }),
-        );
-        const finalWork = WorkItemSchema.parse(
-          await json("GET", workPath(work.id)),
+        const qaRefusal = async (path: string, body: unknown) => {
+          const response = await request("POST", path, body);
+          const parsed = z
+            .object({ code: z.string(), message: z.string() })
+            .safeParse(await response.json());
+          return {
+            status: response.status,
+            code: parsed.success ? parsed.data.code : null,
+            message: parsed.success ? parsed.data.message : null,
+          };
+        };
+        // §9.5 CL-T05: sign-off is the only productive trigger. The coordinator
+        // admits the signed task through its BUILDER/checkpoint/REVIEWER roles,
+        // then settles Acceptance itself. No human QA mutation and no manual
+        // task Start exist in the current flow; historical decoding is not a
+        // live gate and is not synthesized here.
+        const runsBeforeSettlement = (await runs(work)).filter(
+          (run) => run.executionTaskId === task.id,
         );
         assert(
-          finalWork.stage === "COMPLETE" && accepted.event.tag === "ACCEPT",
-          "actual acceptance did not finalize WorkItem",
+          runsBeforeSettlement.length > 0 &&
+            runsBeforeSettlement.every((run) =>
+              ["COMPLETED", "FAILED", "BLOCKED", "CANCELLED"].includes(
+                run.status,
+              ),
+            ),
+          "signed execution did not settle before automatic QA",
+        );
+        // Automatic settlement runs on the coordinator's coalesced refill
+        // after the final independent review commits; no human QA command is
+        // admitted. Observe the resulting terminal state, never synthesize it.
+        const finalWork = await wait(
+          "automatic QA settlement",
+          async () => {
+            const current = WorkItemSchema.parse(
+              await json("GET", workPath(work.id)),
+            );
+            return current.stage === "COMPLETE" ? current : null;
+          },
+          60_000,
+        );
+        assert(
+          finalWork.stage === "COMPLETE" &&
+            finalWork.status === "COMPLETE" &&
+            finalWork.outcome === "CANDIDATE_DONE",
+          "automatic QA settlement did not finalize WorkItem",
         );
         const finalQaHistory = await qaHistory();
+        const verified = finalQaHistory.findLast(
+          (event) => event.event.tag === "VERIFIED",
+        );
+        assert(
+          verified?.event.tag === "VERIFIED" &&
+            verified.actor === null &&
+            verified.event.roundEventId === opened.id &&
+            verified.event.candidateHash === opened.event.candidateHash &&
+            verified.event.resolvedLegacyFindings.length === 0 &&
+            canonicalJson(verified.event.candidateMembers) ===
+              canonicalJson([[task.id, member.id]]),
+          "coordinator VERIFIED was not appended with exact current membership",
+        );
+        assert(
+          finalQaHistory.length === 2 &&
+            finalQaHistory.map((event) => event.event.tag).join(",") ===
+              "OPENED,VERIFIED",
+          "human QA events were admitted into the current certification stream",
+        );
         const finalQaSequence = finalQaHistory.at(-1)!.sequence;
         const exactQaHistory = CandidateReviewEventSchema.array().parse(
           await json(
@@ -7128,16 +7113,93 @@ CREATE TABLE candidateReviewEvents (
             staleQaObservation.status >= 400,
           "QA observation identity not enforced",
         );
-        const duplicateAccept = await request("POST", qaBase + "/qa/accept", {
-          expectedCandidateHash: round.event.candidateHash,
-          expectedReviewSequence: resolved.sequence,
-          actor,
+        // Every superseded human mutation is refused at its actual route with
+        // the exact current discriminator; none can change the settled proof.
+        const qaCommandBody = { ...qaExpected, actor };
+        const retiredReport = await qaRefusal(qaBase + "/qa/report", {
+          ...qaCommandBody,
+          taskId: task.id,
+          candidateEventId: member.id,
+          acceptanceRefs: ["GW-FR-CERTIFICATION"],
+          expected: "The export is 2",
+          observed: "Retired human QA report",
+          reproduction: "Read src/value.ts in the isolated candidate",
+          impact: "Signed export criterion",
+          evidence: [],
         });
+        const retiredSubmit = await qaRefusal(qaBase + "/qa/submit", {
+          ...qaCommandBody,
+          findingIds: [verified.id],
+        });
+        const retiredRetest = await qaRefusal(qaBase + "/qa/retest-failed", {
+          ...qaCommandBody,
+          findingId: verified.id,
+          observed: "Retired human retest",
+          rationale: "Retired command",
+          evidence: [],
+        });
+        const retiredDisposition = await qaRefusal(
+          qaBase + "/qa/disposition",
+          {
+            ...qaCommandBody,
+            findingId: verified.id,
+            outcome: "RESOLVED",
+            rationale: "Retired human disposition",
+            followupWorkItemId: null,
+            withdrawalAttestation: null,
+          },
+        );
+        const retiredAccept = await qaRefusal(
+          qaBase + "/qa/accept",
+          qaCommandBody,
+        );
+        const duplicateAccept = await qaRefusal(
+          qaBase + "/qa/accept",
+          qaCommandBody,
+        );
+        const manualStart = await qaRefusal(
+          workPath(work.id) + "/tasks/" + task.id + "/start",
+          {},
+        );
+        for (const guard of [
+          retiredReport,
+          retiredSubmit,
+          retiredRetest,
+          retiredDisposition,
+          retiredAccept,
+          duplicateAccept,
+        ]) {
+          assert(
+            guard.status === 400 &&
+              guard.code === "INVALID_REQUEST" &&
+              guard.message === "unknown QA command",
+            "retired human QA command was not refused: " +
+              JSON.stringify(guard),
+          );
+        }
         assert(
-          duplicateAccept.status >= 400 &&
+          manualStart.status === 404 &&
+            manualStart.code === "NOT_FOUND" &&
+            manualStart.message === "API route not found",
+          "retired task Start route was not refused: " +
+            JSON.stringify(manualStart),
+        );
+        // A repeat decision pass and a duplicate retired Accept cannot append a
+        // second VERIFIED, dispatch another task or alter WorkItem history.
+        const duplicateTick = await tick();
+        assert(
+          duplicateTick.result === "NO_WORK",
+          "repeat tick dispatched a task after completion",
+        );
+        const finalRunIds = (await runs(work))
+          .filter((run) => run.executionTaskId === task.id)
+          .map((run) => run.id);
+        assert(
+          canonicalJson(finalRunIds) ===
+            canonicalJson(runsBeforeSettlement.map((run) => run.id)) &&
             JSON.stringify(await qaHistory()) ===
               JSON.stringify(finalQaHistory),
-          "duplicate acceptance changed history",
+          "automatic settlement replayed a task or duplicated final proof",
         );
         const allExecutionHistory = await Promise.all(
           (await runs(work))
@@ -7146,16 +7208,21 @@ CREATE TABLE candidateReviewEvents (
         );
         const executionPayload = {
           firstTick,
-          qaTick,
+          duplicateTick,
           executionTraces,
-          qaTrace,
           executionHistory: allExecutionHistory,
           stages,
           qaHistory: finalQaHistory,
-          accepted,
-          prematureStatus: premature.status,
-          staleSubmitStatus: staleSubmit.status,
-          duplicateAcceptStatus: duplicateAccept.status,
+          verified,
+          retiredReport,
+          retiredSubmit,
+          retiredRetest,
+          retiredDisposition,
+          retiredAccept,
+          duplicateAccept,
+          manualStart,
+          runsBeforeSettlement: runsBeforeSettlement.map((run) => run.id),
+          finalRunIds,
           copyValue: readFileSync(join(copy, "src/value.ts"), "utf8"),
           targetValue: readFileSync(join(target, "src/value.ts"), "utf8"),
         };
@@ -7177,52 +7244,60 @@ CREATE TABLE candidateReviewEvents (
           staleQaObservation: staleQaObservation.status,
         });
         executionEvidence = {
-          accepted,
+          verified,
           actor,
           allExecutionHistory,
           copy,
           duplicateAccept,
+          duplicateTick,
           executionPayload,
           executionTraces,
           finalQaHistory,
           finalQaSequence,
+          finalRunIds,
           finalWork,
           firstTick,
+          manualStart,
           member,
-          premature,
           qaBase,
           qaExpected,
-          qaTick,
-          qaTrace,
-          report,
+          retiredAccept,
+          retiredDisposition,
+          retiredReport,
+          retiredRetest,
+          retiredSubmit,
+          runsBeforeSettlement,
           stages,
           staleQaObservation,
-          staleSubmit,
         };
       }
       if (executionEvidence !== undefined) {
         ({
-          accepted,
+          verified,
           actor,
           allExecutionHistory,
           copy,
           duplicateAccept,
+          duplicateTick,
           executionPayload,
           executionTraces,
           finalQaHistory,
           finalQaSequence,
+          finalRunIds,
           finalWork,
           firstTick,
+          manualStart,
           member,
-          premature,
           qaBase,
           qaExpected,
-          qaTick,
-          qaTrace,
-          report,
+          retiredAccept,
+          retiredDisposition,
+          retiredReport,
+          retiredRetest,
+          retiredSubmit,
+          runsBeforeSettlement,
           stages,
           staleQaObservation,
-          staleSubmit,
         } = executionEvidence);
       }
       const failureCases: Record<
@@ -8523,35 +8598,39 @@ CREATE TABLE candidateReviewEvents (
           concernIds: ["shell"],
         }),
       );
-      const retestGuard = await failureBody(
-        await request("POST", qaBase + "/qa/retest-failed", {
-          ...qaExpected,
-          expectedReviewSequence: finalQaSequence,
-          actor,
-          findingId: report.id,
-          observed: "Stale retest",
-          rationale: "Stale sequence",
-          evidence: [],
-        }),
-      );
+      // Retained reanalysis is a genuine recovery decision; its stale-sequence
+      // refusal is still proved here. Retired human QA commands and task Start
+      // are asserted at their exact routes by the execution phase above.
       const reanalysisGuard = await failureBody(
         await request("POST", qaBase + "/qa/reanalysis", {
           ...qaExpected,
           expectedReviewSequence: finalQaSequence,
           actor,
           reason: "NO_OP_CHALLENGE",
-          findingIds: [report.id],
+          findingIds: [verified.id],
           owner: "PLAN",
           rationale: "Stale sequence",
         }),
       );
-      const manualStartGuard = await failureBody(
-        await request(
-          "POST",
-          workPath(work.id) + "/tasks/" + task.id + "/start",
-          {},
-        ),
+      // The held-QA Resume branch binds exact Approval, round, hold event,
+      // hash and latest run sequence. A completed (non-held) owner with an
+      // otherwise valid command cannot consume proof or replay a task.
+      const qaResumeGuard = await failureBody(
+        await request("POST", workPath(work.id) + "/resume", {
+          expectedApprovalId: approval.id,
+          expectedReviewSequence: finalQaSequence,
+          expectedRunEventSequence: Math.max(
+            0,
+            ...allExecutionHistory.flatMap((row: { events: readonly { sequence: number }[] }) =>
+              row.events.map((event: { sequence: number }) => event.sequence),
+            ),
+          ),
+          expectedCandidateHash: verified.event.candidateHash,
+          roundEventId: verified.event.roundEventId,
+          holdEventId: verified.id,
+        }),
       );
+      const manualStartGuard = manualStart;
       const resumeGuard = await failureBody(
         await request("POST", workPath(work.id) + "/resume", {}),
       );
@@ -8575,9 +8654,10 @@ CREATE TABLE candidateReviewEvents (
         diagnostics,
         reconcileAcceptanceGuard,
         invalidCreate,
-        retestGuard,
+        retestGuard: retiredRetest,
         reanalysisGuard,
         manualStartGuard,
+        qaResumeGuard,
         resumeGuard,
         reconcileAuthorityGuard,
         proposalRejectGuard,
@@ -8647,16 +8727,21 @@ CREATE TABLE candidateReviewEvents (
         tasks,
         execution: {
           firstTick,
-          qaTick,
+          duplicateTick,
           executionTraces,
-          qaTrace,
           executionHistory: allExecutionHistory,
           stages,
           qaHistory: finalQaHistory,
-          accepted,
-          prematureStatus: premature.status,
-          staleSubmitStatus: staleSubmit.status,
-          duplicateAcceptStatus: duplicateAccept.status,
+          verified,
+          retiredReport,
+          retiredSubmit,
+          retiredRetest,
+          retiredDisposition,
+          retiredAccept,
+          duplicateAccept,
+          manualStart,
+          runsBeforeSettlement: runsBeforeSettlement.map((run: { id: string }) => run.id),
+          finalRunIds,
           copyValue: readFileSync(join(copy, "src/value.ts"), "utf8"),
           targetValue: readFileSync(join(target, "src/value.ts"), "utf8"),
         },

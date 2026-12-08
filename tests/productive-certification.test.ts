@@ -795,6 +795,14 @@ type ExecutionEvidence = ReturnType<typeof executionRoleEvidence>;
 const roleEvidence = (role: ExecutionRole): ExecutionEvidence =>
   executionRoleEvidence(role, caseIdentity());
 
+// One coordinator decision pass, observed at the authenticated /api/tick
+// boundary. NO_WORK after sign-off proves automatic settlement dispatched no
+// additional task.
+const coordinatorTickSchema = z.strictObject({
+  result: z.enum(["NO_WORK", "STARTED"]),
+  executionTaskId: z.string().nullable(),
+  runId: z.string().nullable(),
+});
 const stageEvidenceSchema = z
   .object({
     case: z.string().min(1),
@@ -815,6 +823,7 @@ const stageEvidenceSchema = z
       retestGuard: guardSchema,
       reanalysisGuard: guardSchema,
       manualStartGuard: guardSchema,
+      qaResumeGuard: guardSchema,
       resumeGuard: guardSchema,
       reconcileAuthorityGuard: guardSchema,
       proposalRejectGuard: guardSchema,
@@ -988,10 +997,18 @@ const stageEvidenceSchema = z
       ),
       stages: z.array(z.string()).length(8),
       qaHistory: z.array(CandidateReviewEventSchema),
-      accepted: CandidateReviewEventSchema,
-      prematureStatus: z.number(),
-      staleSubmitStatus: z.number(),
-      duplicateAcceptStatus: z.number(),
+      verified: CandidateReviewEventSchema,
+      firstTick: coordinatorTickSchema,
+      duplicateTick: coordinatorTickSchema,
+      retiredReport: guardSchema,
+      retiredSubmit: guardSchema,
+      retiredRetest: guardSchema,
+      retiredDisposition: guardSchema,
+      retiredAccept: guardSchema,
+      duplicateAccept: guardSchema,
+      manualStart: guardSchema,
+      runsBeforeSettlement: z.array(z.string()),
+      finalRunIds: z.array(z.string()),
       copyValue: z.string(),
       targetValue: z.string(),
     }),
@@ -4041,21 +4058,71 @@ describe(mandatoryTitle, () => {
       proof = result.execution,
       guards = result.ingressProof;
     const tags = proof.qaHistory.map((row) => row.event.tag);
-    expect(tags).toContain("OPENED");
-    expect(tags).toContain("REVIEW_COMPLETED");
-    expect(tags).toContain("DISPOSITION");
-    expect(proof.accepted.event.tag).toBe("ACCEPT");
-    expect(proof.prematureStatus).toBeGreaterThanOrEqual(400);
-    expect(proof.staleSubmitStatus).toBeGreaterThanOrEqual(400);
-    expect(proof.duplicateAcceptStatus).toBeGreaterThanOrEqual(400);
+    // Sign-off alone drives signed-task implementation, independent review and
+    // the coordinator's automatic VERIFIED -> COMPLETE. No human QA gate, no
+    // manual task Start and no final human Accept exist in the current flow.
+    expect(tags).toEqual(["OPENED", "VERIFIED"]);
+    if (proof.verified.event.tag !== "VERIFIED")
+      throw new Error("terminal QA event is not coordinator VERIFIED");
+    expect(proof.verified.actor).toBeNull();
+    expect(result.work.stage).toBe("COMPLETE");
+    expect(result.work.status).toBe("COMPLETE");
+    expect(result.work.outcome).toBe("CANDIDATE_DONE");
+    expect(proof.firstTick.result).toBe("STARTED");
+    expect(proof.duplicateTick.result).toBe("NO_WORK");
+    // The coordinator VERIFIED binds the exact OPENED round and the exact
+    // independent candidate member, with no fabricated legacy resolution.
+    const opened = proof.qaHistory[0]!;
+    expect(opened.event.tag).toBe("OPENED");
+    expect(proof.verified.event.roundEventId).toBe(opened.id);
+    if (opened.event.tag !== "OPENED")
+      throw new Error("Opened round missing candidate hash");
+    expect(proof.verified.event.candidateHash).toBe(
+      opened.event.candidateHash,
+    );
+    expect(proof.verified.event.candidateMembers).toEqual([
+      [result.tasks[0]!.id, expect.any(String)],
+    ]);
+    expect(proof.verified.event.resolvedLegacyFindings).toEqual([]);
+    // Automatic settlement and a repeat decision pass introduce no Run and no
+    // second terminal QA event: duplicate/restart cannot duplicate final proof.
+    expect(proof.finalRunIds).toEqual(proof.runsBeforeSettlement);
     expect(result.staleQaObservation).toBeGreaterThanOrEqual(400);
-    for (const guard of [guards.retestGuard, guards.reanalysisGuard]) {
-      expect(guard.status).toBe(409);
-      expect(guard.code).toBe("CURRENT_STATE_CONFLICT");
-      expect(guard.message).toContain(
-        "Acceptance identity or review sequence changed",
-      );
+    // Every superseded human QA mutation is refused at its actual route.
+    for (const guard of [
+      proof.retiredReport,
+      proof.retiredSubmit,
+      proof.retiredRetest,
+      proof.retiredDisposition,
+      proof.retiredAccept,
+      proof.duplicateAccept,
+      guards.retestGuard,
+    ]) {
+      expect(guard.status).toBe(400);
+      expect(guard.code).toBe("INVALID_REQUEST");
+      expect(guard.message).toBe("unknown QA command");
     }
+    expect(proof.manualStart).toEqual({
+      status: 404,
+      code: "NOT_FOUND",
+      message: "API route not found",
+    });
+    expect(guards.manualStartGuard).toEqual(proof.manualStart);
+    // A completed owner has no unresolved hold: a well-formed QA Resume with
+    // stale Approval/round/hold/sequence identity cannot consume proof or
+    // replay a task.
+    expect(guards.qaResumeGuard.status).toBe(409);
+    expect(guards.qaResumeGuard.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(guards.qaResumeGuard.message).toContain(
+      "held Acceptance identity or review sequence changed",
+    );
+    // Retained reanalysis stays a genuine recovery decision: a stale sequence
+    // still refuses with the canonical acceptance conflict.
+    expect(guards.reanalysisGuard.status).toBe(409);
+    expect(guards.reanalysisGuard.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(guards.reanalysisGuard.message).toContain(
+      "Acceptance identity or review sequence changed",
+    );
   });
   it("PV-TASK", () => {
     const result = stageEvidence(),
@@ -4082,8 +4149,9 @@ describe(mandatoryTitle, () => {
           ),
       ),
     ).toBe(true);
-    expect(guards.manualStartGuard.status).toBe(409);
-    expect(guards.manualStartGuard.code).toBe("CURRENT_STATE_CONFLICT");
+    expect(guards.manualStartGuard.status).toBe(404);
+    expect(guards.manualStartGuard.code).toBe("NOT_FOUND");
+    expect(guards.manualStartGuard.message).toBe("API route not found");
   });
   it("PV-STAGE", () => {
     const result = stageEvidence(),
