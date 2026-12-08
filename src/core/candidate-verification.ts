@@ -1282,11 +1282,18 @@ const maximalCausalAssessment = (
 export const verifiedLegacyFindingsForProof = (
   proof: CandidateProofFacts,
 ): readonly { findingId: CandidateReviewEventId; assessmentEventId: RunEventId }[] | null => {
-  const findingIds = proof.history.filter((value) => value.event.tag === "REPORT").map((value) => value.id);
-  if (findingIds.length === 0) return [];
+  const reports = proof.history.filter((value) => value.event.tag === "REPORT");
+  if (reports.length === 0) return [];
+  const { members } = currentQaRound(proof);
   const allowed = currentReviewerRunIds(proof);
   const bindings: { findingId: CandidateReviewEventId; assessmentEventId: RunEventId }[] = [];
-  for (const findingId of findingIds) {
+  for (const report of reports) {
+    if (report.event.tag !== "REPORT") return null;
+    const findingId = report.id;
+    const taskId = report.event.taskId;
+    const member = members.find(([id]) => id === taskId);
+    const witness = proof.runEvents.find((event) => event.id === member?.[1]);
+    if (witness === undefined || witness.event.tag !== "CANDIDATE_RECORDED") return null;
     const admitted = proof.runEvents.filter(
       (value) =>
         (value.event.tag === "REVIEW_PASSED" || value.event.tag === "REVIEW_FAILED") &&
@@ -1297,7 +1304,12 @@ export const verifiedLegacyFindingsForProof = (
     );
     if (admitted.length === 0) return null;
     const current = maximalCausalAssessment(admitted, proof.runs, proof.runEvents);
-    if (current === null || (current.event.tag !== "REVIEW_PASSED" && current.event.tag !== "REVIEW_FAILED"))
+    if (
+      current === null ||
+      current.event.tag !== "REVIEW_PASSED" ||
+      current.runId !== witness.runId ||
+      current.sequence >= witness.sequence
+    )
       return null;
     const match = current.event.qaAssessments?.find(
       (value) => value.findingId === findingId && value.evidence.length > 0,

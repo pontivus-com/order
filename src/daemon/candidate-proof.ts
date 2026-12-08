@@ -4,13 +4,18 @@ import {
   candidateFindingDispositions,
   candidateMembershipCanonicalJson,
   candidateSubmissionEvents,
+  type CandidateProofFacts,
   currentQaReviewRequest,
+  currentQaRound,
   deriveAcceptanceDecision,
   reconstructCandidateRounds,
+  repairableDefectForCurrentRound,
+  verifiedLegacyFindingsForProof,
   verifyCandidateRoundHashes,
 } from "../core/candidate-verification";
 import { canonicalJson } from "../core/canonical.ts";
-import type { Approval, CandidateReviewEvent, WorkItemId } from "../core/contracts.ts";
+import type { Approval, AuthorityRef, CandidateReviewEvent, WorkItemId } from "../core/contracts.ts";
+import { criterionProofIsAdmitted } from "../core/execution.ts";
 import { routeApprovalStale } from "../core/lifecycle.ts";
 import { sha256Text } from "../shell/runtime.ts";
 import { loadCandidateReviewEvents } from "../shell/sqlite.ts";
@@ -96,6 +101,106 @@ export const requireHeldAcceptanceIdentity = (
   approvalId: Approval["id"],
   sequence: number,
 ) => requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence, "BLOCKED");
+// §38.1/§38.3 consumer-side sufficiency fence. The pure gate-count and
+// change-surface-overlap proxies are not proof. At settlement consume the
+// authority-bound criterion resolution against the exact current Approval
+// closure and the actual admitted V0-V7/reviewer proof carried by the current
+// member. If the current carriers cannot establish a signed obligation, refuse
+// settlement (the caller holds the genuine missing proof) rather than inferring
+// PASS. Exact R3/PLAN/task/criterion/gate identities are already bound by C's
+// proof owner; this recheck runs over the same fresh canonical facts before the
+// terminal append.
+const criterionProofIsSufficient = (
+  proof: CandidateProofFacts,
+  resolve: Awaited<ReturnType<typeof signedCriterionResolver>>,
+): boolean => {
+  const tasks = proof.tasks;
+  const { members } = currentQaRound(proof);
+  if (tasks.length === 0 || new Set(tasks.map((task) => task.id)).size !== tasks.length) return false;
+  if (tasks.length !== members.length) return false;
+  const byId = new Map(tasks.map((task) => [task.id, task] as const));
+  // Every signed criterion resolves through the canonical resolver against
+  // this exact current Approval before any proof object is constructed. An
+  // unresolved, ambiguous or foreign criterion is unavailable proof, never
+  // an expected value filled in to obtain a green result.
+  const resolvedAcceptanceRefs = new Set<AuthorityRef>();
+  for (const task of tasks) {
+    if (task.approvalId !== proof.approval.id) return false;
+    for (const ref of task.acceptanceRefs) {
+      if (resolvedAcceptanceRefs.has(ref)) continue;
+      if (resolve(ref).workItemId !== proof.approval.workItemId) return false;
+      resolvedAcceptanceRefs.add(ref);
+    }
+  }
+  for (const [taskId, memberEventId] of members) {
+    const task = byId.get(taskId);
+    if (task === undefined || task.approvalId !== proof.approval.id) return false;
+    if (task.acceptanceRefs.length === 0) continue;
+    const witness = proof.runEvents.find((value) => value.id === memberEventId);
+    if (witness === undefined) return false;
+    // Membership reconstruction already admitted the exact completed
+    // zero-diff BUILDER under §17. A mixed round retains that no-op proof;
+    // only candidate-producing members have reviewer/gate obligations.
+    if (witness.event.tag === "TASK_ALREADY_SATISFIED") {
+      if (task.state !== "ALREADY_SATISFIED") return false;
+      continue;
+    }
+    if (witness.event.tag !== "CANDIDATE_RECORDED") return false;
+    const memberRun = proof.runs.find((value) => value.id === witness.runId);
+    if (
+      memberRun === undefined ||
+      memberRun.workItemId !== proof.approval.workItemId ||
+      memberRun.executionTaskId !== task.id
+    )
+      return false;
+    const review = proof.runEvents.find(
+      (value) =>
+        value.runId === witness.runId &&
+        value.sequence < witness.sequence &&
+        value.event.tag === "REVIEW_PASSED" &&
+        value.event.minimumChange === "MINIMUM_SUFFICIENT",
+    );
+    if (review === undefined || review.event.tag !== "REVIEW_PASSED") return false;
+    // The reviewer Run identity is observed from admitted proof, never
+    // manufactured from the expected task or Approval identity.
+    const reviewerRun = proof.runs.find((value) => value.id === review.runId);
+    if (
+      reviewerRun === undefined ||
+      reviewerRun.role !== "REVIEWER" ||
+      reviewerRun.executionTaskId !== task.id ||
+      reviewerRun.workItemId !== proof.approval.workItemId
+    )
+      return false;
+    const gates = proof.runEvents.flatMap((value) =>
+      value.runId === witness.runId && value.sequence < witness.sequence && value.event.tag === "GATE_PASSED"
+        ? [{ runId: value.runId, gateId: value.event.gateId, evidence: value.event.evidence }]
+        : [],
+    );
+    if (
+      !criterionProofIsAdmitted({
+        task,
+        resolvedAcceptanceRefs,
+        member: { executionTaskId: task.id, candidateEventId: memberEventId, runId: witness.runId },
+        candidate: { runId: witness.runId, eventId: memberEventId },
+        gates,
+        reviewer: {
+          runId: reviewerRun.id,
+          eventId: review.id,
+          role: reviewerRun.role,
+          workItemId: reviewerRun.workItemId,
+          executionTaskId: reviewerRun.executionTaskId,
+          baselineCommit: reviewerRun.baselineCommit,
+          evidence: review.event.evidence,
+        },
+        workItemId: proof.approval.workItemId,
+        baselineCommit: proof.approval.baselineCommit,
+      })
+    )
+      return false;
+  }
+  return true;
+};
+
 export const observeCurrentCandidateReview = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -126,11 +231,9 @@ export const observeCurrentCandidateReview = async (
     const tasks = await canonicalTasksForApproval(runtime, approval);
     const events = runs.flatMap((value) => listRunEvents(runtime, value.id));
     let rounds: ReturnType<typeof reconstructCandidateRounds>;
+    let resolve: Awaited<ReturnType<typeof signedCriterionResolver>>;
     try {
-      const resolve = await signedCriterionResolver(runtime, approval, closure);
-      for (const task of tasks) {
-        for (const ref of task.acceptanceRefs) resolve(ref);
-      }
+      resolve = await signedCriterionResolver(runtime, approval, closure);
       rounds = reconstructCandidateRounds(approval, tasks, runs, events, history);
       verifyCandidateRoundHashes(
         history,
@@ -146,6 +249,23 @@ export const observeCurrentCandidateReview = async (
     candidateFindingDispositions(history, rounds, tasks, runs, events);
     try {
       verifyRetainedCandidateEvidence(runtime, rounds.values(), events, history);
+      const facts = { approval, history, tasks, runs, runEvents: events, rounds };
+      if (!criterionProofIsSufficient(facts, resolve))
+        throw new TypeError("The current signed criterion verification proof is unavailable");
+      const decision = deriveAcceptanceDecision({
+        ...facts,
+        current: true,
+        coherent: true,
+        mutationConflict: false,
+        currentProof: history,
+        diagnostic: null,
+      });
+      if (
+        (decision.tag === "NONE" || decision.tag === "HELD") &&
+        repairableDefectForCurrentRound(facts) === null &&
+        verifiedLegacyFindingsForProof(facts) === null
+      )
+        throw new TypeError("Exact current independent resolution of a retained finding is unavailable");
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
       throw acceptanceObservationFailure("CANDIDATE_PROOF_UNAVAILABLE", error.message);
@@ -233,7 +353,8 @@ export const observeCandidateReviewEvents = async (
   sequence?: number,
 ): Promise<readonly CandidateReviewEvent[]> => {
   if (sequence === undefined) return observeCandidateReviewHistory(runtime, workItemId, approvalId);
-  const proof = await observeCurrentCandidateReview(runtime, workItemId, approvalId, sequence);
+  const status = getWorkItem(runtime, workItemId).status === "BLOCKED" ? "BLOCKED" : "ACTIVE";
+  const proof = await observeCurrentCandidateReview(runtime, workItemId, approvalId, sequence, status);
   const queued = queuedCandidateReviewMember(proof);
   if (queued !== null) await prepareQueuedCandidateReviewContext(runtime, proof, queued);
   return proof.history;

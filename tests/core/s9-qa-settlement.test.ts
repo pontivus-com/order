@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 import {
   bunEval,
   fixturePlan,
+  fixtureTask,
+  multiTaskPlan,
   registerDaemonCleanup,
   seedSignoffScript,
   tempDir,
@@ -57,7 +59,19 @@ for (const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) {
 const member = runStore.appendRunEvent(runtime, reviewer.id, { tag: "CANDIDATE_RECORDED", candidateStateEventId: candidateState.id, validationEventIds: validations.map(value => value.id) });
 runStore.updateRun(runtime, reviewer.id, { status: "COMPLETED", terminalClassification: "CANDIDATE_DONE", endedAt: timestamp });
 sql.setExecutionTaskState(database, task.id, "CANDIDATE_DONE");
-const hash = rt.sha256Text(candidateVerification.candidateMembershipCanonicalJson(approval.id, [[task.id, member.id]]));
+const members = [[task.id, member.id]];
+for (const noOpTask of (await coord.listExecutionTasks(runtime, work)).filter(value => value.id !== task.id)) {
+  sql.setExecutionTaskState(database, noOpTask.id, "RUNNING");
+  const noOpRunning = {...noOpTask, state:"RUNNING"};
+  const context = await approvalAuthority.approvalContext(runtime,approval,noOpRunning,"BUILDER");
+  const noOpRun = execution.createExecutionRun(runtime,workItem,noOpRunning,approval,"BUILDER",null,context.contextHash);
+  const noOp = runStore.appendRunEvent(runtime,noOpRun.id,{tag:"TASK_ALREADY_SATISFIED",summary:"fixture baseline already satisfies the second signed task"});
+  runStore.updateRun(runtime,noOpRun.id,{status:"COMPLETED",terminalClassification:"ALREADY_SATISFIED",endedAt:timestamp});
+  sql.setExecutionTaskState(database,noOpTask.id,"ALREADY_SATISFIED");
+  members.push([noOpTask.id,noOp.id]);
+}
+members.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+const hash = rt.sha256Text(candidateVerification.candidateMembershipCanonicalJson(approval.id, members));
 const append = (sequence, event) => {
   const value = { id: rt.newCandidateReviewEventId(), approvalId: approval.id, sequence, occurredAt: timestamp, actor: null, event };
   sql.storeCandidateReviewEvent(database, value);
@@ -208,9 +222,15 @@ const s1 = runStore.appendRunEvent(runtime, remediator.id, { tag: "CANDIDATE_STA
 runStore.updateRun(runtime, remediator.id, { status: "COMPLETED", endedAt: timestamp });
 
 const finalReviewer = execution.createExecutionRun(runtime, workItem, running, approval, "REVIEWER", s1.id, reviewCtx.contextHash);
+const passedGate = runEvidence.writeRunEvidence(runtime, finalReviewer.id, "validation/v3-gate-1-test.json",
+  new TextEncoder().encode(JSON.stringify({gateId:"test",exitCode:0,timedOut:false,cancelled:false,stdout:"fixture verification passed",stderr:""})),
+  "application/json");
+runStore.appendRunEvent(runtime, finalReviewer.id, {tag:"GATE_PASSED",gateId:"test",evidence:[passedGate]});
+const reviewEvidence = runEvidence.writeRunEvidence(runtime, finalReviewer.id, "validation/independent-review.txt",
+  new TextEncoder().encode("Independent assessment of the final candidate."), "text/plain");
 const validations = [];
 for (const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) {
-  if (stage === "V4") runStore.appendRunEvent(runtime, finalReviewer.id, { tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, evidence: [] });
+  if (stage === "V4") runStore.appendRunEvent(runtime, finalReviewer.id, { tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, evidence: [reviewEvidence] });
   validations.push(runStore.appendRunEvent(runtime, finalReviewer.id, { tag: "VALIDATION_PASSED", stage, evidence: [] }));
 }
 const member = runStore.appendRunEvent(runtime, finalReviewer.id, { tag: "CANDIDATE_RECORDED", candidateStateEventId: s1.id, validationEventIds: validations.map(v => v.id) });
@@ -239,7 +259,14 @@ const before = cv.repairableDefectForCurrentRound(facts);
 const settled = await qaSettlement.settleCandidateVerification(runtime, work, approval.id, 2, () => false);
 const after = sql.loadCandidateReviewEvents(database, approval.id);
 const request = after.find(v => v.event.tag === "QA_REVIEW_REQUESTED");
-const duplicate = await qaSettlement.settleCandidateVerification(runtime, work, approval.id, after.length, () => false);
+let duplicateRefused = false;
+try {
+  await qaSettlement.settleCandidateVerification(runtime, work, approval.id, after.length, () => false);
+} catch (error) {
+  if (!(error instanceof TypeError)) throw error;
+  duplicateRefused = true;
+}
+const historyAfterDuplicate = sql.loadCandidateReviewEvents(database, approval.id);
 
 const noEvidence = cv.repairableDefectForCurrentRound({
   ...facts,
@@ -263,7 +290,10 @@ console.log(JSON.stringify({
   openedId: opened.id, failedId: reviewFailed.id, fid, taskId: task.id, memberId: member.id, hash,
   before, settled,
   request: request === undefined ? null : { ...request.event, actor: request.actor },
-  duplicate, noEvidence, foreign, unrelatedPositive: unrelatedPositive !== null,
+  duplicateRefused, noEvidence, foreign, unrelatedPositive: unrelatedPositive !== null,
+  history: after.map(value => value.event.tag),
+  historyAfterDuplicate: historyAfterDuplicate.map(value => value.event.tag),
+  status: coord.getWorkItem(runtime, work).status,
 }));
 database.close();
 `;
@@ -288,7 +318,10 @@ type QaAdmissionOutput = {
     evidence: string[];
     rationale: string;
   } | null;
-  duplicate: boolean;
+  duplicateRefused: boolean;
+  history: string[];
+  historyAfterDuplicate: string[];
+  status: string;
   noEvidence: unknown;
   foreign: unknown;
   unrelatedPositive: boolean;
@@ -304,7 +337,10 @@ describe("§9 automatic verified settlement", () => {
     expect(output.before).toBeNull();
     expect(output.settled).toBe(false);
     expect(output.request).toBeNull();
-    expect(output.duplicate).toBe(false);
+    expect(output.duplicateRefused).toBe(true);
+    expect(output.history).toEqual(["OPENED", "REPORT", "VERIFICATION_HELD"]);
+    expect(output.historyAfterDuplicate).toEqual(output.history);
+    expect(output.status).toBe("BLOCKED");
     expect(output.noEvidence).toBeNull();
     expect(output.foreign).toBeNull();
     expect(output.unrelatedPositive).toBe(false);
@@ -341,9 +377,22 @@ describe("§9 automatic verified settlement", () => {
     const insufficient = bunEval(settlementScript(
       createRepository(), tempDir("order-s9-qa-unproved-"), plan,
     )) as SettlementOutput;
-    expect(insufficient.settled).toBe(true);
+    expect(insufficient.settled).toBe(false); // unavailable proof records a hold, not successful settlement
     expect(insufficient.history).toEqual(["OPENED", "VERIFICATION_HELD"]);
     expect(insufficient.final).toMatchObject({ stage: "AWAITING_ACCEPTANCE", status: "BLOCKED" });
+
+    const mixedPlan = multiTaskPlan([
+      fixtureTask("T1").replace('"acceptanceRefs":[]', `"acceptanceRefs":["${criterion}"]`),
+      fixtureTask("T2", ["T1"])
+        .replaceAll("src/target.ts", "src/already.ts")
+        .replace('"acceptanceRefs":[]', `"acceptanceRefs":["${criterion}"]`),
+    ]);
+    const mixed = bunEval(settlementScript(
+      createRepository(), tempDir("order-s9-qa-mixed-no-op-"), mixedPlan, criterion,
+    )) as SettlementOutput;
+    expect(mixed.settled).toBe(true);
+    expect(mixed.verified.candidateMembers).toHaveLength(2);
+    expect(mixed.final).toEqual({ stage: "COMPLETE", status: "COMPLETE", outcome: "CANDIDATE_DONE" });
 
     expect(bunEval(legacySettlementScript(
       createRepository(), tempDir("order-s9-qa-legacy-verified-"),
@@ -379,6 +428,8 @@ const hold = heldHistory.find(value => value.event.tag === "VERIFICATION_HELD");
 const taskState = sql.loadTaskStatesForApproval(database, approval.id)[0][1];
 const runsBefore = coord.listRuns(runtime, work).map(value => value.id).join(",");
 fs.writeFileSync(patchPath, new TextEncoder().encode("patch"));
+const heldCurrent = await coord.observeCandidateReviewEvents(runtime, work, approval.id, 2);
+if (heldCurrent.at(-1)?.id !== hold.id) throw new Error("restored proof must expose the exact held review");
 const expectedRunEventSequence = coord.listRuns(runtime, work)
   .flatMap(run => runStore.listRunEvents(runtime, run.id))
   .reduce((max, event) => Math.max(max, event.sequence), 0);
