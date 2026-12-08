@@ -7,7 +7,7 @@ permissions:
 jobs:
   regression:
     name: ${{ matrix.id }}
-    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify exact Order pre-UAT focused regressions for 76fcd0c4595f9444c6cc272699539996cf220352'
+    if: github.event.pull_request.number == 96 && github.event.pull_request.head.ref == 'release/v0.6.0' && github.event.review.body == 'Verify corrected exact Order pre-UAT focused regressions for 76fcd0c4595f9444c6cc272699539996cf220352'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -107,7 +107,7 @@ jobs:
           set -euo pipefail
           report="${RUNNER_TEMP}/order-exact-report"
           mkdir -p "$report"
-          pattern="$(node --input-type=module -e 'const e=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"); console.log("^"+[process.env.CASE_SUITE,process.env.CASE_GROUP,process.env.CASE_TITLE].map(e).join("(?: > | )")+"$")')"
+          pattern="$(node --input-type=module -e 'const e=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"); console.log("(?:^| > | )"+[process.env.CASE_GROUP,process.env.CASE_TITLE].map(e).join("(?: > | )")+"$")')"
           bun node_modules/vitest/vitest.mjs run "$CASE_SUITE" -t "$pattern" --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=default --reporter=json --outputFile.json="$report/vitest.json"
           node -e 'const fs=require("node:fs"), crypto=require("node:crypto"), r=JSON.parse(fs.readFileSync(process.argv[1],"utf8")), passed=r.testResults.flatMap(t=>t.assertionResults).filter(a=>a.status==="passed"); if(r.numPassedTests!==1 || r.numFailedTests!==0 || passed.length!==1 || passed[0].title!==process.env.CASE_TITLE || !passed[0].ancestorTitles.includes(process.env.CASE_GROUP)) process.exit(1); const proof={head:process.env.ORDER_REQUIRED_CANDIDATE_SHA,case:process.env.CASE_ID,suite:process.env.CASE_SUITE,actual:passed[0].fullName,reportSha256:crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex")}; fs.writeFileSync(process.argv[1]+".candidate.json",JSON.stringify(proof)); console.log(JSON.stringify(proof))' "$report/vitest.json"
           test "$(git rev-parse HEAD)" = "$ORDER_REQUIRED_CANDIDATE_SHA"
