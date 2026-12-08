@@ -341,29 +341,9 @@ The exact canonical types are owned by [GW-DOC-CANONICAL-CONTRACTS](../contracts
 
 ## 7. Minimum physical implementation shape
 
-The architectural boundaries are fixed; a directory/file per concept is **not** required.
+The architectural boundaries are semantic: pure canonical decisions, concrete imperative effects, guarded daemon orchestration and transactions, browser presentation of admitted facts, and thin operational commands. A directory/file per concept is **not** required, and no physical repository shape, filename map or source-location inventory is an architectural invariant. Physical file and module arrangement is an implementation decision governed by the cohesion and decomposition law below.
 
-The smallest permitted v1 repository shape is:
-
-```text
-order/
-├── src/
-│   ├── core/       # canonical schemas + pure lifecycle/governance/reaction functions
-│   ├── shell/      # SQLite, Git/files, OpenCode, verification
-│   ├── daemon/     # functional control-plane orchestration + HTTP/startup
-│   └── cli.ts      # thin operational commands
-├── ui/
-│   └── src/        # React application + copied approved primitives
-├── tests/          # only tests required to prove the implementation
-├── pontivus-order.toml.example
-├── package.json
-├── tsconfig.json
-├── .bun-version
-├── .node-version
-└── bun.lock
-```
-
-Implementation uses the **fewest physical modules that preserve the dependency boundaries below**. Physical module count is subordinate to semantic cohesion: a smaller file set is not preferred when it couples distinct present responsibilities.
+Implementation uses the **fewest physical modules that preserve the semantic and effect boundaries below**. Physical module count is subordinate to semantic cohesion: a smaller file set is not preferred when it couples distinct present responsibilities.
 
 It must not create:
 
@@ -384,11 +364,11 @@ A boundary may start as a small number of functions in one module. Split it when
 
 The physical module surface follows the semantic/effect boundaries above; it is not a license to accumulate unrelated responsibilities in one authorized file.
 
-- each production module owns one current architectural responsibility within its layer;
-- `src/daemon/coordinator.ts` owns only top-level control-plane composition: task/run scheduling, recovery, operator commands and scheduler decisions. Pre-signoff stage, authority/sign-off, validation and post-signoff execution orchestration are owned by their exact daemon modules below. The coordinator does not own lifecycle/governance policy, SQLite mechanics, filesystem/workspace mechanics, provider/process mechanics or HTTP transport semantics;
-- `src/daemon/server.ts` owns loopback HTTP/startup transport behavior and does not become a second workflow/policy owner;
-- `src/core/*` owns canonical typed meaning and pure policy/transformation only;
-- `src/shell/sqlite.ts`, `repository.ts`, `runtime.ts`, `config.ts`, `process.ts`, `project.ts` and `opencode.ts` own their concrete effect mechanics and do not decide lifecycle/governance policy.
+- each production module owns one current architectural responsibility within its layer, established by the decisions, facts and effects it owns and not by its filename or location;
+- top-level control-plane composition — task/run scheduling, recovery, operator commands and scheduler decisions — is owned by one daemon control-plane responsibility. Pre-signoff stage, authority/sign-off, validation and post-signoff execution orchestration are owned by their distinct daemon responsibilities; none becomes a generic workflow controller. Top-level composition does not own lifecycle/governance policy, persistence mechanics, filesystem/workspace mechanics, provider/process mechanics or HTTP transport semantics;
+- loopback HTTP/startup transport is one concrete transport responsibility and does not become a second workflow/policy owner;
+- the pure canonical core owns canonical typed meaning and pure policy/transformation only and performs no effects;
+- concrete persistence, Git/filesystem, configuration, process custody and provider mechanics remain at shell effect boundaries and do not decide lifecycle/governance policy.
 
 A same-layer split is **required** when current implementation evidence shows that one module contains two or more present responsibilities that can be tested or changed independently, or when preserving an existing semantic/effect boundary would otherwise require the module to own another boundary's mechanics. The required split remains functions over canonical typed data and does not introduce a service/repository/controller object, DTO family, mapper layer, provider registry or speculative abstraction.
 
@@ -411,103 +391,26 @@ These rules are the current architecture authority; the physical module arrangem
 - Module boundaries are determined by responsibility and effect boundaries, never by filename, module count, directory inventory, registration list or source-location assertion. Decomposition may relocate any declaration when the semantic owner and dependency direction stay correct.
 - Architecture is verified by strict production compilation, canonical schema and contract checks, actual effect-boundary review, compiler-resolved dependency evidence and independent review of semantic cohesion. A structural source scan proves none of these propositions.
 
-### v1 canonical module-responsibility map
+### Semantic responsibility boundaries and dependency direction
 
-The P7-14 decomposition is now the canonical v1 physical ownership map. These are functional modules, not objects or service layers. Continuous implementation extends these owners according to the cohesion/extension law above rather than re-aggregating responsibilities into generic or orchestration modules.
+The current architecture is defined by semantic owners and effect boundaries, not by a physical module map. The historical P7-14 physical ownership inventory is implementation provenance; it is not current architecture authority and is not a canonical filename map or import allowlist. Continuous implementation extends existing semantic owners under the cohesion and decomposition law above rather than re-aggregating responsibilities into generic orchestration or catch-all modules.
 
-```text
-src/core/
-  contracts.ts    # canonical strict schemas/types only
-  canonical.ts    # canonical deterministic representations/transforms
-  governance.ts   # authority/context applicability, concern/material resolution, freshness/invalidation
-  lifecycle.ts    # WorkItem transition policy + closed browser-safe workflow-state/attention/recovery/rail derivation
-  execution.ts    # signed-task parsing/materialization, eligibility/completion, provider admission, repair/recovery policy
+Production responsibilities are:
 
-src/shell/
-  config.ts     # canonical OrderConfig file materialization/canonical root normalization
+- pure canonical core: canonical strict schemas and types, deterministic representations and transforms, authority/context applicability and freshness, WorkItem transition and closed browser-safe workflow-state/attention/recovery/rail decisions, signed-task parsing and pure execution/repair policy. These are functions over canonical typed facts with no effects;
+- shell: concrete persistence, Git/filesystem, configuration, process custody and provider mechanics. Each owns one effect boundary and decides no lifecycle/governance policy;
+- daemon: ephemeral process state and synchronization (never canonical workflow authority), common Run/Event/evidence/session mechanics, resolved stage/approval context and signed authority closure, pre-signoff stage orchestration and proposal disposition, validation/gate orchestration, post-signoff execution orchestration, top-level scheduling/recovery/commands and loopback HTTP/startup transport. Each orchestration responsibility is distinct; none becomes a generic workflow controller;
+- browser: presentation of admitted facts and local presentation state only; no workflow authority, persistence or provider effect.
 
-src/daemon/
-  runtime.ts      # ephemeral daemon runtime data + constructor + process-local synchronization guards
-  run.ts          # common Run/RunEvent/evidence/provider-session mechanics
-  authority.ts    # resolved stage/approval context, signed authority closure, sign-off package/materialization
-  stage.ts        # pre-signoff R1/R2/DESIGN/PLAN/R3 orchestration and proposal disposition
-  validation.ts   # V0-V7 validation/evidence/gate orchestration
-  execution.ts    # post-signoff BUILDER/REVIEWER/REMEDIATOR and candidate orchestration
-  coordinator.ts  # top-level work/task scheduling, recovery, cancel/resume and public control-plane commands
-  server.ts       # loopback HTTP/startup transport
-```
+No compatibility or barrel module, service/repository/controller object, DTO/model family or mapper layer is introduced. A module name has no canonical authority merely because it appeared in a historical inventory.
 
-`src/core/policy.ts` has no canonical owner and must remain absent rather than return as a compatibility/barrel module. No new `index.ts`, façade-only module, service/repository/controller object, DTO/model family or mapper layer is introduced.
-
-The daemon same-layer dependency direction is:
-
-```text
-runtime
-  ↑
-run
-  ↑
-authority
-  ↑        ↖
-stage    validation
-           ↑
-        execution
-
-coordinator -> runtime + run + authority + stage + validation + execution
-server      -> runtime + coordinator
-```
-
-More exactly:
-
-- `runtime.ts` imports no other daemon module and owns only ephemeral process state/synchronization such as active provider/turn tracking and the per-WorkItem operator-mutation guard; none of that state is canonical workflow authority;
-- `run.ts` may depend on `runtime.ts`;
-- `authority.ts` may depend on `runtime.ts` and `run.ts`;
-- `stage.ts` may depend on `runtime.ts`, `run.ts` and `authority.ts`;
-- `validation.ts` may depend on `runtime.ts`, `run.ts` and `authority.ts`;
-- `execution.ts` may depend on `runtime.ts`, `run.ts`, `authority.ts` and `validation.ts`;
-- `coordinator.ts` may compose all lower daemon modules but none of those modules imports `coordinator.ts`;
-- `server.ts` may depend on `runtime.ts` and `coordinator.ts`; no lower daemon module imports `server.ts`;
-- `stage.ts` and `execution.ts` do not depend on each other.
-
-The core policy modules depend only on `contracts.ts` and `canonical.ts` where required. They do not depend on each other merely to share helpers; shared semantic meaning stays with its canonical owner and callers compose the exported pure functions.
-
-The existing large files `src/shell/sqlite.ts`, `src/shell/opencode.ts`, `src/daemon/server.ts` and `src/core/contracts.ts` remain centered on one concrete integration/transport/schema owner. Size alone is not sufficient reason to split them. Their current boundary contracts include:
-
-- signed `order-tasks` Markdown extraction/validation is pure execution-contract parsing owned by `core/execution.ts`; SQLite owns only concrete persistence/reconstruction mechanics;
-- byte equality is owned by the runtime utility boundary and is not duplicated in coordinator orchestration.
+Dependencies point from consumer toward lower owner: the browser consumes pure canonical policy plus the daemon HTTP interface; the CLI consumes daemon transport and the shell bootstrap, configuration, provider-login and process-custody effect boundaries; the daemon consumes core and shell; shell consumes core schemas where needed; core depends on no effectful Order module. A lower owner never imports its orchestration consumer, and the production graph is acyclic by compiler-resolved review. This is a semantic dependency direction, not a permitted-import list. A concrete integration, transport or schema owner keeps one effect or schema boundary; size alone is never a reason to split a module or to tolerate a second present responsibility. Signed-task block parsing remains pure at the execution-contract owner, persistence owns only persistence mechanics, and byte equality has one canonical utility owner.
 
 Additional same-layer physical splits are permitted only by the architecture-preserving extension law above. Opportunistic fragmentation remains prohibited, but a cohesive split needed to prevent a second present responsibility from accumulating is required and does not by itself trigger another governance cycle.
 
-Dependency direction:
+### Browser-safe consumption and effect-boundary restrictions
 
-```text
-ui -------------> browser-safe core schemas + pure lifecycle policy
-ui -------------> daemon HTTP
-
-cli ------------> daemon startup/HTTP transport
-cli ------------> shell/runtime for local state-root/token bootstrap
-cli ------------> shell/setup for guided operator configuration
-cli ------------> shell/opencode for operator provider login
-cli ------------> shell/process for §21 direct-command custody
-installer ------> shell/setup, shell/runtime, shell/sqlite and shell/process for §2/21 installed-candidate setup/update
-
-daemon ---------> core
-daemon ---------> shell
-shell ----------> core schemas where needed
-
-core -----------> no effectful Order module
-```
-
-The browser-safe UI/core boundary is exact: UI may import canonical schemas/types from `src/core/contracts.ts` and the pure lifecycle policy owner `src/core/lifecycle.ts`. UI consumes that lifecycle owner for WorkItem transition/editability policy and the closed `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` workflow-state language: STAGE interaction/input, reached state, proposal decision/adoption, currentness normalization, execution owner/validation boundary, recovery, coherence, current attention and workflow-rail projection. These are pure in-process decisions over canonical facts only; they are not persistence/transport/browser-state models. No other core policy module becomes a UI workflow-semantics dependency through this exception. For inspection of exact governed PLAN bytes only, `ui/src/DocumentWorkspace.tsx` may directly import the two named pure functions `parseSignedTaskBlockFromPlan` and `admitSignedTaskBlockForSchema` from the existing canonical `src/core/execution.ts` parser owner. This is a closed, consumer-and-symbol-specific exception, not a general UI dependency on execution policy: no namespace/default/dynamic/re-export import, other execution symbols, other UI consumer, task creation, execution admission, sign-off, new parser or effect boundary. The functions consume exact bytes and schema identity, return the existing canonical task block or reject, and remain shared with daemon execution admission. PLAN inspection grants no execution authority; the edge is a semantic exception established by canonical ownership and direct named import, not by a source-location sensor. For linked-remediation action eligibility only, `ui/src/TerminalResult.tsx` may directly import the single named pure function `linkedRemediationIsAllowed` from `src/core/work-item-source.ts`. This is the existing shared schema-resolved eligibility predicate consumed by daemon creation admission: it grants no mutation, substitutes no creation validation, creates no new schema/transport model, and admits no other source-policy import or UI consumer.
-
-Forbidden dependency directions:
-
-- core -> shell;
-- core -> daemon;
-- core -> UI;
-- UI -> SQLite/Git/OpenCode;
-- shell -> UI;
-- shell deciding lifecycle/governance policy;
-- CLI -> shell modules other than the explicit `runtime`, `setup`, `opencode` and §21 `process` custody boundaries; installer -> shell modules other than the four exact §2/21 boundaries above.
+The browser consumes only canonical schemas and types plus pure decisions over admitted facts from the effect-free core boundary, together with the daemon loopback HTTP interface. It may project the closed `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` workflow-state language — STAGE interaction/input, reached state, proposal decision/adoption, currentness normalization, execution owner/validation boundary, recovery, coherence, current attention and workflow-rail projection — because those are pure in-process decisions over canonical facts, not persistence, transport or browser-state models. The browser never imports persistence, Git, provider, process or daemon orchestration facilities, and no named-import or source-location permission grants workflow authority. Where a specific pure decision is needed in the browser, that decision belongs to the effect-free canonical core owner and is consumed directly; the edge is established by semantic ownership, compiler-resolved dependency direction and independent review, never by a physical import allowlist or a consumer-and-symbol-specific exception. Browser-local selection, editor and presentation state remains local; sign-off, signed-task, execution, source-write and provider effects remain with their daemon and shell owners. PLAN or source inspection grants no execution or mutation authority. CLI and installer consume only the bootstrap, configuration, provider-login and process-custody effect boundaries they require; shell never decides lifecycle/governance policy; core imports no shell, daemon or browser module; no lower daemon module imports its orchestration consumer.
 
 ## 8. Canonical P6 model ownership
 
