@@ -2,6 +2,7 @@ import {
   type Approval,
   type CandidateReviewEvent,
   type CandidateReviewEventId,
+  type CandidateMembers,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -44,6 +45,9 @@ import {
   verifyCandidateRoundHashes,
   orderedCandidateReviewEvents,
   admitCurrentAcceptanceIdentity,
+  admitHeldAcceptanceIdentity,
+  candidateEvidenceLineage,
+  currentQaReviewRequest,
   candidateSubmissionEvents,
   linkedSubmission,
   reconstructCandidateRounds,
@@ -668,21 +672,33 @@ export const candidateReviewObservationBlocksAdmission = (error: unknown): boole
 
 export const requireCurrentAcceptanceIdentity = (
   runtime: CoordinatorRuntime, workItemId: WorkItemId, approvalId: Approval["id"], sequence: number,
+  status: "ACTIVE" | "BLOCKED" = "ACTIVE",
 ) => {
   const workItem = getWorkItem(runtime, workItemId);
   const approval = getApproval(runtime, approvalId);
   if (approval.workItemId !== workItemId) throw new TypeError("Approval does not exist for WorkItem");
   const runs = listRuns(runtime, workItemId);
-  const { history } = admitCurrentAcceptanceIdentity(
+  const history = loadCandidateReviewEvents(runtime.database, approvalId);
+  if (status === "BLOCKED") {
+    const { history: held } = admitHeldAcceptanceIdentity(
+      workItem, currentApprovalForWorkItem(runtime, workItemId), approvalId, sequence, history, runs,
+    );
+    return { workItem, approval, history: held, runs, rows: taskRowsForApproval(runtime, approvalId) };
+  }
+  const { history: current } = admitCurrentAcceptanceIdentity(
     workItem, currentApprovalForWorkItem(runtime, workItemId), approvalId, sequence,
-    loadCandidateReviewEvents(runtime.database, approvalId), runs,
+    history, runs,
   );
   const rows = taskRowsForApproval(runtime, approvalId);
   if (rows.length === 0 || rows.some(value => value.state !== "CANDIDATE_DONE" && value.state !== "ALREADY_SATISFIED")) {
     throw new TypeError("current Acceptance task state is incoherent");
   }
-  return { workItem, approval, history, runs, rows };
+  return { workItem, approval, history: current, runs, rows };
 };
+
+export const requireHeldAcceptanceIdentity = (
+  runtime: CoordinatorRuntime, workItemId: WorkItemId, approvalId: Approval["id"], sequence: number,
+) => requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence, "BLOCKED");
 
 const verifyRetainedCandidateEvidence = (
   runtime: CoordinatorRuntime,
@@ -719,11 +735,12 @@ const verifyRetainedCandidateEvidence = (
 // Source/material diagnostics must precede candidate evidence diagnostics.
 export const observeCurrentCandidateReview = async (
   runtime: CoordinatorRuntime, workItemId: WorkItemId, approvalId: Approval["id"], sequence: number,
+  status: "ACTIVE" | "BLOCKED" = "ACTIVE",
 ) => {
-  const before = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence);
-  const { workItem, approval, history, runs } = before;
+  const before = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence, status);
+  const { approval, history, runs } = before;
   const recheck = () => {
-    const after = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence);
+    const after = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence, status);
     if (canonicalJson(after) !== canonicalJson(before)) throw new TypeError("current Acceptance observation changed");
   };
   try {
@@ -770,11 +787,125 @@ export const observeCurrentCandidateReview = async (
   }
 };
 
+type CandidateReviewProof = Awaited<ReturnType<typeof observeCurrentCandidateReview>>;
+
+// The current reviewer lineage is the union of exact current member lineages.
+// A retained finding may be discharged only by an admitted assessment inside
+// that lineage, never by a historical label or a different candidate.
+const currentReviewerRunIds = (proof: CandidateReviewProof): ReadonlySet<Run["id"]> => {
+  const allowed = new Set<Run["id"]>();
+  for (const round of proof.rounds.values()) {
+    for (const [, eventId] of round) {
+      const member = proof.runEvents.find(value => value.id === eventId);
+      if (member === undefined) continue;
+      for (const runId of candidateEvidenceLineage(member, proof.runs, proof.runEvents)) allowed.add(runId);
+    }
+  }
+  return allowed;
+};
+
+type QaRoundEvent = Readonly<Omit<CandidateReviewEvent, "event"> & {
+  event: Extract<CandidateReviewEvent["event"], { tag: "OPENED" | "REVIEW_COMPLETED" }>;
+}>;
+
+export const currentQaRound = (proof: CandidateReviewProof): Readonly<{
+  round: QaRoundEvent;
+  members: CandidateMembers;
+}> => {
+  const round = proof.history.findLast(value =>
+    value.event.tag === "OPENED" || value.event.tag === "REVIEW_COMPLETED");
+  const roundEvent = round?.event;
+  if (round === undefined || roundEvent === undefined ||
+      (roundEvent.tag !== "OPENED" && roundEvent.tag !== "REVIEW_COMPLETED"))
+    throw new TypeError("current QA round missing");
+  const members = proof.rounds.get(round.id);
+  if (members === undefined) throw new TypeError("current QA membership missing");
+  return { round: { ...round, event: roundEvent }, members };
+};
+
+// Bind every retained REPORT to one admitted independent assessment in the
+// exact current reviewer lineage. An unresolved or stale obligation returns
+// null so settlement cannot fabricate a disposition or waive a signed finding.
+export const verifiedLegacyFindingsForProof = (
+  proof: CandidateReviewProof,
+): readonly { findingId: CandidateReviewEventId; assessmentEventId: RunEventId }[] | null => {
+  const findingIds = proof.history.filter(value => value.event.tag === "REPORT").map(value => value.id);
+  if (findingIds.length === 0) return [];
+  const allowed = currentReviewerRunIds(proof);
+  const bindings: { findingId: CandidateReviewEventId; assessmentEventId: RunEventId }[] = [];
+  for (const findingId of findingIds) {
+    const admitted = proof.runEvents.filter(value =>
+      (value.event.tag === "REVIEW_PASSED" || value.event.tag === "REVIEW_FAILED") &&
+      allowed.has(value.runId) &&
+      value.event.qaAssessments?.some(assessment =>
+        assessment.findingId === findingId && assessment.evidence.length > 0));
+    if (admitted.length === 0) return null;
+    bindings.push({ findingId, assessmentEventId: admitted.at(-1)!.id });
+  }
+  return bindings;
+};
+
+// A coordinator QA review request is admitted only from independently evidenced
+// FAIL_REPAIRABLE review output inside the exact current reviewer lineage, with
+// no later successful correction for the same round. No REPORT/SUBMIT/failure
+// is synthesized and a no-op or material defect has no such evidence.
+export const repairableQaDefect = (proof: CandidateReviewProof): Readonly<{
+  taskId: ExecutionTaskId;
+  candidateEventId: RunEventId;
+  acceptanceRefs: readonly AuthorityRef[];
+  evidence: readonly RunEventId[];
+  rationale: string;
+}> | null => {
+  if (currentQaReviewRequest(proof.approval.id, proof.history, proof.rounds,
+      proof.tasks, proof.runs, proof.runEvents) !== null) return null;
+  const allowed = currentReviewerRunIds(proof);
+  const { members } = currentQaRound(proof);
+  const failed = proof.runEvents.findLast(value => value.event.tag === "REVIEW_FAILED" &&
+    allowed.has(value.runId) &&
+    value.event.qaAssessments?.some(assessment => assessment.verdict === "FAIL_REPAIRABLE" &&
+      assessment.evidence.length > 0));
+  if (failed === undefined || failed.event.tag !== "REVIEW_FAILED") return null;
+  if (proof.history.some(value => value.event.tag === "REVIEW_COMPLETED" && value.sequence > failed.sequence))
+    return null;
+  const assessment = failed.event.qaAssessments?.find(value => value.verdict === "FAIL_REPAIRABLE");
+  if (assessment === undefined) return null;
+  // A later independent passing assessment of the same issue in that exact
+  // reviewer lineage means the defect was already repaired and re-proved.
+  if (proof.runEvents.some(value => value.id !== failed.id && value.event.tag === "REVIEW_PASSED" &&
+      allowed.has(value.runId) &&
+      value.event.qaAssessments?.some(candidate => candidate.findingId === assessment.findingId &&
+        (candidate.verdict === "SATISFIED" || candidate.verdict === "NOT_REPRODUCED"))))
+    return null;
+  const run = proof.runs.find(value => value.id === failed.runId);
+  if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null) return null;
+  const task = proof.tasks.find(value => value.id === run.executionTaskId);
+  const member = members.find(value => value[0] === run.executionTaskId);
+  if (task === undefined || member === undefined || task.acceptanceRefs.length === 0) return null;
+  return {
+    taskId: task.id,
+    candidateEventId: member[1],
+    acceptanceRefs: task.acceptanceRefs,
+    evidence: [failed.id],
+    rationale: failed.event.summary,
+  };
+};
+
 // Select the same exact queued member for the observer and the scheduler.
 // Retained history alone does not authorize this selection.
 export const queuedCandidateReviewMember = (
-  proof: Awaited<ReturnType<typeof observeCurrentCandidateReview>>,
+  proof: CandidateReviewProof,
 ) => {
+  const request = currentQaReviewRequest(proof.approval.id, proof.history, proof.rounds,
+    proof.tasks, proof.runs, proof.runEvents);
+  if (request !== null && request.event.tag === "QA_REVIEW_REQUESTED") {
+    const requestEvent = request.event;
+    const task = proof.tasks.find(value => value.id === requestEvent.taskId);
+    const member = [...proof.rounds.values()].at(-1)?.find(value => value[0] === requestEvent.taskId);
+    if (task === undefined || task.state !== "CANDIDATE_DONE" || member === undefined ||
+        member[1] !== requestEvent.candidateEventId)
+      throw new TypeError("current QA request member is not eligible");
+    return { task, member, submissionId: request.id };
+  }
   const decision = deriveAcceptanceDecision({
     ...proof, current: true, coherent: true, mutationConflict: false,
     currentProof: proof.history, diagnostic: null,
@@ -1880,6 +2011,42 @@ const validateSignedTaskDefinition = (
   }
 };
 
+// §38.1 / GW-DOC-VALIDATION-STANDARD §11.1: an acceptance criterion is not
+// ready or signable unless the task owns an executable gate that can discharge
+// it, and integrated behavior claimed by two tasks belongs to one cumulative
+// task. These are deterministic checks over the signed task block only; a
+// genuinely human-only criterion must be resolved as exact pre-signoff evidence
+// and cannot be discharged by autonomous execution.
+type SignedTaskForSufficiency = Readonly<{
+  id: string;
+  acceptanceRefs: readonly AuthorityRef[];
+  gateIds: readonly string[];
+  changeSurface: readonly RepositoryPath[];
+}>;
+
+const assertCriterionVerificationSufficiency = (
+  tasks: readonly SignedTaskForSufficiency[],
+): void => {
+  for (const task of tasks) {
+    if (task.acceptanceRefs.length > 0 && task.gateIds.length === 0)
+      throw deterministicTaskBlockFailure(
+        `signed task ${task.id} has acceptance criteria without an executable verification gate`);
+  }
+  for (let index = 0; index < tasks.length; index++) {
+    for (let other = index + 1; other < tasks.length; other++) {
+      const left = tasks[index]!;
+      const right = tasks[other]!;
+      const shared = left.acceptanceRefs.filter(ref => right.acceptanceRefs.includes(ref));
+      if (shared.length === 0) continue;
+      const leftCumulative = right.changeSurface.every(path => left.changeSurface.includes(path));
+      const rightCumulative = left.changeSurface.every(path => right.changeSurface.includes(path));
+      if (!leftCumulative && !rightCumulative)
+        throw deterministicTaskBlockFailure(
+          `signed criterion ${shared[0]} has unproved cross-task integration`);
+    }
+  }
+};
+
 export const validateTaskDefinitions = async (
   workItem: WorkItem,
   manifest: ProjectManifest,
@@ -1889,6 +2056,7 @@ export const validateTaskDefinitions = async (
   await validateProjectManifestResolution(workItem.repositoryRoot, manifest);
   const block = admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(planBytes));
   for (const task of block.tasks) validateSignedTaskDefinition(task, manifest, closureArtifacts);
+  assertCriterionVerificationSufficiency(block.tasks);
   return block;
 };
 
@@ -1994,17 +2162,22 @@ export const approvalContext = async (
   if (qa !== undefined) {
     if (role === "BUILDER" || task.approvalId !== approval.id) throw new TypeError("QA context requires exact signed reviewer or remediator");
     const history = loadCandidateReviewEvents(runtime.database, approval.id);
-    const input = candidateSubmissionEvents(approval.id, history, qa.submissionId);
+    const runs = listRuns(runtime, approval.workItemId);
+    const events = runs.flatMap(value => listRunEvents(runtime, value.id));
+    const rounds = reconstructCandidateRounds(approval, canonicalTasks, runs, events, history);
     const trigger = getRunEvent(runtime, qa.triggerEventId);
     const triggerRun = getRun(runtime, trigger.runId);
+    const request = history.find(value => value.id === qa.submissionId && value.event.tag === "QA_REVIEW_REQUESTED");
+    // A coordinator request is its own independent issue identity: no REPORT,
+    // SUBMIT or human actor is synthesized for its read-only reviewer replay.
+    const input = request?.event.tag === "QA_REVIEW_REQUESTED"
+      ? [request]
+      : candidateSubmissionEvents(approval.id, history, qa.submissionId);
     if (triggerRun.workItemId !== approval.workItemId || triggerRun.executionTaskId !== task.id ||
         triggerRun.baselineCommit !== approval.baselineCommit ||
         input.some(value => value.event.tag === "REPORT" && value.event.taskId !== task.id)) {
       throw new TypeError("QA context must bind the exact submitted task and trigger");
     }
-    const runs = listRuns(runtime, approval.workItemId);
-    const events = runs.flatMap(value => listRunEvents(runtime, value.id));
-    const rounds = reconstructCandidateRounds(approval, canonicalTasks, runs, events, history);
     const submission = input[0]!;
     candidateFindingDispositions(history.filter(value => value.sequence <= submission.sequence), rounds, canonicalTasks, runs, events);
     const memberRound = history.findLast(value => value.sequence < submission.sequence &&
@@ -2014,6 +2187,9 @@ export const approvalContext = async (
     const successor = linkedSubmission(triggerRun, runs, events, history) === submission.id &&
       (role === "REVIEWER" ? trigger.event.tag === "CANDIDATE_STATE_RECORDED" : trigger.event.tag === "VALIDATION_FAILED");
     if (!direct && !successor) throw new TypeError("QA context trigger is outside the exact submission lineage");
+    if (request?.event.tag === "QA_REVIEW_REQUESTED") {
+      for (const id of request.event.evidence) getRunEvent(runtime, id);
+    }
     renderRequiredQaEvidence(runtime, input);
     qaContext = { triggerEventId: qa.triggerEventId, events: input };
   }

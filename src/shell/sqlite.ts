@@ -41,6 +41,7 @@ import {
   type WorkStage,
 } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
+import { candidateReviewEventIsTerminal } from "../core/lifecycle.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { workItemSourcePathForId } from "../core/work-item-source.ts";
 import {
@@ -1510,14 +1511,10 @@ export const loadCandidateReviewEvents = (
   });
 };
 
-// P6 §38.2: one canonical terminal classification shared by the pure fold and
-// this writer. A terminal ACCEPT, VERIFIED or REANALYSIS_REQUESTED closes the
-// Approval review stream; VERIFICATION_HELD is not terminal because its exact
-// VERIFICATION_RESUMED must still be admitted.
-export const candidateReviewEventIsTerminal = (
-  tag: CandidateReviewEvent["event"]["tag"],
-): boolean =>
-  tag === "ACCEPT" || tag === "VERIFIED" || tag === "REANALYSIS_REQUESTED";
+// P6 §38.2: the pure fold owns the one canonical terminal classification; this
+// writer imports and re-exports the same value so a fresh id/next sequence can
+// never reopen a stream closed by ACCEPT, VERIFIED or REANALYSIS_REQUESTED.
+export { candidateReviewEventIsTerminal };
 
 // Call inside the existing owning WorkItem transaction. The append checks
 // sequence, terminal fence and exact canonical carrier; FK and UNIQUE remain

@@ -14,12 +14,8 @@ import {
   AgentInstructionsStateSchema,
   ApprovalIdSchema,
   AuthorityRefSchema,
-  QaReportCommandSchema,
-  QaSubmitCommandSchema,
-  QaRetestFailedCommandSchema,
-  QaDispositionCommandSchema,
   QaReanalysisCommandSchema,
-  QaAcceptCommandSchema,
+  QaResumeCommandSchema,
   QaPrepareTestCopyCommandSchema,
   ArtifactRefIdSchema,
   CommitWorkItemDocumentationSchema,
@@ -91,6 +87,7 @@ import {
   observeProposalAdoptionEligibility,
   acceptanceObservationCodeForFailure,
   recordCandidateReviewDecision,
+  resumeQaVerification,
   prepareAcceptanceTestCopy,
   listProjects,
   listWorkItemSchemas,
@@ -726,9 +723,15 @@ const resumeWorkItemResponse = async (
   workItemId: WorkItemId,
   request: Request,
 ): Promise<Response> => {
-  const command = await parseRequest(async () =>
-    ResumeWorkItemSchema.parse(await readJsonBody(request))
-  );
+  const body = await readJsonBody(request);
+  // Exact held-QA Resume branch: one unresolved hold, Approval, round, hash and
+  // latest review/run sequence. It is coordinator-owned evidence, never a
+  // human verification override or a new QA endpoint.
+  if (body !== null && typeof body === "object" && !Array.isArray(body) && "holdEventId" in body) {
+    const qaCommand = await parseRequest(() => QaResumeCommandSchema.parse(body));
+    return jsonResponse(await resumeQaVerification(runtime, workItemId, qaCommand));
+  }
+  const command = await parseRequest(() => ResumeWorkItemSchema.parse(body));
   if (!('executionTaskId' in command)) {
     // Pre-signoff stage Resume keeps the exact empty-body command.
     return jsonResponse(await resumeWorkItem(runtime, workItemId));
@@ -1141,23 +1144,9 @@ const routeApi = async (
     if(parts[3]==="approvals"&&parts[5]==="qa"&&parts.length===7&&request.method==="POST") {
       const approvalId=await parseRequest(()=>ApprovalIdSchema.parse(parts[4]));
       const body=await readJsonBody(request);
+      // Historical REPORT/SUBMIT/RETEST_FAILED/DISPOSITION/ACCEPT have no
+      // current productive ingress; stale clients refuse without writes.
       switch(parts[6]) {
-        case "report": {
-          const {actor,expectedCandidateHash,expectedReviewSequence,...fields}=await parseRequest(()=>QaReportCommandSchema.parse(body));
-          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,{tag:"REPORT",candidateHash:expectedCandidateHash,...fields}));
-        }
-        case "submit": {
-          const {actor,expectedCandidateHash,expectedReviewSequence,...fields}=await parseRequest(()=>QaSubmitCommandSchema.parse(body));
-          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,{tag:"SUBMIT",candidateHash:expectedCandidateHash,...fields}));
-        }
-        case "retest-failed": {
-          const {actor,expectedCandidateHash,expectedReviewSequence,...fields}=await parseRequest(()=>QaRetestFailedCommandSchema.parse(body));
-          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,{tag:"RETEST_FAILED",candidateHash:expectedCandidateHash,...fields}));
-        }
-        case "disposition": {
-          const {actor,expectedCandidateHash,expectedReviewSequence,...fields}=await parseRequest(()=>QaDispositionCommandSchema.parse(body));
-          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,{tag:"DISPOSITION",candidateHash:expectedCandidateHash,...fields}));
-        }
         case "reanalysis": {
           const command=await parseRequest(()=>QaReanalysisCommandSchema.parse(body));
           const {actor,expectedReviewSequence,expectedCandidateHash}=command;
@@ -1165,10 +1154,6 @@ const routeApi = async (
             ? {tag:"REANALYSIS_REQUESTED" as const,reason:command.reason,candidateHash:command.expectedCandidateHash,findingIds:command.findingIds,owner:command.owner,rationale:command.rationale}
             : {tag:"REANALYSIS_REQUESTED" as const,reason:command.reason,candidateHash:null,findingIds:command.findingIds,owner:command.owner,rationale:command.rationale};
           return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,payload));
-        }
-        case "accept": {
-          const {actor,expectedCandidateHash,expectedReviewSequence}=await parseRequest(()=>QaAcceptCommandSchema.parse(body));
-          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,{tag:"ACCEPT"}));
         }
         case "prepare-test-copy": {
           const {expectedCandidateHash,expectedReviewSequence,taskId,candidateEventId}=await parseRequest(()=>QaPrepareTestCopyCommandSchema.parse(body));
@@ -1195,27 +1180,9 @@ const routeApi = async (
       const approvalId = await parseRequest(() => ApprovalIdSchema.parse(entry[1]));
       return jsonResponse(await listExecutionTasks(runtime, workItemId, approvalId));
     }
-    if (
-      parts[3] === "tasks" &&
-      parts[4] &&
-      parts[5] === "start" &&
-      parts.length === 6 &&
-      request.method === "POST"
-    ) {
-      const body = await readJsonBody(request);
-      requireKeys(body, []);
-      requireOpenCodeAccountStableForRunStart(owner);
-      await requireExecutionReadiness(owner);
-      const executionTaskId = await parseRequest(() =>
-        ExecutionTaskIdSchema.parse(parts[4])
-      );
-      requireOpenCodeAccountStableForRunStart(owner);
-      if (owner.current !== runtime) throw new TypeError("Order configuration changed before Run start");
-      return jsonResponse(
-        await startCurrentExecutionTask(runtime, workItemId, executionTaskId),
-        201,
-      );
-    }
+    // The routine browser task-scoped Start route is retired. Signed TODO
+    // admission uses only the authenticated scheduler; stale clients get no
+    // admission and no write.
     if (parts[3] === "signoff-package" && parts.length === 5 &&
         parts[4] === "artifacts" && request.method === "GET") {
       const expected = await parseRequest(() => {

@@ -1899,13 +1899,60 @@ export const admitCurrentAcceptanceIdentity = (
   if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE" ||
       approval === null || approval.id !== expectedApprovalId || approval.workItemId !== workItem.id ||
       ordered.length !== expectedReviewSequence || ordered[0]?.event.tag !== "OPENED" ||
-      ordered.some(value => value.event.tag === "ACCEPT" || value.event.tag === "REANALYSIS_REQUESTED")) {
+      ordered.some(value => candidateReviewEventIsTerminal(value.event.tag))) {
     throw new TypeError("current Acceptance identity or review sequence changed");
   }
   if (runs.some(value => value.status === "RUNNING" || value.status === "WAITING_FOR_INPUT")) {
     throw new TypeError("current Acceptance has an active Run");
   }
   return { approval, history: ordered };
+};
+
+// The held QA owner is the same WorkItem/Approval/round with the exact unresolved
+// VERIFICATION_HELD. Only its exact VERIFICATION_RESUMED may consume it; stale
+// authority or a different hold refuses without a lifecycle effect.
+export const admitHeldAcceptanceIdentity = (
+  workItem: WorkItem, approval: Approval | null, expectedApprovalId: Approval["id"],
+  expectedReviewSequence: number, history: readonly CandidateReviewEvent[], runs: readonly Run[],
+) => {
+  const ordered = orderedCandidateReviewEvents(expectedApprovalId, history);
+  if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "BLOCKED" ||
+      approval === null || approval.id !== expectedApprovalId || approval.workItemId !== workItem.id ||
+      ordered.length !== expectedReviewSequence || ordered[0]?.event.tag !== "OPENED" ||
+      ordered.some(value => candidateReviewEventIsTerminal(value.event.tag))) {
+    throw new TypeError("held Acceptance identity or review sequence changed");
+  }
+  const hold = ordered.findLast(value => value.event.tag === "VERIFICATION_HELD");
+  const resumed = ordered.findLast(value => value.event.tag === "VERIFICATION_RESUMED");
+  if (hold === undefined || hold.event.tag !== "VERIFICATION_HELD" ||
+      (resumed !== undefined && resumed.sequence > hold.sequence))
+    throw new TypeError("no unresolved QA verification hold");
+  if (runs.some(value => value.status === "RUNNING" || value.status === "WAITING_FOR_INPUT")) {
+    throw new TypeError("held Acceptance has an active Run");
+  }
+  return { approval, history: ordered, hold };
+};
+
+// Pure selectors let the daemon compose the same fold result for queueing and
+// hold/resume admission without a second status flag or projection.
+export const currentQaReviewRequest = (
+  approvalId: Approval["id"], history: readonly CandidateReviewEvent[],
+  rounds: ReadonlyMap<CandidateReviewEventId, CandidateMembers>,
+  tasks: readonly ExecutionTask[], runs: readonly Run[], runEvents: readonly RunEvent[],
+): CandidateReviewEvent | null => {
+  const ordered = orderedCandidateReviewEvents(approvalId, history);
+  const review = foldCandidateReview(ordered, rounds, tasks, runs, runEvents);
+  return review.request;
+};
+
+export const currentVerificationHold = (
+  approvalId: Approval["id"], history: readonly CandidateReviewEvent[],
+  rounds: ReadonlyMap<CandidateReviewEventId, CandidateMembers>,
+  tasks: readonly ExecutionTask[], runs: readonly Run[], runEvents: readonly RunEvent[],
+): CandidateReviewEvent | null => {
+  const ordered = orderedCandidateReviewEvents(approvalId, history);
+  const review = foldCandidateReview(ordered, rounds, tasks, runs, runEvents);
+  return review.hold;
 };
 
 // The immutable provider input is selected by SUBMIT identity and sequence,
@@ -2008,10 +2055,15 @@ export const reconstructCandidateRounds = (
     if (entry.event.tag !== "REVIEW_COMPLETED") continue;
     const completion = entry.event;
     const submission = requireUnique(ordered.filter(value => value.id === completion.submissionId &&
-      value.sequence < entry.sequence && value.event.tag === "SUBMIT"), "QA completion lacks prior exact submission");
-    if (submission.event.tag !== "SUBMIT") throw new TypeError("invalid QA submission");
-    const taskIds = new Set(candidateSubmissionEvents(approval.id, ordered, submission.id).flatMap(value =>
-      value.event.tag === "REPORT" ? [value.event.taskId] : []));
+      value.sequence < entry.sequence &&
+      (value.event.tag === "SUBMIT" || value.event.tag === "QA_REVIEW_REQUESTED")),
+    "QA completion lacks prior exact submission or coordinator request");
+    if (submission.event.tag !== "SUBMIT" && submission.event.tag !== "QA_REVIEW_REQUESTED")
+      throw new TypeError("invalid QA submission");
+    const taskIds = submission.event.tag === "SUBMIT"
+      ? new Set(candidateSubmissionEvents(approval.id, ordered, submission.id).flatMap(value =>
+        value.event.tag === "REPORT" ? [value.event.taskId] : []))
+      : new Set([submission.event.taskId]);
     const replacement = admittedCandidateMember(approval, signedTasks, runs, events, completion.candidateEventId);
     const replacementEvent = requireUnique(events.filter(event => event.id === replacement[1]), "replacement candidate missing");
     const replacementRun = requireUnique(runs.filter(run => run.id === replacementEvent.runId), "replacement Run missing");
@@ -2042,7 +2094,9 @@ export type AcceptanceDecision =
   | Readonly<{ tag: "RECONCILE_AUTHORITY"; owner: UpstreamReturnStage }>
   | Readonly<{ tag: "RECONCILE_SOURCE" }>
   | Readonly<{ tag: "REANALYSE_PROOF_UNAVAILABLE" }>
+  | Readonly<{ tag: "PROCESSING" }>
   | Readonly<{ tag: "QUEUED"; submissionId: CandidateReviewEventId }>
+  | Readonly<{ tag: "HELD"; roundEventId: CandidateReviewEventId; holdEventId: CandidateReviewEventId }>
   | Readonly<{ tag: "REANALYSE_NO_OP" | "SUBMIT_FINDINGS" | "RETEST"; findingIds: readonly CandidateReviewEventId[] }>
   | Readonly<{ tag: "ACCEPT" }>;
 
@@ -2068,6 +2122,21 @@ export const candidateEvidenceLineage = (
     }
 };
 
+// P6 §38.2: the single terminal append classification shared by the pure review
+// fold and the SQLite writer. A terminal ACCEPT/VERIFIED/REANALYSIS_REQUESTED
+// closes that Approval stream; VERIFICATION_HELD is deliberately not terminal
+// because its exact VERIFICATION_RESUMED must still be admitted.
+export const candidateReviewEventIsTerminal = (
+  tag: CandidateReviewEvent["event"]["tag"],
+): boolean =>
+  tag === "ACCEPT" || tag === "VERIFIED" || tag === "REANALYSIS_REQUESTED";
+
+const reviewRoundBefore = (
+  history: readonly CandidateReviewEvent[], sequence: number,
+): CandidateReviewEventId | null =>
+  history.filter(value => value.sequence < sequence &&
+    (value.event.tag === "OPENED" || value.event.tag === "REVIEW_COMPLETED")).at(-1)?.id ?? null;
+
 const foldCandidateReview = (
   history: readonly CandidateReviewEvent[], rounds: ReadonlyMap<CandidateReviewEventId, CandidateMembers>,
   tasks: readonly ExecutionTask[], runs: readonly Run[], runEvents: readonly RunEvent[],
@@ -2077,6 +2146,8 @@ const foldCandidateReview = (
   let currentHash: Sha256 | null = null;
   let members: CandidateMembers | null = null;
   let submission: CandidateReviewEvent | null = null;
+  let request: CandidateReviewEvent | null = null;
+  let hold: CandidateReviewEvent | null = null;
   let terminal = false;
   const submitted = new Set<CandidateReviewEventId>();
   const startedRuns = new Set<Run["id"]>();
@@ -2098,9 +2169,39 @@ const foldCandidateReview = (
       if (!allowed.has(evidence.runId)) throw new TypeError("reported evidence outside exact candidate lineage");
     }
   };
+  // One queued correction at a time: a retained SUBMIT owns its REPORT findings,
+  // a coordinator QA_REVIEW_REQUESTED owns its own request identity as the
+  // sole assessment identity. No REPORT or SUBMIT is synthesized for it.
+  const queued = (): Readonly<{
+    id: CandidateReviewEventId;
+    taskId: ExecutionTaskId | undefined;
+    findingIds: readonly CandidateReviewEventId[];
+  }> | null => {
+    if (submission?.event.tag === "SUBMIT") {
+      const first = reports.get(submission.event.findingIds[0]!);
+      return {
+        id: submission.id,
+        taskId: first?.taskId,
+        findingIds: submission.event.findingIds,
+      };
+    }
+    if (request?.event.tag === "QA_REVIEW_REQUESTED") {
+      return { id: request.id, taskId: request.event.taskId, findingIds: [request.id] };
+    }
+    return null;
+  };
+  const currentReviewerRuns = (): ReadonlySet<Run["id"]> => {
+    const allowed = new Set<Run["id"]>();
+    for (const [, id] of members ?? []) {
+      const member = runEvents.find(event => event.id === id);
+      if (member === undefined) continue;
+      for (const runId of candidateEvidenceLineage(member, runs, runEvents)) allowed.add(runId);
+    }
+    return allowed;
+  };
   for (const entry of history) {
     const event = entry.event;
-    if (terminal) throw new TypeError("review history cannot follow a terminal human decision");
+    if (terminal) throw new TypeError("review history cannot follow a terminal decision");
     if (event.tag === "OPENED") {
       if (members !== null) throw new TypeError("duplicate review opening");
       members = rounds.get(entry.id) ?? null;
@@ -2112,7 +2213,7 @@ const foldCandidateReview = (
     if ("candidateHash" in event && event.tag !== "REVIEW_COMPLETED" &&
         !(event.tag === "REANALYSIS_REQUESTED" && event.reason === "CANDIDATE_PROOF_UNAVAILABLE") &&
         event.candidateHash !== currentHash) throw new TypeError("review event has stale candidate identity");
-    const pending = submission?.event.tag === "SUBMIT" ? submission.event : null;
+    const pending = queued();
     if (pending !== null && event.tag !== "REVIEW_STARTED" && event.tag !== "REVIEW_COMPLETED" &&
         !(event.tag === "REANALYSIS_REQUESTED" && event.reason === "CANDIDATE_PROOF_UNAVAILABLE")) {
       throw new TypeError("queued correction excludes ordinary QA decisions");
@@ -2138,13 +2239,12 @@ const foldCandidateReview = (
         submission = entry; break;
       }
       case "REVIEW_STARTED": {
-        if (submission?.id !== event.submissionId || pending === null || startedRuns.has(event.runId)) throw new TypeError("QA Run starts without exact queued submission");
-        const report = reports.get(pending.findingIds[0]!);
-        if (report === undefined) throw new TypeError("QA submission report missing");
+        if (pending === null || event.submissionId !== pending.id || pending.taskId === undefined ||
+            startedRuns.has(event.runId)) throw new TypeError("QA Run starts without exact queued submission");
         const run = requireUnique(runs.filter(value => value.id === event.runId), "QA admitted Run missing");
-        const member = currentMember(report.taskId);
+        const member = currentMember(pending.taskId);
         const priorRun = requireUnique(runs.filter(value => value.id === member.runId), "QA member Run missing");
-        if (run.role !== "REVIEWER" || run.executionTaskId !== report.taskId || run.triggerEventId !== member.id ||
+        if (run.role !== "REVIEWER" || run.executionTaskId !== pending.taskId || run.triggerEventId !== member.id ||
             run.workItemId !== priorRun.workItemId || run.baselineCommit !== priorRun.baselineCommit || run.attempt <= priorRun.attempt) {
           throw new TypeError("QA admission must replay exact current member");
         }
@@ -2152,22 +2252,31 @@ const foldCandidateReview = (
       }
       case "REVIEW_COMPLETED": {
         const replacement = rounds.get(entry.id);
-        if (submission?.id !== event.submissionId || pending === null || replacement === undefined || startedRuns.size === 0) throw new TypeError("completion without exact submission and membership");
+        if (pending === null || event.submissionId !== pending.id || replacement === undefined || startedRuns.size === 0) throw new TypeError("completion without exact submission and membership");
         const changed = replacement.filter(member => !members!.some(prior => prior[0] === member[0] && prior[1] === member[1]));
         if (changed.length !== 1 || changed[0]![1] !== event.candidateEventId) throw new TypeError("completion must replace exactly one task member");
         const completed = requireUnique(runEvents.filter(value => value.id === event.candidateEventId), "completed QA candidate missing");
         const completedRun = requireUnique(runs.filter(value => value.id === completed.runId), "completed QA Run missing");
         if (linkedSubmission(completedRun, runs, runEvents, history.filter(value => value.sequence < entry.sequence)) !== event.submissionId) throw new TypeError("completed QA candidate outside exact submission lineage");
         const review = requireUnique(runEvents.filter(value => value.runId === completed.runId && value.event.tag === "REVIEW_PASSED"), "successful QA review assessment missing");
-        if (review.event.tag !== "REVIEW_PASSED" || review.event.qaAssessments === undefined ||
-            review.event.qaAssessments.length !== pending.findingIds.length ||
-            !pending.findingIds.every(id => review.event.tag === "REVIEW_PASSED" && review.event.qaAssessments?.some(value => value.findingId === id)) ||
-            review.event.qaAssessments.some(value => value.verdict !== "SATISFIED" && value.verdict !== "NOT_REPRODUCED")) throw new TypeError("successful QA review requires exact submitted finding assessments");
-        for (const assessment of review.event.qaAssessments) latestIndependentSupport.set(assessment.findingId, assessment.evidence.length > 0);
+        const reviewPayload = review.event;
+        if (reviewPayload.tag !== "REVIEW_PASSED" || reviewPayload.qaAssessments === undefined ||
+            reviewPayload.qaAssessments.length !== pending.findingIds.length ||
+            !pending.findingIds.every(id => reviewPayload.qaAssessments?.some(value => value.findingId === id)) ||
+            reviewPayload.qaAssessments.some(value => value.verdict !== "SATISFIED" && value.verdict !== "NOT_REPRODUCED")) throw new TypeError("successful QA review requires exact submitted finding assessments");
+        const assessments = reviewPayload.qaAssessments;
+        // A coordinator request is an independently evidenced issue: its single
+        // assessment must carry evidence; retained SUBMIT assessments keep the
+        // original historical rule.
+        if (request?.event.tag === "QA_REVIEW_REQUESTED" &&
+            assessments.some(value => value.evidence.length === 0))
+          throw new TypeError("coordinator QA request lacks independent assessment evidence");
+        for (const assessment of assessments) latestIndependentSupport.set(assessment.findingId, assessment.evidence.length > 0);
         for (const [id, report] of reports) {
           if (report.taskId === changed[0]![0] && (pending.findingIds.includes(id) || findings.get(id) === "DISPOSED")) findings.set(id, "RETEST_REQUIRED");
         }
-        members = replacement; currentHash = event.candidateHash; submission = null; break;
+        members = replacement; currentHash = event.candidateHash;
+        submission = null; request = null; break;
       }
       case "RETEST_FAILED": {
         const report = reports.get(event.findingId);
@@ -2186,21 +2295,96 @@ const foldCandidateReview = (
         }
         findings.set(event.findingId, "DISPOSED"); break;
       }
+      case "QA_REVIEW_REQUESTED": {
+        if (request !== null || submission !== null || hold !== null)
+          throw new TypeError("only one current QA correction request is admitted");
+        if (entry.actor !== null || reviewRoundBefore(history, entry.sequence) !== event.roundEventId ||
+            event.candidateHash !== currentHash)
+          throw new TypeError("QA request does not bind the exact current round and hash");
+        const member = members.find(value => value[0] === event.taskId);
+        if (member === undefined || member[1] !== event.candidateEventId)
+          throw new TypeError("QA request lacks the exact current member");
+        const task = requireUnique(tasks.filter(value => value.id === event.taskId && value.approvalId === entry.approvalId),
+          "QA request task is not a signed Approval member");
+        if (event.acceptanceRefs.length === 0 || new Set(event.acceptanceRefs).size !== event.acceptanceRefs.length ||
+            !event.acceptanceRefs.every(ref => task.acceptanceRefs.includes(ref)) ||
+            event.evidence.length === 0 || new Set(event.evidence).size !== event.evidence.length ||
+            event.rationale.trim().length === 0)
+          throw new TypeError("QA request needs exact signed criteria and independent evidence");
+        requireEvidence(event.taskId, event.evidence);
+        request = entry; break;
+      }
+      case "VERIFICATION_HELD": {
+        if (entry.actor !== null || hold !== null || request !== null || submission !== null)
+          throw new TypeError("QA hold requires no current hold or active correction");
+        if (reviewRoundBefore(history, entry.sequence) !== event.roundEventId ||
+            event.candidateHash !== currentHash || event.detail.trim().length === 0)
+          throw new TypeError("QA hold does not bind the exact current round, hash and cause detail");
+        hold = entry; break;
+      }
+      case "VERIFICATION_RESUMED": {
+        const heldEntry = hold;
+        const held = heldEntry?.event;
+        if (entry.actor !== null || heldEntry === null || held === undefined ||
+            held.tag !== "VERIFICATION_HELD" || event.holdEventId !== heldEntry.id ||
+            request !== null || submission !== null)
+          throw new TypeError("QA resume does not consume the exact unresolved hold");
+        if (reviewRoundBefore(history, entry.sequence) !== event.roundEventId ||
+            event.candidateHash !== currentHash || held.roundEventId !== event.roundEventId ||
+            held.candidateHash !== event.candidateHash)
+          throw new TypeError("QA resume does not bind the exact held round and hash");
+        hold = null; break;
+      }
+      case "VERIFIED": {
+        if (entry.actor !== null || hold !== null || request !== null || submission !== null)
+          throw new TypeError("verification requires no hold, queued correction or unresolved submission");
+        if (reviewRoundBefore(history, entry.sequence) !== event.roundEventId ||
+            event.candidateHash !== currentHash ||
+            canonicalJson(event.candidateMembers) !== canonicalJson(members))
+          throw new TypeError("verification lacks the exact current round, hash and full membership");
+        if ([...findings.values()].some(value => value !== "DISPOSED"))
+          throw new TypeError("verification requires every retained finding independently resolved");
+        const reportIds = [...reports.keys()];
+        const bindings = event.resolvedLegacyFindings;
+        if (bindings.length !== reportIds.length ||
+            new Set(bindings.map(value => value.findingId)).size !== bindings.length ||
+            !reportIds.every(id => bindings.some(value => value.findingId === id)))
+          throw new TypeError("verification requires one exact assessment per retained finding");
+        const allowed = currentReviewerRuns();
+        for (const binding of bindings) {
+          const assessment = requireUnique(runEvents.filter(value => value.id === binding.assessmentEventId),
+            "retained finding assessment missing");
+          const assessmentEvent = assessment.event;
+          if (assessmentEvent.tag !== "REVIEW_PASSED" && assessmentEvent.tag !== "REVIEW_FAILED")
+            throw new TypeError("retained finding assessment is not an admitted reviewer result");
+          if (!allowed.has(assessment.runId))
+            throw new TypeError("retained finding assessment outside exact current reviewer lineage");
+          const match = assessmentEvent.qaAssessments?.find(value => value.findingId === binding.findingId);
+          if (match === undefined || match.evidence.length === 0)
+            throw new TypeError("retained finding lacks an admitted current assessment with evidence");
+          if (findings.get(binding.findingId) !== "DISPOSED" &&
+              match.verdict !== "SATISFIED" && match.verdict !== "NOT_REPRODUCED")
+            throw new TypeError("unresolved retained finding prevents verification");
+        }
+        break;
+      }
       case "REANALYSIS_REQUESTED":
         if (event.reason === "NO_OP_CHALLENGE") {
           const unresolvedNoOps = [...reports].filter(([id, report]) => findings.get(id) !== "DISPOSED" &&
             currentMember(report.taskId).event.tag === "TASK_ALREADY_SATISFIED").map(([id]) => id);
           if (unresolvedNoOps.length !== event.findingIds.length || !unresolvedNoOps.every(id => event.findingIds.includes(id))) throw new TypeError("no-op return requires exact unresolved no-op finding set");
         }
-        terminal = true; break;
+        break;
       case "ACCEPT":
-        if ([...findings.values()].some(value => value !== "DISPOSED") || canonicalJson(event.candidateMembers) !== canonicalJson(members)) {
-          throw new TypeError("acceptance requires exact final members and all findings disposed");
+        if (entry.actor === null || [...findings.values()].some(value => value !== "DISPOSED") ||
+            canonicalJson(event.candidateMembers) !== canonicalJson(members)) {
+          throw new TypeError("historical acceptance requires human actor, exact members and all findings disposed");
         }
-        terminal = true; break;
+        break;
     }
+    if (candidateReviewEventIsTerminal(event.tag)) terminal = true;
   }
-  return { findings, members, submission, terminal, withdrawalIsAdmitted };
+  return { findings, members, submission, request, hold, terminal, withdrawalIsAdmitted };
 };
 
 // Terminal proof uses the same member admission and review fold as Acceptance,
@@ -2222,10 +2406,26 @@ export const terminalExecutionMembers = (
     if (allNoOp) throw new TypeError("all-no-op execution cannot have Acceptance history");
     const rounds = reconstructCandidateRounds(approval, signedTasks, runs, events, history);
     const review = foldCandidateReview(history, rounds, signedTasks, runs, events);
-    const accepted = history.at(-1);
-    if (accepted?.event.tag !== "ACCEPT" || accepted.actor === null || !review.terminal ||
-        review.submission !== null) throw new TypeError("final human acceptance missing");
-    members = accepted.event.candidateMembers;
+    const final = history.at(-1);
+    if (final === undefined || !review.terminal || review.submission !== null ||
+        review.request !== null || review.hold !== null)
+      throw new TypeError("final candidate verification missing");
+    if (final.event.tag === "ACCEPT") {
+      // Retained historical human event: original attribution is immutable.
+      if (final.actor === null) throw new TypeError("historical acceptance requires a human actor");
+    } else if (final.event.tag === "VERIFIED") {
+      if (final.actor !== null) throw new TypeError("verification is coordinator-only");
+      const lastRound = history.filter(value => value.event.tag === "OPENED" || value.event.tag === "REVIEW_COMPLETED").at(-1);
+      if (lastRound === undefined ||
+          (lastRound.event.tag !== "OPENED" && lastRound.event.tag !== "REVIEW_COMPLETED") ||
+          lastRound.id !== final.event.roundEventId ||
+          lastRound.event.candidateHash !== final.event.candidateHash ||
+          canonicalJson(final.event.candidateMembers) !== canonicalJson(rounds.get(lastRound.id)))
+        throw new TypeError("verification does not bind the exact final round and membership");
+    } else {
+      throw new TypeError("final candidate verification missing");
+    }
+    members = final.event.candidateMembers;
   }
   for (const [taskId, id] of members) {
     const task = requireUnique(signedTasks.filter(value => value.id === taskId), "terminal signed task missing");
@@ -2357,6 +2557,13 @@ export const deriveAcceptanceDecision = (input: AcceptanceDecisionInput): Accept
   const review = currentAcceptanceReview(input);
   if (review === null) return { tag: "NONE" };
   const { history, findings } = review;
+  if (review.request !== null) return { tag: "PROCESSING" };
+  if (review.hold !== null) {
+    const held = review.hold.event;
+    if (held.tag === "VERIFICATION_HELD")
+      return { tag: "HELD", roundEventId: held.roundEventId, holdEventId: review.hold.id };
+    return { tag: "NONE" };
+  }
   if (review.submission !== null) return { tag: "QUEUED", submissionId: review.submission.id };
   const unresolved = history.flatMap(entry => entry.event.tag === "REPORT" && findings.get(entry.id) !== "DISPOSED" ? [entry] : []);
   const noOps = unresolved.filter(entry => {

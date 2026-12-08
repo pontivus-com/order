@@ -2014,21 +2014,33 @@ export const startEligibleTask = async (
     if (workItem.status !== "ACTIVE" || currentApprovalForWorkItem(runtime, workItem.id)?.id !== approval.id) continue;
     if (workItem.stage==="AWAITING_ACCEPTANCE") {
       const history=loadCandidateReviewEvents(runtime.database,approval.id);
+      const request=history.findLast(value=>value.event.tag==="QA_REVIEW_REQUESTED");
       const submission=history.findLast(value=>value.event.tag==="SUBMIT");
-      if(submission?.event.tag!=="SUBMIT"||history.some(value=>value.event.tag==="REVIEW_COMPLETED"&&value.event.submissionId===submission.id)) continue;
+      const queuedEntry=request?.event.tag==="QA_REVIEW_REQUESTED"?request
+        : submission?.event.tag==="SUBMIT"?submission:null;
+      if(queuedEntry===null||history.some(value=>value.event.tag==="REVIEW_COMPLETED"&&value.event.submissionId===queuedEntry.id)) continue;
+      const queuedId=queuedEntry.id;
       const started=await withWorkItemOperatorMutation(runtime,workItem.id,async()=>{
         // Resolve the queued owner independently of candidate proof. A missing
         // patch or stale authority is not evidence of a signed specification defect.
         try {
           const identity = requireCurrentAcceptanceIdentity(runtime,workItem.id,approval.id,history.length);
-          const report = candidateSubmissionEvents(approval.id, identity.history, submission.id)
-            .find(value => value.event.tag === "REPORT");
-          if (report?.event.tag !== "REPORT") throw new TypeError("queued QA report missing");
-          const taskId = report.event.taskId;
+          const report=queuedEntry.event.tag==="SUBMIT"
+            ? candidateSubmissionEvents(approval.id, identity.history, queuedId)
+                .find(value => value.event.tag === "REPORT")
+            : undefined;
+          const taskId=queuedEntry.event.tag==="QA_REVIEW_REQUESTED"
+            ? queuedEntry.event.taskId
+            : report?.event.tag==="REPORT" ? report.event.taskId : undefined;
+          if (taskId===undefined) throw new TypeError("queued QA task missing");
           const task = (await canonicalTasksForApproval(runtime,approval)).find(value => value.id === taskId);
           if (task === undefined || task.state !== "CANDIDATE_DONE") throw new TypeError("queued QA task membership changed");
           if (refusedTaskIds.has(task.id)) return null;
-          if (await returnInvalidInitialSpecification(runtime,workItem,approval,task,submission)) return null;
+          // A coordinator request is an independently evidenced repairable
+          // defect, not an invalid signed specification; retained SUBMIT drains
+          // its original lineage only.
+          if (submission?.id===queuedId &&
+              await returnInvalidInitialSpecification(runtime,workItem,approval,task,submission)) return null;
         } catch (error) {
           rethrowUnprovedInfrastructureFailure(runtime,error);
           console.error("Order deferred queued specification proof",approval.id,error);
@@ -2042,7 +2054,7 @@ export const startEligibleTask = async (
           return null;
         }
         const queued = queuedCandidateReviewMember(proof);
-        if (queued === null || queued.submissionId !== submission.id) throw new TypeError("queued QA submission changed");
+        if (queued === null || queued.submissionId !== queuedId) throw new TypeError("queued QA submission changed");
         const { task, member } = queued;
         if (refusedTaskIds.has(task.id)) return null;
         let context: ResolvedContext;
@@ -2064,7 +2076,7 @@ export const startEligibleTask = async (
           ) throw new TypeError("queued QA identity or execution capacity changed");
           markTaskState(runtime,task.id,"RUNNING");
           const run=createExecutionRun(runtime,current.workItem,{...task,state:"RUNNING"},approval,"REVIEWER",member[1],context.contextHash,true);
-          storeCandidateReviewEvent(runtime.database,{id:newCandidateReviewEventId(),approvalId:approval.id,sequence:history.length+1,occurredAt:nowIsoDateTime(),actor:null,event:{tag:"REVIEW_STARTED",submissionId:submission.id,runId:run.id}});
+          storeCandidateReviewEvent(runtime.database,{id:newCandidateReviewEventId(),approvalId:approval.id,sequence:history.length+1,occurredAt:nowIsoDateTime(),actor:null,event:{tag:"REVIEW_STARTED",submissionId:queuedId,runId:run.id}});
           const updated=transitionWorkItem(current.workItem,{tag:"QA_REVIEW_STARTED"});
           updateWorkItemLifecycle(runtime.database,workItem.id,updated);
           return {workItem:{...current.workItem,...updated},approval,task:{...task,state:"RUNNING" as const},run};

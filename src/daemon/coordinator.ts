@@ -4,6 +4,8 @@ import {
   type CandidateReviewEventPayload,
   type Sha256,
   type RunEventId,
+  type CandidateReviewEventId,
+  type AuthorityRef,
   CandidateReviewEventSchema,
   type ArtifactRef,
   ArtifactRefSchema,
@@ -41,6 +43,8 @@ import {
   candidateFindingActionIsAdmitted,
   candidateSubmitIsAdmitted,
   deriveAcceptanceDecision,
+  candidateReviewEventIsTerminal,
+  type WorkItemTransitionCause,
   linkedSubmission,
   artifactReturnOwner,
   routeApprovalStale,
@@ -73,6 +77,7 @@ import {
   loadRunningExecutionTaskLinks,
   loadTaskStatesForApproval,
   loadCandidateReviewEvents,
+  loadApprovals,
   blockExecutionTasksForApproval,
   storeCandidateReviewEvent,
   loadWorkItems,
@@ -106,6 +111,11 @@ import {
   observeCurrentCandidateReview,
   observeExecutionAuthorityCurrentness,
   requireCurrentAcceptanceIdentity,
+  candidateReviewObservationBlocksAdmission,
+  requireHeldAcceptanceIdentity,
+  verifiedLegacyFindingsForProof,
+  repairableQaDefect,
+  currentQaRound,
   acceptanceObservationCodeForFailure,
   currentApprovalForWorkItem,
   currentLifecycleArtifacts,
@@ -224,13 +234,12 @@ export const setArchived = setWorkItemArchived;
 export const getDocumentationGitStatus = documentationGitStatus;
 export const commitDocumentation = commitWorkItemDocumentation;
 
-// Admission consumes the canonical event payload; ACCEPT membership is server-computed.
-type HumanQaPayload =
-  | Exclude<
-      CandidateReviewEventPayload,
-      { tag: "OPENED" | "REVIEW_STARTED" | "REVIEW_COMPLETED" | "ACCEPT" }
-    >
-  | Readonly<{ tag: "ACCEPT" }>;
+// Retained-history admission for human QA events. The current HTTP ingress for
+// these commands is retired; this owner still decodes/admits their immutable
+// lineage for historical inspection and retained correction drainage.
+type HumanQaPayload = Extract<CandidateReviewEventPayload, {
+  tag: "REPORT" | "SUBMIT" | "RETEST_FAILED" | "DISPOSITION" | "REANALYSIS_REQUESTED" | "ACCEPT";
+}>;
 
 export const recordCandidateReviewDecision = (
   runtime: CoordinatorRuntime,
@@ -503,6 +512,229 @@ export const prepareAcceptanceTestCopy = (
     );
   });
 
+type QaProposal = Readonly<{
+  taskId: ExecutionTaskId;
+  candidateEventId: RunEventId;
+  acceptanceRefs: readonly AuthorityRef[];
+  evidence: readonly RunEventId[];
+  rationale: string;
+}>;
+
+// All coordinator QA effects share this shape: await the typed proof outside
+// the transaction, then recheck exact WorkItem/Approval/round/sequence and
+// every DB-decidable condition under the existing WorkItem owner guard.
+const appendQaEvent = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  approvalId: Approval["id"],
+  sequence: number,
+  event: CandidateReviewEventPayload,
+  cause: WorkItemTransitionCause | null,
+): CandidateReviewEvent =>
+  withTransaction(runtime.database, () => {
+    const held = cause?.tag === "QA_VERIFICATION_RESUMED";
+    const current = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence,
+      held ? "BLOCKED" : "ACTIVE");
+    if (current.workItem.status !== (held ? "BLOCKED" : "ACTIVE"))
+      throw new TypeError("QA lifecycle status changed before effect");
+    const recorded = CandidateReviewEventSchema.parse({
+      id: newCandidateReviewEventId(),
+      approvalId,
+      sequence: sequence + 1,
+      occurredAt: nowIsoDateTime(),
+      actor: null,
+      event,
+    });
+    storeCandidateReviewEvent(runtime.database, recorded);
+    if (cause !== null) {
+      updateWorkItemLifecycle(runtime.database, workItemId, transitionWorkItem(current.workItem, cause));
+    }
+    return recorded;
+  });
+
+const requestQaReviewUnlocked = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  approvalId: Approval["id"],
+  sequence: number,
+  proof: Awaited<ReturnType<typeof observeCurrentCandidateReview>>,
+  proposal: QaProposal,
+): boolean => {
+  const { round } = currentQaRound(proof);
+  const event: CandidateReviewEventPayload = {
+    tag: "QA_REVIEW_REQUESTED",
+    roundEventId: round.id,
+    candidateHash: round.event.candidateHash,
+    ...proposal,
+  };
+  candidateFindingDispositions([...proof.history, CandidateReviewEventSchema.parse({
+    id: newCandidateReviewEventId(), approvalId, sequence: sequence + 1,
+    occurredAt: nowIsoDateTime(), actor: null, event,
+  })], proof.rounds, proof.tasks, proof.runs, proof.runEvents);
+  appendQaEvent(runtime, workItemId, approvalId, sequence, event, null);
+  requestCoalescedRefill(runtime);
+  return true;
+};
+
+// §38.3 automatic settlement. A queued request, a hold or an unresolved
+// retained finding excludes VERIFIED; an independently evidenced repairable
+// defect queues exactly one reviewer replay instead of a redundant QA phase.
+export const settleCandidateVerification = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  approvalId: Approval["id"],
+  sequence: number,
+): Promise<boolean> => {
+  const before = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence);
+  if (before.workItem.stage !== "AWAITING_ACCEPTANCE" || before.workItem.status !== "ACTIVE")
+    return false;
+  let proof: Awaited<ReturnType<typeof observeCurrentCandidateReview>>;
+  try {
+    proof = await observeCurrentCandidateReview(runtime, workItemId, approvalId, sequence);
+  } catch (error) {
+    rethrowUnprovedInfrastructureFailure(runtime, error);
+    if (acceptanceObservationCodeForFailure(error) === "CANDIDATE_PROOF_UNAVAILABLE") {
+      await holdCandidateVerification(runtime, workItemId, approvalId, sequence,
+        "CANDIDATE_PROOF_UNAVAILABLE", error instanceof Error ? error.message : String(error));
+    }
+    return false;
+  }
+  const decision = deriveAcceptanceDecision({
+    ...proof, current: true, coherent: true, mutationConflict: false,
+    currentProof: proof.history, diagnostic: null,
+  });
+  if (decision.tag !== "ACCEPT") return false;
+  const defect = repairableQaDefect(proof);
+  if (defect !== null) return requestQaReviewUnlocked(runtime, workItemId, approvalId, sequence, proof, defect);
+  const resolvedLegacyFindings = verifiedLegacyFindingsForProof(proof);
+  if (resolvedLegacyFindings === null) return false;
+  const { round, members } = currentQaRound(proof);
+  const event: CandidateReviewEventPayload = {
+    tag: "VERIFIED",
+    roundEventId: round.id,
+    candidateHash: round.event.candidateHash,
+    candidateMembers: members,
+    resolvedLegacyFindings,
+  };
+  candidateFindingDispositions([...proof.history, CandidateReviewEventSchema.parse({
+    id: newCandidateReviewEventId(), approvalId, sequence: sequence + 1,
+    occurredAt: nowIsoDateTime(), actor: null, event,
+  })], proof.rounds, proof.tasks, proof.runs, proof.runEvents);
+  if (canonicalJson(before) !== canonicalJson(requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence)))
+    return false;
+  appendQaEvent(runtime, workItemId, approvalId, sequence, event, { tag: "CANDIDATE_VERIFIED" });
+  return true;
+};
+
+// A genuine unavailable proof is a coordinator hold, never a failed task or a
+// fabricated Run. Successful task facts and all candidate evidence remain.
+export const holdCandidateVerification = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  approvalId: Approval["id"],
+  sequence: number,
+  cause: "CANDIDATE_PROOF_UNAVAILABLE" | "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED",
+  detail: string,
+): Promise<boolean> => {
+  const before = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence);
+  if (before.workItem.stage !== "AWAITING_ACCEPTANCE" || before.workItem.status !== "ACTIVE")
+    return false;
+  try {
+    await observeCurrentCandidateReview(runtime, workItemId, approvalId, sequence);
+    return false; // proof is available; a hold would be fictitious
+  } catch (error) {
+    rethrowUnprovedInfrastructureFailure(runtime, error);
+    if (acceptanceObservationCodeForFailure(error) !== "CANDIDATE_PROOF_UNAVAILABLE")
+      return false;
+  }
+  const round = before.history.findLast(value =>
+    value.event.tag === "OPENED" || value.event.tag === "REVIEW_COMPLETED");
+  const roundEvent = round?.event;
+  if (round === undefined || roundEvent === undefined ||
+      (roundEvent.tag !== "OPENED" && roundEvent.tag !== "REVIEW_COMPLETED"))
+    throw new TypeError("current QA round missing");
+  const event: CandidateReviewEventPayload = {
+    tag: "VERIFICATION_HELD",
+    roundEventId: round.id,
+    candidateHash: roundEvent.candidateHash,
+    cause,
+    detail,
+  };
+  if (canonicalJson(before) !== canonicalJson(requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence)))
+    return false;
+  appendQaEvent(runtime, workItemId, approvalId, sequence, event, { tag: "QA_VERIFICATION_HELD" });
+  return true;
+};
+
+export type QaVerificationResumeCommand = Readonly<{
+  expectedApprovalId: Approval["id"];
+  expectedReviewSequence: number;
+  expectedRunEventSequence: number;
+  expectedCandidateHash: Sha256;
+  roundEventId: CandidateReviewEventId;
+  holdEventId: CandidateReviewEventId;
+}>;
+
+// Exact held-QA Resume: one unresolved hold, exact Approval/round/hash/latest
+// sequence, re-proved prerequisite under the owner guard, then one settlement
+// pass. No duplicate hold, stale Resume or fabricated actor.
+export const resumeQaVerification = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  command: QaVerificationResumeCommand,
+): Promise<WorkItem> =>
+  withWorkItemOperatorMutation(runtime, workItemId, async () => {
+    const before = requireHeldAcceptanceIdentity(runtime, workItemId, command.expectedApprovalId,
+      command.expectedReviewSequence);
+    const hold = before.history.filter(value => value.event.tag === "VERIFICATION_HELD").at(-1);
+    if (hold === undefined || hold.event.tag !== "VERIFICATION_HELD" ||
+        hold.id !== command.holdEventId ||
+        hold.event.roundEventId !== command.roundEventId ||
+        hold.event.candidateHash !== command.expectedCandidateHash)
+      throw new TypeError("QA Resume does not bind the exact unresolved hold and sequence");
+    const latestRunEventSequence = listRuns(runtime, workItemId)
+      .flatMap(run => listRunEvents(runtime, run.id))
+      .reduce((max, event) => Math.max(max, event.sequence), 0);
+    if (command.expectedRunEventSequence !== latestRunEventSequence)
+      throw new TypeError("QA Resume expected run event sequence changed");
+    const { round } = currentQaRound(await observeCurrentCandidateReview(runtime, workItemId,
+      command.expectedApprovalId, command.expectedReviewSequence, "BLOCKED"));
+    if (round.id !== command.roundEventId || round.event.candidateHash !== command.expectedCandidateHash)
+      throw new TypeError("QA hold round or candidate hash changed during proof");
+    const event: CandidateReviewEventPayload = {
+      tag: "VERIFICATION_RESUMED",
+      roundEventId: round.id,
+      candidateHash: round.event.candidateHash,
+      holdEventId: hold.id,
+    };
+    const recorded = appendQaEvent(runtime, workItemId, command.expectedApprovalId,
+      command.expectedReviewSequence, event, { tag: "QA_VERIFICATION_RESUMED" });
+    if (recorded.event.tag !== "VERIFICATION_RESUMED")
+      throw new TypeError("QA Resume event was not admitted");
+    return getWorkItem(runtime, workItemId);
+  }).then((workItem) => {
+    requestCoalescedRefill(runtime);
+    return workItem;
+  });
+
+const settleAcceptanceOwners = async (runtime: CoordinatorRuntime): Promise<void> => {
+  for (const approval of loadApprovals(runtime.database)) {
+    if (runtime.schedulerStopped) return;
+    const workItem = getWorkItem(runtime, approval.workItemId);
+    if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE" ||
+        runtime.operatorMutations.has(workItem.id)) continue;
+    const history = loadCandidateReviewEvents(runtime.database, approval.id);
+    if (history.length === 0 || history.some(value => candidateReviewEventIsTerminal(value.event.tag))) continue;
+    try {
+      await settleCandidateVerification(runtime, workItem.id, approval.id, history.length);
+    } catch (error) {
+      rethrowUnprovedInfrastructureFailure(runtime, error);
+      if (!candidateReviewObservationBlocksAdmission(error))
+        console.error("Order deferred automatic QA settlement", approval.id, error);
+    }
+  }
+};
+
 export type TickResult = Readonly<{
   result: "NO_WORK" | "STARTED";
   executionTaskId: ExecutionTaskId | null;
@@ -670,12 +902,30 @@ const driveExecutionTask = async (
         throw new TypeError("execution drive does not own the active Run");
       return;
     }
+    const settledWorkItemId = refreshed.workItem.id;
+    const settledApprovalId = refreshed.approval.id;
     await executePostSignoffRun(
       runtime,
       next,
       refreshed.task,
       refreshed.approval,
     );
+    // The final task may have opened QA. Settle that owner before the drive
+    // releases it; settlement consumes no task slot and never reexecutes a
+    // successful task.
+    if (!runtime.schedulerStopped) {
+      const owner = getWorkItem(runtime, settledWorkItemId);
+      const sequence = loadCandidateReviewEvents(runtime.database, settledApprovalId).length;
+      if (owner.stage === "AWAITING_ACCEPTANCE" && owner.status === "ACTIVE" && sequence > 0) {
+        try {
+          await settleCandidateVerification(runtime, settledWorkItemId, settledApprovalId, sequence);
+        } catch (error) {
+          rethrowUnprovedInfrastructureFailure(runtime, error);
+          if (!candidateReviewObservationBlocksAdmission(error))
+            console.error("Order deferred driven QA settlement", settledApprovalId, error);
+        }
+      }
+    }
     if (activeExecutionRun(runtime, taskId) !== null)
       throw new TypeError(
         "execution Run did not settle; defer after exact effect drain",
@@ -844,6 +1094,8 @@ export const runCoordinatorTick = async (
       runtime,
       reconciliationRoots.filter((root) => !repositoryRoots.includes(root)),
     );
+    // §23: settle exact current QA owners even when no task is runnable.
+    await settleAcceptanceOwners(runtime);
     if (runtime.schedulerStopped || repositoryRoots.length === 0)
       return { result: "NO_WORK", executionTaskId: null, runId: null };
     let dispatched: Readonly<{
